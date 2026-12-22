@@ -264,3 +264,30 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod pipeline_tests {
+    #[cfg(target_os = "macos")]
+    use super::*;
+
+    fn render_fixture() -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = std::fs::read("tests/fixtures/hello.pdf").unwrap();
+        let pages = crate::render::render_pdf(bytes, dir.path()).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].png.starts_with(b"\x89PNG"));
+        pages[0].png.clone()
+    }
+
+    #[test]
+    fn renders_pdf_pages() {
+        render_fixture();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apple_vision_reads_a_rendered_page() {
+        let text = Reader::Apple.read(&render_fixture()).unwrap();
+        assert!(text.to_lowercase().contains("hello"), "got: {text:?}");
+    }
+}
