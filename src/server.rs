@@ -28,7 +28,8 @@ pub struct SearchArgs {
     pub query: String,
     /// Most results to return (default 8).
     pub limit: Option<i64>,
-    /// Also return the page image of the top result, so diagrams can be seen (default false).
+    /// Also return the page image of the top result so diagrams and handwriting can be seen.
+    /// Defaults to true when the top result is a handwritten page.
     pub include_image: Option<bool>,
 }
 
@@ -83,7 +84,7 @@ impl Eru {
             ))]));
         }
         let mut content = vec![ContentBlock::json(&hits)?];
-        if a.include_image.unwrap_or(false)
+        if a.include_image.unwrap_or(hits[0].handwritten)
             && let Some(path) = hits[0].image_path.as_deref()
             && let Ok(bytes) = std::fs::read(path)
         {
@@ -153,8 +154,15 @@ impl ServerHandler for Eru {
 }
 
 /// Serve over stdin/stdout (v1: Claude Code, Cursor, Claude Desktop).
+/// Also keeps the index up to date in the background, so connecting an AI app is all it takes.
 pub async fn serve_stdio(cfg: Config) -> anyhow::Result<()> {
     let db = Db::open(&cfg.db_path())?;
+    let watch_cfg = cfg.clone();
+    std::thread::spawn(move || match crate::watch::run_if_first(&watch_cfg) {
+        Ok(true) => {}
+        Ok(false) => tracing::info!("another eru process is already watching"),
+        Err(e) => tracing::warn!(error = %e, "background indexing stopped"),
+    });
     let service = Eru::new(db, cfg).serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())

@@ -1,4 +1,4 @@
-//! Turning note files into pages: Markdown and PDFs today, more adapters later.
+//! Turning note files into pages: Markdown and PDFs (typed or handwritten).
 
 use std::path::Path;
 
@@ -8,7 +8,11 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::{Db, PageInput};
-use crate::reader;
+use crate::reader::Reader;
+use crate::render;
+
+/// A PDF page with less text than this is treated as handwritten.
+const HANDWRITTEN_BELOW_CHARS: usize = 30;
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -21,7 +25,7 @@ pub fn is_supported(path: &Path) -> bool {
     )
 }
 
-/// Pages marked "?" or "review" are treated as weak spots.
+/// Pages marked "??", "#review" or "review:" are treated as weak spots.
 pub fn is_flagged(text: &str) -> bool {
     let lower = text.to_lowercase();
     lower.contains("#review")
@@ -40,8 +44,15 @@ fn notebook_name(cfg: &Config, path: &Path) -> String {
     rel.with_extension("").to_string_lossy().replace('\\', "/")
 }
 
+struct Page {
+    text: String,
+    image_path: Option<String>,
+    handwritten: bool,
+    fingerprint: String,
+}
+
 /// Read one file into the database. Returns how many pages changed.
-pub fn ingest_file(cfg: &Config, db: &Db, path: &Path) -> Result<usize> {
+pub fn ingest_file(cfg: &Config, db: &Db, reader: &Reader, path: &Path) -> Result<usize> {
     let source = path.to_string_lossy().to_string();
     if !path.exists() {
         db.remove_file(&source)?;
@@ -51,17 +62,30 @@ pub fn ingest_file(cfg: &Config, db: &Db, path: &Path) -> Result<usize> {
         return Ok(0);
     }
     let notebook = notebook_name(cfg, path);
-    let pages = read_pages(path)?;
+    let pages = if is_pdf(path) {
+        read_pdf(cfg, db, reader, path, &notebook)?
+    } else {
+        let text = std::fs::read_to_string(path)?;
+        vec![Page {
+            text,
+            image_path: None,
+            handwritten: false,
+            fingerprint: String::new(),
+        }]
+    };
+
     let now = Utc::now();
     let mut changed = 0;
-    for (i, text) in pages.iter().enumerate() {
+    for (i, p) in pages.iter().enumerate() {
         let input = PageInput {
             notebook: &notebook,
             source_path: &source,
             page: i as i64 + 1,
-            text,
-            image_path: None,
-            flagged: is_flagged(text),
+            text: &p.text,
+            image_path: p.image_path.as_deref(),
+            flagged: is_flagged(&p.text),
+            handwritten: p.handwritten,
+            fingerprint: &p.fingerprint,
         };
         if db.upsert_page(&input, now)? {
             changed += 1;
@@ -74,39 +98,87 @@ pub fn ingest_file(cfg: &Config, db: &Db, path: &Path) -> Result<usize> {
     Ok(changed)
 }
 
-fn read_pages(path: &Path) -> Result<Vec<String>> {
-    let ext = path
-        .extension()
+fn is_pdf(path: &Path) -> bool {
+    path.extension()
         .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if ext == "pdf" {
-        let pages = match pdf_extract::extract_text_by_pages(path) {
-            Ok(p) => p,
-            Err(e) => {
-                warn!(file = %path.display(), error = %e, "could not read PDF text");
-                vec![]
-            }
-        };
-        // Pages with no text layer are handwriting: hand them to the reader.
-        Ok(pages
-            .into_iter()
-            .enumerate()
-            .map(|(i, text)| {
-                if text.trim().is_empty() {
-                    reader::read_handwritten_page(path, i as u32 + 1).unwrap_or_default()
-                } else {
-                    text
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+fn read_pdf(
+    cfg: &Config,
+    db: &Db,
+    reader: &Reader,
+    path: &Path,
+    notebook: &str,
+) -> Result<Vec<Page>> {
+    let bytes = std::fs::read(path)?;
+    let texts = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap_or_else(|e| {
+        warn!(file = %path.display(), error = %e, "no text layer");
+        vec![]
+    });
+
+    // One image folder per file, named by a hash of its path.
+    let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
+    let rendered = match render::render_pdf(bytes, &cfg.images_dir().join(key)) {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(file = %path.display(), error = %e, "could not render pages");
+            vec![]
+        }
+    };
+
+    let count = texts.len().max(rendered.len());
+    let mut pages = Vec::with_capacity(count);
+    for i in 0..count {
+        let layer = texts
+            .get(i)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default();
+        let image = rendered.get(i);
+        let image_hash = image
+            .map(|r| blake3::hash(&r.png).to_hex().to_string())
+            .unwrap_or_default();
+        let handwritten =
+            layer.chars().filter(|c| !c.is_whitespace()).count() < HANDWRITTEN_BELOW_CHARS;
+
+        let read = match image {
+            Some(img) if handwritten && !reader.is_none() => {
+                match db.cached_read(&image_hash, &reader.id())? {
+                    Some(t) => t,
+                    None => {
+                        info!(notebook, page = i + 1, "reading handwriting");
+                        match reader.read(&img.png) {
+                            Ok(t) => {
+                                db.store_read(&image_hash, &reader.id(), &t)?;
+                                t
+                            }
+                            Err(e) => {
+                                warn!(notebook, page = i + 1, error = %e, "could not read page");
+                                String::new()
+                            }
+                        }
+                    }
                 }
-            })
-            .collect())
-    } else {
-        Ok(vec![std::fs::read_to_string(path)?])
+            }
+            _ => String::new(),
+        };
+        let text = match (layer.is_empty(), read.is_empty()) {
+            (_, true) => layer,
+            (true, false) => read,
+            (false, false) => format!("{layer}\n{read}"),
+        };
+        pages.push(Page {
+            text,
+            image_path: image.map(|r| r.path.to_string_lossy().to_string()),
+            handwritten,
+            fingerprint: image_hash,
+        });
     }
+    Ok(pages)
 }
 
 /// Index every supported file in the configured folders.
-pub fn index_all(cfg: &Config, db: &Db) -> Result<usize> {
+pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
     let mut changed = 0;
     for root in &cfg.folders {
         for entry in walkdir::WalkDir::new(root)
@@ -115,7 +187,7 @@ pub fn index_all(cfg: &Config, db: &Db) -> Result<usize> {
         {
             let path = entry.path();
             if entry.file_type().is_file() && is_supported(path) && !is_hidden(path, root) {
-                match ingest_file(cfg, db, path) {
+                match ingest_file(cfg, db, reader, path) {
                     Ok(n) => changed += n,
                     Err(e) => warn!(file = %path.display(), error = %e, "skipped"),
                 }
@@ -139,6 +211,15 @@ pub fn is_hidden(path: &Path, root: &Path) -> bool {
 mod tests {
     use super::*;
 
+    fn test_cfg(dir: &Path) -> Config {
+        Config {
+            folders: vec![dir.to_path_buf()],
+            data_dir: dir.join("data"),
+            session_gap_minutes: 30,
+            reader: Default::default(),
+        }
+    }
+
     #[test]
     fn flags_review_marks() {
         assert!(is_flagged("Heaps\n#review this"));
@@ -152,13 +233,9 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("cs/.obsidian"))?;
         std::fs::write(dir.path().join("cs/graphs.md"), "BFS uses a queue")?;
         std::fs::write(dir.path().join("cs/.obsidian/x.md"), "ignored")?;
-        let cfg = Config {
-            folders: vec![dir.path().to_path_buf()],
-            data_dir: dir.path().join("data"),
-            session_gap_minutes: 30,
-        };
+        let cfg = test_cfg(dir.path());
         let db = Db::open_in_memory()?;
-        assert_eq!(index_all(&cfg, &db)?, 1);
+        assert_eq!(index_all(&cfg, &db, &Reader::None)?, 1);
         let hits = db.search("queue", 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
         Ok(())

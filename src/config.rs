@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
+use crate::reader::ReaderConfig;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     /// Folders that hold notes: a Goodnotes/Notability backup folder, an Obsidian vault, etc.
@@ -15,6 +17,9 @@ pub struct Config {
     /// Minutes of inactivity that end a study session.
     #[serde(default = "default_session_gap")]
     pub session_gap_minutes: i64,
+    /// How handwriting is read.
+    #[serde(default)]
+    pub reader: ReaderConfig,
 }
 
 fn default_session_gap() -> i64 {
@@ -58,7 +63,6 @@ impl Config {
         self.data_dir.join("eru.db")
     }
 
-    #[allow(dead_code)] // used once page images are rendered
     pub fn images_dir(&self) -> PathBuf {
         self.data_dir.join("pages")
     }

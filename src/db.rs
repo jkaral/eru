@@ -19,6 +19,10 @@ pub struct PageInput<'a> {
     pub text: &'a str,
     pub image_path: Option<&'a str>,
     pub flagged: bool,
+    /// The text came from reading handwriting, not from a text layer.
+    pub handwritten: bool,
+    /// Extra content that defines whether the page changed (e.g. the page image's hash).
+    pub fingerprint: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -27,6 +31,7 @@ pub struct SearchHit {
     pub page: i64,
     pub snippet: String,
     pub image_path: Option<String>,
+    pub handwritten: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +69,7 @@ CREATE TABLE IF NOT EXISTS pages (
     hash         TEXT NOT NULL,
     image_path   TEXT,
     flagged      INTEGER NOT NULL DEFAULT 0,
+    handwritten  INTEGER NOT NULL DEFAULT 0,
     revisions    INTEGER NOT NULL DEFAULT 1,
     first_seen   TEXT NOT NULL,
     last_changed TEXT NOT NULL,
@@ -74,6 +80,12 @@ CREATE TABLE IF NOT EXISTS events (
     at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
+CREATE TABLE IF NOT EXISTS read_cache (
+    image_hash TEXT NOT NULL,
+    reader     TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    PRIMARY KEY (image_hash, reader)
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
     text, content='pages', content_rowid='id', tokenize='porter unicode61'
 );
@@ -95,7 +107,9 @@ impl Db {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;",
+        )?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self { conn })
     }
@@ -111,7 +125,12 @@ impl Db {
     /// Store a page. Returns true when it is new or its content changed,
     /// in which case an edit event is recorded for study tracking.
     pub fn upsert_page(&self, p: &PageInput, at: DateTime<Utc>) -> Result<bool> {
-        let hash = blake3::hash(p.text.as_bytes()).to_hex().to_string();
+        let mut hasher = blake3::Hasher::new();
+        hasher
+            .update(p.text.as_bytes())
+            .update(b"\0")
+            .update(p.fingerprint.as_bytes());
+        let hash = hasher.finalize().to_hex().to_string();
         let now = at.to_rfc3339();
         let existing: Option<(i64, String)> = self
             .conn
@@ -127,15 +146,16 @@ impl Db {
             Some((id, _)) => {
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4,
-                     revisions=revisions+1, last_changed=?5, notebook=?6 WHERE id=?7",
-                    params![p.text, hash, p.image_path, p.flagged, now, p.notebook, id],
+                     revisions=revisions+1, last_changed=?5, notebook=?6, handwritten=?7 WHERE id=?8",
+                    params![p.text, hash, p.image_path, p.flagged, now, p.notebook, p.handwritten, id],
                 )?;
                 id
             }
             None => {
                 self.conn.execute(
                     "INSERT INTO pages (notebook, source_path, page, text, hash, image_path,
-                     flagged, first_seen, last_changed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+                     flagged, handwritten, first_seen, last_changed)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
                     params![
                         p.notebook,
                         p.source_path,
@@ -144,6 +164,7 @@ impl Db {
                         hash,
                         p.image_path,
                         p.flagged,
+                        p.handwritten,
                         now
                     ],
                 )?;
@@ -174,6 +195,34 @@ impl Db {
         Ok(())
     }
 
+    pub fn cached_read(&self, image_hash: &str, reader: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT text FROM read_cache WHERE image_hash = ?1 AND reader = ?2",
+                params![image_hash, reader],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn store_read(&self, image_hash: &str, reader: &str, text: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO read_cache (image_hash, reader, text) VALUES (?1, ?2, ?3)",
+            params![image_hash, reader, text],
+        )?;
+        Ok(())
+    }
+
+    /// How many indexed pages are handwritten, and how many of those have no text yet.
+    pub fn handwriting_counts(&self) -> Result<(i64, i64)> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(trim(text) = ''), 0) FROM pages WHERE handwritten = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
     pub fn page_count(&self) -> Result<i64> {
         Ok(self
             .conn
@@ -187,7 +236,8 @@ impl Db {
             return Ok(vec![]);
         }
         let mut stmt = self.conn.prepare(
-            "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path
+            "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path,
+                    p.handwritten
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 ORDER BY bm25(pages_fts) LIMIT ?2",
         )?;
@@ -197,6 +247,7 @@ impl Db {
                 page: r.get(1)?,
                 snippet: r.get(2)?,
                 image_path: r.get(3)?,
+                handwritten: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -315,6 +366,8 @@ mod tests {
             text,
             image_path: None,
             flagged,
+            handwritten: false,
+            fingerprint: "",
         }
     }
 

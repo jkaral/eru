@@ -1,30 +1,266 @@
-//! Reading handwriting from page images.
+//! Reading handwriting (and describing diagrams) from page images, on the user's own computer.
 //!
-//! Planned backends, all running on the user's own computer:
-//! - **standard**: the operating system's text recognition (Apple Vision on macOS,
-//!   Windows.Media.Ocr on Windows, a small bundled model on Linux). No download.
-//! - **enhanced**: `eru setup --enhanced` downloads Qwen3-VL (about 5 GB) once and runs it
-//!   inside eru through llama.cpp. Best for messy handwriting and diagrams.
-//! - **ollama**: used automatically if the user already runs Ollama.
+//! Backends:
+//! - **apple**: macOS's built-in Vision text recognition. No download, good at handwriting,
+//!   but it only returns text: diagrams are not described.
+//! - **ollama**: a vision model (default `qwen3-vl:8b`) served by Ollama on this computer.
+//!   Best for messy handwriting, math and diagrams.
+//! - **none**: pages are still tracked and their images still returned, but not searchable.
 //!
-//! None of these is wired up yet, so handwritten pages are stored with empty text
-//! and still count toward study activity.
+//! `auto` (the default) uses Ollama if it is running with the model installed, otherwise
+//! Apple Vision on a Mac, otherwise none.
 
-use std::path::Path;
+use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
 
-/// Return the text of a handwritten PDF page, or `None` if no reader is available yet.
-pub fn read_handwritten_page(_pdf: &Path, _page: u32) -> Option<String> {
-    None
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReaderConfig {
+    /// auto | apple | ollama | none
+    #[serde(default = "default_backend")]
+    pub backend: String,
+    #[serde(default = "default_ollama_url")]
+    pub ollama_url: String,
+    #[serde(default = "default_ollama_model")]
+    pub ollama_model: String,
 }
 
-/// Name of the reader eru will use, for `eru status`.
-pub fn active_backend() -> &'static str {
-    "none yet (handwriting reading is on the roadmap)"
+fn default_backend() -> String {
+    "auto".into()
+}
+fn default_ollama_url() -> String {
+    "http://localhost:11434".into()
+}
+fn default_ollama_model() -> String {
+    "qwen3-vl:8b".into()
+}
+
+impl Default for ReaderConfig {
+    fn default() -> Self {
+        Self {
+            backend: default_backend(),
+            ollama_url: default_ollama_url(),
+            ollama_model: default_ollama_model(),
+        }
+    }
+}
+
+const PROMPT: &str = "This is a page of someone's handwritten study notes. Transcribe it faithfully, \
+top to bottom, keeping headings and lists. Write math in LaTeX between $ signs. For every diagram, \
+sketch or figure, write [Diagram: ...] with a short description of what it shows, its labels and \
+arrows; if it is a flowchart, graph or tree, also give it as a Mermaid code block. If a word is \
+unreadable, write [?]. Output only the transcription.";
+
+#[derive(Debug, Clone)]
+pub enum Reader {
+    Apple,
+    Ollama { url: String, model: String },
+    None,
+}
+
+impl Reader {
+    /// Pick the reader to use from the config, checking what is actually available.
+    pub fn detect(cfg: &ReaderConfig) -> Reader {
+        let ollama = || Reader::Ollama {
+            url: cfg.ollama_url.clone(),
+            model: cfg.ollama_model.clone(),
+        };
+        match cfg.backend.as_str() {
+            "apple" => Reader::Apple,
+            "ollama" => ollama(),
+            "none" => Reader::None,
+            _ => {
+                if ollama_has_model(&cfg.ollama_url, &cfg.ollama_model) {
+                    ollama()
+                } else if cfg!(target_os = "macos") {
+                    Reader::Apple
+                } else {
+                    Reader::None
+                }
+            }
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Reader::Apple => "Apple Vision (built into macOS)".into(),
+            Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
+            Reader::None => {
+                "none: handwritten pages are tracked but not searchable. Install Ollama \
+                             and run `ollama pull qwen3-vl:8b` to read handwriting"
+                    .into()
+            }
+        }
+    }
+
+    /// A short id stored with cached results, so switching readers re-reads pages.
+    pub fn id(&self) -> String {
+        match self {
+            Reader::Apple => "apple".into(),
+            Reader::Ollama { model, .. } => format!("ollama:{model}"),
+            Reader::None => "none".into(),
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        matches!(self, Reader::None)
+    }
+
+    /// Read the text of one page image (PNG bytes).
+    pub fn read(&self, png: &[u8]) -> Result<String> {
+        match self {
+            Reader::Apple => apple::read(png),
+            Reader::Ollama { url, model } => ollama_read(url, model, png),
+            Reader::None => Ok(String::new()),
+        }
+    }
+}
+
+fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .build()
+        .into()
+}
+
+#[derive(Deserialize)]
+struct Tags {
+    models: Vec<TagModel>,
+}
+#[derive(Deserialize)]
+struct TagModel {
+    name: String,
+}
+
+/// Is Ollama running here, with the model pulled?
+pub fn ollama_has_model(url: &str, model: &str) -> bool {
+    let Ok(mut resp) = agent(Duration::from_secs(2))
+        .get(format!("{url}/api/tags"))
+        .call()
+    else {
+        return false;
+    };
+    let Ok(tags) = resp.body_mut().read_json::<Tags>() else {
+        return false;
+    };
+    let want = if model.contains(':') {
+        model.to_string()
+    } else {
+        format!("{model}:latest")
+    };
+    tags.models.iter().any(|m| m.name == want)
+}
+
+#[derive(Deserialize)]
+struct GenerateResponse {
+    response: String,
+}
+
+fn ollama_read(url: &str, model: &str, png: &[u8]) -> Result<String> {
+    let image = base64::engine::general_purpose::STANDARD.encode(png);
+    let body = serde_json::json!({
+        "model": model,
+        "prompt": PROMPT,
+        "images": [image],
+        "stream": false,
+        "think": false,
+        "options": { "temperature": 0 }
+    });
+    let mut resp = agent(Duration::from_secs(600))
+        .post(format!("{url}/api/generate"))
+        .send_json(&body)
+        .with_context(|| format!("could not reach Ollama at {url} - is it running?"))?;
+    let out: GenerateResponse = resp
+        .body_mut()
+        .read_json()
+        .context("unexpected reply from Ollama")?;
+    Ok(strip_thinking(&out.response).trim().to_string())
+}
+
+/// Some models wrap their reasoning in <think> tags; keep only the answer.
+fn strip_thinking(s: &str) -> &str {
+    match s.find("</think>") {
+        Some(i) => &s[i + "</think>".len()..],
+        None => s,
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod apple {
+    use anyhow::{Result, anyhow};
+    use objc2::AnyThread;
+    use objc2_foundation::{NSArray, NSData, NSDictionary};
+    use objc2_vision::{
+        VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
+    };
+
+    #[allow(unused_unsafe)]
+    pub fn read(png: &[u8]) -> Result<String> {
+        objc2::rc::autoreleasepool(|_| unsafe {
+            let data = NSData::with_bytes(png);
+            let handler = VNImageRequestHandler::initWithData_options(
+                VNImageRequestHandler::alloc(),
+                &data,
+                &NSDictionary::new(),
+            );
+            let request = VNRecognizeTextRequest::new();
+            request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+            request.setUsesLanguageCorrection(true);
+            let as_request: &VNRequest = &request;
+            let requests = NSArray::from_slice(&[as_request]);
+            handler
+                .performRequests_error(&requests)
+                .map_err(|e| anyhow!("Apple Vision failed: {e}"))?;
+            let mut lines = vec![];
+            if let Some(results) = request.results() {
+                for obs in results.iter() {
+                    if let Some(best) = obs.topCandidates(1).firstObject() {
+                        lines.push(best.string().to_string());
+                    }
+                }
+            }
+            Ok(lines.join("\n"))
+        })
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod apple {
+    use anyhow::Result;
+
+    pub fn read(_png: &[u8]) -> Result<String> {
+        super::bail_not_mac()
+    }
 }
 
 #[allow(dead_code)]
-pub fn setup_enhanced() -> Result<()> {
-    anyhow::bail!("`eru setup --enhanced` is not built yet")
+fn bail_not_mac() -> Result<String> {
+    bail!("Apple Vision is only available on macOS")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_think_blocks() {
+        assert_eq!(strip_thinking("<think>hmm</think>\nHello"), "\nHello");
+        assert_eq!(strip_thinking("Hello"), "Hello");
+    }
+
+    #[test]
+    fn auto_without_ollama_falls_back() {
+        let cfg = ReaderConfig {
+            ollama_url: "http://127.0.0.1:9".into(),
+            ..Default::default()
+        };
+        let r = Reader::detect(&cfg);
+        if cfg!(target_os = "macos") {
+            assert!(matches!(r, Reader::Apple));
+        } else {
+            assert!(r.is_none());
+        }
+    }
 }
