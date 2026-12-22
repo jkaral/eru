@@ -1,8 +1,11 @@
 name: Release
 
+# Publish a release on GitHub (Releases > Draft a new release, tag e.g. v0.2.0)
+# and this attaches downloads for macOS, Windows and Linux to it.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -52,6 +55,7 @@ jobs:
           path: ${{ matrix.name }}.*
 
   publish:
+    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -60,5 +64,5 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name }}
           files: eru-*
-          generate_release_notes: true
