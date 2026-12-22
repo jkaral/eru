@@ -16,6 +16,8 @@ use crate::reader::Reader;
 
 /// How long to wait after the last change before indexing (sync apps write files in bursts).
 const SETTLE: Duration = Duration::from_secs(3);
+/// How often to check Google Drive for changed notes.
+const DRIVE_EVERY: Duration = Duration::from_secs(120);
 
 /// Run the watcher unless another eru process already is (e.g. several AI apps each started
 /// `eru serve`). Returns false if another process holds the lock.
@@ -42,6 +44,20 @@ pub fn run(cfg: &Config) -> Result<()> {
     for folder in &cfg.folders {
         watcher.watch(folder, RecursiveMode::Recursive)?;
         info!(folder = %folder.display(), "watching");
+    }
+
+    if let Some(drive) = cfg.drive.clone().filter(|d| !d.folders.is_empty()) {
+        let data_dir = cfg.data_dir.clone();
+        std::thread::spawn(move || {
+            loop {
+                match crate::drive::sync(&drive, &data_dir) {
+                    Ok(0) => {}
+                    Ok(n) => info!(files = n, "Google Drive updated"),
+                    Err(e) => warn!(error = %e, "Google Drive sync failed, will retry"),
+                }
+                std::thread::sleep(DRIVE_EVERY);
+            }
+        });
     }
 
     let mut pending: HashSet<PathBuf> = HashSet::new();

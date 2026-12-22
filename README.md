@@ -27,25 +27,45 @@ Move the `eru` file somewhere permanent (for example `~/bin` or `C:\Tools`) and 
 
 > **Mac:** the first time, macOS will block it because it isn't from the App Store. Run `xattr -d com.apple.quarantine ./eru` once, or right-click it in Finder → Open.
 
-**2. Get your notes into a folder.**
+**2. Turn on backups in your note app** (once):
 
-- *Goodnotes:* Settings → Auto-Backup → choose iCloud Drive, Google Drive, Dropbox or OneDrive, format **PDF**.
+- *Goodnotes:* Settings → Cloud & Backup → **Auto-Backup** → Google Drive (or Dropbox / OneDrive), format **PDF**. This is separate from iCloud Sync and doesn't use iCloud storage.
 - *Notability:* Settings → Auto-backup → Google Drive, Dropbox or OneDrive, format **PDF**.
-- *Obsidian, Notable, Logseq:* your vault is already a folder.
+- *Obsidian, Notable, Logseq:* nothing to do, your vault is already a folder.
 
-**3. Point eru at it** (as many folders as you like):
-
-```sh
-./eru init "/Users/you/Library/Mobile Documents/com~apple~CloudDocs/Goodnotes" ~/Documents/Obsidian
-```
-
-**4. Connect your AI app:**
+**3. Run setup:**
 
 ```sh
-./eru connect claude-desktop    # or: cursor, claude-code
+./eru setup            # Windows: .\eru.exe setup
 ```
 
-Restart the app. That's it: whenever the app is open, eru keeps your notes indexed in the background. To index right away (and see progress), run `./eru index`. `./eru status` shows what's indexed.
+It finds your note folders by itself (Goodnotes and Notability backups in Google Drive, OneDrive, Dropbox or iCloud Drive, and Obsidian vaults), offers to connect Google Drive directly, connects Claude Desktop, Cursor and Claude Code if you have them, and indexes your notes. Then restart your AI app.
+
+From then on, whenever your AI app is open, eru keeps your notes up to date in the background. `eru status` shows what's indexed.
+
+<details>
+<summary>Doing it by hand instead</summary>
+
+```sh
+eru init "<notes folder>" "<another folder>"
+eru connect claude-desktop      # or cursor, claude-code
+eru index
+```
+</details>
+
+## Google Drive sign-in
+
+With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDFs and Markdown files, and only when they change (it checks every 2 minutes while your AI app is open).
+
+Google requires every app that reads Drive to have its own sign-in key. Until eru ships with one, make your own once (about 5 minutes, free):
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project (any name, e.g. "eru").
+2. **APIs & Services → Library**: search **Google Drive API** and click **Enable**.
+3. **APIs & Services → OAuth consent screen** (or "Google Auth Platform"): choose **External**, fill in the app name and your email. Under **Test users** (Audience), add your own Gmail address.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, application type **Desktop app**. Copy the **client ID** and **client secret**.
+5. Run `eru setup`, paste them when asked, and approve in the browser window that opens. Google will warn that the app is unverified: that's expected for your own key; click **Continue**.
+
+To check for changes right away: `eru drive sync`.
 
 ## Handwriting
 
@@ -79,7 +99,7 @@ ollama_model = "qwen3-vl:8b"
 ## How it works
 
 ```
-note app → synced folder → eru (watch) → SQLite on your computer → eru (serve) → your AI app
+note app → Google Drive (or a synced folder) → eru (watch) → SQLite on your computer → eru (serve) → your AI app
 ```
 
 - PDF pages are rendered to images (pure Rust, no extra software). Pages with little or no typed text are treated as handwritten and read by the reader above.
@@ -98,6 +118,11 @@ cargo install --git https://github.com/jkaral/eru
 - [x] Study sessions, neglected notebooks, weak spots
 - [x] Handwriting via Apple Vision or Ollama, page images returned to the assistant
 - [x] `eru connect` for Claude Desktop, Cursor and Claude Code; prebuilt downloads
+- [x] `eru setup`: finds note folders, connects apps, first index
+- [x] Google Drive direct download (no Drive app needed)
+- [ ] Ship eru with its own Google sign-in key
+- [ ] OneDrive and Dropbox direct download
+- [ ] Goodnotes' own database on Mac (no backup needed)
 - [ ] Windows built-in text recognition (no download needed on Windows)
 - [ ] `eru setup --enhanced`: Qwen3-VL running inside eru, no Ollama needed
 - [ ] Search by meaning (local embeddings)

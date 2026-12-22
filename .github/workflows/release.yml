@@ -35,6 +35,11 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --target ${{ matrix.target }}
+        env:
+          # Optional: a Google OAuth "Desktop app" client, so users can sign in to Drive
+          # without making their own. Set these in Settings > Secrets > Actions.
+          ERU_GOOGLE_CLIENT_ID: ${{ secrets.ERU_GOOGLE_CLIENT_ID }}
+          ERU_GOOGLE_CLIENT_SECRET: ${{ secrets.ERU_GOOGLE_CLIENT_SECRET }}
       - name: Package (macOS, Linux)
         if: runner.os != 'Windows'
         run: |

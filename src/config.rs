@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
+use crate::drive::DriveConfig;
 use crate::reader::ReaderConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +21,9 @@ pub struct Config {
     /// How handwriting is read.
     #[serde(default)]
     pub reader: ReaderConfig,
+    /// Google Drive folders to download directly (optional).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<DriveConfig>,
 }
 
 fn default_session_gap() -> i64 {
@@ -61,6 +65,17 @@ impl Config {
 
     pub fn db_path(&self) -> PathBuf {
         self.data_dir.join("eru.db")
+    }
+
+    /// A config with default settings for these folders.
+    pub fn new(folders: Vec<PathBuf>) -> Result<Self> {
+        Ok(Config {
+            folders,
+            data_dir: Self::default_data_dir()?,
+            session_gap_minutes: default_session_gap(),
+            reader: Default::default(),
+            drive: None,
+        })
     }
 
     pub fn images_dir(&self) -> PathBuf {

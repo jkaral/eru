@@ -3,10 +3,13 @@
 mod config;
 mod connect;
 mod db;
+mod detect;
+mod drive;
 mod ingest;
 mod reader;
 mod render;
 mod server;
+mod setup;
 mod watch;
 
 use std::path::PathBuf;
@@ -29,6 +32,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Guided setup: find your note folders, connect Google Drive and your AI apps, index.
+    Setup {
+        /// Accept all defaults without asking.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Choose the folders that hold your notes (Goodnotes backup, Obsidian vault, ...).
     Init {
         /// One or more notes folders.
@@ -48,6 +57,19 @@ enum Command {
         /// claude-desktop | cursor | claude-code
         app: String,
     },
+    /// Google Drive: sign in, choose folders, or download changes now.
+    Drive {
+        #[command(subcommand)]
+        action: DriveAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum DriveAction {
+    /// Sign in to Google Drive (opens your browser).
+    Login,
+    /// Download new and changed notes from Drive now.
+    Sync,
 }
 
 fn main() -> Result<()> {
@@ -66,12 +88,8 @@ fn main() -> Result<()> {
                 }
                 resolved.push(f.canonicalize()?);
             }
-            let cfg = Config {
-                folders: resolved,
-                data_dir: Config::default_data_dir()?,
-                session_gap_minutes: 30,
-                reader: Default::default(),
-            };
+            let mut cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+            cfg.folders = resolved;
             let path = cfg.save()?;
             println!("Saved settings to {}", path.display());
             println!("Next: `eru connect claude-desktop` (or cursor / claude-code).");
@@ -96,6 +114,21 @@ fn main() -> Result<()> {
             tokio::runtime::Runtime::new()?.block_on(server::serve_stdio(cfg))?;
         }
         Command::Connect { app } => connect::run(&app)?,
+        Command::Setup { yes } => setup::run(yes)?,
+        Command::Drive { action } => {
+            let cfg = Config::load()?;
+            let d = cfg.drive.clone().unwrap_or_default();
+            match action {
+                DriveAction::Login => {
+                    drive::login(&d, &cfg.data_dir)?;
+                    println!("Signed in to Google Drive.");
+                }
+                DriveAction::Sync => {
+                    let n = drive::sync(&d, &cfg.data_dir)?;
+                    println!("{n} files changed.");
+                }
+            }
+        }
         Command::Status => {
             let cfg = Config::load()?;
             let db = db::Db::open(&cfg.db_path())?;

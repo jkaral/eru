@@ -217,6 +217,7 @@ mod tests {
             data_dir: dir.join("data"),
             session_gap_minutes: 30,
             reader: Default::default(),
+            drive: None,
         }
     }
 
