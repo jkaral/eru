@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eru</title>
+<style>
+  :root {
+    --bg: #0b0a12;
+    --card: rgba(255, 255, 255, 0.06);
+    --card-strong: rgba(255, 255, 255, 0.1);
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #f6f4ff;
+    --muted: #a9a4c2;
+    --pink: #ff4fa3;
+    --lime: #c6f432;
+    --violet: #7b5cff;
+    --orange: #ff8a3d;
+    --radius: 28px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { overflow-x: hidden; }
+
+  /* Flowing background blobs */
+  .blobs { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .blob { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(90px); opacity: .55; mix-blend-mode: screen; }
+  .b1 { background: radial-gradient(circle at 30% 30%, var(--pink), transparent 60%); top: -20vmax; left: -15vmax; animation: drift1 26s ease-in-out infinite alternate; }
+  .b2 { background: radial-gradient(circle at 50% 50%, var(--violet), transparent 60%); bottom: -25vmax; right: -20vmax; animation: drift2 32s ease-in-out infinite alternate; }
+  .b3 { background: radial-gradient(circle at 50% 50%, var(--lime), transparent 55%); top: 30vh; left: 35vw; width: 40vmax; height: 40vmax; opacity: .28; animation: drift3 22s ease-in-out infinite alternate; }
+  @keyframes drift1 { to { transform: translate(18vw, 22vh) scale(1.15) rotate(40deg); } }
+  @keyframes drift2 { to { transform: translate(-22vw, -18vh) scale(1.2) rotate(-30deg); } }
+  @keyframes drift3 { to { transform: translate(-25vw, 15vh) scale(.85); } }
+  @media (prefers-reduced-motion: reduce) { .blob { animation: none; } .bar i { transition: none !important; } }
+
+  main { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 28px 24px 80px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .logo { font-size: 40px; font-weight: 900; letter-spacing: -0.04em; }
+  .logo span { color: var(--lime); }
+  .pill { font-size: 13px; color: var(--muted); background: var(--card); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 999px; backdrop-filter: blur(12px); }
+  nav { margin-left: auto; display: flex; gap: 6px; background: var(--card); border: 1px solid var(--line);
+    padding: 5px; border-radius: 999px; backdrop-filter: blur(12px); }
+  nav button { background: none; border: 0; color: var(--muted); font: inherit; font-weight: 700;
+    padding: 9px 18px; border-radius: 999px; cursor: pointer; }
+  nav button.on { background: var(--text); color: var(--bg); }
+
+  section.view { display: none; margin-top: 28px; }
+  section.view.on { display: block; animation: rise .5s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 26px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+  .span2 { grid-column: span 2; } .span3 { grid-column: span 3; } .span4 { grid-column: span 4; } .span6 { grid-column: span 6; }
+  @media (max-width: 820px) { .span2, .span3, .span4 { grid-column: span 6; } }
+  .kicker { font-size: 13px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .huge { font-size: clamp(56px, 9vw, 112px); font-weight: 900; letter-spacing: -0.05em; line-height: .95; margin: 14px 0 6px; }
+  .big { font-size: clamp(28px, 4vw, 44px); font-weight: 900; letter-spacing: -0.03em; line-height: 1.05; margin: 12px 0 4px; word-break: break-word; }
+  .sub { color: var(--muted); font-size: 15px; }
+  .hero { background: linear-gradient(135deg, rgba(255,79,163,.35), rgba(123,92,255,.25)); }
+  .lime { background: linear-gradient(135deg, rgba(198,244,50,.28), rgba(255,138,61,.12)); }
+  .grad-text { background: linear-gradient(90deg, var(--lime), #fff 60%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  .bars { display: flex; align-items: flex-end; gap: 10px; height: 150px; margin-top: 18px; }
+  .bar { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; justify-content: flex-end; }
+  .bar i { display: block; width: 100%; border-radius: 14px; background: linear-gradient(180deg, var(--lime), var(--violet));
+    min-height: 6px; height: 0; transition: height .9s cubic-bezier(.2,.8,.2,1); }
+  .bar b { font-size: 12px; color: var(--muted); font-weight: 700; }
+
+  ul.list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+  ul.list li { display: flex; gap: 12px; align-items: baseline; justify-content: space-between;
+    padding: 12px 14px; background: var(--card); border-radius: 16px; }
+  ul.list li span:first-child { font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+  .tag { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: var(--pink); color: #1a0010; white-space: nowrap; }
+  .tag.soft { background: var(--card-strong); color: var(--text); }
+
+  .searchbox { width: 100%; font: inherit; font-size: clamp(22px, 3vw, 32px); font-weight: 800; color: var(--text);
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 26px; outline: none; }
+  .searchbox:focus { border-color: var(--lime); }
+  .hit { margin-top: 14px; }
+  .hit p { margin: 10px 0 0; line-height: 1.5; color: #ddd9f0; }
+  mark { background: rgba(198,244,50,.25); color: var(--text); border-radius: 4px; padding: 0 2px; }
+
+  .step { display: grid; grid-template-columns: 56px 1fr; gap: 18px; }
+  .num { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 20px;
+    background: var(--text); color: var(--bg); }
+  .num.done { background: var(--lime); }
+  h3 { margin: 6px 0 4px; font-size: 22px; letter-spacing: -0.02em; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .row .grow { flex: 1; min-width: 220px; }
+  button.btn { font: inherit; font-weight: 800; border: 0; border-radius: 999px; padding: 11px 20px; cursor: pointer;
+    background: var(--text); color: var(--bg); }
+  button.btn.ghost { background: var(--card-strong); color: var(--text); }
+  button.btn.lime { background: var(--lime); color: #142000; }
+  button.btn:disabled { opacity: .5; cursor: default; }
+  input.field { font: inherit; color: var(--text); background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 14px; padding: 11px 14px; width: 100%; }
+  .folder { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 14px; background: var(--card); border-radius: 16px; margin-top: 8px; }
+  .folder small { display: block; color: var(--muted); font-size: 12px; word-break: break-all; }
+  .progress { height: 14px; border-radius: 999px; background: var(--card-strong); overflow: hidden; margin-top: 14px; }
+  .progress i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--pink), var(--lime)); transition: width .4s; }
+  .ok { color: var(--lime); font-weight: 800; }
+  .err { color: #ff8fa3; margin-top: 8px; font-size: 14px; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
+  .empty { text-align: center; padding: 60px 26px; }
+  a { color: var(--lime); }
+</style>
+</head>
+<body>
+<div class="blobs" aria-hidden="true"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+<main>
+  <header>
+    <div class="logo">eru<span>.</span></div>
+    <div class="pill" id="status">Loading…</div>
+    <nav>
+      <button data-view="week" class="on">Your week</button>
+      <button data-view="search">Search</button>
+      <button data-view="setup">Setup</button>
+    </nav>
+  </header>
+
+  <section class="view on" id="week"></section>
+
+  <section class="view" id="search">
+    <input class="searchbox" id="q" placeholder="Search your notes…" autocomplete="off">
+    <div id="hits"></div>
+  </section>
+
+  <section class="view" id="setup"></section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = (nb) => String(nb).split('/').pop();
+const hm = (m) => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+
+// Tabs
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => show(b.dataset.view));
+function show(view) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+  document.querySelectorAll('section.view').forEach((s) => s.classList.toggle('on', s.id === view));
+  if (view === 'week') loadWeek();
+  if (view === 'setup') loadSetup();
+  if (view === 'search') $('#q').focus();
+}
+
+let state = null;
+async function loadState() {
+  state = await api('/api/state');
+  const c = state.counts;
+  $('#status').textContent = state.index.running
+    ? state.index.message
+    : `${c.pages.toLocaleString()} pages · ${c.handwritten} handwritten${state.reader.ready ? '' : ' · handwriting reader off'}`;
+  return state;
+}
+
+// ---- Your week ----
+async function loadWeek() {
+  const [s, st] = await Promise.all([api('/api/stats'), loadState()]);
+  const el = $('#week');
+  if (st.counts.pages === 0) {
+    el.innerHTML = `<div class="card empty"><div class="kicker">Welcome to eru</div>
+      <div class="big">Let's find your notes.</div>
+      <p class="sub">eru reads your Goodnotes, Notability and Obsidian notes and lets your AI assistant use them.</p>
+      <div class="row" style="justify-content:center"><button class="btn lime" onclick="show('setup')">Start setup</button></div></div>`;
+    return;
+  }
+  const top = s.top_notebooks[0];
+  const max = Math.max(1, ...s.days.map((d) => d.minutes));
+  el.innerHTML = `<div class="grid">
+    <div class="card hero span4">
+      <div class="kicker">This week you studied</div>
+      <div class="huge">${s.week_minutes ? hm(s.week_minutes) : '0m'}</div>
+      <div class="sub">across ${s.sessions} session${s.sessions === 1 ? '' : 's'}</div>
+      <div class="bars">${s.days.map((d) => `<div class="bar" title="${hm(d.minutes)}"><i data-h="${Math.round(d.minutes / max * 100)}"></i><b>${esc(d.label)}</b></div>`).join('')}</div>
+    </div>
+    <div class="card lime span2">
+      <div class="kicker">Top notebook</div>
+      <div class="big grad-text">${top ? esc(short(top.notebook)) : '—'}</div>
+      <div class="sub">${top ? hm(top.minutes) + ' this week' : 'Nothing yet this week'}</div>
+      <ul class="list">${s.top_notebooks.slice(1, 4).map((n) => `<li><span>${esc(short(n.notebook))}</span><span class="tag soft">${hm(n.minutes)}</span></li>`).join('')}</ul>
+    </div>
+    <div class="card span3">
+      <div class="kicker">Your weak spots</div>
+      <div class="sub" style="margin-top:6px">Pages you rewrote a lot or marked ?? or #review</div>
+      <ul class="list">${s.weak_spots.length ? s.weak_spots.map((w) => `<li><span>${esc(short(w.notebook))} · p.${w.page}</span><span class="tag">${w.flagged ? 'marked' : w.revisions + ' edits'}</span></li>`).join('') : '<li><span>None yet. Nice.</span></li>'}</ul>
+    </div>
+    <div class="card span3">
+      <div class="kicker">Haven't opened in a while</div>
+      <div class="sub" style="margin-top:6px">Untouched for two weeks or more</div>
+      <ul class="list">${s.neglected.length ? s.neglected.map((n) => `<li><span>${esc(short(n.notebook))}</span><span class="tag soft">${n.days_ago} days</span></li>`).join('') : '<li><span>You\'re all caught up.</span></li>'}</ul>
+    </div>
+  </div>`;
+  requestAnimationFrame(() => document.querySelectorAll('.bar i').forEach((i) => i.style.height = i.dataset.h + '%'));
+}
+
+// ---- Search ----
+let timer;
+$('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(runSearch, 200); });
+async function runSearch() {
+  const q = $('#q').value.trim();
+  if (!q) { $('#hits').innerHTML = ''; return; }
+  const { hits } = await api('/api/search?q=' + encodeURIComponent(q));
+  $('#hits').innerHTML = hits.length ? hits.map((h) => `<div class="card hit">
+      <div class="kicker">${esc(h.notebook)} · page ${h.page}${h.handwritten ? ' · handwritten' : ''}</div>
+      <p>${esc(h.snippet).replace(/\*\*(.+?)\*\*/g, '<mark>$1</mark>')}</p></div>`).join('')
+    : `<div class="card hit"><p>Nothing matched “${esc(q)}”.</p></div>`;
+}
+
+// ---- Setup ----
+async function loadSetup() {
+  const s = await loadState();
+  const added = s.folders.length > 0;
+  const appsDone = s.apps.some((a) => a.connected);
+  const detected = s.detected.map((f) => `<div class="folder"><div><b>${esc(f.label)}</b><small>${esc(f.path)}</small></div>
+      ${f.added ? `<button class="btn ghost" onclick='folder(false, ${JSON.stringify(f.path)})'>Remove</button>` : `<button class="btn lime" onclick='folder(true, ${JSON.stringify(f.path)})'>Add</button>`}</div>`).join('');
+  const extra = s.folders.filter((p) => !s.detected.some((d) => d.path === p)).map((p) => `<div class="folder"><div><b>Folder</b><small>${esc(p)}</small></div>
+      <button class="btn ghost" onclick='folder(false, ${JSON.stringify(p)})'>Remove</button></div>`).join('');
+  const d = s.drive;
+  const driveBody = d.signed_in
+    ? `<p class="ok">Connected${d.folders.length ? ': ' + esc(d.folders.join(', ')) : ''}</p>`
+    : d.has_key
+      ? `<div class="row"><button class="btn" onclick="driveLogin()">Sign in with Google</button></div>`
+      : `<p class="sub">Lets eru download your backups itself, so you don't need the Google Drive app. Needs a Google key first.</p>
+         <div class="row"><input class="field grow" id="cid" placeholder="Google client ID"><input class="field grow" id="csec" placeholder="Client secret"></div>
+         <div class="row"><button class="btn" onclick="driveLogin()">Sign in with Google</button></div>`;
+  const idx = s.index;
+  const pct = idx.total ? Math.round(idx.done / idx.total * 100) : (idx.running ? 5 : 0);
+  $('#setup').innerHTML = `<div class="grid">
+    <div class="card span6 step"><div class="num ${added ? 'done' : ''}">1</div><div>
+      <h3>Your notes</h3><p class="sub">Turn on Auto-Backup (PDF) in Goodnotes or Notability. eru looks in Google Drive, OneDrive, Dropbox and iCloud Drive.</p>
+      ${detected || '<p class="sub">No note folders found yet.</p>'}${extra}
+      <div class="row"><input class="field grow" id="newpath" placeholder="Or paste a folder path"><button class="btn ghost" onclick="folder(true, $('#newpath').value)">Add folder</button></div>
+      <div class="err" id="folderErr"></div></div></div>
+    <div class="card span6 step"><div class="num ${d.signed_in ? 'done' : ''}">2</div><div>
+      <h3>Google Drive <span class="sub">(optional)</span></h3>${driveBody}<div class="err" id="driveErr"></div></div></div>
+    <div class="card span6 step"><div class="num ${appsDone ? 'done' : ''}">3</div><div>
+      <h3>Your AI apps</h3><p class="sub">After connecting, fully quit and reopen the app.</p>
+      ${s.apps.map((a) => `<div class="folder"><div><b>${esc(a.name)}</b><small>${a.installed ? 'Installed' : 'Not found on this computer'}</small></div>
+        ${a.connected ? '<span class="ok">Connected ✓</span>' : `<button class="btn" ${a.installed ? '' : 'disabled'} onclick="connectApp('${a.id}')">Connect</button>`}</div>`).join('')}
+      <div class="err" id="appErr"></div></div></div>
+    <div class="card span6 step"><div class="num ${s.reader.ready ? 'done' : ''}">4</div><div>
+      <h3>Handwriting reader</h3><p class="sub">${esc(s.reader.name)}</p></div></div>
+    <div class="card span6 step"><div class="num ${s.counts.pages ? 'done' : ''}">5</div><div>
+      <h3>Read your notes</h3><p class="sub" id="idxmsg">${esc(idx.message || `${s.counts.pages} pages indexed so far.`)}</p>
+      <div class="progress"><i id="idxbar" style="width:${pct}%"></i></div>
+      <div class="row"><button class="btn lime" id="idxbtn" ${idx.running ? 'disabled' : ''} onclick="index()">${idx.running ? 'Reading…' : 'Read my notes now'}</button></div></div></div>
+  </div>`;
+  if (idx.running) setTimeout(loadSetup, 800);
+}
+async function folder(add, path) {
+  try { await api(add ? '/api/folders/add' : '/api/folders/remove', { path }); loadSetup(); }
+  catch (e) { $('#folderErr').textContent = e.message; }
+}
+async function connectApp(app) {
+  try { await api('/api/connect', { app }); loadSetup(); } catch (e) { $('#appErr').textContent = e.message; }
+}
+async function index() { await api('/api/index', {}); loadSetup(); }
+async function driveLogin() {
+  const body = { client_id: $('#cid')?.value?.trim() || '', client_secret: $('#csec')?.value?.trim() || '' };
+  $('#driveErr').textContent = 'A Google sign-in tab has opened. Approve there, then come back here.';
+  try { const r = await api('/api/drive/login', body); $('#driveErr').textContent = ''; loadSetup(); }
+  catch (e) { $('#driveErr').textContent = e.message; }
+}
+
+loadState().then((s) => show(s.counts.pages ? 'week' : 'setup'));
+</script>
+</body>
+</html>

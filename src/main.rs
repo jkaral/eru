@@ -11,6 +11,7 @@ mod reader;
 mod render;
 mod server;
 mod setup;
+mod ui;
 mod watch;
 
 use std::path::PathBuf;
@@ -27,12 +28,22 @@ use config::Config;
     about = "Your notes, available to your AI assistant"
 )]
 struct Cli {
+    /// With no command, eru opens its window (`eru ui`).
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open eru's window in your browser: setup, study stats and search.
+    Ui {
+        /// Port to use (default: any free port).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Don't open the browser automatically.
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Guided setup: find your note folders, connect Google Drive and your AI apps, index.
     Setup {
         /// Accept all defaults without asking.
@@ -84,7 +95,11 @@ fn main() -> Result<()> {
         .with_target(false)
         .init();
 
-    match Cli::parse().command {
+    match Cli::parse().command.unwrap_or(Command::Ui {
+        port: None,
+        no_open: false,
+    }) {
+        Command::Ui { port, no_open } => ui::run(port, !no_open)?,
         Command::Init { folders } => {
             let mut resolved = vec![];
             for f in folders {

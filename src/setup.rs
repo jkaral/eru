@@ -226,7 +226,7 @@ fn setup_drive(p: &Prompt, cfg: &mut Config) -> Result<()> {
     Ok(())
 }
 
-fn which(cmd: &str) -> bool {
+pub fn which(cmd: &str) -> bool {
     let Some(paths) = std::env::var_os("PATH") else {
         return false;
     };

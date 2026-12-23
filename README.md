@@ -33,7 +33,9 @@ Move the `eru` file somewhere permanent (for example `~/bin` or `C:\Tools`) and 
 - *Notability:* Settings → Auto-backup → Google Drive, Dropbox or OneDrive, format **PDF**.
 - *Obsidian, Notable, Logseq:* nothing to do, your vault is already a folder.
 
-**3. Run setup:**
+**3. Open eru:** double-click `eru` (or run `./eru` / `.\eru.exe`). Your browser opens eru's window, where you can add your notes folders, connect your AI apps, read your notes and see your study stats. Keep the small eru window open while you use it.
+
+Prefer the terminal? Run setup instead:
 
 ```sh
 ./eru setup            # Windows: .\eru.exe setup

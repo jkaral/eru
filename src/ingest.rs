@@ -196,7 +196,10 @@ fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize>
         });
     }
 
-    let now = Utc::now();
+    // Count the study time when the file was last changed, not when eru happened to read it.
+    let now = stamp(path)
+        .and_then(|(_, ms)| chrono::DateTime::from_timestamp_millis(ms))
+        .unwrap_or_else(Utc::now);
     let mut changed = 0;
     for (i, p) in pages.iter().enumerate() {
         let input = PageInput {
@@ -232,6 +235,16 @@ fn is_pdf(path: &Path) -> bool {
 /// Index every supported file in the configured folders. Unchanged files are skipped,
 /// and files are read in parallel.
 pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
+    index_all_with(cfg, db, reader, &|_, _| {})
+}
+
+/// Like `index_all`, reporting (files done, files to do) as it goes.
+pub fn index_all_with(
+    cfg: &Config,
+    db: &Db,
+    reader: &Reader,
+    progress: &dyn Fn(usize, usize),
+) -> Result<usize> {
     use rayon::prelude::*;
 
     let mut todo = vec![];
@@ -256,6 +269,9 @@ pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
     if !todo.is_empty() {
         info!(files = todo.len(), "files to index");
     }
+    let total = todo.len();
+    let mut done = 0;
+    progress(0, total);
     let mut changed = 0;
     // Small batches keep memory low while still using every CPU core.
     for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
@@ -265,6 +281,8 @@ pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
                 Ok(n) => changed += n,
                 Err(e) => warn!(file = %path.display(), error = %e, "skipped"),
             }
+            done += 1;
+            progress(done, total);
         }
     }
     Ok(changed)

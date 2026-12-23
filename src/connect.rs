@@ -41,6 +41,36 @@ pub fn run(app: &str) -> Result<()> {
     Ok(())
 }
 
+/// Is eru already registered with this app?
+pub fn is_connected(app: &str) -> bool {
+    let path = match app {
+        "claude-desktop" => claude_desktop_config().ok(),
+        "cursor" => home().ok().map(|h| h.join(".cursor").join("mcp.json")),
+        "claude-code" => home().ok().map(|h| h.join(".claude.json")),
+        _ => None,
+    };
+    let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return false;
+    };
+    v["mcpServers"]["eru"].is_object()
+}
+
+/// Is this app installed on this computer (as far as eru can tell)?
+pub fn is_installed(app: &str) -> bool {
+    match app {
+        "claude-desktop" => claude_desktop_config()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.is_dir()))
+            .unwrap_or(false),
+        "cursor" => home().is_ok_and(|h| h.join(".cursor").is_dir()),
+        "claude-code" => crate::setup::which("claude"),
+        _ => false,
+    }
+}
+
 fn home() -> Result<PathBuf> {
     Ok(directories::BaseDirs::new()
         .context("no home folder")?
