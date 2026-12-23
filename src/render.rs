@@ -31,7 +31,21 @@ fn interpreter_settings() -> InterpreterSettings {
 }
 
 /// Render every page of `pdf_bytes` and save it as `<out_dir>/p<N>.png`.
+#[cfg(test)]
 pub fn render_pdf(pdf_bytes: Vec<u8>, out_dir: &Path) -> Result<Vec<RenderedPage>> {
+    Ok(render_pages(pdf_bytes, out_dir, None)?
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
+/// Render the chosen pages (0-based; `None` = all). The result has one entry per page,
+/// `None` for pages that weren't chosen.
+pub fn render_pages(
+    pdf_bytes: Vec<u8>,
+    out_dir: &Path,
+    only: Option<&[usize]>,
+) -> Result<Vec<Option<RenderedPage>>> {
     let pdf = Pdf::new(pdf_bytes).map_err(|e| anyhow!("could not open PDF: {e:?}"))?;
     std::fs::create_dir_all(out_dir)?;
     let cache = RenderCache::new();
@@ -39,6 +53,10 @@ pub fn render_pdf(pdf_bytes: Vec<u8>, out_dir: &Path) -> Result<Vec<RenderedPage
     let settings = RenderSettings::default();
     let mut out = vec![];
     for (i, page) in pdf.pages().iter().enumerate() {
+        if only.is_some_and(|o| !o.contains(&i)) {
+            out.push(None);
+            continue;
+        }
         let (w, h) = page.render_dimensions();
         let scale = (TARGET_WIDTH / w.max(1.0)).min(MAX_HEIGHT / h.max(1.0));
         let pixmap = render(
@@ -57,7 +75,7 @@ pub fn render_pdf(pdf_bytes: Vec<u8>, out_dir: &Path) -> Result<Vec<RenderedPage
             .map_err(|e| anyhow!("could not encode page image: {e:?}"))?;
         let path = out_dir.join(format!("p{}.png", i + 1));
         std::fs::write(&path, &png)?;
-        out.push(RenderedPage { png, path });
+        out.push(Some(RenderedPage { png, path }));
     }
     Ok(out)
 }

@@ -6,6 +6,7 @@ mod db;
 mod detect;
 mod drive;
 mod ingest;
+mod pdfscan;
 mod reader;
 mod render;
 mod server;
@@ -74,7 +75,11 @@ enum DriveAction {
 
 fn main() -> Result<()> {
     // Logs go to stderr: stdout belongs to the MCP protocol when serving.
+    // Only eru's own messages: the PDF libraries' internal warnings aren't useful to users.
+    let filter = tracing_subscriber::EnvFilter::try_from_env("ERU_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("eru=info,off"));
     tracing_subscriber::fmt()
+        .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_target(false)
         .init();

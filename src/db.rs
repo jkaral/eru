@@ -80,6 +80,11 @@ CREATE TABLE IF NOT EXISTS events (
     at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
+CREATE TABLE IF NOT EXISTS files (
+    source_path TEXT PRIMARY KEY,
+    size        INTEGER NOT NULL,
+    modified    INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS read_cache (
     image_hash TEXT NOT NULL,
     reader     TEXT NOT NULL,
@@ -191,6 +196,31 @@ impl Db {
         self.conn.execute(
             "DELETE FROM pages WHERE source_path = ?1",
             params![source_path],
+        )?;
+        self.conn.execute(
+            "DELETE FROM files WHERE source_path = ?1",
+            params![source_path],
+        )?;
+        Ok(())
+    }
+
+    /// Was this file indexed before with the same size and modification time?
+    pub fn file_unchanged(&self, source_path: &str, size: i64, modified: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM files WHERE source_path = ?1 AND size = ?2 AND modified = ?3",
+                params![source_path, size, modified],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    pub fn mark_file(&self, source_path: &str, size: i64, modified: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO files (source_path, size, modified) VALUES (?1, ?2, ?3)",
+            params![source_path, size, modified],
         )?;
         Ok(())
     }

@@ -9,10 +9,7 @@ use tracing::{info, warn};
 use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
-use crate::render;
-
-/// A PDF page with less text than this is treated as handwritten.
-const HANDWRITTEN_BELOW_CHARS: usize = 30;
+use crate::{pdfscan, render};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -51,6 +48,32 @@ struct Page {
     fingerprint: String,
 }
 
+/// One page as read from the file, before handwriting reading.
+struct RawPage {
+    /// All text in the file for this page (typed text plus any hidden recognition text).
+    text: String,
+    needs_reading: bool,
+    image: Option<render::RenderedPage>,
+}
+
+/// A file read from disk, ready to be stored. Built in parallel across files.
+struct Extracted {
+    path: std::path::PathBuf,
+    raw: Vec<RawPage>,
+}
+
+/// Size and modification time, used to skip files that haven't changed.
+fn stamp(path: &Path) -> Option<(i64, i64)> {
+    let m = std::fs::metadata(path).ok()?;
+    let modified = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
+    Some((m.len() as i64, modified))
+}
+
 /// Read one file into the database. Returns how many pages changed.
 pub fn ingest_file(cfg: &Config, db: &Db, reader: &Reader, path: &Path) -> Result<usize> {
     let source = path.to_string_lossy().to_string();
@@ -61,88 +84,83 @@ pub fn ingest_file(cfg: &Config, db: &Db, reader: &Reader, path: &Path) -> Resul
     if !is_supported(path) {
         return Ok(0);
     }
-    let notebook = notebook_name(cfg, path);
-    let pages = if is_pdf(path) {
-        read_pdf(cfg, db, reader, path, &notebook)?
-    } else {
+    if let Some((size, modified)) = stamp(path)
+        && db.file_unchanged(&source, size, modified)?
+    {
+        return Ok(0);
+    }
+    let ex = extract(cfg, path)?;
+    store(cfg, db, reader, ex)
+}
+
+/// The slow, file-only part: parse text, find handwritten pages, render those pages.
+fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
+    if !is_pdf(path) {
         let text = std::fs::read_to_string(path)?;
-        vec![Page {
-            text,
-            image_path: None,
-            handwritten: false,
-            fingerprint: String::new(),
-        }]
-    };
-
-    let now = Utc::now();
-    let mut changed = 0;
-    for (i, p) in pages.iter().enumerate() {
-        let input = PageInput {
-            notebook: &notebook,
-            source_path: &source,
-            page: i as i64 + 1,
-            text: &p.text,
-            image_path: p.image_path.as_deref(),
-            flagged: is_flagged(&p.text),
-            handwritten: p.handwritten,
-            fingerprint: &p.fingerprint,
-        };
-        if db.upsert_page(&input, now)? {
-            changed += 1;
-        }
+        return Ok(Extracted {
+            path: path.to_path_buf(),
+            raw: vec![RawPage {
+                text,
+                needs_reading: false,
+                image: None,
+            }],
+        });
     }
-    db.trim_pages(&source, pages.len() as i64)?;
-    if changed > 0 {
-        info!(notebook, changed, "indexed");
-    }
-    Ok(changed)
-}
-
-fn is_pdf(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-}
-
-fn read_pdf(
-    cfg: &Config,
-    db: &Db,
-    reader: &Reader,
-    path: &Path,
-    notebook: &str,
-) -> Result<Vec<Page>> {
     let bytes = std::fs::read(path)?;
     let texts = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap_or_else(|e| {
         warn!(file = %path.display(), error = %e, "no text layer");
         vec![]
     });
+    let amounts = pdfscan::scan(&bytes);
+    let count = texts.len().max(amounts.len());
+    let to_render: Vec<usize> = (0..count)
+        .filter(|&i| amounts.get(i).is_none_or(|a| a.needs_reading()))
+        .collect();
 
     // One image folder per file, named by a hash of its path.
     let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
-    let rendered = match render::render_pdf(bytes, &cfg.images_dir().join(key)) {
-        Ok(r) => r,
-        Err(e) => {
-            warn!(file = %path.display(), error = %e, "could not render pages");
-            vec![]
-        }
-    };
+    let mut images =
+        match render::render_pages(bytes, &cfg.images_dir().join(key), Some(&to_render)) {
+            Ok(r) => r,
+            Err(e) => {
+                warn!(file = %path.display(), error = %e, "could not render pages");
+                vec![]
+            }
+        };
+    let count = count.max(images.len());
+    images.resize_with(count, || None);
+    let raw = images
+        .into_iter()
+        .enumerate()
+        .map(|(i, image)| RawPage {
+            text: texts
+                .get(i)
+                .map(|t| t.trim().to_string())
+                .unwrap_or_default(),
+            needs_reading: to_render.contains(&i),
+            image,
+        })
+        .collect();
+    Ok(Extracted {
+        path: path.to_path_buf(),
+        raw,
+    })
+}
 
-    let count = texts.len().max(rendered.len());
-    let mut pages = Vec::with_capacity(count);
-    for i in 0..count {
-        let layer = texts
-            .get(i)
-            .map(|t| t.trim().to_string())
-            .unwrap_or_default();
-        let image = rendered.get(i);
-        let image_hash = image
+/// The database part: read handwriting (cached) and store each page.
+fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize> {
+    let path = ex.path.as_path();
+    let source = path.to_string_lossy().to_string();
+    let notebook = notebook_name(cfg, path);
+    let mut pages = Vec::with_capacity(ex.raw.len());
+    for (i, raw) in ex.raw.into_iter().enumerate() {
+        let image_hash = raw
+            .image
+            .as_ref()
             .map(|r| blake3::hash(&r.png).to_hex().to_string())
             .unwrap_or_default();
-        let handwritten =
-            layer.chars().filter(|c| !c.is_whitespace()).count() < HANDWRITTEN_BELOW_CHARS;
-
-        let read = match image {
-            Some(img) if handwritten && !reader.is_none() => {
+        let read = match &raw.image {
+            Some(img) if raw.needs_reading && !reader.is_none() => {
                 match db.cached_read(&image_hash, &reader.id())? {
                     Some(t) => t,
                     None => {
@@ -162,24 +180,61 @@ fn read_pdf(
             }
             _ => String::new(),
         };
-        let text = match (layer.is_empty(), read.is_empty()) {
-            (_, true) => layer,
-            (true, false) => read,
-            (false, false) => format!("{layer}\n{read}"),
+        // Prefer eru's reading; keep the file's own text when there is nothing better.
+        let text = if read.trim().is_empty() {
+            raw.text
+        } else if raw.text.chars().filter(|c| !c.is_whitespace()).count() > 200 {
+            format!("{}\n{read}", raw.text)
+        } else {
+            read
         };
         pages.push(Page {
             text,
-            image_path: image.map(|r| r.path.to_string_lossy().to_string()),
-            handwritten,
+            image_path: raw.image.map(|r| r.path.to_string_lossy().to_string()),
+            handwritten: raw.needs_reading,
             fingerprint: image_hash,
         });
     }
-    Ok(pages)
+
+    let now = Utc::now();
+    let mut changed = 0;
+    for (i, p) in pages.iter().enumerate() {
+        let input = PageInput {
+            notebook: &notebook,
+            source_path: &source,
+            page: i as i64 + 1,
+            text: &p.text,
+            image_path: p.image_path.as_deref(),
+            flagged: is_flagged(&p.text),
+            handwritten: p.handwritten,
+            fingerprint: &p.fingerprint,
+        };
+        if db.upsert_page(&input, now)? {
+            changed += 1;
+        }
+    }
+    db.trim_pages(&source, pages.len() as i64)?;
+    if let Some((size, modified)) = stamp(path) {
+        db.mark_file(&source, size, modified)?;
+    }
+    if changed > 0 {
+        info!(notebook, changed, "indexed");
+    }
+    Ok(changed)
 }
 
-/// Index every supported file in the configured folders.
+fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+/// Index every supported file in the configured folders. Unchanged files are skipped,
+/// and files are read in parallel.
 pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
-    let mut changed = 0;
+    use rayon::prelude::*;
+
+    let mut todo = vec![];
     for root in &cfg.folders {
         for entry in walkdir::WalkDir::new(root)
             .into_iter()
@@ -187,10 +242,28 @@ pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
         {
             let path = entry.path();
             if entry.file_type().is_file() && is_supported(path) && !is_hidden(path, root) {
-                match ingest_file(cfg, db, reader, path) {
-                    Ok(n) => changed += n,
-                    Err(e) => warn!(file = %path.display(), error = %e, "skipped"),
+                let source = path.to_string_lossy();
+                let unchanged = match stamp(path) {
+                    Some((size, modified)) => db.file_unchanged(&source, size, modified)?,
+                    None => false,
+                };
+                if !unchanged {
+                    todo.push(path.to_path_buf());
                 }
+            }
+        }
+    }
+    if !todo.is_empty() {
+        info!(files = todo.len(), "files to index");
+    }
+    let mut changed = 0;
+    // Small batches keep memory low while still using every CPU core.
+    for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
+        let extracted: Vec<_> = batch.par_iter().map(|p| (p, extract(cfg, p))).collect();
+        for (path, ex) in extracted {
+            match ex.and_then(|ex| store(cfg, db, reader, ex)) {
+                Ok(n) => changed += n,
+                Err(e) => warn!(file = %path.display(), error = %e, "skipped"),
             }
         }
     }
