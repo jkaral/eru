@@ -44,6 +44,13 @@ const ready = async () => { while (!seen || document.hidden || still.matches) aw
 })();
 new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe($('.ask'));
 
+// The film plays while it's on screen. Anyone who asked for less motion can press play.
+const film = $('#film');
+let stopped = false;
+film.addEventListener('pause', () => { if (film.onscreen) stopped = true; });
+film.addEventListener('play', () => { stopped = false; });
+new IntersectionObserver(([e]) => { film.onscreen = e.isIntersecting; if (!e.isIntersecting) film.pause(); else if (!stopped && !still.matches) film.play().catch(() => {}); }, { threshold: .5 }).observe(film);
+
 // Question cards
 const cards = $('#cards'), step = () => cards.children[1].offsetLeft - cards.children[0].offsetLeft;
 const arrows = () => { const [a, b] = $$('.arrows button'); a.disabled = cards.scrollLeft < 8; b.disabled = cards.lastElementChild.getBoundingClientRect().right <= cards.clientWidth + 8; };

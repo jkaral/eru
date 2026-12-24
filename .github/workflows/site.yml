@@ -20,6 +20,14 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # The buttons must never point at a file the newest release doesn't have.
+      - name: Check the download links
+        run: |
+          links=$(grep -oE 'https://github.com/jkaral/eru/releases/latest/download/[^"]+' site/index.html | sort -u)
+          test -n "$links"
+          for url in $links; do
+            curl -sfIL -o /dev/null --retry 3 "$url" || { echo "::error::$url does not exist yet. Publish the release, wait for its downloads, then run this again."; exit 1; }
+          done
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

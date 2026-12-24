@@ -147,6 +147,9 @@
   <h2>Works with the notes you already have</h2>
   <a class="pill ink" href="#download">Download for free <svg><use href="#down"/></svg></a>
 
+  <article><h3>Get back the page you wrote</h3><p>Search for something you half remember, and eru shows you the page itself, drawings and all. This is eru itself, filmed with made-up notes.</p>
+    <div class="scene dusk film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search for “priority queue”, the handwritten page it finds, and the review list"></video></div></article>
+
   <article><h3>It can read your handwriting</h3><p>A reader built into eru turns each page into text you can search. It’s a one-time 1.9 GB download, and a page takes roughly 10 to 40 seconds depending on your computer.</p>
     <div class="tiles two"><div class="scene alps"><div class="win crop"><span class="dots"><i></i><i></i><i></i></span><h3>Physics, page 7</h3><div class="hand"><p>F = ma → a = F / m</p><p>work = force × distance</p><p>only if same direction!!</p></div></div><div class="win over"><small>What eru read</small><p>F = ma, so a = F / m</p><p>work = force × distance</p><p>only if same direction!!</p></div></div><div class="tile lakebg"><b class="mark"><svg><use href="#e"/></svg></b></div></div></article>
 
@@ -175,22 +178,22 @@
   <div class="guide">
     <aside>
       <div class="seg" id="seg" role="radiogroup" aria-label="Your computer"><i></i><button role="radio" data-os="win">Windows</button><button role="radio" data-os="mac">Mac</button><button role="radio" data-os="linux">Linux</button></div>
-      <div data-for="win"><h3>eru for Windows</h3><p>Windows 10 or 11, 64-bit. A zip of about 11&nbsp;MB.</p><a class="pill big" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-windows-x64.zip">Download for Windows <svg><use href="#down"/></svg></a></div>
-      <div data-for="mac"><h3>eru for Mac</h3><p>To see which Mac you have, open the Apple menu and choose About This Mac.</p><a class="pill big" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-macos-apple-silicon.tar.gz">Apple chip (M1 or newer) <svg><use href="#down"/></svg></a><a class="pill big line" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-macos-intel.tar.gz">Intel Mac <svg><use href="#down"/></svg></a></div>
-      <div data-for="linux"><h3>eru for Linux</h3><p>64-bit Intel or AMD. An archive of about 13&nbsp;MB.</p><a class="pill big" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-linux-x64.tar.gz">Download for Linux <svg><use href="#down"/></svg></a></div>
+      <div data-for="win"><h3>eru for Windows</h3><p>Windows 10 or 11, 64-bit. One file, and no administrator rights needed.</p><a class="pill big" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-windows-setup.exe">Download for Windows <svg><use href="#down"/></svg></a></div>
+      <div data-for="mac"><h3>eru for Mac</h3><p>One file for every Mac, with an Apple chip or Intel.</p><a class="pill big" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-macos.dmg">Download for Mac <svg><use href="#down"/></svg></a></div>
+      <div data-for="linux"><h3>eru for Linux</h3><p>64-bit Ubuntu 22.04, Debian 12, or newer.</p><a class="pill big" data-dl href="https://github.com/jkaral/eru/releases/latest/download/eru-linux-x64.deb">Download for Linux <svg><use href="#down"/></svg></a></div>
       <a class="more" href="https://github.com/jkaral/eru/releases">All versions and release notes</a>
     </aside>
     <div class="track" id="track">
       <div class="head"><h3>Setup checklist</h3><span><b id="n">0</b> of 5 done</span></div><div class="bar"><i></i></div>
       <ol>
-        <li><button role="checkbox" aria-checked="false" aria-label="Done: download and unzip" id="s1"><svg><use href="#tick"/></svg></button><div><h4>Download and unzip it</h4>
-          <p data-for="win">Right-click the zip in Downloads, choose Extract All, and move the folder somewhere it can stay, such as Documents.</p>
-          <p data-for="mac">Double-click the file in Downloads to unpack it, then move eru somewhere it can stay, such as Documents.</p>
-          <div data-for="linux"><p>Unpack it somewhere it can stay.</p><pre><code>mkdir -p ~/eru &amp;&amp; tar -xzf ~/Downloads/eru-linux-x64.tar.gz -C ~/eru</code></pre></div></div></li>
+        <li><button role="checkbox" aria-checked="false" aria-label="Done: download and install" id="s1"><svg><use href="#tick"/></svg></button><div><h4>Download and install it</h4>
+          <p data-for="win">Open <code>eru-windows-setup.exe</code> from Downloads and follow the steps. Windows may say it protected your PC, because eru isn’t code-signed yet. Choose More info, then Run anyway.</p>
+          <p data-for="mac">Open <code>eru-macos.dmg</code> from Downloads and drag eru into Applications.</p>
+          <div data-for="linux"><p>Install it from a terminal.</p><pre><code>sudo apt install ~/Downloads/eru-linux-x64.deb</code></pre></div></div></li>
         <li><button role="checkbox" aria-checked="false" aria-label="Done: open eru" id="s2"><svg><use href="#tick"/></svg></button><div><h4>Open eru</h4>
-          <p data-for="win">Double-click <code>eru.exe</code>. Windows may say it protected your PC, because eru isn’t code-signed yet. Choose More info, then Run anyway. Keep the small window open; eru’s page opens in your browser.</p>
-          <p data-for="mac">Double-click eru. macOS will block it the first time, because eru isn’t signed with Apple yet. Close the message, open System Settings, then Privacy &amp; Security, scroll down and choose Open Anyway. eru’s page then opens in your browser.</p>
-          <div data-for="linux"><p>Start it from a terminal. eru’s page opens in your browser.</p><pre><code>~/eru/eru</code></pre></div></div></li>
+          <p data-for="win">Find eru in the Start menu. It opens in its own window.</p>
+          <p data-for="mac">Open eru from Applications. macOS will block it the first time, because eru isn’t signed with Apple yet. Close the message, open System Settings, then Privacy &amp; Security, scroll down and choose Open Anyway.</p>
+          <p data-for="linux">Find eru in your list of apps. It opens in its own window.</p></div></li>
         <li><button role="checkbox" aria-checked="false" aria-label="Done: turn on backup" id="s3"><svg><use href="#tick"/></svg></button><div><h4>Turn on backup in your note app</h4>
           <details open><summary>Goodnotes</summary><p>Settings, Cloud &amp; Backup, Auto-Backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format.</p></details>
           <details><summary>Notability</summary><p>Settings, Auto-backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format.</p></details>
@@ -212,7 +215,7 @@
     <details><summary>Can I use it on my iPad?</summary><p>You write on the iPad as usual, and eru runs on your computer. The backup from your note app gets the pages across.</p></details>
     <details><summary>How well does it read messy handwriting?</summary><p>Neat writing works best, and it will get some words wrong. That’s why your AI app also receives a picture of each handwritten page it looks up.</p></details>
     <details><summary>Why does my computer warn me about it?</summary><p>Windows and macOS warn about any app that hasn’t paid for a signing certificate, and eru hasn’t yet. If you’d rather not run it as is, you can <a href="https://github.com/jkaral/eru#build-from-source">build it from the source code</a>.</p></details>
-    <details><summary>How do I remove it?</summary><p>Delete the eru file. To clear its index as well, run <code>eru status</code> first, which shows where its files are kept. Your notes are never touched.</p></details>
+    <details><summary>How do I remove it?</summary><p>Uninstall it like any other app: from Settings on Windows, by moving it to the Trash on a Mac, or with <code>sudo apt remove eru</code> on Linux. Your notes are never touched.</p></details>
   </div>
 </section>
 </main>

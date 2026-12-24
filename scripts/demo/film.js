@@ -41,6 +41,7 @@ const FPS = 24, W = +w || 1200, H = +h || 900;
   await page.goto(url);
   await page.waitForSelector('#graph .plot');
   await page.selectOption('#range', '120'); // the made-up history covers one term
+  await page.evaluate(() => document.activeElement.blur());
   await page.waitForTimeout(300);
 
   scene('See what you studied, and when');
