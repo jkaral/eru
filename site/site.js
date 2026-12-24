@@ -22,11 +22,10 @@ function onScroll() {
 }
 addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } }, { passive: true });
 
-// On phones the window sits at the end of the hero instead of travelling
+// On phones the window sits at the end of the hero (style.css) instead of travelling
 function place() {
-  $('#float').style.top = innerWidth <= 900 ? `${hero.offsetHeight - 730}px` : '';
   if (innerWidth <= 900) $('#float').style.transform = '';
-  onScroll(); beams();
+  onScroll(); beams(); arrows();
 }
 
 // Questions typing themselves
@@ -47,7 +46,7 @@ new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe($('.ask'
 
 // Question cards
 const cards = $('#cards'), step = () => cards.children[1].offsetLeft - cards.children[0].offsetLeft;
-const arrows = () => { const [a, b] = $$('.arrows button'); a.disabled = cards.scrollLeft < 8; b.disabled = cards.scrollLeft > cards.scrollWidth - cards.clientWidth - 8; };
+const arrows = () => { const [a, b] = $$('.arrows button'); a.disabled = cards.scrollLeft < 8; b.disabled = cards.lastElementChild.getBoundingClientRect().right <= cards.clientWidth + 8; };
 const move = (d) => cards.scrollBy({ left: d * step(), behavior: still.matches ? 'auto' : 'smooth' });
 $$('.arrows button').forEach((b) => (b.onclick = () => move(+b.dataset.d)));
 cards.addEventListener('scroll', arrows, { passive: true });
