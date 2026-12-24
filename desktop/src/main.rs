@@ -61,11 +61,24 @@ fn is_ours(url: &Url) -> bool {
     }
 }
 
+/// The window's size on a screen of this size.
+fn fit(width: f64, height: f64) -> (f64, f64) {
+    (
+        (width - 40.0).clamp(420.0, 1280.0),
+        (height - 140.0).clamp(480.0, 860.0),
+    )
+}
+
 fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let (links, new_windows, downloads) = (app.clone(), app.clone(), app.clone());
+    // Leave room for the taskbar or Dock on small screens.
+    let (width, height) = app
+        .primary_monitor()?
+        .map(|m| m.size().to_logical::<f64>(m.scale_factor()))
+        .map_or((1280.0, 860.0), |s| fit(s.width, s.height));
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("eru")
-        .inner_size(1280.0, 860.0)
+        .inner_size(width, height)
         .min_inner_size(420.0, 480.0)
         .center()
         // Links to websites open in the browser, not in eru's window.
@@ -220,6 +233,13 @@ mod tests {
         assert!(!ours("https://claude.ai/download"));
         assert!(!ours("http://127.0.0.1.example.com/"));
         assert!(!ours("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn fits_small_screens() {
+        assert_eq!(fit(1920.0, 1080.0), (1280.0, 860.0));
+        assert_eq!(fit(1366.0, 768.0), (1280.0, 628.0));
+        assert_eq!(fit(1024.0, 768.0), (984.0, 628.0));
     }
 
     #[test]

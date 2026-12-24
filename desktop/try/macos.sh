@@ -5,7 +5,7 @@ hdiutil attach "$1" -mountpoint /tmp/eru-disk -nobrowse
 cp -R /tmp/eru-disk/eru.app /Applications/
 hdiutil detach /tmp/eru-disk
 codesign --verify --deep --strict --verbose=2 /Applications/eru.app
-lipo -archs /Applications/eru.app/Contents/MacOS/eru /Applications/eru.app/Contents/MacOS/eru-app || true
+for f in eru eru-app; do lipo "/Applications/eru.app/Contents/MacOS/$f" -verify_arch arm64 x86_64; done
 /Applications/eru.app/Contents/MacOS/eru --version
 
 open /Applications/eru.app
