@@ -99,11 +99,11 @@
   .spin svg { animation: spin 1.2s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
   .stack { position: absolute; left: 36px; right: 36px; top: 262px; bottom: 0; }
   .stack button { position: absolute; bottom: 0; display: flex; flex-direction: column; border-radius: 18px 18px 0 0; text-align: left; color: var(--text); transition: transform .2s; overflow: hidden; }
-  .stack .b2 { left: 40px; right: 40px; top: 0; background: #6f97f2; }
-  .stack .b1 { left: 20px; right: 20px; top: 20px; background: #a9c2fb; }
-  .stack .b0 { left: 0; right: 0; top: 44px; background: linear-gradient(180deg, #fff, #dfe8ff); padding: 20px 24px; }
+  .stack .b2 { left: 60px; right: 60px; top: 0; background: #6f97f2; }
+  .stack .b1 { left: 30px; right: 30px; top: 24px; background: #a9c2fb; }
+  .stack .b0 { left: 0; right: 0; top: 50px; background: linear-gradient(180deg, #fff, #dfe8ff); padding: 20px 24px; }
   .stack .b1:hover, .stack .b2:hover { transform: translateY(-6px); }
-  .stack .peek { max-width: 100%; font-size: 12px; line-height: 20px; padding: 0 20px; color: #071c63; } .stack .b1 .peek { line-height: 24px; }
+  .stack .peek { max-width: 100%; font-size: 12px; line-height: 24px; padding: 0 20px; color: #071c63; } .stack .b1 .peek { line-height: 26px; }
   .stack .top { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
   .stack .name { font-size: 21px; font-weight: 500; letter-spacing: -.025em; }
   .stack .top, .stack .bot { width: 100%; } .stack .bot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; font-size: 14px; color: var(--muted); }
@@ -221,6 +221,7 @@
 <symbol id="pen-i" viewBox="0 0 24 24"><path d="M13 21h8" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></symbol>
 <symbol id="book-i" viewBox="0 0 24 24"><path d="M12 5v16" /><path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" /></symbol>
 <symbol id="x-i" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+<symbol id="plus-i" viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></symbol>
 <symbol id="copy-i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
 <symbol id="check-i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
 <symbol id="spark-i" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" /></symbol>
@@ -321,7 +322,7 @@ function drawDash() {
       <div class="under">${change(s.change, LAST[days]) || `<span class="chip">${plural(s.session_count, 'study session')}</span>`}</div>
       <div class="graph" id="graph"></div></div>
     <div class="blue"><h2>Notebooks</h2>
-      <div class="tools"><button class="glass" data-go="notebooks">All Notebooks</button></div>
+      <div class="tools"><button class="glass" data-go="notebooks">All Notebooks</button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
       <div class="big">${c.pages.toLocaleString()}<span> page${c.pages === 1 ? '' : 's'}</span></div>
       <div class="under"><span class="chip">${icon('up')}${s.pages_added.toLocaleString()} this month</span><span>${icon('pen')}${c.handwritten.toLocaleString()} handwritten</span></div>
       <div class="acts"><button data-go="setup">${icon('up')}Add Notes</button><button class="mid ${running ? 'spin' : ''}" id="sync" ${running ? 'disabled' : ''} aria-label="Read my notes now" title="Read my notes now">${icon('sync')}</button><button data-go="setup">${icon('spark')}Connect AI</button></div>
@@ -336,6 +337,7 @@ function drawDash() {
     </div></div>`;
   graph(); stack();
   $('#range').onchange = async (e) => { days = +e.target.value; await show('dash'); $('#range').focus(); };
+  $('#plus').onclick = async () => { await show('setup'); $('#newpath').focus(); };
   $('#sync').onclick = async () => { await api('/api/index', {}); show('dash'); };
   $('#csv').onclick = () => save(`eru-study-${LAST[days]}.csv`, 'From,Minutes\n' + s.bars.map((b) => `${b.from.replace('T', ' ')},${b.minutes}`).join('\n'), 'text/csv');
   if (running) setTimeout(() => view === 'dash' && document.activeElement?.id !== 'range' && show('dash'), 2500);
