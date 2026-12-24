@@ -171,6 +171,8 @@
   .cols .tip { display: none; bottom: calc(var(--h) + 10px); left: 50%; z-index: 2; text-align: left; } .cols button:hover .tip, .cols button:focus-visible .tip { display: block; }
   .cols button:first-child .tip { left: 0; transform: none; } .cols button:last-child .tip { left: auto; right: 0; transform: none; }
 
+  #progress .blue { height: auto; min-height: 446px; }
+
   /* AI apps */
   pre { margin: 14px 0 0; padding: 16px 18px; border-radius: 14px; background: var(--soft); font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
   .ask { width: 100%; text-align: left; padding: 13px 0; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 14px; align-items: center; } .ask:first-child { border: 0; } .ask svg { width: 16px; height: 16px; color: var(--muted); } .ask:hover { color: #1650d2; }
@@ -531,7 +533,7 @@ $('#dropLesson').onclick = async (e) => {
 let allSessions = false;
 function weekChart() {
   const w = prog.weeks, goal = prog.goal, max = Math.max(goal, ...w.map((x) => x.minutes), 1);
-  const step = [10, 20, 30, 60, 120, 180, 240, 300, 480, 600, 900, 1200, 1800, 3000].find((x) => x * 3 >= max * 1.05) || Math.ceil(max / 180) * 60, top = step * 3;
+  const step = [10, 20, 30, 60, 120, 180, 240, 300, 360, 480, 600, 720, 900, 1200, 1800, 3000].find((x) => x * 3 >= max * 1.05) || Math.ceil(max / 180) * 60, top = step * 3;
   const y = (m) => `calc(28px + (100% - 28px) * ${m / top})`;
   return `<div class="cols">${[0, 1, 2, 3].map((k) => `<div class="rule" style="bottom:${y(step * k)}"><span>${hm(step * k)}</span></div>`).join('')}${goal ? `<div class="rule goal" style="bottom:${y(goal)}"><span>Goal ${hm(goal)}</span></div>` : ''}
     <div class="area">${w.map((x, i) => { const label = i === w.length - 1 ? 'This week' : `Week of ${dayOf(x.from)}`; return `<button data-x="${i === w.length - 1 ? 'Now' : dayOf(x.from)}" style="--h:${x.minutes / top * 100}%" aria-label="${label}: ${hm(x.minutes)}"><i></i><span class="tip"><b>${figure(x.minutes)}</b><small>${label}</small></span></button>`; }).join('')}</div></div>`;
