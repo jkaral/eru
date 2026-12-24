@@ -31,6 +31,14 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
 - `detect.rs`, `setup.rs`, `connect.rs`, `watch.rs`, `config.rs`
 
+## Website (site/)
+
+- Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
+- Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews, users or logos.
+- Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
+  in `release.yml` the same, and publish a release before describing new features on the site.
+- `.github/workflows/site.yml` puts it online with GitHub Pages (started by hand). `site/img/share.png` is the link preview.
+
 ## Working on it
 
 - `cargo build --no-default-features` builds fast without llama.cpp; the full build compiles llama.cpp (needs CMake, a C++ compiler; several minutes).
