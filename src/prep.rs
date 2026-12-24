@@ -60,11 +60,18 @@ fn decode(bytes: &[u8]) -> Result<Rgb> {
     let data = match info.color_type {
         png::ColorType::Rgb => buf,
         png::ColorType::Rgba => buf
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2]])
             .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|&v| [v; 3]).collect(),
-        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).flat_map(|p| [p[0]; 3]).collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0]; 3])
+            .collect(),
         png::ColorType::Indexed => bail!("unexpected image format"),
     };
     Ok(Rgb {
@@ -82,7 +89,7 @@ fn ink_rows(img: &Rgb) -> Option<(usize, usize)> {
         // Compare with the row's most typical color: that is the paper, or a ruled line
         // running across it.
         let paper = [0, 1, 2].map(|c| median(row.iter().skip(c).step_by(3)));
-        for (x, px) in row.chunks_exact(3).enumerate() {
+        for (x, px) in row.as_chunks::<3>().0.iter().enumerate() {
             if (0..3).any(|c| px[c].abs_diff(paper[c]) > INK) {
                 row_ink[y].push(x);
                 column_ink[x] += 1;
