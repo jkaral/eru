@@ -141,7 +141,7 @@ pub fn run(yes: bool) -> Result<()> {
             Err(e) => println!("Google Drive: {e}"),
         }
     }
-    let reader = reader::Reader::detect(&cfg.reader);
+    let reader = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
     println!("Handwriting reader: {}", reader.describe());
     println!("Indexing (handwritten pages take a few seconds each the first time)...");
     let db = Db::open(&cfg.db_path())?;

@@ -248,14 +248,23 @@ async function loadSetup() {
         ${a.connected ? '<span class="ok">Connected ✓</span>' : `<button class="btn" ${a.installed ? '' : 'disabled'} onclick="connectApp('${a.id}')">Connect</button>`}</div>`).join('')}
       <div class="err" id="appErr"></div></div></div>
     <div class="card span6 step"><div class="num ${s.reader.ready ? 'done' : ''}">4</div><div>
-      <h3>Handwriting reader</h3><p class="sub">${esc(s.reader.name)}</p></div></div>
+      <h3>Handwriting reader</h3><p class="sub">${esc(s.reader.name)}</p>${readerBody(s.reader)}</div></div>
     <div class="card span6 step"><div class="num ${s.counts.pages ? 'done' : ''}">5</div><div>
       <h3>Read your notes</h3><p class="sub" id="idxmsg">${esc(idx.message || `${s.counts.pages} pages indexed so far.`)}</p>
       <div class="progress"><i id="idxbar" style="width:${pct}%"></i></div>
       <div class="row"><button class="btn lime" id="idxbtn" ${idx.running ? 'disabled' : ''} onclick="index()">${idx.running ? 'Reading…' : 'Read my notes now'}</button></div></div></div>
   </div>`;
-  if (idx.running) setTimeout(loadSetup, 800);
+  if (idx.running || s.reader.download?.running) setTimeout(loadSetup, 800);
 }
+function readerBody(r) {
+  const d = r.download || {};
+  if (!r.can_download && !d.running) return d.message ? `<p class="ok">${esc(d.message)}</p>` : '';
+  const pct = d.total ? Math.round(d.done / d.total * 100) : 0;
+  return `<p class="sub">Reads your handwriting, math and diagrams right on this computer. One download, about 1.9 GB.</p>
+    ${d.running || d.message ? `<p class="sub">${esc(d.message)}</p><div class="progress"><i style="width:${pct}%"></i></div>` : ''}
+    <div class="row"><button class="btn lime" ${d.running ? 'disabled' : ''} onclick="downloadReader()">${d.running ? 'Downloading…' : 'Download handwriting reader'}</button></div>`;
+}
+async function downloadReader() { await api('/api/reader/download', {}); loadSetup(); }
 async function folder(add, path) {
   try { await api(add ? '/api/folders/add' : '/api/folders/remove', { path }); loadSetup(); }
   catch (e) { $('#folderErr').textContent = e.message; }

@@ -71,23 +71,23 @@ To check for changes right away: `eru drive sync`.
 
 ## Handwriting
 
-Handwritten pages are turned into images and read on your computer:
+eru reads handwritten pages on your own computer. Pick whichever fits:
 
-| Reader | Where | What it does | Setup |
-|---|---|---|---|
-| **Apple Vision** | Mac | Reads handwriting well. Doesn't describe diagrams. | None: built into macOS |
-| **Ollama + Qwen3-VL** | Mac, Windows, Linux | Reads handwriting, writes math as LaTeX, describes diagrams | Install [Ollama](https://ollama.com), then `ollama pull qwen3-vl:8b` (about 6 GB; works best with 8 GB of graphics memory or an Apple Silicon Mac) |
+| Reader | Where | Setup |
+|---|---|---|
+| **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Setup screen (or `eru reader download`). One download, about 1.9 GB. Nothing else to install. |
+| **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
+| **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b` (larger and more accurate). |
 
-eru picks automatically: Ollama if it's running with the model, otherwise Apple Vision on a Mac. Each page is read once and remembered, so only new or changed pages are read again.
+eru picks automatically (built-in, then Ollama, then Apple Vision). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while (several seconds per page).
 
-Whatever the reader, when a search hits a handwritten page, eru also sends **the page image itself**, so your assistant sees your exact handwriting and diagrams.
+When a search hits a handwritten page, eru also sends the page image itself, so your assistant sees your exact writing and diagrams.
 
 To choose a reader yourself, edit the config file (`eru status` shows where it is):
 
 ```toml
 [reader]
-backend = "ollama"          # auto | apple | ollama | none
-ollama_model = "qwen3-vl:8b"
+backend = "builtin"          # auto | builtin | apple | ollama | none
 ```
 
 ## What your assistant gets
@@ -126,7 +126,8 @@ cargo install --git https://github.com/jkaral/eru
 - [ ] OneDrive and Dropbox direct download
 - [ ] Goodnotes' own database on Mac (no backup needed)
 - [ ] Windows built-in text recognition (no download needed on Windows)
-- [ ] `eru setup --enhanced`: Qwen3-VL running inside eru, no Ollama needed
+- [x] Built-in handwriting reader (Qwen3-VL 2B via llama.cpp), no Ollama needed
+- [x] eru's window: setup, study dashboard, search
 - [ ] Search by meaning (local embeddings)
 - [ ] Apple Notes reader (macOS)
 - [ ] Web mode so claude.ai and ChatGPT can connect

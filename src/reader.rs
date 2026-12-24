@@ -55,24 +55,37 @@ unreadable, write [?]. Output only the transcription.";
 
 #[derive(Debug, Clone)]
 pub enum Reader {
+    /// The vision model built into eru (downloaded once).
+    Builtin {
+        data_dir: std::path::PathBuf,
+    },
     Apple,
-    Ollama { url: String, model: String },
+    Ollama {
+        url: String,
+        model: String,
+    },
     None,
 }
 
 impl Reader {
     /// Pick the reader to use from the config, checking what is actually available.
-    pub fn detect(cfg: &ReaderConfig) -> Reader {
+    pub fn detect(cfg: &ReaderConfig, data_dir: &std::path::Path) -> Reader {
+        let builtin = || Reader::Builtin {
+            data_dir: data_dir.to_path_buf(),
+        };
         let ollama = || Reader::Ollama {
             url: cfg.ollama_url.clone(),
             model: cfg.ollama_model.clone(),
         };
         match cfg.backend.as_str() {
+            "builtin" => builtin(),
             "apple" => Reader::Apple,
             "ollama" => ollama(),
             "none" => Reader::None,
             _ => {
-                if ollama_has_model(&cfg.ollama_url, &cfg.ollama_model) {
+                if builtin_installed(data_dir) {
+                    builtin()
+                } else if ollama_has_model(&cfg.ollama_url, &cfg.ollama_model) {
                     ollama()
                 } else if cfg!(target_os = "macos") {
                     Reader::Apple
@@ -85,19 +98,22 @@ impl Reader {
 
     pub fn describe(&self) -> String {
         match self {
+            Reader::Builtin { .. } => {
+                "eru's built-in reader (Qwen3-VL 2B, runs on this computer)".into()
+            }
             Reader::Apple => "Apple Vision (built into macOS)".into(),
             Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
-            Reader::None => {
-                "none: handwritten pages are tracked but not searchable. Install Ollama \
-                             and run `ollama pull qwen3-vl:8b` to read handwriting"
-                    .into()
-            }
+            Reader::None => "Not installed yet: handwritten pages are tracked but not searchable. \
+                 Download the handwriting reader (about 1.9 GB) from eru's Setup screen, \
+                 or run `eru reader download`."
+                .into(),
         }
     }
 
     /// A short id stored with cached results, so switching readers re-reads pages.
     pub fn id(&self) -> String {
         match self {
+            Reader::Builtin { .. } => "builtin:qwen3-vl-2b".into(),
             Reader::Apple => "apple".into(),
             Reader::Ollama { model, .. } => format!("ollama:{model}"),
             Reader::None => "none".into(),
@@ -111,11 +127,32 @@ impl Reader {
     /// Read the text of one page image (PNG bytes).
     pub fn read(&self, png: &[u8]) -> Result<String> {
         match self {
+            Reader::Builtin { data_dir } => builtin_read(data_dir, png),
             Reader::Apple => apple::read(png),
             Reader::Ollama { url, model } => ollama_read(url, model, png),
             Reader::None => Ok(String::new()),
         }
     }
+}
+
+#[cfg(feature = "builtin-reader")]
+pub fn builtin_installed(data_dir: &std::path::Path) -> bool {
+    crate::vlm::is_installed(data_dir)
+}
+#[cfg(not(feature = "builtin-reader"))]
+pub fn builtin_installed(_: &std::path::Path) -> bool {
+    false
+}
+
+#[cfg(feature = "builtin-reader")]
+fn builtin_read(data_dir: &std::path::Path, png: &[u8]) -> Result<String> {
+    Ok(strip_thinking(&crate::vlm::read(data_dir, png, PROMPT)?)
+        .trim()
+        .to_string())
+}
+#[cfg(not(feature = "builtin-reader"))]
+fn builtin_read(_: &std::path::Path, _: &[u8]) -> Result<String> {
+    bail!("this copy of eru was built without the handwriting reader")
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
@@ -256,7 +293,7 @@ mod tests {
             ollama_url: "http://127.0.0.1:9".into(),
             ..Default::default()
         };
-        let r = Reader::detect(&cfg);
+        let r = Reader::detect(&cfg, std::path::Path::new("/nonexistent"));
         if cfg!(target_os = "macos") {
             assert!(matches!(r, Reader::Apple));
         } else {

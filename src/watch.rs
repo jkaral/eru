@@ -34,7 +34,7 @@ pub fn run_if_first(cfg: &Config) -> Result<bool> {
 
 pub fn run(cfg: &Config) -> Result<()> {
     let db = Db::open(&cfg.db_path())?;
-    let reader = Reader::detect(&cfg.reader);
+    let reader = Reader::detect(&cfg.reader, &cfg.data_dir);
     info!(reader = %reader.describe(), "handwriting");
     let changed = ingest::index_all(cfg, &db, &reader)?;
     info!(changed, pages = db.page_count()?, "initial index done");

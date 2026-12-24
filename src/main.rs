@@ -12,6 +12,8 @@ mod render;
 mod server;
 mod setup;
 mod ui;
+#[cfg(feature = "builtin-reader")]
+mod vlm;
 mod watch;
 
 use std::path::PathBuf;
@@ -69,11 +71,22 @@ enum Command {
         /// claude-desktop | cursor | claude-code
         app: String,
     },
+    /// The built-in handwriting reader.
+    Reader {
+        #[command(subcommand)]
+        action: ReaderAction,
+    },
     /// Google Drive: sign in, choose folders, or download changes now.
     Drive {
         #[command(subcommand)]
         action: DriveAction,
     },
+}
+
+#[derive(Subcommand)]
+enum ReaderAction {
+    /// Download the handwriting model (about 1.9 GB, once).
+    Download,
 }
 
 #[derive(Subcommand)]
@@ -120,7 +133,7 @@ fn main() -> Result<()> {
         Command::Index => {
             let cfg = Config::load()?;
             let db = db::Db::open(&cfg.db_path())?;
-            let reader = reader::Reader::detect(&cfg.reader);
+            let reader = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
             eprintln!("Handwriting reader: {}", reader.describe());
             let changed = ingest::index_all(&cfg, &db, &reader)?;
             println!(
@@ -135,6 +148,13 @@ fn main() -> Result<()> {
         }
         Command::Connect { app } => connect::run(&app)?,
         Command::Setup { yes } => setup::run(yes)?,
+        Command::Reader {
+            action: ReaderAction::Download,
+        } => {
+            let cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+            download_reader(&cfg)?;
+            println!("\nDone. Run `eru index` to read your handwritten pages.");
+        }
         Command::Drive { action } => {
             let cfg = Config::load()?;
             let d = cfg.drive.clone().unwrap_or_default();
@@ -164,9 +184,26 @@ fn main() -> Result<()> {
             );
             println!(
                 "Reader:     {}",
-                reader::Reader::detect(&cfg.reader).describe()
+                reader::Reader::detect(&cfg.reader, &cfg.data_dir).describe()
             );
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "builtin-reader")]
+fn download_reader(cfg: &Config) -> Result<()> {
+    vlm::download(&cfg.data_dir, &|done, total| {
+        let pct = (done * 100).checked_div(total).unwrap_or(0);
+        eprint!(
+            "\rDownloading handwriting reader: {pct}% ({} of {} MB)   ",
+            done >> 20,
+            total >> 20
+        );
+    })
+}
+
+#[cfg(not(feature = "builtin-reader"))]
+fn download_reader(_: &Config) -> Result<()> {
+    bail!("this copy of eru was built without the handwriting reader")
 }

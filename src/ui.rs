@@ -26,6 +26,8 @@ struct IndexState {
 }
 
 static INDEX: Mutex<Option<IndexState>> = Mutex::new(None);
+/// Handwriting model download: (running, bytes done, bytes total, message).
+static DOWNLOAD: Mutex<(bool, u64, u64, String)> = Mutex::new((false, 0, 0, String::new()));
 
 fn index_state() -> IndexState {
     INDEX
@@ -80,6 +82,7 @@ fn handle(mut req: Request) -> Result<()> {
         (Method::Post, "/api/connect") => connect_app(&body),
         (Method::Post, "/api/index") => start_index(),
         (Method::Post, "/api/drive/login") => drive_login(&body),
+        (Method::Post, "/api/reader/download") => start_download(),
         _ => {
             return Ok(req.respond(Response::from_string("not found").with_status_code(404))?);
         }
@@ -150,14 +153,19 @@ fn state() -> Result<Value> {
             json!({ "id": id, "name": name, "installed": connect::is_installed(id), "connected": connect::is_connected(id) })
         })
         .collect();
-    let r = reader::Reader::detect(&cfg.reader);
+    let r = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
     let d = cfg.drive.clone().unwrap_or_default();
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "folders": cfg.folders,
         "detected": detected,
         "apps": apps,
-        "reader": { "ready": !r.is_none(), "name": r.describe() },
+        "reader": {
+            "ready": !r.is_none(),
+            "name": r.describe(),
+            "can_download": cfg!(feature = "builtin-reader") && !reader::builtin_installed(&cfg.data_dir),
+            "download": DOWNLOAD.lock().map(|d| json!({ "running": d.0, "done": d.1, "total": d.2, "message": d.3 })).unwrap_or(Value::Null),
+        },
         "drive": {
             "has_key": !d.client_id.is_empty() || setup::builtin_google_client().is_some(),
             "signed_in": drive::is_signed_in(&cfg.data_dir),
@@ -265,7 +273,7 @@ fn start_index() -> Result<Value> {
                 drive::sync(d, &cfg.data_dir)?;
             }
             let db = Db::open(&cfg.db_path())?;
-            let r = reader::Reader::detect(&cfg.reader);
+            let r = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
             ingest::index_all_with(&cfg, &db, &r, &|done, total| {
                 set_index(|s| {
                     s.done = done;
@@ -331,4 +339,44 @@ fn drive_login(body: &str) -> Result<Value> {
     cfg.drive = Some(d);
     cfg.save()?;
     Ok(json!({ "ok": true, "folders": names }))
+}
+
+fn start_download() -> Result<Value> {
+    {
+        let mut d = DOWNLOAD.lock().map_err(|_| anyhow!("busy"))?;
+        if d.0 {
+            return Ok(json!({ "ok": true }));
+        }
+        *d = (true, 0, 0, "Starting download…".into());
+    }
+    std::thread::spawn(|| {
+        let result = download_model();
+        if let Ok(mut d) = DOWNLOAD.lock() {
+            d.0 = false;
+            d.3 = match result {
+                Ok(()) => "Downloaded. Click “Read my notes now” to read your handwriting.".into(),
+                Err(e) => format!("Download stopped: {e}"),
+            };
+        }
+    });
+    Ok(json!({ "ok": true }))
+}
+
+#[cfg(feature = "builtin-reader")]
+fn download_model() -> Result<()> {
+    let cfg = config()?;
+    crate::vlm::download(&cfg.data_dir, &|done, total| {
+        if let Ok(mut d) = DOWNLOAD.lock() {
+            d.1 = done;
+            d.2 = total;
+            d.3 = format!("Downloading… {} of {} MB", done >> 20, total >> 20);
+        }
+    })
+}
+
+#[cfg(not(feature = "builtin-reader"))]
+fn download_model() -> Result<()> {
+    Err(anyhow!(
+        "this copy of eru was built without the handwriting reader"
+    ))
 }
