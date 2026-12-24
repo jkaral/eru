@@ -6,9 +6,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 ## Commands
 
-- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (dashboard, search, setup)
+- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (dashboard, notebooks, review, activity, setup, search)
 - `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
-- `eru connect claude-desktop|cursor|claude-code`, `eru reader download`, `eru drive login|sync`
+- `eru connect claude-desktop|cursor|claude-code`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
 
 ## Code map (src/)
 
@@ -18,10 +18,15 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)
 - `reader.rs`: handwriting readers (auto order: built-in, Ollama, Apple Vision); results cached by image hash
 - `vlm.rs`: built-in reader, Qwen3-VL 2B via llama.cpp (`llama-cpp-2`, feature `builtin-reader`, default on).
-  Model downloads to `<data_dir>/models`. Not yet verified on real hardware.
+  Model downloads to `<data_dir>/models`. Verified on Linux (CPU), not yet on Windows.
+- `prep.rs`: makes the built-in reader fast: crops blank paper, sizes the image, stops the model when it loops.
+  Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
 - `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
+  Review schedule: `reviews_due` (waits of 1, 3, 7, 14, 30, 60 days); `reviews` holds "Reviewed" clicks
 - `server.rs`: MCP tools search_notes, get_recent_study_activity, get_weak_spots (rmcp)
-- `ui.rs` + `ui.html`: local web server (tiny_http) and the single-page UI (vanilla JS, no build step)
+- `ui.rs` + `ui.html`: local web server (tiny_http) and the single-page UI (vanilla JS, no build step).
+  Light grey page, white panels, one blue gradient, black pills, Inter. Loads nothing from the internet:
+  the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
 - `detect.rs`, `setup.rs`, `connect.rs`, `watch.rs`, `config.rs`
@@ -35,7 +40,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 ## Roadmap
 
-1. Verify the built-in reader on Windows; tune speed (image token cap, threads, GPU)
+1. Verify the built-in reader on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
 2. Desktop app (Tauri): installer, tray icon, no console window; reuse `ui.html`
 3. Code signing (Windows SmartScreen, macOS Gatekeeper)
 4. Search by meaning (local embeddings), OneDrive/Dropbox direct sync, Apple Notes reader

@@ -79,7 +79,7 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 | **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
 | **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b` (larger and more accurate). |
 
-eru picks automatically (built-in, then Ollama, then Apple Vision). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while (several seconds per page).
+eru picks automatically (built-in, then Ollama, then Apple Vision). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect roughly 10 to 40 seconds per page, depending on your computer and how much is written. To check yours, run `eru reader test notes.pdf --page 3`.
 
 When a search hits a handwritten page, eru also sends the page image itself, so your assistant sees your exact writing and diagrams.
 

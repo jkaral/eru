@@ -7,6 +7,8 @@ mod detect;
 mod drive;
 mod ingest;
 mod pdfscan;
+#[cfg(feature = "builtin-reader")]
+mod prep;
 mod reader;
 mod render;
 mod server;
@@ -87,6 +89,14 @@ enum Command {
 enum ReaderAction {
     /// Download the handwriting model (about 1.9 GB, once).
     Download,
+    /// Read one page with the built-in reader and show the text and how long it took.
+    Test {
+        /// A PDF with handwriting, or a PNG image of a page.
+        file: PathBuf,
+        /// Which page of the PDF to read.
+        #[arg(long, default_value_t = 1)]
+        page: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -155,6 +165,12 @@ fn main() -> Result<()> {
             download_reader(&cfg)?;
             println!("\nDone. Run `eru index` to read your handwritten pages.");
         }
+        Command::Reader {
+            action: ReaderAction::Test { file, page },
+        } => {
+            let cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+            test_reader(&cfg, &file, page)?;
+        }
         Command::Drive { action } => {
             let cfg = Config::load()?;
             let d = cfg.drive.clone().unwrap_or_default();
@@ -205,5 +221,53 @@ fn download_reader(cfg: &Config) -> Result<()> {
 
 #[cfg(not(feature = "builtin-reader"))]
 fn download_reader(_: &Config) -> Result<()> {
+    bail!("this copy of eru was built without the handwriting reader")
+}
+
+#[cfg(feature = "builtin-reader")]
+fn test_reader(cfg: &Config, file: &std::path::Path, page: usize) -> Result<()> {
+    let bytes = std::fs::read(file)?;
+    let png = if bytes.starts_with(b"\x89PNG") {
+        bytes
+    } else {
+        let Some(index) = page.checked_sub(1) else {
+            bail!("pages are numbered from 1");
+        };
+        let dir = std::env::temp_dir().join(format!("eru-reader-test-{}", std::process::id()));
+        let pages = render::render_pages(bytes, &dir, Some(&[index]));
+        let _ = std::fs::remove_dir_all(&dir);
+        match pages?.into_iter().nth(index).flatten() {
+            Some(p) => p.png,
+            None => bail!("{} has no page {page}", file.display()),
+        }
+    };
+    eprintln!("Reading...");
+    let (text, s) = reader::builtin_read_timed(&cfg.data_dir, &png)?;
+    if s.input_tokens == 0 {
+        println!("This page is blank, so there was nothing to read.");
+        return Ok(());
+    }
+    println!("{text}\n");
+    println!(
+        "Loading the model:   {:.1} s (once per run)",
+        s.load.as_secs_f32()
+    );
+    println!(
+        "Looking at the page: {:.1} s ({} tokens)",
+        s.looking.as_secs_f32(),
+        s.input_tokens
+    );
+    println!(
+        "Writing the text:    {:.1} s ({} tokens, {:.1} per second)",
+        s.writing.as_secs_f32(),
+        s.output_tokens,
+        s.output_tokens as f32 / s.writing.as_secs_f32().max(0.001)
+    );
+    println!("Threads:             {}", s.threads);
+    Ok(())
+}
+
+#[cfg(not(feature = "builtin-reader"))]
+fn test_reader(_: &Config, _: &std::path::Path, _: usize) -> Result<()> {
     bail!("this copy of eru was built without the handwriting reader")
 }

@@ -1,21 +1,25 @@
 //! eru's window: a small local web page (setup, study stats, search) served on this computer
 //! only. Later the same page becomes the desktop app's window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::sync::Mutex;
 
 use anyhow::{Result, anyhow};
-use chrono::{Duration, Local, Utc};
+use chrono::{Datelike, Duration, Local, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::Config;
-use crate::db::Db;
+use crate::db::{self, Db};
 use crate::{connect, detect, drive, ingest, reader, setup};
 
 const PAGE: &str = include_str!("ui.html");
+/// Inter, kept inside eru so the page never loads anything from the internet.
+const FONT: &[u8] = include_bytes!("../assets/inter-latin.woff2");
+/// Pages revised at least this many times count as weak spots.
+const WEAK_REVISIONS: i64 = 3;
 
 #[derive(Default, Clone, serde::Serialize)]
 struct IndexState {
@@ -74,7 +78,17 @@ fn handle(mut req: Request) -> Result<()> {
             let html = Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
             return Ok(req.respond(Response::from_string(PAGE).with_header(html))?);
         }
+        (Method::Get, "/inter.woff2") => {
+            let font = Header::from_bytes("Content-Type", "font/woff2").unwrap();
+            let cache = Header::from_bytes("Cache-Control", "max-age=31536000").unwrap();
+            return Ok(req.respond(
+                Response::from_data(FONT)
+                    .with_header(font)
+                    .with_header(cache),
+            )?);
+        }
         (Method::Get, "/api/state") => state(),
+        (Method::Get, "/api/notebooks") => notebooks(),
         (Method::Get, "/api/stats") => stats(param(query, "days").parse().unwrap_or(7)),
         (Method::Get, "/api/image") => {
             // Only serve page images eru made itself.
@@ -94,6 +108,8 @@ fn handle(mut req: Request) -> Result<()> {
         (Method::Post, "/api/folders/remove") => edit_folders(&body, false),
         (Method::Post, "/api/connect") => connect_app(&body),
         (Method::Post, "/api/index") => start_index(),
+        (Method::Post, "/api/reviewed") => mark_reviewed(&body),
+        (Method::Post, "/api/name") => set_name(&body),
         (Method::Post, "/api/drive/login") => drive_login(&body),
         (Method::Post, "/api/reader/download") => start_download(),
         _ => {
@@ -170,6 +186,7 @@ fn state() -> Result<Value> {
     let d = cfg.drive.clone().unwrap_or_default();
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
+        "name": cfg.name,
         "folders": cfg.folders,
         "detected": detected,
         "apps": apps,
@@ -189,64 +206,124 @@ fn state() -> Result<Value> {
     }))
 }
 
+/// About how many bars the study graph has. Many thin bars show the rhythm of a whole year.
+const BARS: i64 = 120;
+
 fn stats(days: i64) -> Result<Value> {
     let days = days.clamp(1, 3650);
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
     let now = Utc::now();
-    let sessions = db.sessions(now - Duration::days(days), cfg.session_gap_minutes)?;
-
-    // Bars: one per day for short ranges, one per week for longer ones.
-    let step = if days <= 14 { 1 } else { 7 };
-    let buckets = ((days + step - 1) / step) as usize;
     let today = Local::now().date_naive();
-    let mut bars = vec![0i64; buckets];
-    let mut by_notebook: BTreeMap<String, i64> = BTreeMap::new();
+    // The range covers whole days, ending today. The same length before it is for comparison.
+    let first_day = today - Duration::days(days - 1);
+    let (mut sessions, mut before) = (vec![], 0);
+    for s in db.sessions(now - Duration::days(days * 2 + 1), cfg.session_gap_minutes)? {
+        let day = s.started.with_timezone(&Local).date_naive();
+        if day >= first_day {
+            sessions.push(s);
+        } else if day >= first_day - Duration::days(days) {
+            before += s.minutes;
+        }
+    }
+
+    // A week gets a bar for every 2 hours, longer ranges one for every day or few days.
+    let hours = if days <= 7 {
+        2
+    } else {
+        24 * (days as u64).div_ceil(BARS as u64) as i64
+    };
+    let count = (days * 24 + hours - 1) / hours;
+    let mut bars = vec![0i64; count as usize];
     // Study heat: weekday (Mon = 0) by hour of day.
     let mut heat = vec![vec![0i64; 24]; 7];
+    let mut by_notebook: HashMap<&str, i64> = HashMap::new();
     for s in &sessions {
-        *by_notebook.entry(s.notebook.clone()).or_default() += s.minutes;
+        *by_notebook.entry(&s.notebook).or_default() += s.minutes;
         let local = s.started.with_timezone(&Local);
-        let ago = (today - local.date_naive()).num_days();
-        if (0..days).contains(&ago) {
-            bars[buckets - 1 - (ago / step) as usize] += s.minutes;
-        }
-        use chrono::{Datelike, Timelike};
+        let hour = (local.date_naive() - first_day).num_days() * 24 + local.hour() as i64;
+        bars[((hour / hours).max(0) as usize).min(count as usize - 1)] += s.minutes;
         heat[local.weekday().num_days_from_monday() as usize][local.hour() as usize] += s.minutes;
     }
-    let bars: Vec<Value> = (0..buckets)
-        .map(|i| {
-            let end = today - Duration::days(((buckets - 1 - i) as i64) * step);
-            let label = if step == 1 {
-                end.format("%a").to_string()
-            } else {
-                end.format("%b %-d").to_string()
-            };
-            json!({ "label": label, "minutes": bars[i] })
+    let bars: Vec<Value> = bars
+        .into_iter()
+        .enumerate()
+        .map(|(i, minutes)| {
+            let from = first_day.and_time(Default::default()) + Duration::hours(i as i64 * hours);
+            json!({ "from": from.format("%Y-%m-%dT%H:%M").to_string(), "minutes": minutes })
         })
         .collect();
-    let mut top: Vec<(String, i64)> = by_notebook.into_iter().collect();
-    top.sort_by_key(|(_, m)| -m);
-    let card = match top.first() {
-        Some((nb, minutes)) => {
-            let (pages, revisions, image) = db.notebook_card(nb)?;
-            json!({ "notebook": nb, "minutes": minutes, "pages": pages, "revisions": revisions,
-                    "image": image.map(|p| format!("/api/image?path={}", encode(&p))) })
-        }
-        None => Value::Null,
-    };
+
+    let mut top: Vec<_> = by_notebook.into_iter().collect();
+    top.sort_by_key(|&(name, minutes)| (-minutes, name));
+    let top: Vec<Value> = top
+        .iter()
+        .take(10)
+        .map(|(name, minutes)| json!({ "notebook": name, "minutes": minutes }))
+        .collect();
+
+    let times = db.study_times()?;
+    let studied: BTreeSet<_> = times
+        .iter()
+        .map(|(_, at)| at.with_timezone(&Local).date_naive())
+        .collect();
+    let (streak, best) = db::streak(&studied, today);
+    let (marked, revised) = db.weak_counts(WEAK_REVISIONS)?;
+    let minutes = sessions.iter().map(|s| s.minutes).sum::<i64>();
     Ok(json!({
         "days": days,
-        "minutes": sessions.iter().map(|s| s.minutes).sum::<i64>(),
-        "sessions": sessions.len(),
-        "notebooks": top.len(),
-        "top_card": card,
-        "top_notebooks": top.iter().take(6).map(|(n, m)| json!({ "notebook": n, "minutes": m })).collect::<Vec<_>>(),
+        "minutes": minutes,
+        // Percent change against the period before; null when there is nothing to compare with.
+        "change": (before > 0).then(|| (minutes - before) as f64 * 100.0 / before as f64),
+        "bar_hours": hours,
         "bars": bars,
         "heat": heat,
-        "weak_spots": db.weak_spots(3, 6)?,
+        "top_notebooks": top,
+        "session_count": sessions.len(),
+        "sessions": sessions.iter().take(100).collect::<Vec<_>>(),
+        "pages_added": db.pages_added(now - Duration::days(30))?,
+        "streak": { "days": streak, "best": best },
+        "due": db::reviews_due(&times, now, &Local),
+        "weak": { "marked": marked, "revised": revised },
+        "weak_spots": db.weak_spots(WEAK_REVISIONS, 30)?,
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
     }))
+}
+
+fn image_url(path: Option<String>) -> Option<String> {
+    path.map(|p| format!("/api/image?path={}", encode(&p)))
+}
+
+fn notebooks() -> Result<Value> {
+    let mut list = Db::open(&config()?.db_path())?.notebooks()?;
+    for n in &mut list {
+        n.image = image_url(n.image.take());
+    }
+    Ok(json!({ "notebooks": list }))
+}
+
+#[derive(Deserialize)]
+struct NotebookArg {
+    notebook: String,
+}
+
+fn mark_reviewed(body: &str) -> Result<Value> {
+    let arg: NotebookArg = serde_json::from_str(body)?;
+    Db::open(&config()?.db_path())?.mark_reviewed(&arg.notebook, Utc::now())?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct NameArg {
+    name: String,
+}
+
+fn set_name(body: &str) -> Result<Value> {
+    let arg: NameArg = serde_json::from_str(body)?;
+    let mut cfg = config()?;
+    cfg.name = arg.name.trim().chars().take(40).collect();
+    cfg.save()?;
+    Ok(json!({ "ok": true }))
 }
 
 fn encode(s: &str) -> String {
@@ -264,7 +341,11 @@ fn encode(s: &str) -> String {
 fn search(q: &str) -> Result<Value> {
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
-    Ok(json!({ "hits": db.search(q, 12)? }))
+    let mut hits = db.search(q, 12)?;
+    for h in &mut hits {
+        h.image_path = image_url(h.image_path.take());
+    }
+    Ok(json!({ "hits": hits }))
 }
 
 #[derive(Deserialize)]

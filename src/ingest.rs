@@ -304,6 +304,7 @@ mod tests {
 
     fn test_cfg(dir: &Path) -> Config {
         Config {
+            name: String::new(),
             folders: vec![dir.to_path_buf()],
             data_dir: dir.join("data"),
             session_gap_minutes: 30,

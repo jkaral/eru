@@ -4,9 +4,10 @@
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use llama_cpp_2::LogOptions;
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -17,13 +18,15 @@ use llama_cpp_2::mtmd::{
 };
 use llama_cpp_2::sampling::LlamaSampler;
 
+use crate::prep;
+
 /// Where the model files come from (Apache-2.0, published by the Qwen team).
 const REPO: &str = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main";
 const MODEL_FILE: &str = "Qwen3VL-2B-Instruct-Q4_K_M.gguf";
 const PROJECTOR_FILE: &str = "mmproj-Qwen3VL-2B-Instruct-F16.gguf";
 /// The longest transcription of one page, in tokens.
 const MAX_OUTPUT: usize = 1500;
-/// Caps how many tokens one page image becomes: keeps reading fast on laptops.
+/// Caps how many tokens one page image becomes. `prep` normally sends well under this.
 const IMAGE_MAX_TOKENS: i32 = 1280;
 
 pub fn models_dir(data_dir: &Path) -> PathBuf {
@@ -110,11 +113,14 @@ struct Loaded {
 
 static LOADED: OnceLock<std::result::Result<Loaded, String>> = OnceLock::new();
 
+/// One thread per physical core: the model keeps each core's math units busy, so a second
+/// thread on the same core only gets in the way. `ERU_READER_THREADS` overrides it.
 fn threads() -> i32 {
-    std::thread::available_parallelism()
-        .map(|n| n.get() as i32)
-        .unwrap_or(4)
-        .clamp(1, 16)
+    std::env::var("ERU_READER_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| num_cpus::get_physical().min(16) as i32)
+        .max(1)
 }
 
 fn load(data_dir: &Path) -> Result<&'static Loaded> {
@@ -124,8 +130,10 @@ fn load(data_dir: &Path) -> Result<&'static Loaded> {
             if !model_path.is_file() || !projector_path.is_file() {
                 bail!("the handwriting model isn't downloaded yet");
             }
-            let mut backend = LlamaBackend::init()?;
-            backend.void_logs();
+            // Through tracing, where eru's filter hides them: `void_logs` misses the vision part,
+            // which prints hundreds of lines.
+            llama_cpp_2::send_logs_to_tracing(LogOptions::default());
+            let backend = LlamaBackend::init()?;
             let model =
                 LlamaModel::load_from_file(&backend, &model_path, &LlamaModelParams::default())
                     .map_err(|e| anyhow!("could not load the handwriting model: {e}"))?;
@@ -151,21 +159,42 @@ fn load(data_dir: &Path) -> Result<&'static Loaded> {
     loaded.as_ref().map_err(|e| anyhow!("{e}"))
 }
 
-/// Transcribe one page image (PNG bytes).
-pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<String> {
+/// How long one page took, for `eru reader test`.
+#[derive(Debug, Default)]
+pub struct Stats {
+    pub threads: i32,
+    pub load: Duration,
+    /// Tokens the model had to look at (nearly all of them are the image).
+    pub input_tokens: usize,
+    pub looking: Duration,
+    pub output_tokens: usize,
+    pub writing: Duration,
+}
+
+/// Transcribe one page image (PNG bytes). Blank pages give an empty text.
+pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<(String, Stats)> {
+    let mut stats = Stats {
+        threads: threads(),
+        ..Default::default()
+    };
+    let Some(image) = prep::prepare(png).context("could not open page image")? else {
+        return Ok((String::new(), stats));
+    };
+    let started = Instant::now();
     let l = load(data_dir)?;
+    stats.load = started.elapsed();
     let mut mtmd = l.mtmd.lock().map_err(|_| anyhow!("reader is busy"))?;
     let ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(8192))
         .with_n_batch(2048)
-        .with_n_threads(threads())
-        .with_n_threads_batch(threads());
+        .with_n_threads(stats.threads)
+        .with_n_threads_batch(stats.threads);
     let mut ctx = l
         .model
         .new_context(&l.backend, ctx_params)
         .map_err(|e| anyhow!("{e}"))?;
 
-    let bitmap = MtmdBitmap::from_buffer(&mtmd, png, false)
+    let bitmap = MtmdBitmap::from_image_data(image.width as u32, image.height as u32, &image.data)
         .map_err(|e| anyhow!("could not open page image: {e}"))?;
     let text = format!(
         "<|im_start|>user\n{}{prompt}<|im_end|>\n<|im_start|>assistant\n",
@@ -181,10 +210,15 @@ pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<String> {
             &[&bitmap],
         )
         .map_err(|e| anyhow!("{e}"))?;
+    stats.input_tokens = chunks.total_tokens();
+    let started = Instant::now();
     let mut n_past = chunks
         .eval_chunks(&mut mtmd, &mut ctx, 0, 0, 2048, true)
         .map_err(|e| anyhow!("{e}"))?;
 
+    stats.looking = started.elapsed();
+
+    let started = Instant::now();
     let vocab = l.model.vocab();
     let mut sampler = LlamaSampler::greedy();
     let mut batch = LlamaBatch::new(1, 1);
@@ -195,11 +229,21 @@ pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<String> {
         if vocab.is_eog(token) {
             break;
         }
-        out.extend(vocab.token_to_piece(token, false, None));
+        let piece = vocab.token_to_piece(token, false, None);
+        stats.output_tokens += 1;
+        let line_done = piece.contains(&b'\n');
+        out.extend(piece);
+        if line_done && let Some(i) = prep::repeat_start(&String::from_utf8_lossy(&out)) {
+            // Only whole lines are compared, so `out` is valid text here and `i` fits it.
+            out.truncate(i);
+            break;
+        }
         batch.clear();
         batch.add(token, n_past, &[0], true)?;
         ctx.decode(&mut batch).map_err(|e| anyhow!("{e}"))?;
         n_past += 1;
     }
-    Ok(String::from_utf8_lossy(&out).trim().to_string())
+    stats.writing = started.elapsed();
+    let text = String::from_utf8_lossy(&out);
+    Ok((prep::trim_filler(&text).to_string(), stats))
 }
