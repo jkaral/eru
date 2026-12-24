@@ -5,9 +5,11 @@ mod connect;
 mod db;
 mod detect;
 mod drive;
+mod http;
 mod ingest;
+mod lessons;
 mod pdfscan;
-#[cfg(feature = "builtin-reader")]
+#[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
 mod prep;
 mod reader;
 mod render;
@@ -64,13 +66,18 @@ enum Command {
     Index,
     /// Index, then keep watching the folders for changes.
     Watch,
-    /// Run the MCP server for Claude Code, Cursor or Claude Desktop (stdio).
+    /// Run the MCP server. AI apps start this themselves (stdio).
     Serve,
     /// Show settings and how many pages are indexed.
     Status,
-    /// Register eru with an AI app: claude-desktop, cursor or claude-code.
+    /// Register eru with an AI app: claude-desktop, chatgpt, cursor, claude-code or vscode.
     Connect {
-        /// claude-desktop | cursor | claude-code
+        /// claude-desktop | chatgpt | cursor | claude-code | vscode
+        app: String,
+    },
+    /// Remove eru from an AI app.
+    Disconnect {
+        /// claude-desktop | chatgpt | cursor | claude-code | vscode
         app: String,
     },
     /// The built-in handwriting reader.
@@ -129,9 +136,9 @@ fn main() -> Result<()> {
                 if !f.is_dir() {
                     bail!("{} is not a folder", f.display());
                 }
-                resolved.push(f.canonicalize()?);
+                resolved.push(config::full_path(&f)?);
             }
-            let mut cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+            let mut cfg = Config::load_or_new()?;
             cfg.folders = resolved;
             let path = cfg.save()?;
             println!("Saved settings to {}", path.display());
@@ -151,24 +158,31 @@ fn main() -> Result<()> {
                 db.page_count()?
             );
         }
-        Command::Watch => watch::run(&Config::load()?)?,
+        Command::Watch => {
+            Config::load()?;
+            watch::keep_up_to_date();
+        }
         Command::Serve => {
-            let cfg = Config::load()?;
+            let cfg = Config::load_or_new()?;
             tokio::runtime::Runtime::new()?.block_on(server::serve_stdio(cfg))?;
         }
-        Command::Connect { app } => connect::run(&app)?,
+        Command::Connect { app } => println!("{}", connect::run(&app)?),
+        Command::Disconnect { app } => {
+            connect::disconnect(&app)?;
+            println!("Removed eru from {app}. Restart the app to finish.");
+        }
         Command::Setup { yes } => setup::run(yes)?,
         Command::Reader {
             action: ReaderAction::Download,
         } => {
-            let cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+            let cfg = Config::load_or_new()?;
             download_reader(&cfg)?;
             println!("\nDone. Run `eru index` to read your handwritten pages.");
         }
         Command::Reader {
             action: ReaderAction::Test { file, page },
         } => {
-            let cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+            let cfg = Config::load_or_new()?;
             test_reader(&cfg, &file, page)?;
         }
         Command::Drive { action } => {

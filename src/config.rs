@@ -21,6 +21,9 @@ pub struct Config {
     /// Minutes of inactivity that end a study session.
     #[serde(default = "default_session_gap")]
     pub session_gap_minutes: i64,
+    /// How many minutes the user wants to study each week (0 = no goal).
+    #[serde(default)]
+    pub weekly_goal_minutes: i64,
     /// How handwriting is read.
     #[serde(default)]
     pub reader: ReaderConfig,
@@ -31,6 +34,24 @@ pub struct Config {
 
 fn default_session_gap() -> i64 {
     30
+}
+
+/// Windows writes full paths as `\\?\C:\...`, which many apps don't understand. Everywhere else,
+/// and for ordinary paths, this changes nothing.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// The full, real path of a file or folder that exists.
+pub fn full_path(path: &Path) -> std::io::Result<PathBuf> {
+    Ok(plain_path(path.canonicalize()?))
 }
 
 fn project_dirs() -> Result<ProjectDirs> {
@@ -54,7 +75,23 @@ impl Config {
                 path.display()
             )
         })?;
-        Ok(toml::from_str(&text)?)
+        let mut cfg: Config = toml::from_str(&text)
+            .with_context(|| format!("the settings file {} has a mistake in it", path.display()))?;
+        for f in &mut cfg.folders {
+            *f = plain_path(std::mem::take(f));
+        }
+        cfg.folders.dedup();
+        Ok(cfg)
+    }
+
+    /// The saved settings, or fresh ones when eru was never set up. A settings file that can't be
+    /// read is an error: starting over would forget the user's folders.
+    pub fn load_or_new() -> Result<Self> {
+        if Self::path()?.exists() {
+            Self::load()
+        } else {
+            Self::new(vec![])
+        }
     }
 
     pub fn save(&self) -> Result<PathBuf> {
@@ -77,6 +114,7 @@ impl Config {
             folders,
             data_dir: Self::default_data_dir()?,
             session_gap_minutes: default_session_gap(),
+            weekly_goal_minutes: 0,
             reader: Default::default(),
             drive: None,
         })
@@ -92,5 +130,21 @@ impl Config {
             .iter()
             .map(|p| p.as_path())
             .find(|root| file.starts_with(root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_windows_paths_plain() {
+        let plain = |p: &str| plain_path(p.into()).to_string_lossy().to_string();
+        assert_eq!(
+            plain(r"\\?\G:\My Drive\GoodNotes"),
+            r"G:\My Drive\GoodNotes"
+        );
+        assert_eq!(plain(r"\\?\UNC\nas\notes"), r"\\nas\notes");
+        assert_eq!(plain("/home/me/notes"), "/home/me/notes");
     }
 }

@@ -6,13 +6,14 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 ## Commands
 
-- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (dashboard, notebooks, review, activity, setup, search)
+- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (dashboard, lessons, progress, review, notebooks, AI apps, setup, search)
 - `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
-- `eru connect claude-desktop|cursor|claude-code`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
+- `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
 
 ## Code map (src/)
 
-- `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon), stores pages
+- `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon), stores pages. Files nothing could
+  read yet are tried again once there is a reader. Forgets deleted files, but not when their whole drive is missing
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)
@@ -22,14 +23,21 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - `prep.rs`: makes the built-in reader fast: crops blank paper, sizes the image, stops the model when it loops.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
 - `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
+  A handwritten page counts as revised when its picture changes, not when it is read better.
   Review schedule: `reviews_due` (waits of 1, 3, 7, 14, 30, 60 days); `reviews` holds "Reviewed" clicks
-- `server.rs`: MCP tools search_notes, get_recent_study_activity, get_weak_spots (rmcp)
-- `ui.rs` + `ui.html`: local web server (tiny_http) and the single-page UI (vanilla JS, no build step).
+- `lessons.rs`: courses (folders), lessons (every notebook until the user splits it up) and weekly study time
+- `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. Every call is
+  noted in `agent_calls`, which the AI Apps screen shows
+- `connect.rs`: edits each AI app's own settings file. ChatGPT desktop shares `~/.codex/config.toml` with Codex. Claude
+  Desktop from the Microsoft Store reads a private copy under `%LOCALAPPDATA%\Packages\Claude_*`, so both are written
+- `watch.rs`: one eru process at a time keeps the index up to date (`watch.lock`); it restarts when the settings change
+- `http.rs`: the small local web server. It replaced tiny_http, which could leave a request waiting forever
+- `ui.rs` + `ui.html`: the window's requests (only answers its own page: Host and Origin are checked) and the single-page UI (vanilla JS, no build step).
   Light grey page, white panels, one blue gradient, black pills, Inter. Loads nothing from the internet:
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
-- `detect.rs`, `setup.rs`, `connect.rs`, `watch.rs`, `config.rs`
+- `detect.rs`, `setup.rs`, `config.rs`
 
 ## Website (site/)
 
@@ -52,4 +60,5 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 2. Desktop app (Tauri): installer, tray icon, no console window; reuse `ui.html`
 3. Code signing (Windows SmartScreen, macOS Gatekeeper)
 4. Search by meaning (local embeddings), OneDrive/Dropbox direct sync, Apple Notes reader
-5. v2 web mode so claude.ai and ChatGPT can connect (HTTP + tunnel + sign-in)
+5. v2 web mode so claude.ai and chatgpt.com in a browser can connect (HTTP + tunnel + sign-in). This sends notes through a
+   tunnel service, so it needs the owner's decision

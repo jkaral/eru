@@ -47,6 +47,30 @@ pub fn prepare(png: &[u8]) -> Result<Option<Rgb>> {
     Ok(Some(shrink(&cropped, scale)))
 }
 
+/// AI apps refuse answers over about 1 MB, and pictures grow by a third on the way there.
+pub const MAX_ANSWER_IMAGE: usize = 600_000;
+
+/// A page picture of at most about `max` bytes to send to an AI app.
+pub fn for_assistant(png: Vec<u8>, max: usize) -> Result<Vec<u8>> {
+    if png.len() <= max {
+        return Ok(png);
+    }
+    let page = decode(&png)?;
+    let mut scale = 0.75;
+    loop {
+        let small = shrink(&page, scale);
+        let mut out = vec![];
+        let mut encoder = png::Encoder::new(&mut out, small.width as u32, small.height as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(&small.data)?;
+        if out.len() <= max || scale < 0.2 {
+            return Ok(out);
+        }
+        scale *= 0.75;
+    }
+}
+
 fn decode(bytes: &[u8]) -> Result<Rgb> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -234,6 +258,32 @@ mod tests {
         enc.set_color(png::ColorType::Rgb);
         enc.write_header().unwrap().write_image_data(&data).unwrap();
         out
+    }
+
+    #[test]
+    fn shrinks_pictures_that_are_too_big_to_send() {
+        let (w, h) = (1200usize, 1200usize);
+        let mut x = 1u32;
+        let noise: Vec<u8> = (0..w * h * 3)
+            .map(|_| {
+                x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                (x >> 24) as u8
+            })
+            .collect();
+        let mut png = vec![];
+        let mut enc = png::Encoder::new(&mut png, w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgb);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&noise)
+            .unwrap();
+        let small = for_assistant(png, MAX_ANSWER_IMAGE).unwrap();
+        assert!(small.len() <= MAX_ANSWER_IMAGE);
+        assert!(decode(&small).unwrap().width > 200);
+        assert_eq!(
+            for_assistant(page(100..110), MAX_ANSWER_IMAGE).unwrap(),
+            page(100..110)
+        );
     }
 
     #[test]

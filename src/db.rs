@@ -84,6 +84,54 @@ pub struct Review {
     pub times: usize,
 }
 
+/// One thing to learn, as saved by the user or by an AI app for them.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SavedLesson {
+    pub id: i64,
+    pub course: String,
+    pub title: String,
+    /// The notebook with its notes, and which pages of it (all pages when empty).
+    pub notebook: Option<String>,
+    pub first_page: Option<i64>,
+    pub last_page: Option<i64>,
+    /// "planned", "learning" or "learned".
+    pub status: String,
+    /// The day to learn it by, as YYYY-MM-DD.
+    pub due: Option<String>,
+}
+
+/// What the lesson and progress trackers need to know about one page.
+pub struct PageInfo {
+    pub notebook: String,
+    pub source_path: String,
+    pub page: i64,
+    pub revisions: i64,
+    pub flagged: bool,
+    pub last_changed: DateTime<Utc>,
+}
+
+/// One full page, for reading a notebook through.
+#[derive(Debug, Serialize)]
+pub struct PageText {
+    pub page: i64,
+    pub text: String,
+    pub handwritten: bool,
+    #[serde(skip)]
+    pub image_path: Option<String>,
+}
+
+/// One time an AI app used eru.
+#[derive(Debug, Serialize)]
+pub struct AgentCall {
+    pub at: String,
+    pub app: String,
+    pub tool: String,
+    pub detail: String,
+}
+
+/// How many of the AI apps' look-ups to remember.
+const KEEP_CALLS: i64 = 500;
+
 /// Days to wait after the 1st, 2nd, 3rd... day of study before looking at a notebook again.
 const REVIEW_AFTER: [i64; 6] = [1, 3, 7, 14, 30, 60];
 /// Notebooks untouched for longer than this are finished courses, not overdue reviews.
@@ -119,6 +167,24 @@ CREATE TABLE IF NOT EXISTS reviews (
     notebook TEXT NOT NULL,
     at       TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS lessons (
+    id         INTEGER PRIMARY KEY,
+    course     TEXT NOT NULL COLLATE NOCASE,
+    title      TEXT NOT NULL COLLATE NOCASE,
+    notebook   TEXT,
+    first_page INTEGER,
+    last_page  INTEGER,
+    status     TEXT NOT NULL,
+    due        TEXT,
+    UNIQUE (course, title)
+);
+CREATE TABLE IF NOT EXISTS agent_calls (
+    id     INTEGER PRIMARY KEY,
+    at     TEXT NOT NULL,
+    app    TEXT NOT NULL,
+    tool   TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS read_cache (
     image_hash TEXT NOT NULL,
     reader     TEXT NOT NULL,
@@ -147,17 +213,42 @@ impl Db {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;",
+            "PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;",
         )?;
-        conn.execute_batch(SCHEMA)?;
-        Ok(Self { conn })
+        Self::prepare(conn)
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+        Self::prepare(conn)
+    }
+
+    /// Create what's missing, and bring databases from older versions up to date.
+    fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        // Which reader read a file's handwriting. Added in 0.6.
+        let has_reader: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = 'reader')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_reader
+            && let Err(e) =
+                conn.execute_batch("ALTER TABLE files ADD COLUMN reader TEXT NOT NULL DEFAULT ''")
+            // Another eru process may have added it in the meantime.
+            && !e.to_string().contains("duplicate column")
+        {
+            return Err(e.into());
+        }
+        // Until 0.6, Windows paths were stored in their long form (\\?\C:\...).
+        if cfg!(windows) {
+            conn.execute_batch(
+                r"UPDATE OR IGNORE pages SET source_path = substr(source_path, 5) WHERE source_path GLOB '\\[?]\[A-Za-z]:*';
+                  UPDATE OR IGNORE files SET source_path = substr(source_path, 5) WHERE source_path GLOB '\\[?]\[A-Za-z]:*';",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -169,7 +260,14 @@ impl Db {
             .update(p.text.as_bytes())
             .update(b"\0")
             .update(p.fingerprint.as_bytes());
-        let hash = hasher.finalize().to_hex().to_string();
+        let with_text = hasher.finalize().to_hex().to_string();
+        // A handwritten page changed when its picture did. Reading the same picture better
+        // (say, after downloading the handwriting reader) is not the student rewriting it.
+        let hash = if p.handwritten && !p.fingerprint.is_empty() {
+            format!("image:{}", p.fingerprint)
+        } else {
+            with_text.clone()
+        };
         let now = at.to_rfc3339();
         let existing: Option<(i64, String)> = self
             .conn
@@ -181,7 +279,16 @@ impl Db {
             .optional()?;
 
         let id = match existing {
-            Some((_, old)) if old == hash => return Ok(false),
+            Some((id, old)) if old == hash || old == with_text => {
+                if hash != with_text {
+                    self.conn.execute(
+                        "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4
+                         WHERE id=?5 AND (text != ?1 OR hash != ?2 OR image_path IS NOT ?3)",
+                        params![p.text, hash, p.image_path, p.flagged, id],
+                    )?;
+                }
+                return Ok(false);
+            }
             Some((id, _)) => {
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4,
@@ -251,12 +358,42 @@ impl Db {
             .is_some())
     }
 
-    pub fn mark_file(&self, source_path: &str, size: i64, modified: i64) -> Result<()> {
+    /// Remember that a file was read, and which reader read its handwriting ("" for none).
+    pub fn mark_file(
+        &self,
+        source_path: &str,
+        size: i64,
+        modified: i64,
+        reader: &str,
+    ) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO files (source_path, size, modified) VALUES (?1, ?2, ?3)",
-            params![source_path, size, modified],
+            "INSERT OR REPLACE INTO files (source_path, size, modified, reader)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![source_path, size, modified, reader],
         )?;
         Ok(())
+    }
+
+    /// Have files whose handwriting nothing read yet looked at again, for example after the
+    /// handwriting reader was downloaded. A model also replaces Apple Vision's plainer reading.
+    /// Otherwise a different reader doesn't start over: that could take hours.
+    pub fn forget_unread(&self, reader: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM files WHERE (reader = '' OR (reader = 'apple' AND ?1 != 'apple'))
+             AND source_path IN
+             (SELECT source_path FROM pages WHERE handwritten = 1)",
+            params![reader],
+        )?;
+        Ok(())
+    }
+
+    /// Every file that has pages in the index.
+    pub fn sources(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT source_path FROM pages UNION SELECT source_path FROM files")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn cached_read(&self, image_hash: &str, reader: &str) -> Result<Option<String>> {
@@ -294,7 +431,12 @@ impl Db {
     }
 
     /// Keyword search, best matches first.
-    pub fn search(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
+    pub fn search(
+        &self,
+        query: &str,
+        notebook: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SearchHit>> {
         let fts_query = to_fts_query(query);
         if fts_query.is_empty() {
             return Ok(vec![]);
@@ -303,9 +445,10 @@ impl Db {
             "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path,
                     p.handwritten
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
-             WHERE pages_fts MATCH ?1 ORDER BY bm25(pages_fts) LIMIT ?2",
+             WHERE pages_fts MATCH ?1 AND (?3 IS NULL OR p.notebook = ?3)
+             ORDER BY bm25(pages_fts) LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![fts_query, limit], |r| {
+        let rows = stmt.query_map(params![fts_query, limit, notebook], |r| {
             Ok(SearchHit {
                 notebook: r.get(0)?,
                 page: r.get(1)?,
@@ -454,6 +597,144 @@ impl Db {
             .collect()
     }
 
+    /// Everything the lesson and progress trackers count from.
+    pub fn page_infos(&self) -> Result<Vec<PageInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT notebook, source_path, page, revisions, flagged, last_changed FROM pages
+             ORDER BY notebook, page",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(5)?,
+                    PageInfo {
+                        notebook: r.get(0)?,
+                        source_path: r.get(1)?,
+                        page: r.get(2)?,
+                        revisions: r.get(3)?,
+                        flagged: r.get(4)?,
+                        last_changed: Default::default(),
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(at, page)| {
+                Ok(PageInfo {
+                    last_changed: DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc),
+                    ..page
+                })
+            })
+            .collect()
+    }
+
+    /// The pages of a notebook from `first` to `last`, in full.
+    pub fn read_pages(&self, notebook: &str, first: i64, last: i64) -> Result<Vec<PageText>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT page, text, handwritten, image_path FROM pages
+             WHERE notebook = ?1 AND page BETWEEN ?2 AND ?3 ORDER BY page, source_path",
+        )?;
+        let rows = stmt.query_map(params![notebook, first, last], |r| {
+            Ok(PageText {
+                page: r.get(0)?,
+                text: r.get(1)?,
+                handwritten: r.get(2)?,
+                image_path: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn saved_lessons(&self) -> Result<Vec<SavedLesson>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, course, title, notebook, first_page, last_page, status, due
+             FROM lessons ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SavedLesson {
+                id: r.get(0)?,
+                course: r.get(1)?,
+                title: r.get(2)?,
+                notebook: r.get(3)?,
+                first_page: r.get(4)?,
+                last_page: r.get(5)?,
+                status: r.get(6)?,
+                due: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Add a lesson, or replace the saved one with the same course and title.
+    pub fn save_lesson(&self, l: &SavedLesson) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO lessons (course, title, notebook, first_page, last_page, status, due)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT (course, title) DO UPDATE SET notebook=?3, first_page=?4, last_page=?5,
+             status=?6, due=?7",
+            params![
+                l.course,
+                l.title,
+                l.notebook,
+                l.first_page,
+                l.last_page,
+                l.status,
+                l.due
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Save a lesson in place of the one with this id, if any.
+    pub fn replace_lesson(&self, id: Option<i64>, l: &SavedLesson) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(id) = id {
+            self.delete_lesson(id)?;
+        }
+        self.save_lesson(l)?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn delete_lesson(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM lessons WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Note that an AI app used eru, so the user can see what it looked up.
+    pub fn log_call(&self, at: DateTime<Utc>, app: &str, tool: &str, detail: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO agent_calls (at, app, tool, detail) VALUES (?1, ?2, ?3, ?4)",
+            params![at.to_rfc3339(), app, tool, detail],
+        )?;
+        self.conn.execute(
+            "DELETE FROM agent_calls WHERE id <= (SELECT MAX(id) FROM agent_calls) - ?1",
+            params![KEEP_CALLS],
+        )?;
+        Ok(())
+    }
+
+    /// What AI apps did with eru, newest first.
+    pub fn agent_calls(&self, limit: i64) -> Result<Vec<AgentCall>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT at, app, tool, detail FROM agent_calls ORDER BY id DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit], |r| {
+            Ok(AgentCall {
+                at: r.get(0)?,
+                app: r.get(1)?,
+                tool: r.get(2)?,
+                detail: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn clear_agent_calls(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM agent_calls", [])?;
+        Ok(())
+    }
+
     /// Is this path one of eru's own page images?
     pub fn is_page_image(&self, path: &str) -> Result<bool> {
         Ok(self
@@ -581,13 +862,67 @@ mod tests {
         db.upsert_page(&page("Dijkstra: min-heap, O(E log V)", 1, false), t0)?;
         db.upsert_page(&page("Red-black trees? review", 2, true), t0)?;
 
-        let hits = db.search("dijkstra heap", 5)?;
+        let hits = db.search("dijkstra heap", None, 5)?;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].page, 1);
 
         let weak = db.weak_spots(3, 10)?;
         assert_eq!(weak[0].page, 2, "flagged pages come first");
         assert_eq!(weak[1].revisions, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn reading_the_same_handwriting_better_is_not_a_revision() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let t0 = Utc::now();
+        let hand = |text, fingerprint| PageInput {
+            handwritten: true,
+            fingerprint,
+            ..page(text, 1, false)
+        };
+        db.upsert_page(&hand("Dijkstna", "a"), t0)?;
+        assert!(!db.upsert_page(&hand("Dijkstra", "a"), t0)?);
+        assert_eq!(db.search("dijkstra", None, 5)?.len(), 1);
+        assert_eq!(db.page_infos()?[0].revisions, 1);
+        assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), t0)?);
+        assert_eq!(db.page_infos()?[0].revisions, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_reader_gets_the_pages_nothing_read_yet() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(
+            &PageInput {
+                handwritten: true,
+                fingerprint: "a",
+                ..page("", 1, false)
+            },
+            Utc::now(),
+        )?;
+        db.mark_file("/n/alg.pdf", 1, 2, "")?;
+        db.forget_unread("builtin")?;
+        assert!(!db.file_unchanged("/n/alg.pdf", 1, 2)?);
+        // Once read, even a page that turned out blank isn't read again.
+        db.mark_file("/n/alg.pdf", 1, 2, "builtin")?;
+        db.forget_unread("builtin")?;
+        assert!(db.file_unchanged("/n/alg.pdf", 1, 2)?);
+        Ok(())
+    }
+
+    #[test]
+    fn opens_a_database_from_an_older_version() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("eru.db");
+        Connection::open(&path)?.execute_batch(
+            "CREATE TABLE files (source_path TEXT PRIMARY KEY, size INTEGER NOT NULL,
+             modified INTEGER NOT NULL); INSERT INTO files VALUES ('/n/alg.pdf', 1, 2);",
+        )?;
+        let db = Db::open(&path)?;
+        assert!(db.file_unchanged("/n/alg.pdf", 1, 2)?);
+        db.mark_file("/n/alg.pdf", 1, 3, "builtin")?;
+        Db::open(&path)?;
         Ok(())
     }
 

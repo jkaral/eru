@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
-use crate::config::Config;
+use crate::config::{Config, full_path};
 use crate::db::Db;
 use crate::drive::{self, DriveConfig};
 use crate::{connect, detect, ingest, reader};
@@ -56,7 +56,7 @@ pub fn run(yes: bool) -> Result<()> {
     let home = directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
         .unwrap_or_default();
-    let mut cfg = Config::load().or_else(|_| Config::new(vec![]))?;
+    let mut cfg = Config::load_or_new()?;
 
     println!("\n== 1. Your notes ==\n");
     let found: Vec<_> = detect::find(&home)
@@ -88,7 +88,7 @@ pub fn run(yes: bool) -> Result<()> {
             break;
         }
         let path = PathBuf::from(extra.trim_matches('"'));
-        match path.canonicalize() {
+        match full_path(&path) {
             Ok(path) if path.is_dir() => cfg.folders.push(path),
             _ => println!("  That isn't a folder on this computer."),
         }
@@ -105,31 +105,21 @@ pub fn run(yes: bool) -> Result<()> {
     cfg.save()?;
 
     println!("\n== 3. Your AI apps ==\n");
-    let base = directories::BaseDirs::new();
-    let apps = [
-        (
-            "claude-desktop",
-            "Claude Desktop",
-            base.as_ref()
-                .is_some_and(|b| b.config_dir().join("Claude").is_dir()),
-        ),
-        ("cursor", "Cursor", home.join(".cursor").is_dir()),
-        ("claude-code", "Claude Code", which("claude")),
-    ];
     let mut any = false;
-    for (id, name, installed) in apps {
-        if installed {
+    for app in connect::APPS {
+        if connect::is_installed(app.id) {
             any = true;
-            if p.confirm(&format!("Connect eru to {name}?"), true)
-                && let Err(e) = connect::run(id)
-            {
-                println!("  Couldn't connect {name}: {e}");
+            if p.confirm(&format!("Connect eru to {}?", app.name), true) {
+                match connect::run(app.id) {
+                    Ok(next) => println!("  {next}"),
+                    Err(e) => println!("  Couldn't connect {}: {e}", app.name),
+                }
             }
         }
     }
     if !any {
         println!(
-            "No AI apps found. Later, run `eru connect claude-desktop` (or cursor / claude-code)."
+            "No AI apps found. Later, run `eru connect claude-desktop` (or chatgpt, cursor, claude-code, vscode)."
         );
     }
 
