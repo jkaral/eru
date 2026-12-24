@@ -1,16 +1,24 @@
 name: Release
 
 # Publish a release on GitHub (Releases > Draft a new release, tag e.g. v0.2.0)
-# and this attaches downloads for macOS, Windows and Linux to it.
+# and this attaches the installers and downloads for macOS, Windows and Linux to it.
+# Pull requests that touch packaging build and try out the same files without publishing them.
 on:
   release:
     types: [published]
   workflow_dispatch:
+  pull_request:
+    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The `eru` program itself.
   build:
     strategy:
       matrix:
@@ -24,22 +32,27 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             name: eru-windows-x64
-          - os: ubuntu-latest
+          # An old Ubuntu on purpose: programs built on a new one don't start on older systems.
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             name: eru-linux-x64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --target ${{ matrix.target }}
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
         env:
           # Optional: a Google OAuth "Desktop app" client, so users can sign in to Drive
           # without making their own. Set these in Settings > Secrets > Actions.
           ERU_GOOGLE_CLIENT_ID: ${{ secrets.ERU_GOOGLE_CLIENT_ID }}
           ERU_GOOGLE_CLIENT_SECRET: ${{ secrets.ERU_GOOGLE_CLIENT_SECRET }}
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
       - name: Package (macOS, Linux)
         if: runner.os != 'Windows'
         run: |
@@ -59,13 +72,135 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}.*
 
+  # The desktop app: a window around `eru`, with an installer.
+  desktop:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            name: eru-macos.dmg
+            target: universal-apple-darwin
+            bundle: dmg
+          - os: windows-latest
+            name: eru-windows-setup.exe
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+          - os: ubuntu-22.04
+            name: eru-linux-x64.deb
+            target: x86_64-unknown-linux-gnu
+            bundle: deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Window library (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eru-${{ runner.os == 'macOS' && 'macos' || runner.os == 'Windows' && 'windows' || 'linux' }}-*
+          merge-multiple: true
+          path: downloads
+      - name: Put eru inside the app
+        run: |
+          mkdir -p desktop/binaries
+          cd downloads
+          case "$RUNNER_OS" in
+            macOS)
+              mkdir arm intel
+              tar -xzf eru-macos-apple-silicon.tar.gz -C arm
+              tar -xzf eru-macos-intel.tar.gz -C intel
+              for a in aarch64:arm x86_64:intel; do cp ${a#*:}/eru ../desktop/binaries/eru-${a%:*}-apple-darwin; done
+              lipo -create arm/eru intel/eru -output ../desktop/binaries/eru-universal-apple-darwin ;;
+            Windows)
+              7z x eru-windows-x64.zip
+              cp eru.exe ../desktop/binaries/eru-${{ matrix.target }}.exe ;;
+            Linux)
+              tar -xzf eru-linux-x64.tar.gz
+              cp eru ../desktop/binaries/eru-${{ matrix.target }} ;;
+          esac
+      # Optional: with an Apple Developer ID, macOS opens eru without a warning. See desktop/README.md.
+      - name: Apple signing
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || { echo "$v isn't set, so this app won't have an Apple signature."; exit 0; }
+          done
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            { echo "$v<<END_OF_VALUE"; echo "${!v}"; echo END_OF_VALUE; } >> "$GITHUB_ENV"
+          done
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
+          cargo test --locked
+          npx -y @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --config "{\"version\":\"$version\"}" -- --locked
+          cp target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'nsis' && 'exe' || matrix.bundle }} ../${{ matrix.name }}
+          ls -l ../${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}
+
+  # Install it like a user would, open it, and remove it again.
+  try:
+    needs: desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: eru-windows-setup.exe }
+          - { os: macos-latest, name: eru-macos.dmg }
+          - { os: macos-15-intel, name: eru-macos.dmg }
+          - { os: ubuntu-22.04, name: eru-linux-x64.deb }
+          - { os: ubuntu-24.04, name: eru-linux-x64.deb }
+          - { os: ubuntu-26.04, name: eru-linux-x64.deb }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: desktop/try/windows.ps1 ${{ matrix.name }}
+      - if: runner.os != 'Windows'
+        run: bash desktop/try/${{ runner.os == 'macOS' && 'macos' || 'linux' }}.sh ${{ matrix.name }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-${{ matrix.os }}
+          path: screenshot.png
+          if-no-files-found: ignore
+
   publish:
     if: github.event_name == 'release'
-    needs: build
+    needs: [build, desktop, try]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: eru-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:

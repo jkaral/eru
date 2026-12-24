@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "eru",
+  "mainBinaryName": "eru-app",
+  "identifier": "io.github.jkaral.eru",
+  "build": { "frontendDist": "start" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": {
+    "active": true,
+    "category": "Education",
+    "publisher": "eru",
+    "copyright": "MIT License",
+    "homepage": "https://github.com/jkaral/eru",
+    "license": "MIT",
+    "shortDescription": "Your notes, available to your AI assistant",
+    "longDescription": "eru reads your handwritten and typed notes on your own computer and makes them available to AI apps such as Claude and Cursor.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "externalBin": ["binaries/eru"],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": { "installMode": "currentUser", "installerHooks": "windows/hooks.nsh" }
+    },
+    "linux": {
+      "deb": { "depends": ["libstdc++6"], "section": "education" }
+    }
+  }
+}

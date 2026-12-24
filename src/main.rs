@@ -49,6 +49,9 @@ enum Command {
         /// Don't open the browser automatically.
         #[arg(long)]
         no_open: bool,
+        /// Used by the desktop app: don't open the browser, and stop when the app does.
+        #[arg(long, hide = true)]
+        app: bool,
     },
     /// Guided setup: find your note folders, connect Google Drive and your AI apps, index.
     Setup {
@@ -128,8 +131,14 @@ fn main() -> Result<()> {
     match Cli::parse().command.unwrap_or(Command::Ui {
         port: None,
         no_open: false,
+        app: false,
     }) {
-        Command::Ui { port, no_open } => ui::run(port, !no_open)?,
+        Command::Ui { port, no_open, app } => {
+            if app {
+                stop_when_stdin_closes();
+            }
+            ui::run(port, !no_open && !app)?
+        }
         Command::Init { folders } => {
             let mut resolved = vec![];
             for f in folders {
@@ -219,6 +228,15 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The desktop app holds the other end of standard input. When it goes away for any reason,
+/// even a crash, so does this process.
+fn stop_when_stdin_closes() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        std::process::exit(0);
+    });
 }
 
 #[cfg(feature = "builtin-reader")]
