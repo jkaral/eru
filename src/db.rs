@@ -1,9 +1,10 @@
 //! The SQLite store: pages, their revision history, edit events and keyword search.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -59,6 +60,35 @@ pub struct WeakSpot {
     pub snippet: String,
 }
 
+/// One notebook, for the notebook list and the card stack.
+#[derive(Debug, Serialize)]
+pub struct Notebook {
+    pub notebook: String,
+    pub pages: i64,
+    pub handwritten: i64,
+    pub revisions: i64,
+    pub last_touched: String,
+    /// The image of its most revised page, if it has page images.
+    pub image: Option<String>,
+}
+
+/// Where a notebook stands in its review schedule.
+#[derive(Debug, Serialize)]
+pub struct Review {
+    pub notebook: String,
+    pub last_studied: DateTime<Utc>,
+    pub days_ago: i64,
+    /// Days past the date it should have been looked at again (0 = due today).
+    pub overdue: i64,
+    /// On how many different days it was studied so far.
+    pub times: usize,
+}
+
+/// Days to wait after the 1st, 2nd, 3rd... day of study before looking at a notebook again.
+const REVIEW_AFTER: [i64; 6] = [1, 3, 7, 14, 30, 60];
+/// Notebooks untouched for longer than this are finished courses, not overdue reviews.
+const REVIEW_WINDOW: i64 = 120;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS pages (
     id           INTEGER PRIMARY KEY,
@@ -84,6 +114,10 @@ CREATE TABLE IF NOT EXISTS files (
     source_path TEXT PRIMARY KEY,
     size        INTEGER NOT NULL,
     modified    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reviews (
+    notebook TEXT NOT NULL,
+    at       TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS read_cache (
     image_hash TEXT NOT NULL,
@@ -301,7 +335,7 @@ impl Db {
 
         let gap = Duration::minutes(gap_minutes);
         let mut out: Vec<StudySession> = vec![];
-        let mut pages: std::collections::HashSet<i64> = Default::default();
+        let mut pages: HashSet<i64> = Default::default();
         for (notebook, at, page_id) in events {
             let at = DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc);
             match out.last_mut() {
@@ -355,24 +389,69 @@ impl Db {
         Ok(out)
     }
 
-    /// Page count, total revisions and the best page image (most revised handwritten page)
-    /// for one notebook.
-    pub fn notebook_card(&self, notebook: &str) -> Result<(i64, i64, Option<String>)> {
-        let (pages, revisions): (i64, i64) = self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(revisions), 0) FROM pages WHERE notebook = ?1",
-            params![notebook],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+    /// Every notebook, most recently changed first.
+    pub fn notebooks(&self) -> Result<Vec<Notebook>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT notebook, COUNT(*), SUM(handwritten), SUM(revisions), MAX(last_changed),
+                    (SELECT image_path FROM pages i WHERE i.notebook = p.notebook
+                     AND image_path IS NOT NULL ORDER BY revisions DESC, page LIMIT 1)
+             FROM pages p GROUP BY notebook ORDER BY MAX(last_changed) DESC, notebook",
         )?;
-        let image = self
-            .conn
-            .query_row(
-                "SELECT image_path FROM pages WHERE notebook = ?1 AND image_path IS NOT NULL
-                 ORDER BY revisions DESC, page LIMIT 1",
-                params![notebook],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok((pages, revisions, image))
+        let rows = stmt.query_map([], |r| {
+            Ok(Notebook {
+                notebook: r.get(0)?,
+                pages: r.get(1)?,
+                handwritten: r.get(2)?,
+                revisions: r.get(3)?,
+                last_touched: r.get(4)?,
+                image: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How many pages were first seen since `since`.
+    pub fn pages_added(&self, since: DateTime<Utc>) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM pages WHERE first_seen >= ?1",
+            params![since.to_rfc3339()],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// How many pages are marked for review, and how many others were revised a lot.
+    pub fn weak_counts(&self, min_revisions: i64) -> Result<(i64, i64)> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(SUM(flagged = 1), 0),
+                    COALESCE(SUM(flagged = 0 AND revisions >= ?1), 0) FROM pages",
+            params![min_revisions],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    /// Record that the user went over a notebook without editing it.
+    pub fn mark_reviewed(&self, notebook: &str, at: DateTime<Utc>) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO reviews (notebook, at) SELECT ?1, ?2
+             WHERE EXISTS (SELECT 1 FROM pages WHERE notebook = ?1)",
+            params![notebook, at.to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// Every edit and review: which notebook, and when.
+    pub fn study_times(&self) -> Result<Vec<(String, DateTime<Utc>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.notebook, e.at FROM events e JOIN pages p ON p.id = e.page_id
+             UNION SELECT notebook, at FROM reviews
+             WHERE notebook IN (SELECT notebook FROM pages)",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(n, at)| Ok((n, DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc))))
+            .collect()
     }
 
     /// Is this path one of eru's own page images?
@@ -406,6 +485,61 @@ impl Db {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+/// Notebooks due for another look, most overdue first. The wait grows each day a notebook is
+/// studied, as in spaced repetition.
+pub fn reviews_due<Tz: TimeZone>(
+    times: &[(String, DateTime<Utc>)],
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Vec<Review> {
+    let mut by_notebook: HashMap<&str, (DateTime<Utc>, HashSet<NaiveDate>)> = HashMap::new();
+    for (notebook, at) in times {
+        let (last, days) = by_notebook
+            .entry(notebook)
+            .or_insert_with(|| (*at, HashSet::new()));
+        *last = (*last).max(*at);
+        days.insert(at.with_timezone(tz).date_naive());
+    }
+    let today = now.with_timezone(tz).date_naive();
+    let mut out: Vec<Review> = by_notebook
+        .into_iter()
+        .filter_map(|(notebook, (last, days))| {
+            let days_ago = (today - last.with_timezone(tz).date_naive()).num_days();
+            let wait = REVIEW_AFTER[days.len().min(REVIEW_AFTER.len()) - 1];
+            (days_ago >= wait && days_ago <= REVIEW_WINDOW).then(|| Review {
+                notebook: notebook.to_string(),
+                last_studied: last,
+                days_ago,
+                overdue: days_ago - wait,
+                times: days.len(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (b.overdue, &a.notebook).cmp(&(a.overdue, &b.notebook)));
+    out
+}
+
+/// Days studied in a row up to today, and the longest run ever. Not having studied yet today
+/// doesn't end the streak.
+pub fn streak(days: &BTreeSet<NaiveDate>, today: NaiveDate) -> (i64, i64) {
+    let (mut best, mut run) = (0, 0);
+    let mut previous: Option<NaiveDate> = None;
+    for &day in days {
+        run = if previous.is_some_and(|p| p.succ_opt() == Some(day)) {
+            run + 1
+        } else {
+            1
+        };
+        best = best.max(run);
+        previous = Some(day);
+    }
+    let current = match previous {
+        Some(p) if (today - p).num_days() <= 1 => run,
+        _ => 0,
+    };
+    (current, best)
 }
 
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match.
@@ -469,5 +603,30 @@ mod tests {
         assert_eq!(s[1].pages_touched, 2);
         assert_eq!(s[1].minutes, 20);
         Ok(())
+    }
+
+    #[test]
+    fn review_waits_grow_and_marking_reviewed_resets_them() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let now = Utc::now();
+        db.upsert_page(&page("a", 1, false), now - Duration::days(5))?;
+        let due = reviews_due(&db.study_times()?, now, &Utc);
+        assert_eq!((due[0].times, due[0].overdue), (1, 4));
+        db.mark_reviewed("Algorithms", now - Duration::days(2))?;
+        // Studied on two days now, so the wait is 3 days and only 2 have passed.
+        assert!(reviews_due(&db.study_times()?, now, &Utc).is_empty());
+        db.mark_reviewed("No such notebook", now)?;
+        assert_eq!(db.study_times()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn counts_streaks() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 3, d).unwrap();
+        let days = BTreeSet::from([1, 2, 3, 4, 8, 9].map(day));
+        assert_eq!(streak(&days, day(9)), (2, 4));
+        assert_eq!(streak(&days, day(10)), (2, 4), "today isn't over yet");
+        assert_eq!(streak(&days, day(11)), (0, 4));
+        assert_eq!(streak(&BTreeSet::new(), day(1)), (0, 0));
     }
 }

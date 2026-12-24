@@ -11,6 +11,9 @@ use crate::reader::ReaderConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    /// What eru calls the user in its window (optional).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// Folders that hold notes: a Goodnotes/Notability backup folder, an Obsidian vault, etc.
     pub folders: Vec<PathBuf>,
     /// Where the database and page images live.
@@ -70,6 +73,7 @@ impl Config {
     /// A config with default settings for these folders.
     pub fn new(folders: Vec<PathBuf>) -> Result<Self> {
         Ok(Config {
+            name: String::new(),
             folders,
             data_dir: Self::default_data_dir()?,
             session_gap_minutes: default_session_gap(),
