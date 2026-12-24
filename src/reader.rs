@@ -53,6 +53,15 @@ sketch or figure, write [Diagram: ...] with a short description of what it shows
 arrows; if it is a flowchart, graph or tree, also give it as a Mermaid code block. If a word is \
 unreadable, write [?]. Output only the transcription.";
 
+/// The built-in model is much smaller than the Ollama one. Asked for every diagram, it invents
+/// them on pages that have none, so it gets a plainer prompt.
+#[cfg(feature = "builtin-reader")]
+const BUILTIN_PROMPT: &str = "Transcribe this page of handwritten study notes exactly as written, \
+top to bottom, keeping headings and lists. Write each line once. Write math in LaTeX between $ \
+signs. If a word is unreadable, write [?]. If there is a drawing, describe it in one line \
+starting with [Diagram: and naming its labels and arrows. Do not summarize or add anything that \
+is not on the page.";
+
 #[derive(Debug, Clone)]
 pub enum Reader {
     /// The vision model built into eru (downloaded once).
@@ -111,9 +120,10 @@ impl Reader {
     }
 
     /// A short id stored with cached results, so switching readers re-reads pages.
+    /// Raise the number at the end when the built-in reader's prompt or image size changes.
     pub fn id(&self) -> String {
         match self {
-            Reader::Builtin { .. } => "builtin:qwen3-vl-2b".into(),
+            Reader::Builtin { .. } => "builtin:qwen3-vl-2b:2".into(),
             Reader::Apple => "apple".into(),
             Reader::Ollama { model, .. } => format!("ollama:{model}"),
             Reader::None => "none".into(),
@@ -146,9 +156,17 @@ pub fn builtin_installed(_: &std::path::Path) -> bool {
 
 #[cfg(feature = "builtin-reader")]
 fn builtin_read(data_dir: &std::path::Path, png: &[u8]) -> Result<String> {
-    Ok(strip_thinking(&crate::vlm::read(data_dir, png, PROMPT)?)
-        .trim()
-        .to_string())
+    Ok(builtin_read_timed(data_dir, png)?.0)
+}
+
+/// Read a page with the built-in reader and say how long each step took.
+#[cfg(feature = "builtin-reader")]
+pub fn builtin_read_timed(
+    data_dir: &std::path::Path,
+    png: &[u8],
+) -> Result<(String, crate::vlm::Stats)> {
+    let (text, stats) = crate::vlm::read(data_dir, png, BUILTIN_PROMPT)?;
+    Ok((strip_thinking(&text).trim().to_string(), stats))
 }
 #[cfg(not(feature = "builtin-reader"))]
 fn builtin_read(_: &std::path::Path, _: &[u8]) -> Result<String> {
