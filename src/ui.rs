@@ -75,7 +75,20 @@ fn handle(mut req: Request) -> Result<()> {
             return Ok(req.respond(Response::from_string(PAGE).with_header(html))?);
         }
         (Method::Get, "/api/state") => state(),
-        (Method::Get, "/api/stats") => stats(),
+        (Method::Get, "/api/stats") => stats(param(query, "days").parse().unwrap_or(7)),
+        (Method::Get, "/api/image") => {
+            // Only serve page images eru made itself.
+            let path = param(query, "path");
+            let cfg = config()?;
+            let ok = Db::open(&cfg.db_path())?.is_page_image(&path)?;
+            return match (ok, std::fs::read(&path)) {
+                (true, Ok(bytes)) => {
+                    let png = Header::from_bytes("Content-Type", "image/png").unwrap();
+                    Ok(req.respond(Response::from_data(bytes).with_header(png))?)
+                }
+                _ => Ok(req.respond(Response::from_string("not found").with_status_code(404))?),
+            };
+        }
         (Method::Get, "/api/search") => search(&param(query, "q")),
         (Method::Post, "/api/folders/add") => edit_folders(&body, true),
         (Method::Post, "/api/folders/remove") => edit_folders(&body, false),
@@ -176,39 +189,76 @@ fn state() -> Result<Value> {
     }))
 }
 
-fn stats() -> Result<Value> {
+fn stats(days: i64) -> Result<Value> {
+    let days = days.clamp(1, 3650);
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
     let now = Utc::now();
-    let sessions = db.sessions(now - Duration::days(7), cfg.session_gap_minutes)?;
+    let sessions = db.sessions(now - Duration::days(days), cfg.session_gap_minutes)?;
 
-    let mut by_notebook: BTreeMap<String, i64> = BTreeMap::new();
-    let mut by_day = [0i64; 7]; // index 6 = today
+    // Bars: one per day for short ranges, one per week for longer ones.
+    let step = if days <= 14 { 1 } else { 7 };
+    let buckets = ((days + step - 1) / step) as usize;
     let today = Local::now().date_naive();
+    let mut bars = vec![0i64; buckets];
+    let mut by_notebook: BTreeMap<String, i64> = BTreeMap::new();
+    // Study heat: weekday (Mon = 0) by hour of day.
+    let mut heat = vec![vec![0i64; 24]; 7];
     for s in &sessions {
         *by_notebook.entry(s.notebook.clone()).or_default() += s.minutes;
-        let day = s.started.with_timezone(&Local).date_naive();
-        let ago = (today - day).num_days();
-        if (0..7).contains(&ago) {
-            by_day[6 - ago as usize] += s.minutes;
+        let local = s.started.with_timezone(&Local);
+        let ago = (today - local.date_naive()).num_days();
+        if (0..days).contains(&ago) {
+            bars[buckets - 1 - (ago / step) as usize] += s.minutes;
         }
+        use chrono::{Datelike, Timelike};
+        heat[local.weekday().num_days_from_monday() as usize][local.hour() as usize] += s.minutes;
     }
-    let mut top: Vec<(String, i64)> = by_notebook.into_iter().collect();
-    top.sort_by_key(|(_, m)| -m);
-    let days: Vec<Value> = (0..7)
+    let bars: Vec<Value> = (0..buckets)
         .map(|i| {
-            let d = today - Duration::days(6 - i as i64);
-            json!({ "label": d.format("%a").to_string(), "minutes": by_day[i] })
+            let end = today - Duration::days(((buckets - 1 - i) as i64) * step);
+            let label = if step == 1 {
+                end.format("%a").to_string()
+            } else {
+                end.format("%b %-d").to_string()
+            };
+            json!({ "label": label, "minutes": bars[i] })
         })
         .collect();
+    let mut top: Vec<(String, i64)> = by_notebook.into_iter().collect();
+    top.sort_by_key(|(_, m)| -m);
+    let card = match top.first() {
+        Some((nb, minutes)) => {
+            let (pages, revisions, image) = db.notebook_card(nb)?;
+            json!({ "notebook": nb, "minutes": minutes, "pages": pages, "revisions": revisions,
+                    "image": image.map(|p| format!("/api/image?path={}", encode(&p))) })
+        }
+        None => Value::Null,
+    };
     Ok(json!({
-        "week_minutes": sessions.iter().map(|s| s.minutes).sum::<i64>(),
-        "sessions": sessions.len(),
-        "top_notebooks": top.iter().take(5).map(|(n, m)| json!({ "notebook": n, "minutes": m })).collect::<Vec<_>>(),
         "days": days,
+        "minutes": sessions.iter().map(|s| s.minutes).sum::<i64>(),
+        "sessions": sessions.len(),
+        "notebooks": top.len(),
+        "top_card": card,
+        "top_notebooks": top.iter().take(6).map(|(n, m)| json!({ "notebook": n, "minutes": m })).collect::<Vec<_>>(),
+        "bars": bars,
+        "heat": heat,
         "weak_spots": db.weak_spots(3, 6)?,
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
     }))
+}
+
+fn encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 fn search(q: &str) -> Result<Value> {

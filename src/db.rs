@@ -355,6 +355,39 @@ impl Db {
         Ok(out)
     }
 
+    /// Page count, total revisions and the best page image (most revised handwritten page)
+    /// for one notebook.
+    pub fn notebook_card(&self, notebook: &str) -> Result<(i64, i64, Option<String>)> {
+        let (pages, revisions): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(revisions), 0) FROM pages WHERE notebook = ?1",
+            params![notebook],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let image = self
+            .conn
+            .query_row(
+                "SELECT image_path FROM pages WHERE notebook = ?1 AND image_path IS NOT NULL
+                 ORDER BY revisions DESC, page LIMIT 1",
+                params![notebook],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok((pages, revisions, image))
+    }
+
+    /// Is this path one of eru's own page images?
+    pub fn is_page_image(&self, path: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM pages WHERE image_path = ?1 LIMIT 1",
+                params![path],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
     /// Pages revised often or marked for review, most worrying first.
     pub fn weak_spots(&self, min_revisions: i64, limit: i64) -> Result<Vec<WeakSpot>> {
         let mut stmt = self.conn.prepare(
