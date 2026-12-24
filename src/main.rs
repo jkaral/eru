@@ -5,6 +5,7 @@ mod connect;
 mod db;
 mod detect;
 mod drive;
+mod http;
 mod ingest;
 mod lessons;
 mod pdfscan;

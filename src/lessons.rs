@@ -243,8 +243,28 @@ fn measure(lesson: &mut Lesson, pages: &[&PageInfo]) {
     }
 }
 
-/// Save a lesson, filling in what the input leaves out from the lesson as it is now.
-pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
+/// Save a lesson exactly as given. With an `id` this replaces that lesson, else it is a new one.
+pub fn put(db: &Db, id: Option<i64>, input: &LessonInput) -> Result<()> {
+    let (course, title) = names(input)?;
+    let taken = db
+        .saved_lessons()?
+        .iter()
+        .any(|l| same(&l.course, &course) && same(&l.title, &title) && Some(l.id) != id);
+    if taken {
+        bail!("{course} already has a lesson called \"{title}\".");
+    }
+    let mut l = SavedLesson {
+        course,
+        title,
+        status: "planned".into(),
+        ..Default::default()
+    };
+    fill(db, &mut l, input)?;
+    // Under its old name it would stay behind as a second lesson.
+    db.replace_lesson(id, &l)
+}
+
+fn names(input: &LessonInput) -> Result<(String, String)> {
     let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let (course, title) = (clean(&input.course), clean(&input.title));
     if course.is_empty() || title.is_empty() {
@@ -253,6 +273,12 @@ pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
     if course.chars().count() > 120 || title.chars().count() > 200 {
         bail!("That name is too long.");
     }
+    Ok((course, title))
+}
+
+/// Save a lesson, filling in what the input leaves out from the lesson as it is now.
+pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
+    let (course, title) = names(input)?;
     let today = Utc::now().date_naive();
     let now = courses(db, &[], today)?
         .into_iter()
@@ -273,6 +299,12 @@ pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
     } else if input.notebook.as_deref().is_some_and(|n| !n.is_empty()) {
         l.status = "learning".into();
     }
+    fill(db, &mut l, input)?;
+    db.save_lesson(&l)
+}
+
+/// Copy what the input says into a lesson, checking that it makes sense.
+fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
     if let Some(n) = input.notebook.as_deref().filter(|n| !n.trim().is_empty()) {
         let n = find_notebook(db, n)?;
         if l.notebook.as_ref() != Some(&n) {
@@ -306,7 +338,7 @@ pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
             bail!("Write the date as YYYY-MM-DD, for example 2027-01-31.");
         };
     }
-    db.save_lesson(&l)
+    Ok(())
 }
 
 /// Find a notebook from what someone calls it: its full name, its short name, or part of it.
@@ -464,6 +496,18 @@ mod tests {
         assert_eq!(l.due.as_deref(), Some("2026-03-10"));
         assert_eq!(l.notebook.as_deref(), Some("CS 101/tries"));
         assert!(!l.late);
+        Ok(())
+    }
+
+    #[test]
+    fn editing_a_lesson_replaces_it() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        put(&db, None, &input("CS 101", "Tries"))?;
+        assert!(put(&db, None, &input("cs 101", "tries")).is_err(), "taken");
+        let id = db.saved_lessons()?[0].id;
+        put(&db, Some(id), &input("CS 101", "Prefix trees"))?;
+        let saved = db.saved_lessons()?;
+        assert_eq!((saved.len(), saved[0].title.as_str()), (1, "Prefix trees"));
         Ok(())
     }
 

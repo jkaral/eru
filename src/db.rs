@@ -213,7 +213,7 @@ impl Db {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000;",
+            "PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;",
         )?;
         Self::prepare(conn)
     }
@@ -683,6 +683,16 @@ impl Db {
             ],
         )?;
         Ok(())
+    }
+
+    /// Save a lesson in place of the one with this id, if any.
+    pub fn replace_lesson(&self, id: Option<i64>, l: &SavedLesson) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        if let Some(id) = id {
+            self.delete_lesson(id)?;
+        }
+        self.save_lesson(l)?;
+        Ok(tx.commit()?)
     }
 
     pub fn delete_lesson(&self, id: i64) -> Result<()> {

@@ -2,7 +2,7 @@
 
 **Your notes, available to your AI assistant.**
 
-eru reads the notes you already take (handwritten Goodnotes and Notability notebooks, Obsidian, and anything else that saves PDFs or Markdown to a folder), keeps a searchable index on your own computer, and lets Claude Desktop, Claude Code or Cursor look things up in them through [MCP](https://modelcontextprotocol.io).
+eru reads the notes you already take (handwritten Goodnotes and Notability notebooks, Obsidian, and anything else that saves PDFs or Markdown to a folder), keeps a searchable index on your own computer, and lets Claude, ChatGPT, Cursor and other AI apps look things up in them through [MCP](https://modelcontextprotocol.io).
 
 Ask things like:
 
@@ -10,7 +10,7 @@ Ask things like:
 - "What did I study this week, and what haven't I reviewed in a while?"
 - "Explain red-black trees, starting from the parts I struggled with."
 
-Everything runs locally. No cloud APIs and no accounts.
+eru itself runs locally: no cloud APIs and no accounts. When you ask your AI app about your notes, the pages it looks up go to that app's AI service, like anything else you type into it.
 
 ## Quick start
 
@@ -90,13 +90,40 @@ To choose a reader yourself, edit the config file (`eru status` shows where it i
 backend = "builtin"          # auto | builtin | apple | ollama | none
 ```
 
-## What your assistant gets
+## Your AI apps
 
-| Tool | What it returns |
+Open **AI Apps** in eru's window and click **Connect**, or run `eru connect <app>`. Then quit the app completely and reopen it. **Test** starts eru the way the app does and checks that it answers.
+
+| App | Command | Notes |
+|---|---|---|
+| Claude Desktop | `eru connect claude-desktop` | |
+| ChatGPT desktop app, Codex | `eru connect chatgpt` | They share one settings file (`~/.codex/config.toml`) |
+| Cursor | `eru connect cursor` | |
+| Claude Code | `eru connect claude-code` | |
+| VS Code (Copilot) | `eru connect vscode` | |
+| Anything else with MCP | | Copy the settings from **AI Apps** |
+
+chatgpt.com and claude.ai in a browser can't reach programs on your computer. Use their desktop apps, or click **Create Report** and paste the report into the chat.
+
+| Tool | What your assistant gets |
 |---|---|
-| `search_notes` | Matching pages with highlighted snippets, plus the page image for handwritten pages |
+| `get_study_overview` | One answer with recent study, courses and progress, dated lessons, reviews due and weak spots |
+| `search_notes` | Matching pages with highlighted excerpts, plus the page image for handwritten pages |
+| `read_notes` | The full text of a notebook or some of its pages, with page images when asked |
+| `list_notebooks` | Every notebook, its size and when it last changed |
+| `get_lessons` | Your courses and lessons, with status, dates and where the notes are |
+| `save_lessons` | Adds or updates lessons, when you ask for it |
+| `mark_reviewed` | Notes that you went over a notebook |
 | `get_recent_study_activity` | Study sessions per notebook (when, how long, pages touched) and notebooks you haven't reviewed lately |
 | `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:` |
+
+Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes`, `plan-my-week` and `set-up-my-lessons`. **AI Apps** lists what each app looked up. That list stays on your computer.
+
+## Lessons and progress
+
+Every notebook starts out as a lesson in its course (the folder it is in). Mark lessons as learned, give them dates, plan ones you have no notes for yet, or split a long notebook into lessons by page. You can also ask your AI app to do it: "Split my Algorithms notebook into lessons and save them in eru." A planned lesson starts by itself when a notebook with its name turns up in that course.
+
+**Progress** shows how much of each course you have learned, your study time per week against your goal, and when you study.
 
 ## How it works
 
@@ -119,7 +146,8 @@ cargo install --git https://github.com/jkaral/eru
 - [x] Markdown and typed PDFs, keyword search, revision tracking
 - [x] Study sessions, neglected notebooks, weak spots
 - [x] Handwriting via Apple Vision or Ollama, page images returned to the assistant
-- [x] `eru connect` for Claude Desktop, Cursor and Claude Code; prebuilt downloads
+- [x] `eru connect` for Claude Desktop, ChatGPT desktop, Cursor, Claude Code and VS Code; prebuilt downloads
+- [x] Lesson and progress trackers, and a list of what AI apps looked up
 - [x] `eru setup`: finds note folders, connects apps, first index
 - [x] Google Drive direct download (no Drive app needed)
 - [ ] Ship eru with its own Google sign-in key
@@ -130,7 +158,7 @@ cargo install --git https://github.com/jkaral/eru
 - [x] eru's window: setup, study dashboard, search
 - [ ] Search by meaning (local embeddings)
 - [ ] Apple Notes reader (macOS)
-- [ ] Web mode so claude.ai and ChatGPT can connect
+- [ ] Web mode so claude.ai and chatgpt.com in a browser can connect
 
 ## License
 

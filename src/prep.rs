@@ -48,11 +48,11 @@ pub fn prepare(png: &[u8]) -> Result<Option<Rgb>> {
 }
 
 /// AI apps refuse answers over about 1 MB, and pictures grow by a third on the way there.
-const MAX_ANSWER_IMAGE: usize = 600_000;
+pub const MAX_ANSWER_IMAGE: usize = 600_000;
 
-/// A page picture small enough to send to an AI app, still sharp enough to read.
-pub fn for_assistant(png: Vec<u8>) -> Result<Vec<u8>> {
-    if png.len() <= MAX_ANSWER_IMAGE {
+/// A page picture of at most about `max` bytes to send to an AI app.
+pub fn for_assistant(png: Vec<u8>, max: usize) -> Result<Vec<u8>> {
+    if png.len() <= max {
         return Ok(png);
     }
     let page = decode(&png)?;
@@ -64,7 +64,7 @@ pub fn for_assistant(png: Vec<u8>) -> Result<Vec<u8>> {
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.write_header()?.write_image_data(&small.data)?;
-        if out.len() <= MAX_ANSWER_IMAGE || scale < 0.2 {
+        if out.len() <= max || scale < 0.2 {
             return Ok(out);
         }
         scale *= 0.75;
@@ -277,10 +277,13 @@ mod tests {
             .unwrap()
             .write_image_data(&noise)
             .unwrap();
-        let small = for_assistant(png).unwrap();
+        let small = for_assistant(png, MAX_ANSWER_IMAGE).unwrap();
         assert!(small.len() <= MAX_ANSWER_IMAGE);
         assert!(decode(&small).unwrap().width > 200);
-        assert_eq!(for_assistant(page(100..110)).unwrap(), page(100..110));
+        assert_eq!(
+            for_assistant(page(100..110), MAX_ANSWER_IMAGE).unwrap(),
+            page(100..110)
+        );
     }
 
     #[test]

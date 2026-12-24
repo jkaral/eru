@@ -1,6 +1,7 @@
 //! Turning note files into pages: Markdown and PDFs (typed or handwritten).
 
 use std::path::Path;
+use std::sync::Mutex;
 
 use anyhow::Result;
 use chrono::Utc;
@@ -235,6 +236,28 @@ fn is_pdf(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
+/// What this process is indexing right now: (files done, files to do).
+static NOW: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+
+pub fn now() -> Option<(usize, usize)> {
+    NOW.lock().ok().and_then(|n| *n)
+}
+
+fn set_now(value: Option<(usize, usize)>) {
+    if let Ok(mut n) = NOW.lock() {
+        *n = value;
+    }
+}
+
+/// Clears `NOW` however indexing ends.
+struct Working;
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        set_now(None);
+    }
+}
+
 /// Index every supported file in the configured folders. Unchanged files are skipped,
 /// and files are read in parallel.
 pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
@@ -255,6 +278,7 @@ pub fn index_all_with(
     std::fs::create_dir_all(&cfg.data_dir)?;
     let lock = std::fs::File::create(cfg.data_dir.join("index.lock"))?;
     lock.lock()?;
+    let _working = Working;
 
     prune(cfg, db)?;
     if !reader.is_none() {
@@ -285,6 +309,7 @@ pub fn index_all_with(
     let total = todo.len();
     let mut done = 0;
     progress(0, total);
+    set_now(Some((0, total)));
     let mut changed = 0;
     // Small batches keep memory low while still using every CPU core.
     for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
@@ -296,6 +321,7 @@ pub fn index_all_with(
             }
             done += 1;
             progress(done, total);
+            set_now(Some((done, total)));
         }
     }
     Ok(changed)

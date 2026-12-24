@@ -2,17 +2,17 @@
 //! only. Later the same page becomes the desktop app's window.
 
 use std::collections::{BTreeSet, HashMap};
-use std::io::Read;
+use std::net::TcpListener;
 use std::sync::Mutex;
 
 use anyhow::{Result, anyhow};
 use chrono::{Datelike, Duration, Local, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::config::{Config, full_path};
 use crate::db::{self, Db};
+use crate::http::{self, Request, Response};
 use crate::lessons::{self, LessonInput, WEAK_REVISIONS};
 use crate::{connect, detect, drive, ingest, reader, setup, watch};
 
@@ -33,11 +33,23 @@ static INDEX: Mutex<Option<IndexState>> = Mutex::new(None);
 static DOWNLOAD: Mutex<(bool, u64, u64, String)> = Mutex::new((false, 0, 0, String::new()));
 
 fn index_state() -> IndexState {
-    INDEX
+    let mut s = INDEX
         .lock()
         .ok()
         .and_then(|s| s.clone())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // The background watcher may be reading right now, and the button waits for it.
+    if let Some((done, total)) = ingest::now()
+        && (total > 0 || s.running)
+    {
+        s = IndexState {
+            running: true,
+            done,
+            total,
+            message: format!("Reading notebooks… {done} of {total}"),
+        };
+    }
+    s
 }
 
 fn set_index(f: impl FnOnce(&mut IndexState)) {
@@ -48,13 +60,9 @@ fn set_index(f: impl FnOnce(&mut IndexState)) {
 
 pub fn run(port: Option<u16>, open: bool) -> Result<()> {
     // Only this computer can reach it.
-    let server = Server::http(("127.0.0.1", port.unwrap_or(0)))
+    let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0)))
         .map_err(|e| anyhow!("could not start: {e}"))?;
-    let port = server
-        .server_addr()
-        .to_ip()
-        .ok_or_else(|| anyhow!("could not start"))?
-        .port();
+    let port = listener.local_addr()?.port();
     let url = format!("http://127.0.0.1:{port}");
     println!(
         "eru is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop."
@@ -63,19 +71,13 @@ pub fn run(port: Option<u16>, open: bool) -> Result<()> {
         let _ = webbrowser::open(&url);
     }
     std::thread::spawn(watch::keep_up_to_date);
-    for req in server.incoming_requests() {
-        // Signing in to Google waits for the user; the rest of the window keeps working.
-        std::thread::spawn(move || {
-            if let Err(e) = handle(req, port) {
-                tracing::warn!(error = %e, "request failed");
-            }
-        });
-    }
+    http::serve(listener, |req| {
+        handle(&req, port).unwrap_or_else(|e| {
+            let error = json!({ "error": format!("{e:#}") });
+            Response::new(400, "application/json", error.to_string())
+        })
+    });
     Ok(())
-}
-
-fn header(name: &str, value: &str) -> Header {
-    Header::from_bytes(name, value).expect("headers are plain text")
 }
 
 /// Did this request come from eru's own page? Any website the user has open can send requests
@@ -90,98 +92,63 @@ fn is_own(host: Option<&str>, origin: Option<&str>, site: Option<&str>, port: u1
     host_ok && origin_ok && site.is_none_or(|s| s == "same-origin" || s == "none")
 }
 
-fn header_of<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
-    req.headers()
-        .iter()
-        .find(|h| h.field.equiv(name))
-        .map(|h| h.value.as_str())
-}
-
-fn handle(mut req: Request, port: u16) -> Result<()> {
-    let url = req.url().to_string();
-    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+fn handle(req: &Request, port: u16) -> Result<Response> {
     // Opening eru from a link is fine; everything else has to come from its own page.
-    let site = header_of(&req, "Sec-Fetch-Site").filter(|_| path != "/");
-    if !is_own(
-        header_of(&req, "Host"),
-        header_of(&req, "Origin"),
-        site,
-        port,
-    ) {
-        return Ok(req.respond(Response::from_string("not allowed").with_status_code(403))?);
+    let site = req.header("Sec-Fetch-Site").filter(|_| req.path != "/");
+    if !is_own(req.header("Host"), req.header("Origin"), site, port) {
+        return Ok(Response::new(403, "text/plain", "not allowed"));
     }
-    let mut body = String::new();
-    if *req.method() == Method::Post {
-        req.as_reader().take(1 << 20).read_to_string(&mut body)?;
-    }
-    let result: Result<Value> = match (req.method(), path) {
-        (Method::Get, "/") => {
-            return Ok(req.respond(
-                Response::from_string(PAGE)
-                    .with_header(header("Content-Type", "text/html; charset=utf-8"))
-                    // Nothing from the internet, and no other site may show eru inside itself.
-                    .with_header(header(
-                        "Content-Security-Policy",
-                        "default-src 'self'; script-src 'unsafe-inline'; \
-                         style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; \
-                         base-uri 'none'; form-action 'none'",
-                    ))
-                    .with_header(header("Cache-Control", "no-cache")),
-            )?);
+    let not_found = || Ok(Response::new(404, "text/plain", "not found"));
+    let (query, body) = (req.query.as_str(), req.body.as_str());
+    let value = match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/") => {
+            return Ok(Response::new(200, "text/html; charset=utf-8", PAGE)
+                // Nothing from the internet, and no other site may show eru inside itself.
+                .with(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+                     img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                )
+                .with("Cache-Control", "no-cache"));
         }
-        (Method::Get, "/inter.woff2") => {
-            return Ok(req.respond(
-                Response::from_data(FONT)
-                    .with_header(header("Content-Type", "font/woff2"))
-                    .with_header(header("Cache-Control", "max-age=31536000")),
-            )?);
+        ("GET", "/inter.woff2") => {
+            return Ok(
+                Response::new(200, "font/woff2", FONT).with("Cache-Control", "max-age=31536000")
+            );
         }
-        (Method::Get, "/api/state") => state(),
-        (Method::Get, "/api/notebooks") => notebooks(),
-        (Method::Get, "/api/stats") => stats(param(query, "days").parse().unwrap_or(7)),
-        (Method::Get, "/api/image") => {
+        ("GET", "/api/image") => {
             // Only serve page images eru made itself.
             let path = param(query, "path");
-            let cfg = config()?;
-            let ok = Db::open(&cfg.db_path())?.is_page_image(&path)?;
-            return match (ok, std::fs::read(&path)) {
-                (true, Ok(bytes)) => Ok(req.respond(
-                    Response::from_data(bytes).with_header(header("Content-Type", "image/png")),
-                )?),
-                _ => Ok(req.respond(Response::from_string("not found").with_status_code(404))?),
+            let ok = Db::open(&config()?.db_path())?.is_page_image(&path)?;
+            return match std::fs::read(&path) {
+                Ok(png) if ok => Ok(Response::new(200, "image/png", png)),
+                _ => not_found(),
             };
         }
-        (Method::Get, "/api/search") => search(&param(query, "q")),
-        (Method::Post, "/api/folders/add") => edit_folders(&body, true),
-        (Method::Post, "/api/folders/remove") => edit_folders(&body, false),
-        (Method::Post, "/api/connect") => connect_app(&body),
-        (Method::Post, "/api/disconnect") => disconnect_app(&body),
-        (Method::Post, "/api/check") => check_app(&body),
-        (Method::Get, "/api/calls") => calls(),
-        (Method::Post, "/api/calls/clear") => clear_calls(),
-        (Method::Get, "/api/progress") => progress(),
-        (Method::Post, "/api/lessons/save") => save_lesson(&body),
-        (Method::Post, "/api/lessons/delete") => delete_lesson(&body),
-        (Method::Post, "/api/goal") => set_goal(&body),
-        (Method::Post, "/api/index") => start_index(),
-        (Method::Post, "/api/reviewed") => mark_reviewed(&body),
-        (Method::Post, "/api/name") => set_name(&body),
-        (Method::Post, "/api/drive/login") => drive_login(&body),
-        (Method::Post, "/api/reader/download") => start_download(),
-        _ => {
-            return Ok(req.respond(Response::from_string("not found").with_status_code(404))?);
-        }
-    };
-    let (code, value) = match result {
-        Ok(v) => (200, v),
-        Err(e) => (400, json!({ "error": e.to_string() })),
-    };
-    Ok(req.respond(
-        Response::from_string(value.to_string())
-            .with_status_code(code)
-            .with_header(header("Content-Type", "application/json"))
-            .with_header(header("X-Content-Type-Options", "nosniff")),
-    )?)
+        ("GET", "/api/state") => state(),
+        ("GET", "/api/notebooks") => notebooks(),
+        ("GET", "/api/stats") => stats(param(query, "days").parse().unwrap_or(7)),
+        ("GET", "/api/search") => search(&param(query, "q")),
+        ("GET", "/api/calls") => calls(),
+        ("GET", "/api/progress") => progress(),
+        ("POST", "/api/folders/add") => edit_folders(body, true),
+        ("POST", "/api/folders/remove") => edit_folders(body, false),
+        ("POST", "/api/connect") => connect_app(body),
+        ("POST", "/api/disconnect") => disconnect_app(body),
+        ("POST", "/api/check") => check_app(body),
+        ("POST", "/api/calls/clear") => clear_calls(),
+        ("POST", "/api/lessons/save") => save_lesson(body),
+        ("POST", "/api/lessons/put") => put_lesson(body),
+        ("POST", "/api/lessons/delete") => delete_lesson(body),
+        ("POST", "/api/goal") => set_goal(body),
+        ("POST", "/api/index") => start_index(),
+        ("POST", "/api/reviewed") => mark_reviewed(body),
+        ("POST", "/api/name") => set_name(body),
+        ("POST", "/api/drive/login") => drive_login(body),
+        ("POST", "/api/reader/download") => start_download(),
+        _ => return not_found(),
+    }?;
+    Ok(Response::new(200, "application/json", value.to_string()))
 }
 
 fn param(query: &str, key: &str) -> String {
@@ -486,6 +453,19 @@ fn save_lesson(body: &str) -> Result<Value> {
 }
 
 #[derive(Deserialize)]
+struct PutArg {
+    id: Option<i64>,
+    #[serde(flatten)]
+    lesson: LessonInput,
+}
+
+fn put_lesson(body: &str) -> Result<Value> {
+    let arg: PutArg = serde_json::from_str(body)?;
+    lessons::put(&Db::open(&config()?.db_path())?, arg.id, &arg.lesson)?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
 struct IdArg {
     id: i64,
 }
@@ -534,11 +514,6 @@ fn start_index() -> Result<Value> {
                 set_index(|s| {
                     s.done = done;
                     s.total = total;
-                    s.message = if total == 0 {
-                        "Everything is up to date.".into()
-                    } else {
-                        format!("Reading notebooks… {done} of {total}")
-                    };
                 })
             })
         })();
@@ -610,7 +585,10 @@ fn start_download() -> Result<Value> {
         if let Ok(mut d) = DOWNLOAD.lock() {
             d.0 = false;
             d.3 = match result {
-                Ok(()) => "Downloaded. Click “Read my notes now” to read your handwriting.".into(),
+                Ok(()) => {
+                    let _ = start_index();
+                    "Downloaded. eru is reading your handwriting now.".into()
+                }
                 Err(e) => format!("Download stopped: {e}"),
             };
         }

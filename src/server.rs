@@ -62,6 +62,7 @@ pub struct ReadArgs {
     /// Last page to read (default: as far as fits).
     pub last_page: Option<i64>,
     /// Also return pictures of the pages (at most 3), to see diagrams, formulas and handwriting.
+    /// Pages with empty text always come with their picture, unless this is false.
     pub include_images: Option<bool>,
 }
 
@@ -120,11 +121,17 @@ fn answer(value: Value) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::success(vec![ContentBlock::json(value)?]))
 }
 
-/// A page picture, made small enough to send. `None` if it can't be read.
-fn picture(path: Option<&str>) -> Option<ContentBlock> {
-    let png = prep::for_assistant(std::fs::read(path?).ok()?).ok()?;
-    let data = base64::engine::general_purpose::STANDARD.encode(png);
-    Some(ContentBlock::image(data, "image/png"))
+/// Page pictures, made small enough that they fit in one answer together.
+fn pictures(paths: &[&str]) -> Vec<ContentBlock> {
+    let max = prep::MAX_ANSWER_IMAGE / paths.len().max(1);
+    paths
+        .iter()
+        .filter_map(|path| {
+            let png = prep::for_assistant(std::fs::read(path).ok()?, max).ok()?;
+            let data = base64::engine::general_purpose::STANDARD.encode(png);
+            Some(ContentBlock::image(data, "image/png"))
+        })
+        .collect()
 }
 
 /// How the apps call themselves, in words the user knows.
@@ -244,7 +251,7 @@ impl Eru {
             .collect();
         let mut content = vec![ContentBlock::json(list)?];
         if a.include_image.unwrap_or(hits[0].handwritten) {
-            content.extend(picture(hits[0].image_path.as_deref()));
+            content.extend(pictures(hits[0].image_path.as_deref().as_slice()));
         }
         Ok(CallToolResult::success(content))
     }
@@ -298,14 +305,15 @@ impl Eru {
             "notebook": notebook, "pages": pages, "next_page": next,
             "note": cut.then_some("This page is very long and was cut off. Use search_notes with this notebook to find later parts."),
         }))?];
-        if a.include_images.unwrap_or(false) {
-            content.extend(
-                pages
-                    .iter()
-                    .filter_map(|p| picture(p.image_path.as_deref()))
-                    .take(MAX_IMAGES),
-            );
-        }
+        // Handwriting that hasn't been turned into text can still be read from its picture.
+        let unread = |p: &db::PageText| p.text.trim().is_empty();
+        let paths: Vec<&str> = pages
+            .iter()
+            .filter(|p| a.include_images.unwrap_or(unread(p)))
+            .filter_map(|p| p.image_path.as_deref())
+            .take(MAX_IMAGES)
+            .collect();
+        content.extend(pictures(&paths));
         Ok(CallToolResult::success(content))
     }
 
