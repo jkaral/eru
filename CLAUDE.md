@@ -1,0 +1,42 @@
+# eru
+
+Local app that turns a student's notes (Goodnotes/Notability PDF backups, Obsidian/Markdown) into
+context AI apps can use over MCP, plus a study dashboard. Everything runs on the user's computer:
+no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
+
+## Commands
+
+- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (dashboard, search, setup)
+- `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
+- `eru connect claude-desktop|cursor|claude-code`, `eru reader download`, `eru drive login|sync`
+
+## Code map (src/)
+
+- `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon), stores pages
+- `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
+  Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
+- `render.rs`: PDF pages to PNG (hayro, pure Rust)
+- `reader.rs`: handwriting readers (auto order: built-in, Ollama, Apple Vision); results cached by image hash
+- `vlm.rs`: built-in reader, Qwen3-VL 2B via llama.cpp (`llama-cpp-2`, feature `builtin-reader`, default on).
+  Model downloads to `<data_dir>/models`. Not yet verified on real hardware.
+- `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
+- `server.rs`: MCP tools search_notes, get_recent_study_activity, get_weak_spots (rmcp)
+- `ui.rs` + `ui.html`: local web server (tiny_http) and the single-page UI (vanilla JS, no build step)
+- `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
+  `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
+- `detect.rs`, `setup.rs`, `connect.rs`, `watch.rs`, `config.rs`
+
+## Working on it
+
+- `cargo build --no-default-features` builds fast without llama.cpp; the full build compiles llama.cpp (needs CMake, a C++ compiler; several minutes).
+- Before pushing: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs these on all three OSes.
+- Releases: publishing a GitHub release (tag `vX.Y.Z`) builds and attaches downloads (`.github/workflows/release.yml`).
+- The owner uses Windows 11 with Goodnotes backing up to `G:\My Drive\GoodNotes` (Google Drive for desktop).
+
+## Roadmap
+
+1. Verify the built-in reader on Windows; tune speed (image token cap, threads, GPU)
+2. Desktop app (Tauri): installer, tray icon, no console window; reuse `ui.html`
+3. Code signing (Windows SmartScreen, macOS Gatekeeper)
+4. Search by meaning (local embeddings), OneDrive/Dropbox direct sync, Apple Notes reader
+5. v2 web mode so claude.ai and ChatGPT can connect (HTTP + tunnel + sign-in)
