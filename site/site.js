@@ -47,9 +47,11 @@ new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe($('.ask'
 // The film plays while it's on screen. Anyone who asked for less motion can press play.
 const film = $('#film');
 let stopped = false;
-film.addEventListener('pause', () => { if (film.onscreen) stopped = true; });
+film.addEventListener('pause', () => { if (film.onscreen && !document.hidden) stopped = true; });
 film.addEventListener('play', () => { stopped = false; });
 new IntersectionObserver(([e]) => { film.onscreen = e.isIntersecting; if (!e.isIntersecting) film.pause(); else if (!stopped && !still.matches) film.play().catch(() => {}); }, { threshold: .5 }).observe(film);
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden && film.onscreen && !stopped && !still.matches) film.play().catch(() => {}); });
 
 // Question cards
 const cards = $('#cards'), step = () => cards.children[1].offsetLeft - cards.children[0].offsetLeft;
