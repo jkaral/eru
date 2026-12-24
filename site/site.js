@@ -22,11 +22,10 @@ function onScroll() {
 }
 addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } }, { passive: true });
 
-// On phones the window sits at the end of the hero instead of travelling
+// On phones the window sits at the end of the hero (style.css) instead of travelling
 function place() {
-  $('#float').style.top = innerWidth <= 900 ? `${hero.offsetHeight - 730}px` : '';
   if (innerWidth <= 900) $('#float').style.transform = '';
-  onScroll(); beams();
+  onScroll(); beams(); arrows();
 }
 
 // Questions typing themselves
@@ -45,9 +44,18 @@ const ready = async () => { while (!seen || document.hidden || still.matches) aw
 })();
 new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe($('.ask'));
 
+// The film plays while it's on screen. Anyone who asked for less motion can press play.
+const film = $('#film');
+let stopped = false;
+film.addEventListener('pause', () => { if (film.onscreen && !document.hidden) stopped = true; });
+film.addEventListener('play', () => { stopped = false; });
+new IntersectionObserver(([e]) => { film.onscreen = e.isIntersecting; if (!e.isIntersecting) film.pause(); else if (!stopped && !still.matches) film.play().catch(() => {}); }, { threshold: .5 }).observe(film);
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden && film.onscreen && !stopped && !still.matches) film.play().catch(() => {}); });
+
 // Question cards
 const cards = $('#cards'), step = () => cards.children[1].offsetLeft - cards.children[0].offsetLeft;
-const arrows = () => { const [a, b] = $$('.arrows button'); a.disabled = cards.scrollLeft < 8; b.disabled = cards.scrollLeft > cards.scrollWidth - cards.clientWidth - 8; };
+const arrows = () => { const [a, b] = $$('.arrows button'); a.disabled = cards.scrollLeft < 8; b.disabled = cards.lastElementChild.getBoundingClientRect().right <= cards.clientWidth + 8; };
 const move = (d) => cards.scrollBy({ left: d * step(), behavior: still.matches ? 'auto' : 'smooth' });
 $$('.arrows button').forEach((b) => (b.onclick = () => move(+b.dataset.d)));
 cards.addEventListener('scroll', arrows, { passive: true });
@@ -58,7 +66,7 @@ function beams() {
   const box = $('#beam'), svg = $('svg', box), o = box.getBoundingClientRect(), up = innerWidth <= 560;
   const at = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top, x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 }; };
   const m = at($('.mark', box));
-  svg.innerHTML = $$('ul', box).map((ul, side) => $$('li', ul).map((li, i) => {
+  svg.innerHTML = $$('ul', box).map((ul, side) => $$('li', ul).filter((li) => li.offsetWidth).map((li, i) => {
     const t = at(li); let d;
     if (up) { const [a, b] = side ? [{ x: m.x, y: m.b }, { x: t.x, y: t.t }] : [{ x: t.x, y: t.b }, { x: m.x, y: m.t }]; const h = (a.y + b.y) / 2; d = `M${a.x} ${a.y}C${a.x} ${h} ${b.x} ${h} ${b.x} ${b.y}`; }
     else { const [a, b] = side ? [{ x: m.r, y: m.y }, { x: t.l, y: t.y }] : [{ x: t.r, y: t.y }, { x: m.l, y: m.y }]; const h = (a.x + b.x) / 2; d = `M${a.x} ${a.y}C${h} ${a.y} ${h} ${b.y} ${b.x} ${b.y}`; }
@@ -78,6 +86,18 @@ radios.forEach((b, i) => {
 });
 const agent = navigator.userAgent;
 setOs(/Mac|iPhone|iPad/.test(agent) ? 'mac' : /Linux|X11/.test(agent) && !/Android/.test(agent) ? 'linux' : 'win');
+
+// eru can't be installed on a phone or tablet, so offer to pass the page on. iPads call themselves Macs.
+if (/Android|iPhone|iPad/.test(agent) || (/Mac/.test(agent) && navigator.maxTouchPoints > 1)) {
+  const url = 'https://jkaral.github.io/eru/#download', said = $('#send [role=status]');
+  $('#send').hidden = false;
+  $('#send button').onclick = async () => {
+    if (navigator.share) {
+      try { return await navigator.share({ title: 'eru', text: 'Set up eru on my computer', url }); } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(url); said.textContent = 'Link copied'; } catch { said.textContent = 'Type this on your computer: jkaral.github.io/eru'; }
+  };
+}
 
 // Checklist, remembered in this browser
 const boxes = $$('#track [role=checkbox]');

@@ -1,0 +1,28 @@
+name: Something went wrong
+description: Tell us what broke. Issues are public, so please leave your own notes out.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Copy any message you saw. Screenshots help, but check that no private notes are visible.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Your computer
+      options: [Windows 11, Windows 10, Mac with Apple chip, Intel Mac, Linux]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: eru version
+      description: Run `eru --version`, or look at the name of the release you downloaded.
+  - type: input
+    id: apps
+    attributes:
+      label: Your note app and AI app
+      placeholder: Goodnotes and Claude Desktop

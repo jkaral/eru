@@ -53,6 +53,8 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews, users or logos.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
   in `release.yml` the same, and publish a release before describing new features on the site.
+- `privacy.html` must stay true to what the code does: update it (and its date) when eru stores or sends something new.
+  Google checks it when it reviews the Drive sign-in. `404.html` links start with `/eru/`, because it is shown at any address; change them if the site moves.
 - `.github/workflows/site.yml` puts it online with GitHub Pages (started by hand). `site/img/share.png` is the link preview.
 
 ## Working on it
