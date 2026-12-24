@@ -153,6 +153,7 @@ fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize>
     let source = path.to_string_lossy().to_string();
     let notebook = notebook_name(cfg, path);
     let mut pages = Vec::with_capacity(ex.raw.len());
+    let mut all_read = !reader.is_none();
     for (i, raw) in ex.raw.into_iter().enumerate() {
         let image_hash = raw
             .image
@@ -172,6 +173,7 @@ fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize>
                             }
                             Err(e) => {
                                 warn!(notebook, page = i + 1, error = %e, "could not read page");
+                                all_read = false;
                                 String::new()
                             }
                         }
@@ -218,7 +220,8 @@ fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize>
     }
     db.trim_pages(&source, pages.len() as i64)?;
     if let Some((size, modified)) = stamp(path) {
-        db.mark_file(&source, size, modified)?;
+        let read_by = if all_read { reader.id() } else { String::new() };
+        db.mark_file(&source, size, modified, &read_by)?;
     }
     if changed > 0 {
         info!(notebook, changed, "indexed");
@@ -247,6 +250,16 @@ pub fn index_all_with(
 ) -> Result<usize> {
     use rayon::prelude::*;
 
+    // One eru process at a time: several AI apps may each have started one, and reading
+    // handwriting twice at once would need twice the memory. Whoever waits finds the work done.
+    std::fs::create_dir_all(&cfg.data_dir)?;
+    let lock = std::fs::File::create(cfg.data_dir.join("index.lock"))?;
+    lock.lock()?;
+
+    prune(cfg, db)?;
+    if !reader.is_none() {
+        db.forget_unread(&reader.id())?;
+    }
     let mut todo = vec![];
     for root in &cfg.folders {
         for entry in walkdir::WalkDir::new(root)
@@ -288,6 +301,28 @@ pub fn index_all_with(
     Ok(changed)
 }
 
+/// Forget files the user deleted, and files outside the folders they chose.
+pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
+    // A folder on a drive that isn't connected right now looks empty or missing. Its notes stay.
+    let present: Vec<&Path> = cfg
+        .folders
+        .iter()
+        .map(|f| f.as_path())
+        .filter(|f| std::fs::read_dir(f).is_ok_and(|mut entries| entries.next().is_some()))
+        .collect();
+    for source in db.sources()? {
+        let path = Path::new(&source);
+        let gone = match cfg.root_for(path) {
+            None => true,
+            Some(root) => present.contains(&root) && matches!(path.try_exists(), Ok(false)),
+        };
+        if gone {
+            db.remove_file(&source)?;
+        }
+    }
+    Ok(())
+}
+
 /// Skip dot-folders such as `.obsidian` and `.trash`.
 pub fn is_hidden(path: &Path, root: &Path) -> bool {
     path.strip_prefix(root)
@@ -308,6 +343,7 @@ mod tests {
             folders: vec![dir.to_path_buf()],
             data_dir: dir.join("data"),
             session_gap_minutes: 30,
+            weekly_goal_minutes: 0,
             reader: Default::default(),
             drive: None,
         }
@@ -329,8 +365,34 @@ mod tests {
         let cfg = test_cfg(dir.path());
         let db = Db::open_in_memory()?;
         assert_eq!(index_all(&cfg, &db, &Reader::None)?, 1);
-        let hits = db.search("queue", 5)?;
+        let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
+        Ok(())
+    }
+
+    #[test]
+    fn forgets_deleted_notes_but_keeps_an_unplugged_drive() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (notes, usb) = (dir.path().join("notes"), dir.path().join("usb"));
+        for d in [&notes, &usb] {
+            std::fs::create_dir_all(d)?;
+            std::fs::write(d.join("a.md"), "heaps")?;
+            std::fs::write(d.join("b.md"), "queues")?;
+        }
+        let mut cfg = test_cfg(dir.path());
+        cfg.folders = vec![notes.clone(), usb.clone()];
+        let db = Db::open_in_memory()?;
+        index_all(&cfg, &db, &Reader::None)?;
+        assert_eq!(db.page_count()?, 4);
+
+        std::fs::remove_file(notes.join("a.md"))?;
+        std::fs::remove_dir_all(&usb)?;
+        index_all(&cfg, &db, &Reader::None)?;
+        assert_eq!(db.page_count()?, 3);
+
+        cfg.folders = vec![notes];
+        prune(&cfg, &db)?;
+        assert_eq!(db.page_count()?, 1);
         Ok(())
     }
 }

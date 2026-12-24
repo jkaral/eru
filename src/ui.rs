@@ -11,15 +11,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::config::Config;
+use crate::config::{Config, full_path};
 use crate::db::{self, Db};
-use crate::{connect, detect, drive, ingest, reader, setup};
+use crate::lessons::{self, LessonInput, WEAK_REVISIONS};
+use crate::{connect, detect, drive, ingest, reader, setup, watch};
 
 const PAGE: &str = include_str!("ui.html");
 /// Inter, kept inside eru so the page never loads anything from the internet.
 const FONT: &[u8] = include_bytes!("../assets/inter-latin.woff2");
-/// Pages revised at least this many times count as weak spots.
-const WEAK_REVISIONS: i64 = 3;
 
 #[derive(Default, Clone, serde::Serialize)]
 struct IndexState {
@@ -51,40 +50,90 @@ pub fn run(port: Option<u16>, open: bool) -> Result<()> {
     // Only this computer can reach it.
     let server = Server::http(("127.0.0.1", port.unwrap_or(0)))
         .map_err(|e| anyhow!("could not start: {e}"))?;
-    let url = format!("http://{}", server.server_addr());
+    let port = server
+        .server_addr()
+        .to_ip()
+        .ok_or_else(|| anyhow!("could not start"))?
+        .port();
+    let url = format!("http://127.0.0.1:{port}");
     println!(
         "eru is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop."
     );
     if open {
         let _ = webbrowser::open(&url);
     }
+    std::thread::spawn(watch::keep_up_to_date);
     for req in server.incoming_requests() {
-        if let Err(e) = handle(req) {
-            tracing::warn!(error = %e, "request failed");
-        }
+        // Signing in to Google waits for the user; the rest of the window keeps working.
+        std::thread::spawn(move || {
+            if let Err(e) = handle(req, port) {
+                tracing::warn!(error = %e, "request failed");
+            }
+        });
     }
     Ok(())
 }
 
-fn handle(mut req: Request) -> Result<()> {
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name, value).expect("headers are plain text")
+}
+
+/// Did this request come from eru's own page? Any website the user has open can send requests
+/// to this computer, and could otherwise change settings or read notes.
+fn is_own(host: Option<&str>, origin: Option<&str>, site: Option<&str>, port: u16) -> bool {
+    let own = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    let host_ok = host.is_some_and(|h| own.iter().any(|o| h.eq_ignore_ascii_case(o)));
+    let origin_ok = origin.is_none_or(|v| {
+        v.strip_prefix("http://")
+            .is_some_and(|h| own.iter().any(|o| h.eq_ignore_ascii_case(o)))
+    });
+    host_ok && origin_ok && site.is_none_or(|s| s == "same-origin" || s == "none")
+}
+
+fn header_of<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
+    req.headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map(|h| h.value.as_str())
+}
+
+fn handle(mut req: Request, port: u16) -> Result<()> {
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    // Opening eru from a link is fine; everything else has to come from its own page.
+    let site = header_of(&req, "Sec-Fetch-Site").filter(|_| path != "/");
+    if !is_own(
+        header_of(&req, "Host"),
+        header_of(&req, "Origin"),
+        site,
+        port,
+    ) {
+        return Ok(req.respond(Response::from_string("not allowed").with_status_code(403))?);
+    }
     let mut body = String::new();
     if *req.method() == Method::Post {
         req.as_reader().take(1 << 20).read_to_string(&mut body)?;
     }
     let result: Result<Value> = match (req.method(), path) {
         (Method::Get, "/") => {
-            let html = Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
-            return Ok(req.respond(Response::from_string(PAGE).with_header(html))?);
+            return Ok(req.respond(
+                Response::from_string(PAGE)
+                    .with_header(header("Content-Type", "text/html; charset=utf-8"))
+                    // Nothing from the internet, and no other site may show eru inside itself.
+                    .with_header(header(
+                        "Content-Security-Policy",
+                        "default-src 'self'; script-src 'unsafe-inline'; \
+                         style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; \
+                         base-uri 'none'; form-action 'none'",
+                    ))
+                    .with_header(header("Cache-Control", "no-cache")),
+            )?);
         }
         (Method::Get, "/inter.woff2") => {
-            let font = Header::from_bytes("Content-Type", "font/woff2").unwrap();
-            let cache = Header::from_bytes("Cache-Control", "max-age=31536000").unwrap();
             return Ok(req.respond(
                 Response::from_data(FONT)
-                    .with_header(font)
-                    .with_header(cache),
+                    .with_header(header("Content-Type", "font/woff2"))
+                    .with_header(header("Cache-Control", "max-age=31536000")),
             )?);
         }
         (Method::Get, "/api/state") => state(),
@@ -96,10 +145,9 @@ fn handle(mut req: Request) -> Result<()> {
             let cfg = config()?;
             let ok = Db::open(&cfg.db_path())?.is_page_image(&path)?;
             return match (ok, std::fs::read(&path)) {
-                (true, Ok(bytes)) => {
-                    let png = Header::from_bytes("Content-Type", "image/png").unwrap();
-                    Ok(req.respond(Response::from_data(bytes).with_header(png))?)
-                }
+                (true, Ok(bytes)) => Ok(req.respond(
+                    Response::from_data(bytes).with_header(header("Content-Type", "image/png")),
+                )?),
                 _ => Ok(req.respond(Response::from_string("not found").with_status_code(404))?),
             };
         }
@@ -107,6 +155,14 @@ fn handle(mut req: Request) -> Result<()> {
         (Method::Post, "/api/folders/add") => edit_folders(&body, true),
         (Method::Post, "/api/folders/remove") => edit_folders(&body, false),
         (Method::Post, "/api/connect") => connect_app(&body),
+        (Method::Post, "/api/disconnect") => disconnect_app(&body),
+        (Method::Post, "/api/check") => check_app(&body),
+        (Method::Get, "/api/calls") => calls(),
+        (Method::Post, "/api/calls/clear") => clear_calls(),
+        (Method::Get, "/api/progress") => progress(),
+        (Method::Post, "/api/lessons/save") => save_lesson(&body),
+        (Method::Post, "/api/lessons/delete") => delete_lesson(&body),
+        (Method::Post, "/api/goal") => set_goal(&body),
         (Method::Post, "/api/index") => start_index(),
         (Method::Post, "/api/reviewed") => mark_reviewed(&body),
         (Method::Post, "/api/name") => set_name(&body),
@@ -120,11 +176,11 @@ fn handle(mut req: Request) -> Result<()> {
         Ok(v) => (200, v),
         Err(e) => (400, json!({ "error": e.to_string() })),
     };
-    let header = Header::from_bytes("Content-Type", "application/json").unwrap();
     Ok(req.respond(
         Response::from_string(value.to_string())
             .with_status_code(code)
-            .with_header(header),
+            .with_header(header("Content-Type", "application/json"))
+            .with_header(header("X-Content-Type-Options", "nosniff")),
     )?)
 }
 
@@ -157,7 +213,7 @@ fn url_decode(s: &str) -> String {
 }
 
 fn config() -> Result<Config> {
-    Config::load().or_else(|_| Config::new(vec![]))
+    Config::load_or_new()
 }
 
 fn home() -> std::path::PathBuf {
@@ -176,10 +232,11 @@ fn state() -> Result<Value> {
             |f| json!({ "path": f.path, "label": f.label, "added": cfg.folders.contains(&f.path) }),
         )
         .collect();
-    let apps: Vec<Value> = [("claude-desktop", "Claude Desktop"), ("cursor", "Cursor"), ("claude-code", "Claude Code")]
+    let apps: Vec<Value> = connect::APPS
         .iter()
-        .map(|(id, name)| {
-            json!({ "id": id, "name": name, "installed": connect::is_installed(id), "connected": connect::is_connected(id) })
+        .map(|a| {
+            json!({ "id": a.id, "name": a.name, "installed": connect::is_installed(a.id),
+                    "status": connect::status(a.id) })
         })
         .collect();
     let r = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
@@ -190,6 +247,7 @@ fn state() -> Result<Value> {
         "folders": cfg.folders,
         "detected": detected,
         "apps": apps,
+        "snippet": connect::snippet()?,
         "reader": {
             "ready": !r.is_none(),
             "name": r.describe(),
@@ -341,7 +399,7 @@ fn encode(s: &str) -> String {
 fn search(q: &str) -> Result<Value> {
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
-    let mut hits = db.search(q, 12)?;
+    let mut hits = db.search(q, None, 12)?;
     for h in &mut hits {
         h.image_path = image_url(h.image_path.take());
     }
@@ -358,9 +416,8 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
     let mut cfg = config()?;
     let path = std::path::PathBuf::from(arg.path.trim().trim_matches('"'));
     if add {
-        let path = path
-            .canonicalize()
-            .map_err(|_| anyhow!("That folder doesn't exist on this computer."))?;
+        let path =
+            full_path(&path).map_err(|_| anyhow!("That folder doesn't exist on this computer."))?;
         if !path.is_dir() {
             return Err(anyhow!("That's a file, not a folder."));
         }
@@ -371,6 +428,9 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
         cfg.folders.retain(|f| f != &path);
     }
     cfg.save()?;
+    if !add {
+        ingest::prune(&cfg, &Db::open(&cfg.db_path())?)?;
+    }
     Ok(json!({ "ok": true }))
 }
 
@@ -381,7 +441,72 @@ struct AppArg {
 
 fn connect_app(body: &str) -> Result<Value> {
     let arg: AppArg = serde_json::from_str(body)?;
-    connect::run(&arg.app)?;
+    Ok(json!({ "next": connect::run(&arg.app)? }))
+}
+
+fn disconnect_app(body: &str) -> Result<Value> {
+    let arg: AppArg = serde_json::from_str(body)?;
+    connect::disconnect(&arg.app)?;
+    Ok(json!({ "ok": true }))
+}
+
+fn check_app(body: &str) -> Result<Value> {
+    let arg: AppArg = serde_json::from_str(body)?;
+    Ok(json!({ "tools": connect::check(&arg.app)? }))
+}
+
+fn calls() -> Result<Value> {
+    let db = Db::open(&config()?.db_path())?;
+    Ok(json!({ "calls": db.agent_calls(100)? }))
+}
+
+fn clear_calls() -> Result<Value> {
+    Db::open(&config()?.db_path())?.clear_agent_calls()?;
+    Ok(json!({ "ok": true }))
+}
+
+/// Courses, lessons and weekly study time.
+fn progress() -> Result<Value> {
+    let cfg = config()?;
+    let db = Db::open(&cfg.db_path())?;
+    let (now, today) = (Utc::now(), Local::now().date_naive());
+    let sessions = db.sessions(lessons::weeks_since(now), cfg.session_gap_minutes)?;
+    let month = db.sessions(now - Duration::days(30), cfg.session_gap_minutes)?;
+    Ok(json!({
+        "goal": cfg.weekly_goal_minutes,
+        "weeks": lessons::weeks(&sessions, today, &Local),
+        "courses": lessons::courses(&db, &month, today)?,
+    }))
+}
+
+fn save_lesson(body: &str) -> Result<Value> {
+    let arg: LessonInput = serde_json::from_str(body)?;
+    lessons::save(&Db::open(&config()?.db_path())?, &arg)?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct IdArg {
+    id: i64,
+}
+
+fn delete_lesson(body: &str) -> Result<Value> {
+    let arg: IdArg = serde_json::from_str(body)?;
+    Db::open(&config()?.db_path())?.delete_lesson(arg.id)?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct GoalArg {
+    minutes: i64,
+}
+
+fn set_goal(body: &str) -> Result<Value> {
+    let arg: GoalArg = serde_json::from_str(body)?;
+    let mut cfg = config()?;
+    // A week has 168 hours.
+    cfg.weekly_goal_minutes = arg.minutes.clamp(0, 168 * 60);
+    cfg.save()?;
     Ok(json!({ "ok": true }))
 }
 
@@ -510,4 +635,28 @@ fn download_model() -> Result<()> {
     Err(anyhow!(
         "this copy of eru was built without the handwriting reader"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_answers_its_own_page() {
+        let host = Some("127.0.0.1:4000");
+        assert!(is_own(host, None, None, 4000));
+        assert!(is_own(
+            Some("localhost:4000"),
+            Some("http://localhost:4000"),
+            Some("same-origin"),
+            4000
+        ));
+        // Another website sending requests here.
+        assert!(!is_own(host, Some("https://evil.com"), None, 4000));
+        assert!(!is_own(host, Some("null"), None, 4000));
+        assert!(!is_own(host, None, Some("cross-site"), 4000));
+        // Another website whose name was pointed at this computer.
+        assert!(!is_own(Some("evil.com:4000"), None, None, 4000));
+        assert!(!is_own(None, None, None, 4000));
+    }
 }
