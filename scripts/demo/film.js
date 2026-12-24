@@ -1,10 +1,10 @@
 // Films eru's window with the demo notes. Every frame is stepped, so it is smooth on any computer.
-// Usage: node scripts/demo/film.js <address of a running `eru ui`> <output folder>
-// Then:  see scripts/demo/README.md for turning the frames into the website and LinkedIn videos.
+// Usage: node scripts/demo/film.js <address of a running `eru ui`> <output folder> [width height]
+// Then turn the frames into videos with compose.js.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
-const [url, out] = process.argv.slice(2);
-const FPS = 24, W = 1200, H = 900;
+const [url, out, w, h] = process.argv.slice(2);
+const FPS = 24, W = +w || 1200, H = +h || 900;
 
 (async () => {
   fs.rmSync(path.join(out, 'frames'), { recursive: true, force: true });
@@ -40,6 +40,8 @@ const FPS = 24, W = 1200, H = 900;
 
   await page.goto(url);
   await page.waitForSelector('#graph .plot');
+  await page.selectOption('#range', '120'); // the made-up history covers one term
+  await page.waitForTimeout(300);
 
   scene('See what you studied, and when');
   await hold(1);
@@ -68,6 +70,6 @@ const FPS = 24, W = 1200, H = 900;
   await hold(1.4);
 
   await browser.close();
-  fs.writeFileSync(path.join(out, 'scenes.json'), JSON.stringify({ fps: FPS, frames: n, scenes }, null, 1));
+  fs.writeFileSync(path.join(out, 'scenes.json'), JSON.stringify({ fps: FPS, width: W, height: H, frames: n, scenes }, null, 1));
   console.log(n, 'frames,', (n / FPS).toFixed(1), 'seconds');
 })();

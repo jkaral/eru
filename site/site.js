@@ -80,11 +80,13 @@ setOs(/Mac|iPhone|iPad/.test(agent) ? 'mac' : /Linux|X11/.test(agent) && !/Andro
 
 // eru can't be installed on a phone or tablet, so offer to pass the page on. iPads call themselves Macs.
 if (/Android|iPhone|iPad/.test(agent) || (/Mac/.test(agent) && navigator.maxTouchPoints > 1)) {
-  const url = 'https://jkaral.github.io/eru/#download', label = $('#send span');
+  const url = 'https://jkaral.github.io/eru/#download', said = $('#send [role=status]');
   $('#send').hidden = false;
   $('#send button').onclick = async () => {
-    if (navigator.share) { try { await navigator.share({ title: 'eru', text: 'Set up eru on my computer', url }); } catch { /* closed without sending */ } return; }
-    try { await navigator.clipboard.writeText(url); label.textContent = 'Link copied'; } catch { label.textContent = 'jkaral.github.io/eru'; }
+    if (navigator.share) {
+      try { return await navigator.share({ title: 'eru', text: 'Set up eru on my computer', url }); } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(url); said.textContent = 'Link copied'; } catch { said.textContent = 'Type this on your computer: jkaral.github.io/eru'; }
   };
 }
 
