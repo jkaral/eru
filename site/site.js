@@ -64,7 +64,7 @@ function beams() {
   const box = $('#beam'), svg = $('svg', box), o = box.getBoundingClientRect(), up = innerWidth <= 560;
   const at = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top, x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 }; };
   const m = at($('.mark', box));
-  svg.innerHTML = $$('ul', box).map((ul, side) => $$('li', ul).map((li, i) => {
+  svg.innerHTML = $$('ul', box).map((ul, side) => $$('li', ul).filter((li) => li.offsetWidth).map((li, i) => {
     const t = at(li); let d;
     if (up) { const [a, b] = side ? [{ x: m.x, y: m.b }, { x: t.x, y: t.t }] : [{ x: t.x, y: t.b }, { x: m.x, y: m.t }]; const h = (a.y + b.y) / 2; d = `M${a.x} ${a.y}C${a.x} ${h} ${b.x} ${h} ${b.x} ${b.y}`; }
     else { const [a, b] = side ? [{ x: m.r, y: m.y }, { x: t.l, y: t.y }] : [{ x: t.r, y: t.y }, { x: m.l, y: m.y }]; const h = (a.x + b.x) / 2; d = `M${a.x} ${a.y}C${h} ${a.y} ${h} ${b.y} ${b.x} ${b.y}`; }
