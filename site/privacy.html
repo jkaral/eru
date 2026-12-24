@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="canonical" href="https://jkaral.github.io/eru/privacy.html">
+<title>Privacy at eru</title>
+<meta name="description" content="What eru reads, where it keeps it, and the four times it uses the internet.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="e" viewBox="0 0 40 40"><path d="M7.5 21.5h22.2c1.6-7.200-2.300-12.500-9-12.500-7.200 0-13.200 5.600-13.200 13 0 6 4.200 9.500 10.200 9.500 4 0 7.300-1.300 10-3.800" fill="none" stroke="currentColor" stroke-width="6.500" stroke-linejoin="round" transform="skewX(-10) translate(4 0)"/></symbol>
+</svg>
+<header class="nav"><div class="on">
+  <a class="brand" href="./" aria-label="eru, home"><svg><use href="#e"/></svg>eru</a>
+  <span class="ends"><a class="pill line" href="https://github.com/jkaral/eru">GitHub</a><a class="pill" href="./#download">Download</a></span>
+</div></header>
+<main id="main" class="doc">
+  <h1>Privacy</h1>
+  <p class="lead">eru runs on your computer. It has no account, no server and no tracking, so the people who make eru never receive your notes or anything about how you use it.</p>
+  <p><small>Last changed December 24, 2026</small></p>
+
+  <h2>What eru reads and keeps</h2>
+  <p>eru reads the PDF, Markdown and text files in the folders you choose. It never changes them. On your computer it keeps a search index, pictures of handwritten pages, the text it read from them, and the times your notes changed, which is how it estimates study sessions.</p>
+  <p>To see where those files are, run <code>eru status</code>. Deleting that folder removes everything eru has stored about your notes.</p>
+
+  <h2>When eru uses the internet</h2>
+  <ul>
+    <li><b>Your AI app asks something.</b> eru hands it the matching text, and a picture for handwritten pages. An app such as Claude or Cursor then sends that to its own service, under its own privacy terms. This only happens with apps you connect.</li>
+    <li><b>You download the handwriting reader.</b> The model comes from Hugging Face, once. Your pages are read on your computer and are not sent there.</li>
+    <li><b>You connect Google Drive.</b> This is optional and explained below.</li>
+    <li><b>You use Ollama.</b> If you choose Ollama as your handwriting reader, eru sends page pictures to the Ollama address in your settings. That is your own computer unless you change it.</li>
+  </ul>
+
+  <h2>Google Drive</h2>
+  <p>If you sign in to Google Drive, eru asks for read-only access. Google’s permission covers your whole Drive, but eru only looks for note folders and downloads PDF and Markdown files from the ones you use. They go straight from Google to your computer.</p>
+  <p>The sign-in key is saved in eru’s data folder on your computer. To take access away, remove eru from <a href="https://myaccount.google.com/connections">your Google account’s connections</a>.</p>
+  <p>eru’s use of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. It is used only to let you search and review your own notes. It is never sold, used for ads or used to train AI models by eru.</p>
+
+  <h2>This website</h2>
+  <p>The site has no cookies, analytics or ads. Your place in the setup checklist is saved in your own browser. The site and downloads are hosted by GitHub, which <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">keeps its own logs</a>.</p>
+
+  <h2>Questions and changes</h2>
+  <p>You can check all of this in <a href="https://github.com/jkaral/eru">eru’s source code</a>. Ask a question by <a href="https://github.com/jkaral/eru/issues">opening an issue on GitHub</a>. Issues are public, so please leave your notes out of them. If this page changes, the date at the top changes too.</p>
+</main>
+</body>
+</html>
