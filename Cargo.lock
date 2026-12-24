@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "eru"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64",
