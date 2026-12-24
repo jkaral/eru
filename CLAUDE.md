@@ -31,6 +31,14 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
 - `detect.rs`, `setup.rs`, `connect.rs`, `watch.rs`, `config.rs`
 
+## Desktop app (desktop/)
+
+- Tauri window around the `eru` program: runs `eru ui --app` next to it and shows its page. Its own Cargo workspace.
+  `eru ui` must keep printing its address on the first line; the app reads it.
+- Installers: `eru-windows-setup.exe`, `eru-macos.dmg` (both Mac types), `eru-linux-x64.deb`. See `desktop/README.md`.
+- No extra runtimes: `.cargo/config.toml` builds Microsoft's C++ runtime in, llama.cpp is built without OpenMP,
+  and Linux builds run on Ubuntu 22.04 so they start on older systems. Keep all three.
+
 ## Website (site/)
 
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
@@ -43,13 +51,13 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 - `cargo build --no-default-features` builds fast without llama.cpp; the full build compiles llama.cpp (needs CMake, a C++ compiler; several minutes).
 - Before pushing: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs these on all three OSes.
-- Releases: publishing a GitHub release (tag `vX.Y.Z`) builds and attaches downloads (`.github/workflows/release.yml`).
+- Releases: publishing a GitHub release (tag `vX.Y.Z`) builds, tries out and attaches downloads (`.github/workflows/release.yml`). Pull requests that touch packaging run the same steps without publishing.
 - The owner uses Windows 11 with Goodnotes backing up to `G:\My Drive\GoodNotes` (Google Drive for desktop).
 
 ## Roadmap
 
 1. Verify the built-in reader on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
-2. Desktop app (Tauri): installer, tray icon, no console window; reuse `ui.html`
+2. Desktop app: tray icon, updates from inside the app
 3. Code signing (Windows SmartScreen, macOS Gatekeeper)
 4. Search by meaning (local embeddings), OneDrive/Dropbox direct sync, Apple Notes reader
 5. v2 web mode so claude.ai and ChatGPT can connect (HTTP + tunnel + sign-in)

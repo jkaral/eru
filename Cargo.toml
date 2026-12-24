@@ -8,7 +8,8 @@ repository = "https://github.com/jkaral/eru"
 readme = "README.md"
 
 [dependencies]
-llama-cpp-2 = { version = "0.1.161", features = ["mtmd"], optional = true }
+# Without its default "openmp", which would need another runtime installed (VCOMP140.dll, libgomp).
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["common", "mtmd"], optional = true }
 anyhow = "1.0.105"
 base64 = "0.23.1"
 blake3 = "1.8.9"

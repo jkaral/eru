@@ -1,0 +1,7 @@
+# Put Microsoft's C++ runtime inside eru.exe, so Windows users don't have to install it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# The same for llama.cpp (only has an effect on Windows).
+[env]
+LLAMA_STATIC_CRT = "1"

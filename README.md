@@ -14,18 +14,25 @@ Everything runs locally. No cloud APIs and no accounts.
 
 ## Quick start
 
-**1. Download eru** from the [latest release](https://github.com/jkaral/eru/releases/latest) and unzip it.
+**1. Install eru.** One download, nothing else to install:
 
-| Your computer | File |
-|---|---|
-| Mac with Apple chip (M1 or newer) | `eru-macos-apple-silicon.tar.gz` |
-| Older Intel Mac | `eru-macos-intel.tar.gz` |
-| Windows | `eru-windows-x64.zip` |
-| Linux | `eru-linux-x64.tar.gz` |
+| Your computer | Download | Then |
+|---|---|---|
+| Windows 10 or 11 | [eru-windows-setup.exe](https://github.com/jkaral/eru/releases/latest/download/eru-windows-setup.exe) | Open it and follow the steps. |
+| Mac (Apple or Intel) | [eru-macos.dmg](https://github.com/jkaral/eru/releases/latest/download/eru-macos.dmg) | Open it and drag eru into Applications. |
+| Ubuntu 22.04+, Debian 12+ | [eru-linux-x64.deb](https://github.com/jkaral/eru/releases/latest/download/eru-linux-x64.deb) | `sudo apt install ./eru-linux-x64.deb` |
 
-Move the `eru` file somewhere permanent (for example `~/bin` or `C:\Tools`) and open a terminal there.
+eru doesn't have a paid publisher certificate yet, so your computer warns you the first time:
 
-> **Mac:** the first time, macOS will block it because it isn't from the App Store. Run `xattr -d com.apple.quarantine ./eru` once, or right-click it in Finder → Open.
+- **Windows:** "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **Mac:** open eru once and close the warning. Then go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to eru.
+
+<details>
+<summary>Without an installer (any Linux, or only the command line)</summary>
+
+Download `eru-windows-x64.zip`, `eru-macos-apple-silicon.tar.gz`, `eru-macos-intel.tar.gz` or `eru-linux-x64.tar.gz` from the [latest release](https://github.com/jkaral/eru/releases/latest), unpack it, and move `eru` somewhere permanent (for example `~/bin` or `C:\Tools`). On a Mac, run `xattr -d com.apple.quarantine ./eru` once.
+Running it without a command opens eru in your browser.
+</details>
 
 **2. Turn on backups in your note app** (once):
 
@@ -33,12 +40,12 @@ Move the `eru` file somewhere permanent (for example `~/bin` or `C:\Tools`) and 
 - *Notability:* Settings → Auto-backup → Google Drive, Dropbox or OneDrive, format **PDF**.
 - *Obsidian, Notable, Logseq:* nothing to do, your vault is already a folder.
 
-**3. Open eru:** double-click `eru` (or run `./eru` / `.\eru.exe`). Your browser opens eru's window, where you can add your notes folders, connect your AI apps, read your notes and see your study stats. Keep the small eru window open while you use it.
+**3. Open eru** from the Start menu or Applications. In its window you can add your notes folders, connect your AI apps, read your notes and see your study stats. Your AI apps can use your notes even when the window is closed.
 
 Prefer the terminal? Run setup instead:
 
 ```sh
-./eru setup            # Windows: .\eru.exe setup
+eru setup            # from a zip: ./eru setup, or .\eru.exe setup on Windows
 ```
 
 It finds your note folders by itself (Goodnotes and Notability backups in Google Drive, OneDrive, Dropbox or iCloud Drive, and Obsidian vaults), offers to connect Google Drive directly, connects Claude Desktop, Cursor and Claude Code if you have them, and indexes your notes. Then restart your AI app.
@@ -75,7 +82,7 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 
 | Reader | Where | Setup |
 |---|---|---|
-| **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Setup screen (or `eru reader download`). One download, about 1.9 GB. Nothing else to install. |
+| **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Setup screen (or `eru reader download`). One download, about 1.9 GB; if it's interrupted, it continues where it stopped. Nothing else to install. |
 | **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
 | **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b` (larger and more accurate). |
 
@@ -128,6 +135,8 @@ cargo install --git https://github.com/jkaral/eru
 - [ ] Windows built-in text recognition (no download needed on Windows)
 - [x] Built-in handwriting reader (Qwen3-VL 2B via llama.cpp), no Ollama needed
 - [x] eru's window: setup, study dashboard, search
+- [x] Desktop app with installers for Windows, macOS and Ubuntu
+- [ ] Signed installers (no first-time warning)
 - [ ] Search by meaning (local embeddings)
 - [ ] Apple Notes reader (macOS)
 - [ ] Web mode so claude.ai and ChatGPT can connect
