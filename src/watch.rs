@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use notify::{RecursiveMode, Watcher};
@@ -11,8 +11,8 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::Db;
+use crate::ingest;
 use crate::reader::Reader;
-use crate::{embed, ingest};
 
 /// How long to wait after the last change before indexing (sync apps write files in bursts).
 const SETTLE: Duration = Duration::from_secs(3);
@@ -28,7 +28,9 @@ const TAKE_OVER_EVERY: Duration = Duration::from_secs(30);
 /// at a time; the others wait and take over when it stops.
 pub fn keep_up_to_date() {
     loop {
-        let result = Config::load_or_new().and_then(|cfg| run_if_first(&cfg));
+        // From before loading, so that no change is missed.
+        let settings = settings_time();
+        let result = Config::load_or_new().and_then(|cfg| run_if_first(&cfg, settings));
         match result {
             // The settings changed: start again with the new ones.
             Ok(true) => continue,
@@ -39,7 +41,8 @@ pub fn keep_up_to_date() {
     }
 }
 
-fn settings_time() -> Option<std::time::SystemTime> {
+/// When the settings file last changed.
+pub fn settings_time() -> Option<SystemTime> {
     std::fs::metadata(Config::path().ok()?)
         .ok()?
         .modified()
@@ -48,26 +51,22 @@ fn settings_time() -> Option<std::time::SystemTime> {
 
 /// Run the watcher unless another eru process already is (e.g. several AI apps each started
 /// `eru serve`). Returns false if another process holds the lock.
-pub fn run_if_first(cfg: &Config) -> Result<bool> {
+pub fn run_if_first(cfg: &Config, settings: Option<SystemTime>) -> Result<bool> {
     std::fs::create_dir_all(&cfg.data_dir)?;
     let lock = std::fs::File::create(cfg.data_dir.join("watch.lock"))?;
     if lock.try_lock().is_err() {
         return Ok(false);
     }
-    run(cfg)?;
+    run(cfg, settings)?;
     drop(lock);
     Ok(true)
 }
 
 /// Index, then watch for changes. Returns when the settings file changes.
-pub fn run(cfg: &Config) -> Result<()> {
-    let settings = settings_time();
+fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
     let db = Db::open(&cfg.db_path())?;
-    let reader = Reader::detect(&cfg.reader, &cfg.data_dir);
+    let mut reader = Reader::detect(&cfg.reader, &cfg.data_dir);
     info!(reader = %reader.describe(), "handwriting");
-    let changed = ingest::index_all(cfg, &db, &reader)?;
-    info!(changed, pages = db.page_count()?, "initial index done");
-
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(tx)?;
     for folder in &cfg.folders {
@@ -91,6 +90,10 @@ pub fn run(cfg: &Config) -> Result<()> {
         });
     }
 
+    // This can take hours. What the folders report meanwhile waits in the channel.
+    let changed = ingest::index_all(cfg, &db, &reader, settings, &|_| {})?;
+    info!(changed, pages = db.page_count()?, "initial index done");
+
     let mut pending: HashSet<PathBuf> = HashSet::new();
     let mut scanned = std::time::Instant::now();
     loop {
@@ -98,27 +101,15 @@ pub fn run(cfg: &Config) -> Result<()> {
             return Ok(());
         }
         if scanned.elapsed() > RESCAN_EVERY {
-            ingest::index_all(cfg, &db, &Reader::detect(&cfg.reader, &cfg.data_dir))?;
+            reader = Reader::detect(&cfg.reader, &cfg.data_dir);
+            ingest::index_all(cfg, &db, &reader, settings, &|_| {})?;
             scanned = std::time::Instant::now();
         }
         match rx.recv_timeout(SETTLE) {
             Ok(Ok(event)) => pending.extend(event.paths),
             Ok(Err(e)) => warn!(error = %e, "watch error"),
             Err(mpsc::RecvTimeoutError::Timeout) if !pending.is_empty() => {
-                for path in pending.drain() {
-                    let hidden = cfg
-                        .root_for(&path)
-                        .is_some_and(|r| ingest::is_hidden(&path, r));
-                    if !hidden
-                        && ingest::is_supported(&path)
-                        && let Err(e) = ingest::ingest_file(cfg, &db, &reader, &path)
-                    {
-                        warn!(file = %path.display(), error = %e, "skipped");
-                    }
-                }
-                if let Err(e) = embed::catch_up(cfg, &db) {
-                    warn!(error = %e, "could not prepare search by meaning");
-                }
+                ingest::index_files(cfg, &db, &reader, settings, pending.drain())?;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
