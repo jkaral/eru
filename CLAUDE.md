@@ -6,7 +6,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 ## Commands
 
-- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (dashboard, lessons, progress, review, notebooks, AI apps, setup, search)
+- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (first-run questions, dashboard, lessons, progress, review, AI apps, settings with the notebook list, search)
 - `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
 - `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
 
@@ -17,14 +17,20 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)
-- `reader.rs`: handwriting readers (auto order: built-in, Ollama, Apple Vision); results cached by image hash
+- `reader.rs`: handwriting readers (auto order: built-in, Ollama, then Apple Vision or Windows.Media.Ocr); results cached by image hash.
+  The Windows one is rough: it never replaces text a page already has, and its pages are read again by a better reader
 - `vlm.rs`: built-in reader, Qwen3-VL 2B via llama.cpp (`llama-cpp-2`, feature `builtin-reader`, default on).
   Model downloads to `<data_dir>/models`. Verified on Linux (CPU), not yet on Windows.
+- `llama.rs`: what the two models share: starting llama.cpp once, and downloads that continue where they stopped
+- `embed.rs`: search by meaning (bge-small-en-v1.5, 37 MB, optional download), mixed with keyword search. `ALIKE` was set by
+  measuring: related pages score 0.58 to 0.73, unrelated ones up to 0.52
 - `prep.rs`: makes the built-in reader fast: crops blank paper, sizes the image, stops the model when it loops.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
 - `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
   A handwritten page counts as revised when its picture changes, not when it is read better.
-  Review schedule: `reviews_due` (waits of 1, 3, 7, 14, 30, 60 days); `reviews` holds "Reviewed" clicks
+  `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save. The schema is prepared once per process
+- `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
+  Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
 - `lessons.rs`: courses (folders), lessons (every notebook until the user splits it up) and weekly study time
 - `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. Every call is
   noted in `agent_calls`, which the AI Apps screen shows
@@ -33,7 +39,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - `watch.rs`: one eru process at a time keeps the index up to date (`watch.lock`); it restarts when the settings change
 - `http.rs`: the small local web server. It replaced tiny_http, which could leave a request waiting forever
 - `ui.rs` + `ui.html`: the window's requests (only answers its own page: Host and Origin are checked) and the single-page UI (vanilla JS, no build step).
-  Light grey page, white panels, one blue gradient, black pills, Inter. Loads nothing from the internet:
+  Sections draw at once from what is already loaded, then refresh. `ui.rs` must never make a request wait for a cloud drive
+  or Ollama: `slow()` checks those in the background. Light grey page, white panels, one blue gradient, black pills, Inter.
+  Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
@@ -50,7 +58,8 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 ## Website (site/)
 
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
-- Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews, users or logos.
+- Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews or users.
+  `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
   in `release.yml` the same, and publish a release before describing new features on the site.
 - `privacy.html` must stay true to what the code does: update it (and its date) when eru stores or sends something new.
@@ -66,9 +75,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 ## Roadmap
 
-1. Verify the built-in reader on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
+1. Verify the built-in reader and Windows text recognition on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
 2. Desktop app: tray icon, updates from inside the app
 3. Code signing (Windows SmartScreen, macOS Gatekeeper)
-4. Search by meaning (local embeddings), OneDrive/Dropbox direct sync, Apple Notes reader
+4. OneDrive/Dropbox direct sync, Apple Notes reader, Goodnotes' own data on a Mac (private format: needs a Mac and a sample file)
 5. v2 web mode so claude.ai and chatgpt.com in a browser can connect (HTTP + tunnel + sign-in). This sends notes through a
    tunnel service, so it needs the owner's decision

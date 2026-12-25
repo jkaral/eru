@@ -10,7 +10,7 @@ use tracing::{info, warn};
 use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
-use crate::{pdfscan, render};
+use crate::{embed, pdfscan, render};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -184,9 +184,10 @@ fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize>
             _ => String::new(),
         };
         // Prefer eru's reading; keep the file's own text when there is nothing better.
-        let text = if read.trim().is_empty() {
+        let own = raw.text.chars().filter(|c| !c.is_whitespace()).count();
+        let text = if read.trim().is_empty() || (reader.is_rough() && own > 20) {
             raw.text
-        } else if raw.text.chars().filter(|c| !c.is_whitespace()).count() > 200 {
+        } else if own > 200 {
             format!("{}\n{read}", raw.text)
         } else {
             read
@@ -324,6 +325,9 @@ pub fn index_all_with(
             set_now(Some((done, total)));
         }
     }
+    if let Err(e) = embed::catch_up(cfg, db) {
+        warn!(error = %e, "could not prepare search by meaning");
+    }
     Ok(changed)
 }
 
@@ -370,6 +374,7 @@ mod tests {
             data_dir: dir.join("data"),
             session_gap_minutes: 30,
             weekly_goal_minutes: 0,
+            plan: Default::default(),
             reader: Default::default(),
             drive: None,
         }

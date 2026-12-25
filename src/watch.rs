@@ -11,8 +11,8 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::Db;
-use crate::ingest;
 use crate::reader::Reader;
+use crate::{embed, ingest};
 
 /// How long to wait after the last change before indexing (sync apps write files in bursts).
 const SETTLE: Duration = Duration::from_secs(3);
@@ -115,6 +115,9 @@ pub fn run(cfg: &Config) -> Result<()> {
                     {
                         warn!(file = %path.display(), error = %e, "skipped");
                     }
+                }
+                if let Err(e) = embed::catch_up(cfg, &db) {
+                    warn!(error = %e, "could not prepare search by meaning");
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}

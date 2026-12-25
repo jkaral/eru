@@ -2,7 +2,7 @@
 
 **Your notes, available to your AI assistant.**
 
-eru reads the notes you already take (handwritten Goodnotes and Notability notebooks, Obsidian, and anything else that saves PDFs or Markdown to a folder), keeps a searchable index on your own computer, and lets Claude, ChatGPT, Cursor and other AI apps look things up in them through [MCP](https://modelcontextprotocol.io).
+eru reads the notes you already take (handwritten Goodnotes and Notability notebooks, Obsidian, and anything else that saves PDFs or Markdown to a folder), keeps a searchable index on your own computer, and lets any AI agent that supports MCP (Claude, ChatGPT, Cursor and others) look things up in them through [MCP](https://modelcontextprotocol.io).
 
 Ask things like:
 
@@ -82,11 +82,12 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 
 | Reader | Where | Setup |
 |---|---|---|
-| **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Setup screen (or `eru reader download`). One download, about 1.9 GB; if it's interrupted, it continues where it stopped. Nothing else to install. |
+| **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Settings (or `eru reader download`). One download, about 1.9 GB; if it's interrupted, it continues where it stopped. Nothing else to install. |
+| **Windows text recognition** | Windows | None: built into Windows. Rough on handwriting, so eru reads the pages again once you download the built-in reader. |
 | **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
 | **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b` (larger and more accurate). |
 
-eru picks automatically (built-in, then Ollama, then Apple Vision). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect roughly 10 to 40 seconds per page, depending on your computer and how much is written. To check yours, run `eru reader test notes.pdf --page 3`.
+eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect roughly 10 to 40 seconds per page, depending on your computer and how much is written. To check yours, run `eru reader test notes.pdf --page 3`.
 
 When a search hits a handwritten page, eru also sends the page image itself, so your assistant sees your exact writing and diagrams.
 
@@ -96,6 +97,10 @@ To choose a reader yourself, edit the config file (`eru status` shows where it i
 [reader]
 backend = "builtin"          # auto | builtin | apple | ollama | none
 ```
+
+### Search by meaning
+
+Turn on **Search by meaning** in Settings to find pages that say the same thing in other words, for example a page about Dijkstra when you search for "cheapest route". It is one 37 MB download (bge-small-en-v1.5) and runs on your computer. It works best with English notes.
 
 ## Your AI apps
 
@@ -121,10 +126,17 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 | `get_lessons` | Your courses and lessons, with status, dates and where the notes are |
 | `save_lessons` | Adds or updates lessons, when you ask for it |
 | `mark_reviewed` | Notes that you went over a notebook |
+| `save_confidence` | Saves how well you knew a topic, from 0 to 100, after it quizzed you |
 | `get_recent_study_activity` | Study sessions per notebook (when, how long, pages touched) and notebooks you haven't reviewed lately |
-| `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:` |
+| `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:`, and topics you aren't sure of yet |
 
-Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes`, `plan-my-week` and `set-up-my-lessons`. **AI Apps** lists what each app looked up. That list stays on your computer.
+Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes`, `plan-my-week` and `set-up-my-lessons`.
+
+**AI Apps** counts your chats about your notes (look-ups less than 30 minutes apart are one chat), shows how sure you are of each shaky topic and how that changed since the first quiz, and lists what each app looked up. All of it stays on your computer. The scores are your AI app's own judgement of your answers.
+
+## What to look at next
+
+The first time eru opens, it asks what you are studying, which areas matter most and how you like to work: a little often, one catch-up a week, or exams coming up. **Review** uses that to rank your notebooks by how long you haven't opened them: 3 days, a week, 2 weeks, a month or 2 months. Areas that matter most and topics you were shaky on come back sooner. Change your answers any time in **Settings → How you learn**.
 
 ## Lessons and progress
 
@@ -160,12 +172,12 @@ cargo install --git https://github.com/jkaral/eru
 - [ ] Ship eru with its own Google sign-in key
 - [ ] OneDrive and Dropbox direct download
 - [ ] Goodnotes' own database on Mac (no backup needed)
-- [ ] Windows built-in text recognition (no download needed on Windows)
+- [x] Windows built-in text recognition (no download needed on Windows)
 - [x] Built-in handwriting reader (Qwen3-VL 2B via llama.cpp), no Ollama needed
 - [x] eru's window: setup, study dashboard, search
 - [x] Desktop app with installers for Windows, macOS and Ubuntu
 - [ ] Signed installers (no first-time warning)
-- [ ] Search by meaning (local embeddings)
+- [x] Search by meaning (local embeddings)
 - [ ] Apple Notes reader (macOS)
 - [ ] Web mode so claude.ai and chatgpt.com in a browser can connect
 

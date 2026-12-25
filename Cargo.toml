@@ -51,3 +51,7 @@ builtin-reader = ["dep:llama-cpp-2", "dep:num_cpus"]
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-vision = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+# Windows' built-in text recognition.
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }

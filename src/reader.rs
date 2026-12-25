@@ -3,12 +3,14 @@
 //! Backends:
 //! - **apple**: macOS's built-in Vision text recognition. No download, good at handwriting,
 //!   but it only returns text: diagrams are not described.
+//! - **windows**: Windows' built-in text recognition. No download, but made for print: it is
+//!   rough on handwriting, so it only fills in pages that have no text at all.
 //! - **ollama**: a vision model (default `qwen3-vl:8b`) served by Ollama on this computer.
 //!   Best for messy handwriting, math and diagrams.
 //! - **none**: pages are still tracked and their images still returned, but not searchable.
 //!
 //! `auto` (the default) uses Ollama if it is running with the model installed, otherwise
-//! Apple Vision on a Mac, otherwise none.
+//! what the system has built in (Apple Vision or Windows), otherwise none.
 
 use std::time::Duration;
 
@@ -18,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReaderConfig {
-    /// auto | apple | ollama | none
+    /// auto | builtin | apple | windows | ollama | none
     #[serde(default = "default_backend")]
     pub backend: String,
     #[serde(default = "default_ollama_url")]
@@ -69,6 +71,7 @@ pub enum Reader {
         data_dir: std::path::PathBuf,
     },
     Apple,
+    Windows,
     Ollama {
         url: String,
         model: String,
@@ -89,6 +92,7 @@ impl Reader {
         match cfg.backend.as_str() {
             "builtin" => builtin(),
             "apple" => Reader::Apple,
+            "windows" => Reader::Windows,
             "ollama" => ollama(),
             "none" => Reader::None,
             _ => {
@@ -98,6 +102,8 @@ impl Reader {
                     ollama()
                 } else if cfg!(target_os = "macos") {
                     Reader::Apple
+                } else if windows_ocr::available() {
+                    Reader::Windows
                 } else {
                     Reader::None
                 }
@@ -111,9 +117,12 @@ impl Reader {
                 "eru's built-in reader (Qwen3-VL 2B, runs on this computer)".into()
             }
             Reader::Apple => "Apple Vision (built into macOS)".into(),
+            Reader::Windows => "Windows' own text reader. It is rough on handwriting, and the \
+                 downloaded reader does much better."
+                .into(),
             Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
             Reader::None => "Not installed yet: handwritten pages are tracked but not searchable. \
-                 Download the handwriting reader (about 1.9 GB) from eru's Setup screen, \
+                 Download the handwriting reader (about 1.9 GB) from eru's Settings, \
                  or run `eru reader download`."
                 .into(),
         }
@@ -125,9 +134,15 @@ impl Reader {
         match self {
             Reader::Builtin { .. } => "builtin:qwen3-vl-2b:2".into(),
             Reader::Apple => "apple".into(),
+            Reader::Windows => "windows".into(),
             Reader::Ollama { model, .. } => format!("ollama:{model}"),
             Reader::None => "none".into(),
         }
+    }
+
+    /// Worse than the text note apps already hide in their PDFs, when they do.
+    pub fn is_rough(&self) -> bool {
+        matches!(self, Reader::Windows)
     }
 
     pub fn is_none(&self) -> bool {
@@ -139,6 +154,7 @@ impl Reader {
         match self {
             Reader::Builtin { data_dir } => builtin_read(data_dir, png),
             Reader::Apple => apple::read(png),
+            Reader::Windows => windows_ocr::read(png),
             Reader::Ollama { url, model } => ollama_read(url, model, png),
             Reader::None => Ok(String::new()),
         }
@@ -290,6 +306,51 @@ mod apple {
     }
 }
 
+#[cfg(windows)]
+mod windows_ocr {
+    use anyhow::{Context, Result};
+    use windows::Graphics::Imaging::BitmapDecoder;
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+    /// It comes with the language packs, so some computers don't have it.
+    pub fn available() -> bool {
+        OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
+    }
+
+    pub fn read(png: &[u8]) -> Result<String> {
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+            .context("Windows has no text recognition for your language")?;
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream)?;
+        writer.WriteBytes(png)?;
+        writer.StoreAsync()?.join()?;
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+        let bitmap = decoder.GetSoftwareBitmapAsync()?.join()?;
+        let result = engine.RecognizeAsync(&bitmap)?.join()?;
+        let mut lines = vec![];
+        for line in result.Lines()? {
+            lines.push(line.Text()?.to_string());
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+#[cfg(not(windows))]
+mod windows_ocr {
+    use anyhow::{Result, bail};
+
+    pub fn available() -> bool {
+        false
+    }
+
+    pub fn read(_png: &[u8]) -> Result<String> {
+        bail!("Windows' text reader is only available on Windows")
+    }
+}
+
 #[allow(dead_code)]
 fn bail_not_mac() -> Result<String> {
     bail!("Apple Vision is only available on macOS")
@@ -314,6 +375,8 @@ mod tests {
         let r = Reader::detect(&cfg, std::path::Path::new("/nonexistent"));
         if cfg!(target_os = "macos") {
             assert!(matches!(r, Reader::Apple));
+        } else if windows_ocr::available() {
+            assert!(matches!(r, Reader::Windows));
         } else {
             assert!(r.is_none());
         }
@@ -322,7 +385,7 @@ mod tests {
 
 #[cfg(test)]
 mod pipeline_tests {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     use super::*;
 
     fn render_fixture() -> Vec<u8> {
@@ -343,6 +406,17 @@ mod pipeline_tests {
     #[test]
     fn apple_vision_reads_a_rendered_page() {
         let text = Reader::Apple.read(&render_fixture()).unwrap();
+        assert!(text.to_lowercase().contains("hello"), "got: {text:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reads_a_rendered_page() {
+        if !windows_ocr::available() {
+            eprintln!("this Windows has no text recognition, so there is nothing to test");
+            return;
+        }
+        let text = Reader::Windows.read(&render_fixture()).unwrap();
         assert!(text.to_lowercase().contains("hello"), "got: {text:?}");
     }
 }

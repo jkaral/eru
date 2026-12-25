@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>eru: your handwritten notes, in your AI app</title>
-<meta name="description" content="eru reads your Goodnotes, Notability and Obsidian notes on your own computer, so Claude, ChatGPT and Cursor can look things up in them. Free for Windows, macOS and Linux.">
+<title>eru: your handwritten notes, for any AI agent</title>
+<meta name="description" content="eru reads your Goodnotes, Notability and Obsidian notes on your own computer, so the AI agents you use can look things up in them. Free for Windows, macOS and Linux.">
 <meta name="theme-color" content="#ffffff">
-<meta property="og:title" content="Your handwritten notes, in your AI app">
-<meta property="og:description" content="eru reads your class notes on your own computer, so Claude, ChatGPT and Cursor can look things up in them.">
+<meta property="og:title" content="Your handwritten notes, for any AI agent">
+<meta property="og:description" content="eru reads your class notes on your own computer, so the AI agents you use can look things up in them.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jkaral.github.io/eru/">
 <meta property="og:site_name" content="eru">
@@ -44,8 +44,8 @@
   <section class="hero">
     <div class="collage" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"><svg viewBox="0 0 380 190"><g fill="none" stroke="#fff" stroke-opacity=".5"><path d="M40 160 92 118 150 132 206 74 262 92 334 28"/></g><g fill="#fff"><circle cx="40" cy="160" r="7"/><circle cx="92" cy="118" r="11"/><circle cx="150" cy="132" r="6"/><circle cx="206" cy="74" r="15"/><circle cx="262" cy="92" r="7"/><circle cx="334" cy="28" r="10"/></g></svg></i><i class="c4"><span>eru</span></i></div>
     <div class="say">
-      <h1>Your handwritten notes, in your AI app</h1>
-      <p>eru reads your class notes on your own computer, <br>so Claude, ChatGPT and Cursor can look things up in them.</p>
+      <h1>Your handwritten notes, for any AI agent</h1>
+      <p>eru reads your class notes on your own computer, <br>so the AI agents you use can look things up in them.</p>
       <a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
       <small>For Windows, macOS and Linux. Open source.</small>
     </div>
@@ -90,11 +90,12 @@
 </div>
 
 <div class="cover">
-  <p class="giant">For exam week</p>
+  <p class="giant"><span id="when">For exam week</span></p>
   <section class="apps">
     <h2>Fits the apps you already use</h2>
-    <ul><li>Goodnotes</li><li>Notability</li><li>Obsidian</li><li>Logseq</li><li>Markdown</li><li>Google Drive</li><li>OneDrive</li><li>Dropbox</li><li>iCloud Drive</li><li>Claude</li><li>ChatGPT</li><li>Cursor</li></ul>
-    <p>All names belong to their owners. eru is independent and not affiliated with them.</p>
+    <div class="belt"><ul><li><i><img src="img/logos/goodnotes.webp" alt="" width="30" height="30"></i>Goodnotes</li><li><i><img src="img/logos/notability.svg" alt="" width="30" height="30"></i>Notability</li><li><i><img src="img/logos/obsidian.svg" alt="" width="30" height="30"></i>Obsidian</li><li><i><img src="img/logos/logseq.svg" alt="" width="30" height="30"></i>Logseq</li><li><i><img src="img/logos/markdown.svg" alt="" width="30" height="30"></i>Markdown</li><li><i><img src="img/logos/googledrive.svg" alt="" width="30" height="30"></i>Google Drive</li><li><i><img src="img/logos/dropbox.svg" alt="" width="30" height="30"></i>Dropbox</li></ul></div>
+    <div class="belt back"><ul><li><i><img src="img/logos/claude.svg" alt="" width="30" height="30"></i>Claude</li><li><i><img src="img/logos/openai.svg" alt="" width="30" height="30"></i>ChatGPT</li><li><i><img src="img/logos/cursor.svg" alt="" width="30" height="30"></i>Cursor</li><li><i><img src="img/logos/visualstudiocode.svg" alt="" width="30" height="30"></i>VS Code</li><li><i><img src="img/logos/githubcopilot.svg" alt="" width="30" height="30"></i>GitHub Copilot</li><li><i><img src="img/logos/microsoftonedrive.svg" alt="" width="30" height="30"></i>OneDrive</li><li><i><img src="img/logos/icloud.svg" alt="" width="30" height="30"></i>iCloud Drive</li></ul></div>
+    <p>All names and logos belong to their owners. eru is independent and not affiliated with them.</p>
   </section>
 </div>
 
@@ -126,13 +127,13 @@
 </section>
 
 <section class="band">
-  <div><p class="eye">Search by asking</p><h2>Ask your own notes</h2></div>
+  <div><h2>Ask your own notes</h2></div>
   <div class="ask"><p><span id="type">What did I study this week, and what haven’t I reviewed in a while?</span><i></i></p><span class="src"><svg><use href="#page"/></svg><b id="src">All your notebooks</b></span></div>
 </section>
 
 <section class="dark">
   <h2>Questions only your notes can answer</h2>
-  <p>Type them into Claude, ChatGPT or Cursor once eru is connected.</p>
+  <p>Type them into any AI agent you have connected to eru.</p>
   <div class="cards" id="cards" tabindex="0" role="region" aria-label="Example questions">
     <figure><small>Computer science</small><blockquote>Implement Dijkstra the way I wrote it in my algorithms notes.</blockquote><figcaption><b>Finds the page</b>and sends your diagram with it</figcaption><svg viewBox="0 0 120 120"><path d="M22 66 58 26 98 44 86 92 40 96zM58 26 86 92M22 66l76-22"/><circle cx="22" cy="66" r="7"/><circle cx="58" cy="26" r="7"/><circle cx="98" cy="44" r="7"/><circle cx="86" cy="92" r="7"/><circle cx="40" cy="96" r="7"/></svg></figure>
     <figure><small>Any subject</small><blockquote>Quiz me on the pages I marked with question marks.</blockquote><figcaption><b>Finds weak spots</b>pages with ?? or many rewrites</figcaption><svg viewBox="0 0 120 120"><path d="M26 42c2-20 32-20 32 0 0 14-15 14-15 28M43 86v1M68 42c2-20 32-20 32 0 0 14-15 14-15 28M85 86v1"/></svg></figure>
@@ -143,7 +144,6 @@
 </section>
 
 <section class="feat" id="features">
-  <p class="eye">Features</p>
   <h2>Works with the notes you already have</h2>
   <a class="pill ink" href="#download">Download for free <svg><use href="#down"/></svg></a>
 
@@ -164,7 +164,6 @@
 </section>
 
 <section class="paper" id="connect"><div>
-  <p class="eye">Works through MCP</p>
   <h2>One click to connect your AI app</h2>
   <article><h3>Stop pasting your notes into chat</h3><p>MCP is how AI apps talk to tools on your computer. Press Connect on eru’s AI Apps page, restart the app, and it can look things up by itself.</p></article>
   <div class="beam" id="beam"><svg aria-hidden="true"></svg>
@@ -199,7 +198,7 @@
           <details><summary>Notability</summary><p>Settings, Auto-backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format.</p></details>
           <details><summary>Obsidian, Logseq or Notable</summary><p>Nothing to do. Your notes are already in a folder.</p></details>
           <p>For cloud backups, install that service’s desktop app so the files reach your computer.</p></div></li>
-        <li><button role="checkbox" aria-checked="false" aria-label="Done: add your notes" id="s4"><svg><use href="#tick"/></svg></button><div><h4>Add your notes folder</h4><p>In eru, open Setup and pick your notes folder. eru suggests the ones it finds. If you write by hand, press Download handwriting reader too (1.9 GB, once).</p></div></li>
+        <li><button role="checkbox" aria-checked="false" aria-label="Done: add your notes" id="s4"><svg><use href="#tick"/></svg></button><div><h4>Add your notes folder</h4><p>In eru’s settings, pick your notes folder. eru suggests the ones it finds. If you write by hand, press Download handwriting reader too (1.9 GB, once).</p></div></li>
         <li><button role="checkbox" aria-checked="false" aria-label="Done: connect your AI app" id="s5"><svg><use href="#tick"/></svg></button><div><h4>Connect your AI app</h4><p>In AI Apps, press Connect next to Claude Desktop, ChatGPT, Cursor, Claude Code or VS Code. Quit that app fully, open it again, and ask: “What should I study today? Use eru.”</p></div></li>
       </ol>
       <p class="yay" role="status" id="yay"></p>

@@ -24,12 +24,57 @@ pub struct Config {
     /// How many minutes the user wants to study each week (0 = no goal).
     #[serde(default)]
     pub weekly_goal_minutes: i64,
+    /// What the user studies and how they want to learn, from the first-run questions.
+    #[serde(default)]
+    pub plan: Plan,
     /// How handwriting is read.
     #[serde(default)]
     pub reader: ReaderConfig,
     /// Google Drive folders to download directly (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive: Option<DriveConfig>,
+}
+
+/// How the user wants to learn. It decides what comes up for review, and when.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The first-run questions were answered or skipped.
+    #[serde(default)]
+    pub onboarded: bool,
+    #[serde(default)]
+    pub style: Style,
+    /// What they are studying now. Empty means everything.
+    #[serde(default)]
+    pub areas: Vec<Area>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// A little often: reviews spread out as things stick.
+    #[default]
+    Steady,
+    /// One catch-up a week.
+    Weekly,
+    /// Exams are close: everything comes back sooner.
+    Exam,
+}
+
+/// A course the user is studying.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub name: String,
+    #[serde(default)]
+    pub emphasis: Emphasis,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd, Eq, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Emphasis {
+    Light,
+    #[default]
+    Normal,
+    Most,
 }
 
 fn default_session_gap() -> i64 {
@@ -115,6 +160,7 @@ impl Config {
             data_dir: Self::default_data_dir()?,
             session_gap_minutes: default_session_gap(),
             weekly_goal_minutes: 0,
+            plan: Plan::default(),
             reader: Default::default(),
             drive: None,
         })
@@ -136,6 +182,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_plan_and_reads_older_settings() {
+        let old: Config = toml::from_str("folders = []\ndata_dir = \"/d\"").unwrap();
+        assert_eq!(old.plan, Plan::default());
+        let mut cfg = Config::new(vec![]).unwrap();
+        cfg.drive = Some(DriveConfig::default());
+        cfg.plan = Plan {
+            onboarded: true,
+            style: Style::Exam,
+            areas: vec![Area {
+                name: "CS 101".into(),
+                emphasis: Emphasis::Most,
+            }],
+        };
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap().plan, cfg.plan);
+    }
 
     #[test]
     fn makes_windows_paths_plain() {

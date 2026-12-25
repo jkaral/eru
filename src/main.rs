@@ -5,14 +5,18 @@ mod connect;
 mod db;
 mod detect;
 mod drive;
+mod embed;
 mod http;
 mod ingest;
 mod lessons;
+#[cfg(feature = "builtin-reader")]
+mod llama;
 mod pdfscan;
 #[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
 mod prep;
 mod reader;
 mod render;
+mod review;
 mod server;
 mod setup;
 mod ui;
