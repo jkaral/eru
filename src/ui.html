@@ -78,7 +78,7 @@
   .glass:hover { background: rgba(255, 255, 255, .27); }
   .glass.c { width: 44px; padding: 0; justify-content: center; }
   .pick { position: relative; } .pick select { appearance: none; padding-right: 40px; cursor: pointer; } .pick option { color: var(--text); }
-  .pick svg, .sel svg { transition: translate .4s var(--spring); } .pick select:hover + svg, .sel select:hover + svg { translate: 0 2px; }
+  .pick svg, .sel svg { transition: translate .4s var(--spring); } .pick select:hover + svg, .sel select:hover + svg { translate: 0 2px; } select + svg { transition: translate .4s var(--spring), rotate .4s var(--glide); } select[aria-expanded=true] + svg { rotate: 180deg; }
   .pick svg { position: absolute; right: 15px; top: 14px; width: 16px; height: 16px; pointer-events: none; }
   .big { font-size: 52px; line-height: 1.15; letter-spacing: -.045em; white-space: nowrap; font-variant-numeric: tabular-nums; margin-top: 4px; }
   .big span { opacity: .55; } .blue .big span { opacity: 1; color: #9db8ff; }
@@ -234,10 +234,17 @@
 
   dialog { border: 0; border-radius: 24px; padding: 28px; width: min(680px, 94vw); max-height: 90vh; background: var(--panel); color: inherit; box-shadow: 0 40px 100px -20px rgba(5, 15, 60, .5); }
   dialog::backdrop { background: rgba(8, 12, 40, .45); }
-  dialog { transition: opacity .25s, translate .4s var(--glide), scale .4s var(--glide), display .25s allow-discrete, overlay .25s allow-discrete; } dialog::backdrop { transition: opacity .3s, display .3s allow-discrete, overlay .3s allow-discrete; }
+  dialog { transition: opacity .3s, translate .4s var(--glide), scale .4s var(--glide), display .4s allow-discrete, overlay .4s allow-discrete; } dialog::backdrop { transition: opacity .3s, display .4s allow-discrete, overlay .4s allow-discrete; }
   dialog:not([open]) { opacity: 0; translate: 0 10px; scale: .97; } dialog:not([open])::backdrop { opacity: 0; }
-  .pop { transform-origin: 85% 0; transition: opacity .25s, translate .4s var(--glide), scale .4s var(--glide); }
-  @starting-style { dialog[open], .pop { opacity: 0; translate: 0 14px; scale: .96; } dialog[open]::backdrop { opacity: 0; } }
+  /* Lists that drop down. They leave the way they came: the hidden look is also where they start from. */
+  .drop { position: fixed; inset: auto; margin: 0; border: 0; padding: 6px; border-radius: 22px; overflow: hidden; background: var(--panel); color: var(--text); font-size: 14.5px; box-shadow: 0 0 0 1px rgba(10, 20, 70, .06), 0 18px 50px -12px rgba(10, 20, 70, .34); transform-origin: 50% 0; --away: -10px; }
+  .drop.up { transform-origin: 50% 100%; --away: 10px; } .pop { transform-origin: 85% 0; --away: -10px; }
+  .drop > div { max-height: 300px; overflow-y: auto; scrollbar-width: thin; border-radius: 16px; outline: 0; }
+  .drop [role=option] { display: grid; grid-template-columns: minmax(0, 1fr) 16px; gap: 12px; align-items: center; min-height: 40px; padding: 8px 14px; border-radius: 16px; cursor: pointer; transition: background-color .15s; } .drop [role=option].at { background: var(--soft); }
+  .drop [role=option] svg { width: 16px; height: 16px; color: #1650d2; }
+  .drop, .pop { transition: opacity .3s, translate .4s var(--glide), scale .4s var(--glide), display .4s allow-discrete; }
+  .drop.shut, .pop[hidden] { opacity: 0; translate: 0 var(--away); scale: .95; pointer-events: none; }
+  @starting-style { .drop, .pop { opacity: 0; translate: 0 var(--away); scale: .95; } dialog[open] { opacity: 0; translate: 0 10px; scale: .97; } dialog[open]::backdrop { opacity: 0; } }
   dialog textarea { width: 100%; height: 46vh; border: 0; border-radius: 14px; background: var(--soft); padding: 18px; margin: 18px 0 0; resize: vertical; font-size: 14px; line-height: 1.55; }
   #photo { width: fit-content; max-width: 94vw; padding: 14px; } #photo img { display: block; max-width: 88vw; max-height: 80vh; border-radius: 12px; margin-top: 12px; }
 
@@ -296,7 +303,7 @@
 <dialog id="edit" aria-labelledby="editT"><div class="head"><h2 id="editT"></h2><button class="round" data-shut aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></div>
   <form class="form" id="lessonForm">
     <label class="wide">Lesson<input class="field" name="title" maxlength="200" required placeholder="For example: Red-black trees"></label>
-    <label class="wide">Course<input class="field" name="course" maxlength="120" required list="courseList" placeholder="For example: CS 101"><datalist id="courseList"></datalist></label>
+    <label class="wide">Course<input class="field" name="course" maxlength="120" required autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="For example: CS 101"></label>
     <label class="wide">Notes<span class="pick"><select class="field" name="notebook"></select><svg class="i" aria-hidden="true"><use href="#chev-i"/></svg></span></label>
     <label>From page<input class="field" name="first_page" type="number" min="1" placeholder="First"></label><label>To page<input class="field" name="last_page" type="number" min="1" placeholder="Last"></label>
     <label>Status<span class="pick"><select class="field" name="status"><option value="planned">To learn</option><option value="learning">Learning</option><option value="learned">Learned</option></select><svg class="i" aria-hidden="true"><use href="#chev-i"/></svg></span></label><label>Learn it by<input class="field" name="due" type="date"></label>
@@ -446,6 +453,79 @@ function flow() {
 const settle = () => { places.clear(); flow(); };
 addEventListener('resize', settle);
 document.fonts.ready.then(settle);
+
+// ---- Lists that drop down ----
+// The system draws its own list for a <select>: square on Windows, and gone at once. The <select> stays the real control
+// (its value, label and change event) and only the open list is drawn here.
+let list;
+function drop(by, items, at, pick) {
+  const again = list?.by === by; // typing changes what is in the list, without closing it
+  if (again) { list.box.remove(); list = null; } else shut();
+  const r = by.getBoundingClientRect(), tall = Math.min(300, items.length * 40) + 12, below = innerHeight - r.bottom - 14, up = below < tall && r.top - 14 > below;
+  const box = document.createElement('div'), typing = by.matches('input'), key = focusKey(by);
+  box.className = 'drop' + (up ? ' up' : ''); box.popover = 'manual';
+  box.innerHTML = `<div id="options" role="listbox" tabindex="-1" aria-label="${esc(by.getAttribute('aria-label') || by.labels[0]?.firstChild.textContent.trim() || '')}">${items.map((x, i) => `<div role="option" id="option${i}" aria-selected="${i === at}"><span class="cut" title="${esc(x)}">${esc(x)}</span>${i === at ? icon('check') : ''}</div>`).join('')}</div>`;
+  Object.assign(box.style, { minWidth: Math.max(r.width, 160) + 'px', maxWidth: `min(${Math.max(r.width, 340)}px, 94vw)`, [up ? 'bottom' : 'top']: (up ? innerHeight - r.top : r.bottom) + 6 + 'px', left: r.left + 'px' });
+  // Inside an open dialog only the dialog's own children can be used.
+  if (again) box.style.transition = 'none';
+  (by.closest('dialog') || document.body).append(box); box.showPopover();
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - box.offsetWidth - 8)) + 'px';
+  if (again) requestAnimationFrame(() => { box.style.transition = ''; });
+  const rows = [...box.querySelectorAll('[role=option]')], inner = box.firstChild;
+  // A screen can be drawn again while the list is open, which replaces the control.
+  const control = () => by.isConnected ? by : key && $(key), focus = typing ? by : inner;
+  const move = (i, look = true) => { rows[me.at]?.classList.remove('at'); me.at = i; const row = rows[i]; if (!row) { focus.removeAttribute('aria-activedescendant'); return; } row.classList.add('at'); focus.setAttribute('aria-activedescendant', row.id); if (look) row.scrollIntoView({ block: 'nearest' }); };
+  const choose = (i) => { const c = control(); shut(true); if (c && i >= 0) pick(c, i); };
+  const me = list = { box, by, control, rows, at: -1, move, choose, typing };
+  rows.forEach((row, i) => { row.onmousemove = () => { if (me.at !== i) move(i, false); }; row.onclick = (e) => { e.stopPropagation(); choose(i); }; });
+  box.onmousedown = (e) => e.preventDefault();
+  by.setAttribute('aria-expanded', 'true'); if (typing) by.setAttribute('aria-controls', 'options');
+  move(at); if (!typing) inner.focus({ preventScroll: true });
+}
+function shut(back) {
+  if (!list) return;
+  const { box, control, typing } = list, c = control(); list = null;
+  // The next list may open before this one is gone, and names must stay unique.
+  box.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
+  c?.setAttribute('aria-expanded', 'false'); if (typing) c?.removeAttribute('aria-activedescendant');
+  if (back) c?.focus({ preventScroll: true });
+  box.classList.add('shut'); setTimeout(() => box.remove(), calm.matches ? 0 : 400);
+}
+function dropSelect(sel) {
+  drop(sel, [...sel.options].map((o) => o.text), sel.selectedIndex, (c, i) => {
+    if (c.selectedIndex === i) return;
+    c.selectedIndex = i; c.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+// Names to choose from while typing in a text field.
+function suggest(input, names) {
+  const open = () => { const q = input.value.trim().toLowerCase(), found = names().filter((n) => n.toLowerCase().includes(q) && n !== input.value); found.length ? drop(input, found, -1, (c, i) => { c.value = found[i]; }) : shut(); };
+  input.oninput = open; input.onclick = () => { if (list?.by !== input) open(); }; input.onblur = () => { if (list?.by === input) shut(); };
+  input.onkeydown = (e) => { if (e.key === 'ArrowDown' && list?.by !== input) { e.preventDefault(); e.stopPropagation(); open(); } };
+}
+if (HTMLElement.prototype.showPopover) document.addEventListener('mousedown', (e) => {
+  if (list?.box.contains(e.target) || (list?.typing && e.target === list.by)) return;
+  const sel = e.target.closest('select'), was = list?.control(); shut(sel && sel === was);
+  if (!sel || e.button) return;
+  e.preventDefault(); if (sel !== was) dropSelect(sel);
+}, true);
+let typed = '', typedAt = 0;
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches?.('select') && HTMLElement.prototype.showPopover && !e.ctrlKey && !e.metaKey && [' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); dropSelect(e.target); return; }
+  if (!list || e.ctrlKey || e.metaKey) return;
+  const n = list.rows.length, at = list.at, to = { ArrowDown: Math.min(n - 1, at + 1), ArrowUp: Math.max(0, at - 1), ...(list.typing ? {} : { Home: 0, End: n - 1, PageDown: Math.min(n - 1, at + 7), PageUp: Math.max(0, at - 7) }) }[e.key];
+  const done = () => { e.preventDefault(); e.stopPropagation(); };
+  if (e.key === 'Tab') shut(true);
+  else if (e.key === 'Escape') { done(); shut(true); }
+  else if (to != null) { done(); list.move(to); }
+  else if (e.key === 'Enter' || (e.key === ' ' && !list.typing)) { if (list.typing && at < 0) shut(); else { done(); list.choose(at); } }
+  else if (!list.typing && e.key.length === 1) {
+    done(); typed = e.timeStamp - typedAt > 800 ? e.key : typed + e.key; typedAt = e.timeStamp;
+    const i = list.rows.findIndex((x) => x.textContent.toLowerCase().startsWith(typed.toLowerCase())); if (i >= 0) list.move(i);
+  }
+}, true);
+addEventListener('resize', () => shut()); addEventListener('blur', () => shut());
+addEventListener('scroll', (e) => { if (list && !list.box.contains(e.target)) shut(true); }, true);
 
 async function show(v) {
   const moved = v !== view;
@@ -698,13 +778,13 @@ function editLesson(l) {
   editing = l;
   const f = $('#lessonForm');
   $('#editT').textContent = l ? 'Edit lesson' : 'Add a lesson'; $('#editErr').textContent = '';
-  $('#courseList').innerHTML = prog.courses.map((c) => `<option value="${esc(c.course)}">`).join('');
   f.notebook.innerHTML = '<option value="">No notes yet</option>' + books.map((b) => `<option value="${esc(b.notebook)}">${esc(b.notebook)}</option>`).join('');
   for (const k of ['title', 'course', 'notebook', 'first_page', 'last_page', 'due']) f[k].value = l?.[k] ?? '';
   f.status.value = l?.status || 'planned';
   $('#dropLesson').hidden = !l?.id; $('#dropLesson').textContent = 'Delete lesson';
   $('#edit').showModal();
 }
+suggest($('#lessonForm').course, () => prog.courses.map((c) => c.course));
 $('#edit [data-shut]').onclick = () => $('#edit').close();
 $('#lessonForm').onsubmit = async (e) => {
   e.preventDefault();

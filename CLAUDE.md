@@ -44,6 +44,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   or Ollama: `slow()` checks those in the background. Light grey page, white panels, one blue gradient, black pills, Inter.
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
+  Open lists are drawn by `drop()`, not by the system (`<select>` stays the real control), and close the way they open.
   Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
