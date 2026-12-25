@@ -25,14 +25,9 @@
     <Application Id="App" Executable="eru-app.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="eru" Description="Your notes, available to your AI assistant"
           BackgroundColor="transparent" Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png" />
-    </Application>
-    <!-- The program AI apps start. The alias gives it an address that survives updates. -->
-    <Application Id="Command" Executable="eru.exe" EntryPoint="Windows.FullTrustApplication"
-        desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName="eru for AI apps" Description="Lets AI apps look things up in your notes" AppListEntry="none"
-          BackgroundColor="transparent" Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png" />
       <Extensions>
-        <uap5:Extension Category="windows.appExecutionAlias">
+        <!-- The program AI apps start. This gives it an address that survives updates. -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="eru.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias desktop4:Subsystem="console">
             <uap5:ExecutionAlias Alias="eru.exe" />
           </uap5:AppExecutionAlias>

@@ -131,5 +131,20 @@ if (Get-Process eru -ErrorAction SilentlyContinue) { $problems += 'eru kept runn
 Remove-AppxPackage $installed.PackageFullName
 Start-Sleep 2
 if (Test-Path $data) { $problems += "uninstalling left $data" }
+
+# Microsoft's own checks, the ones the Store starts with. Optional ones are only shown.
+$kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+& $kit reset | Out-Null
+& $kit test -appxpackagepath $test -reportoutputpath "$PWD\certification.xml" | Out-Null
+$tests = ([xml](Get-Content "$PWD\certification.xml")).SelectNodes('//TEST')
+if ($tests.Count -eq 0) { $problems += "Microsoft's checks did not run" }
+foreach ($t in $tests) {
+    $result = $t.SelectSingleNode('RESULT').InnerText.Trim()
+    if ($result -eq 'PASS') { continue }
+    $why = ($t.SelectNodes('.//MESSAGE') | Select-Object -First 3 | ForEach-Object { $_.TEXT }) -join ' '
+    Write-Host "Microsoft's check '$($t.NAME)': $result (optional: $($t.OPTIONAL)). $why"
+    if ($result -eq 'FAIL' -and $t.OPTIONAL -ne 'TRUE') { $problems += "Microsoft's check '$($t.NAME)' failed" }
+}
+
 if ($problems) { $problems | ForEach-Object { Write-Host "PROBLEM: $_" }; exit 1 }
 Write-Host 'The Store version works.'
