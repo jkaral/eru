@@ -1,0 +1,46 @@
+name: Attach downloads
+
+# Puts the downloads of an earlier Release run on a release, without building them again.
+# For when that run built everything but its last step, `publish`, failed. Start it by hand from the Actions tab.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release
+        default: v0.7.0
+        required: true
+      run:
+        description: The Release run that built it (the number in its address)
+        default: "51755741828"
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      RUN: ${{ inputs.run }}
+    steps:
+      # Only files that this repository's Release run built from exactly this tag.
+      - name: Check that the run belongs to the release
+        run: |
+          built=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '"\(.event) \(.path) \(.head_sha)"')
+          tagged=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          echo "Run: $built"; echo "Tag: $tagged"
+          [ "$built" = "release .github/workflows/release.yml $tagged" ] || { echo "::error::Run $RUN did not build $TAG."; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eru-*
+          merge-multiple: true
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - run: |
+          ls -l eru-*
+          [ "$(ls eru-* | wc -l)" = 7 ] || { echo "::error::Expected 7 downloads."; exit 1; }
+          gh release upload "$TAG" eru-* --clobber

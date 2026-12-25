@@ -76,6 +76,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - `cargo build --no-default-features` builds fast without llama.cpp; the full build compiles llama.cpp (needs CMake, a C++ compiler; several minutes).
 - Before pushing: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs these on all three OSes.
 - Releases: publishing a GitHub release (tag `vX.Y.Z`) builds, tries out and attaches downloads (`.github/workflows/release.yml`). Pull requests that touch packaging run the same steps without publishing.
+  If only its last step fails, `attach.yml` puts the files it built on the release.
 - The owner uses Windows 11 with Goodnotes backing up to `G:\My Drive\GoodNotes` (Google Drive for desktop).
 
 ## Roadmap
