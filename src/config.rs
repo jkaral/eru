@@ -144,7 +144,14 @@ impl Config {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&path, toml::to_string_pretty(self)?)?;
+        // Moved into place whole: another thread or eru process may be reading it right now.
+        let new = path.with_extension(format!("{}.new", std::process::id()));
+        std::fs::write(&new, toml::to_string_pretty(self)?)?;
+        if std::fs::rename(&new, &path).is_err() {
+            // Windows refuses while another program, such as a virus scanner, holds the old file.
+            std::fs::copy(&new, &path)?;
+            let _ = std::fs::remove_file(&new);
+        }
         Ok(path)
     }
 

@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS pages (
     last_changed TEXT NOT NULL,
     UNIQUE (source_path, page)
 );
+CREATE INDEX IF NOT EXISTS pages_notebook ON pages(notebook);
 CREATE TABLE IF NOT EXISTS events (
     page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
     at      TEXT NOT NULL
@@ -445,6 +446,20 @@ impl Db {
             .query_row(
                 "SELECT text FROM read_cache WHERE image_hash = ?1 AND reader = ?2",
                 params![image_hash, reader],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// What a model (not Apple Vision or Windows) last read in this picture, if one did.
+    pub fn cached_better(&self, image_hash: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT text FROM read_cache WHERE image_hash = ?1
+                 AND reader NOT IN ('apple', 'windows') AND trim(text) != ''
+                 ORDER BY rowid DESC LIMIT 1",
+                params![image_hash],
                 |r| r.get(0),
             )
             .optional()?)
@@ -921,8 +936,9 @@ impl Db {
         )?;
         best.iter()
             .take(limit)
-            .map(|(_, id)| {
-                Ok(hit.query_row(params![id], |r| {
+            .filter_map(|(_, id)| {
+                // Another eru process may have replaced the page since: then it is left out.
+                let found = hit.query_row(params![id], |r| {
                     let text: String = r.get(2)?;
                     let words: Vec<&str> = text.split_whitespace().collect();
                     let more = if words.len() > 32 { " …" } else { "" };
@@ -933,7 +949,8 @@ impl Db {
                         image_path: r.get(3)?,
                         handwritten: r.get(4)?,
                     })
-                })?)
+                });
+                found.optional().map_err(Into::into).transpose()
             })
             .collect()
     }
@@ -1043,6 +1060,30 @@ mod tests {
         let weak = db.weak_spots(3, 10)?;
         assert_eq!(weak[0].page, 2, "flagged pages come first");
         assert_eq!(weak[1].revisions, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn search_by_meaning_survives_a_page_changing_meanwhile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("eru.db");
+        let (db, other) = (Db::open(&path)?, Db::open(&path)?);
+        for n in 1..=2 {
+            let text = format!("page {n}");
+            db.upsert_page(&page(&text, n, false), Utc::now())?;
+            let id = db.conn.last_insert_rowid();
+            let id =
+                db.conn
+                    .query_row("SELECT page_id FROM events WHERE rowid = ?1", [id], |r| {
+                        r.get(0)
+                    })?;
+            db.store_meaning(id, "m", &text, &[(vec![n as u8], text.clone())])?;
+        }
+        let hits = db.closest("m", None, 5, 0.5, &|_| {
+            other.trim_pages("/n/alg.pdf", 1).unwrap();
+            1.0
+        })?;
+        assert_eq!(hits.iter().map(|h| h.page).collect::<Vec<_>>(), [1]);
         Ok(())
     }
 

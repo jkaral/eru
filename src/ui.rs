@@ -242,6 +242,16 @@ fn config() -> Result<Config> {
     Config::load_or_new()
 }
 
+/// Change the settings one request at a time, always starting from what is saved now.
+fn change_config(change: impl FnOnce(&mut Config)) -> Result<Config> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = config()?;
+    change(&mut cfg);
+    cfg.save()?;
+    Ok(cfg)
+}
+
 fn home() -> std::path::PathBuf {
     directories::BaseDirs::new()
         .map(|b| b.home_dir().to_path_buf())
@@ -440,9 +450,7 @@ struct NameArg {
 
 fn set_name(body: &str) -> Result<Value> {
     let arg: NameArg = serde_json::from_str(body)?;
-    let mut cfg = config()?;
-    cfg.name = arg.name.trim().chars().take(40).collect();
-    cfg.save()?;
+    change_config(|cfg| cfg.name = arg.name.trim().chars().take(40).collect())?;
     Ok(json!({ "ok": true }))
 }
 
@@ -475,7 +483,6 @@ struct PathArg {
 
 fn edit_folders(body: &str, add: bool) -> Result<Value> {
     let arg: PathArg = serde_json::from_str(body)?;
-    let mut cfg = config()?;
     let path = std::path::PathBuf::from(arg.path.trim().trim_matches('"'));
     if add {
         let path =
@@ -483,15 +490,14 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
         if !path.is_dir() {
             return Err(anyhow!("That's a file, not a folder."));
         }
-        if !cfg.folders.contains(&path) {
-            cfg.folders.push(path);
-        }
+        change_config(|cfg| {
+            if !cfg.folders.contains(&path) {
+                cfg.folders.push(path);
+            }
+        })?;
     } else {
-        cfg.folders.retain(|f| f != &path);
-    }
-    cfg.save()?;
-    if !add {
-        ingest::prune(&cfg, &Db::open(&cfg.db_path())?)?;
+        let cfg = change_config(|cfg| cfg.folders.retain(|f| f != &path))?;
+        ingest::forget_outside(&cfg, &Db::open(&cfg.db_path())?)?;
     }
     Ok(json!({ "ok": true }))
 }
@@ -586,12 +592,13 @@ struct GoalArg {
 
 fn set_goal(body: &str) -> Result<Value> {
     let arg: GoalArg = serde_json::from_str(body)?;
-    let mut cfg = config()?;
     // A week has 168 hours.
-    cfg.weekly_goal_minutes = arg.minutes.clamp(0, 168 * 60);
-    cfg.save()?;
+    change_config(|cfg| cfg.weekly_goal_minutes = arg.minutes.clamp(0, 168 * 60))?;
     Ok(json!({ "ok": true }))
 }
+
+/// Courses are named after folders and files, and those can be this long.
+const LONGEST_NAME: usize = 255;
 
 #[derive(Deserialize)]
 struct PlanArg {
@@ -606,10 +613,9 @@ struct PlanArg {
 /// Save what the user studies and how. This also ends the first-run questions.
 fn set_plan(body: &str) -> Result<Value> {
     let arg: PlanArg = serde_json::from_str(body)?;
-    let mut cfg = config()?;
     let mut areas: Vec<Area> = vec![];
     for mut a in arg.areas {
-        a.name = a.name.trim().chars().take(120).collect();
+        a.name = a.name.trim().chars().take(LONGEST_NAME).collect();
         if !a.name.is_empty()
             && !areas
                 .iter()
@@ -618,18 +624,19 @@ fn set_plan(body: &str) -> Result<Value> {
             areas.push(a);
         }
     }
-    cfg.plan = Plan {
-        onboarded: true,
-        style: arg.style,
-        areas,
-    };
-    if let Some(m) = arg.minutes {
-        cfg.weekly_goal_minutes = m.clamp(0, 168 * 60);
-    }
-    if let Some(n) = arg.name {
-        cfg.name = n.trim().chars().take(40).collect();
-    }
-    cfg.save()?;
+    change_config(|cfg| {
+        cfg.plan = Plan {
+            onboarded: true,
+            style: arg.style,
+            areas,
+        };
+        if let Some(m) = arg.minutes {
+            cfg.weekly_goal_minutes = m.clamp(0, 168 * 60);
+        }
+        if let Some(n) = arg.name {
+            cfg.name = n.trim().chars().take(40).collect();
+        }
+    })?;
     Ok(json!({ "ok": true }))
 }
 
@@ -682,7 +689,7 @@ struct DriveArg {
 
 fn drive_login(body: &str) -> Result<Value> {
     let arg: DriveArg = serde_json::from_str(body).unwrap_or_default();
-    let mut cfg = config()?;
+    let cfg = config()?;
     let mut d = cfg.drive.clone().unwrap_or_default();
     if !arg.client_id.is_empty() {
         d.client_id = arg.client_id;
@@ -706,12 +713,14 @@ fn drive_login(body: &str) -> Result<Value> {
     }
     let mirror = drive::mirror_root(&cfg.data_dir);
     std::fs::create_dir_all(&mirror)?;
-    if !cfg.folders.contains(&mirror) {
-        cfg.folders.push(mirror);
-    }
     let names: Vec<String> = d.folders.iter().map(|f| f.name.clone()).collect();
-    cfg.drive = Some(d);
-    cfg.save()?;
+    // The user may have changed other settings while Google's page was open.
+    change_config(|cfg| {
+        if !cfg.folders.contains(&mirror) {
+            cfg.folders.push(mirror);
+        }
+        cfg.drive = Some(d);
+    })?;
     Ok(json!({ "ok": true, "folders": names }))
 }
 

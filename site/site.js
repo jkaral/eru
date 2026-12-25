@@ -44,18 +44,30 @@ const ready = async () => { while (!seen || document.hidden || still.matches) aw
 })();
 new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe($('.ask'));
 
+// One button stops the headline and the logos. The headline stops on a whole line.
+let held = false;
+const hold = $('#hold');
+hold.hidden = still.matches;
+hold.onclick = () => {
+  held = !held;
+  $('.cover').classList.toggle('held', held);
+  hold.setAttribute('aria-label', held ? 'Play the moving headline and logos' : 'Pause the moving headline and logos');
+  if (held) $('#when').className = '';
+};
+
 // "For exam week" runs through other times to use eru, from everyday to serious.
 // Screen readers and anyone who asked for less motion get the one line in the page.
 const whens = ['For a quick look', 'For homework', 'For quiz day', 'For lab reports', 'For term papers', 'For midterms', 'For exam week'], when = $('#when');
 if (!still.matches) (async () => {
   let shown = false;
+  const go = async () => { while (!shown || held || document.hidden) await wait(300); };
   new IntersectionObserver(([e]) => { shown = e.isIntersecting; }).observe(when);
   when.setAttribute('role', 'img'); when.setAttribute('aria-label', 'For homework, quizzes, term papers and exam week');
   for (let i = 0; ; i = (i + 1) % whens.length) {
     when.textContent = whens[i]; when.className = 'in';
-    await wait(1700); while (!shown || document.hidden) await wait(300);
-    when.className = 'cut'; await wait(800);
-    when.className = 'cut out'; await wait(260);
+    await wait(1700); await go();
+    when.className = 'cut'; await wait(800); await go();
+    when.className = 'cut out'; await wait(260); await go();
   }
 })();
 
