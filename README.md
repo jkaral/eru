@@ -85,7 +85,7 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 | **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Settings (or `eru reader download`). One download, about 1.9 GB; if it's interrupted, it continues where it stopped. Nothing else to install. |
 | **Windows text recognition** | Windows | None: built into Windows. Rough on handwriting, so eru reads the pages again once you download the built-in reader. |
 | **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
-| **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b` (larger and more accurate). |
+| **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b-instruct` (larger and more accurate). Plain `qwen3-vl:8b` works too, but it thinks about every page first and is much slower. |
 
 eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect roughly 10 to 40 seconds per page, depending on your computer and how much is written. To check yours, run `eru reader test notes.pdf --page 3`.
 
