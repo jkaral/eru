@@ -145,12 +145,15 @@ impl Weak {
     }
 }
 
-/// Which area each notebook belongs to.
-fn area_of(courses: &[Course]) -> HashMap<&str, &str> {
+/// Which area each notebook belongs to. Its lessons can be in several: then a wanted one goes first.
+fn area_of(courses: &[Course], wanted: impl Fn(&str) -> bool) -> HashMap<&str, &str> {
     let mut area_of: HashMap<&str, &str> = HashMap::new();
     for l in courses.iter().flat_map(|c| &c.lessons) {
         if let Some(n) = &l.notebook {
-            area_of.entry(n).or_insert(&l.course);
+            let area = area_of.entry(n).or_insert(&l.course);
+            if !wanted(area) && wanted(&l.course) {
+                *area = &l.course;
+            }
         }
     }
     area_of
@@ -165,7 +168,7 @@ pub fn matter_most(plan: &Plan, courses: &[Course]) -> HashSet<String> {
         .filter(|a| a.emphasis == Emphasis::Most)
         .map(|a| key(&a.name))
         .collect();
-    area_of(courses)
+    area_of(courses, |c| most.contains(&key(c)))
         .into_iter()
         .filter(|(_, area)| most.contains(&key(area)))
         .map(|(notebook, _)| notebook.to_string())
@@ -189,7 +192,7 @@ pub fn overview<Tz: TimeZone>(
         .map(|a| (key(&a.name), a.emphasis))
         .collect();
 
-    let area_of = area_of(courses);
+    let area_of = area_of(courses, |c| chosen.contains_key(&key(c)));
     let wanted = |notebook: &str| {
         chosen.is_empty()
             || area_of
@@ -245,10 +248,14 @@ pub fn overview<Tz: TimeZone>(
         })
         .collect();
 
+    let mut by_area: HashMap<String, Vec<&Item>> = HashMap::new();
+    for i in &items {
+        by_area.entry(key(&i.area)).or_default().push(i);
+    }
     let mut areas: Vec<AreaInfo> = courses
         .iter()
         .map(|c| {
-            let mine = || items.iter().filter(|i| key(&i.area) == key(&c.course));
+            let mine = || by_area.get(&key(&c.course)).into_iter().flatten();
             let emphasis = chosen.get(&key(&c.course));
             AreaInfo {
                 name: c.course.clone(),
@@ -492,6 +499,30 @@ mod tests {
         let latin = o.areas.iter().find(|a| a.name == "Latin").unwrap();
         assert!(latin.chosen && latin.notebooks == 0 && latin.days_ago.is_none());
         assert!(o.areas.iter().any(|a| a.name == "Art" && !a.chosen));
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_split_over_two_courses_counts_for_the_chosen_one() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, "CS/Heaps", 5)?;
+        for (course, title) in [("Exam", "Heaps 1"), ("Theory", "Heaps 2")] {
+            db.save_lesson(&crate::db::SavedLesson {
+                course: course.into(),
+                title: title.into(),
+                notebook: Some("CS/Heaps".into()),
+                status: "learning".into(),
+                ..Default::default()
+            })?;
+        }
+        for name in ["Exam", "Theory"] {
+            let plan = Plan {
+                areas: vec![area(name, Emphasis::Normal)],
+                ..Default::default()
+            };
+            let o = look(&db, &plan)?;
+            assert_eq!((o.items.len(), o.weak_spots.len()), (1, 1), "{name}");
+        }
         Ok(())
     }
 

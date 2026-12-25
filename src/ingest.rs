@@ -188,13 +188,24 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
         let mut hash = String::new();
         if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
             hash = blake3::hash(&img.png).to_hex().to_string();
+            // A better reader may have read this same picture before, and be off right now.
+            let better = match reader {
+                Reader::None | Reader::Apple | Reader::Windows => db.cached_better(&hash)?,
+                _ => None,
+            };
+            let better = better.map(|read| combine(&Reader::None, &text, &read));
+            let known = better.is_some();
             // Until there is a better reading, the page keeps the one it has.
-            let before = db
-                .text_of_picture(&source, page, &hash)?
-                .filter(|t| !t.trim().is_empty() && *t != text);
+            let before = match better {
+                Some(t) => Some(t),
+                None => db
+                    .text_of_picture(&source, page, &hash)?
+                    .filter(|t| !t.trim().is_empty() && *t != text),
+            };
             // The rough reader never replaces text.
-            let done =
-                reader.is_none() || (reader.is_rough() && (before.is_some() || length(&text) > 20));
+            let done = reader.is_none()
+                || known
+                || (reader.is_rough() && (before.is_some() || length(&text) > 20));
             let cached = if done {
                 None
             } else {
@@ -656,6 +667,16 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
     Ok(())
 }
 
+/// Forget files outside the folders the user chose, without looking at any (slow) drive.
+pub fn forget_outside(cfg: &Config, db: &Db) -> Result<()> {
+    for source in db.sources()? {
+        if cfg.root_for(Path::new(&source)).is_none() {
+            db.remove_file(&source)?;
+        }
+    }
+    Ok(())
+}
+
 /// Skip dot-folders such as `.obsidian` and `.trash`.
 pub fn is_hidden(path: &Path, root: &Path) -> bool {
     path.strip_prefix(root)
@@ -710,6 +731,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rough_reader_does_not_replace_a_better_reading() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let png = b"a picture".to_vec();
+        let hash = blake3::hash(&png).to_hex().to_string();
+        db.store_read(&hash, "windows", "Dijkstna")?;
+        db.store_read(&hash, "ollama:qwen3-vl:8b", "Dijkstra")?;
+        for reader in [Reader::Windows, Reader::None] {
+            let raw = vec![RawPage {
+                text: "hidden text the note app wrote".into(),
+                needs_reading: true,
+                image: Some(render::RenderedPage {
+                    png: png.clone(),
+                    path: dir.path().join("1.png"),
+                }),
+            }];
+            let path = dir.path().join("a.pdf");
+            let stamp = None;
+            let (_, unread) = save(&cfg, &db, &reader, Extracted { path, raw, stamp })?;
+            assert!(unread.is_none());
+            assert_eq!(db.read_pages("a", 1, 1)?[0].text, "Dijkstra");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn forgets_deleted_notes_but_keeps_an_unplugged_drive() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let (notes, usb) = (dir.path().join("notes"), dir.path().join("usb"));
@@ -730,7 +778,7 @@ mod tests {
         assert_eq!(db.page_count()?, 3);
 
         cfg.folders = vec![notes];
-        prune(&cfg, &db)?;
+        forget_outside(&cfg, &db)?;
         assert_eq!(db.page_count()?, 1);
         Ok(())
     }

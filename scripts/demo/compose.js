@@ -10,7 +10,7 @@ const film = JSON.parse(fs.readFileSync(path.join(dir, 'scenes.json')));
 const frames = path.join(dir, 'frames', '%04d.jpg');
 const encode = ['-c:v', 'libx264', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an'];
 const ffmpeg = (args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });
-if (kind === 'site') { ffmpeg(['-framerate', film.fps, '-i', frames, ...encode, '-crf', '25', out]); process.exit(); }
+if (kind === 'site') { ffmpeg(['-framerate', film.fps, '-i', frames, ...encode, '-crf', '27', out]); process.exit(); }
 
 const W = 1080, H = 1350, vw = 984, vh = Math.round(vw * film.height / film.width / 2) * 2, x = (W - vw) / 2, y = H - vh - 48, END = 3;
 const site = path.resolve(__dirname, '../../site');
@@ -25,7 +25,7 @@ h1{position:absolute;left:64px;right:64px;top:0;height:${y}px;display:flex;align
   const shot = async (name, html, o) => { await page.setContent(html); await page.evaluate(() => document.fonts.ready); const f = path.join(dir, name); await page.screenshot({ path: f, ...o }); return f; };
   const cards = [];
   for (const [i, s] of film.scenes.entries()) cards.push(await shot(`card${i}.png`, card(`<h1>${s.caption}</h1>`)));
-  const end = await shot('end.png', card('<div class="end"><b>Your notes,<br>in your AI app</b><p>eru is free and open source, and runs on your own computer.</p><i>jkaral.github.io/eru</i></div>'));
+  const end = await shot('end.png', card('<div class="end"><b>Your notes,<br>for any AI agent</b><p>eru is free and open source, and runs on your own computer.</p><i>jkaral.github.io/eru</i></div>'));
   const mask = await shot('mask.png', `<style>body{margin:0;background:#000}div{width:${vw}px;height:${vh}px;background:#fff;border-radius:22px}</style><div></div>`, { clip: { x: 0, y: 0, width: vw, height: vh } });
   await browser.close();
   const secs = film.scenes.map((s, i) => ((film.scenes[i + 1]?.from ?? film.frames) - s.from) / film.fps);

@@ -42,6 +42,8 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - `ui.rs` + `ui.html`: the window's requests (only answers its own page: Host and Origin are checked) and the single-page UI (vanilla JS, no build step).
   Sections draw at once from what is already loaded, then refresh. `ui.rs` must never make a request wait for a cloud drive
   or Ollama: `slow()` checks those in the background. Light grey page, white panels, one blue gradient, black pills, Inter.
+  Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
+  slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
   Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
