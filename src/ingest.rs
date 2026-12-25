@@ -1,7 +1,10 @@
 //! Turning note files into pages: Markdown and PDFs (typed or handwritten).
 
-use std::path::Path;
+use std::cmp::Reverse;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use chrono::Utc;
@@ -10,7 +13,8 @@ use tracing::{info, warn};
 use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
-use crate::{embed, pdfscan, render};
+use crate::watch::settings_time;
+use crate::{embed, lessons, pdfscan, render, review};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -42,13 +46,6 @@ fn notebook_name(cfg: &Config, path: &Path) -> String {
     rel.with_extension("").to_string_lossy().replace('\\', "/")
 }
 
-struct Page {
-    text: String,
-    image_path: Option<String>,
-    handwritten: bool,
-    fingerprint: String,
-}
-
 /// One page as read from the file, before handwriting reading.
 struct RawPage {
     /// All text in the file for this page (typed text plus any hidden recognition text).
@@ -59,8 +56,10 @@ struct RawPage {
 
 /// A file read from disk, ready to be stored. Built in parallel across files.
 struct Extracted {
-    path: std::path::PathBuf,
+    path: PathBuf,
     raw: Vec<RawPage>,
+    /// From before it was read, so that a change during the reading is noticed.
+    stamp: Option<(i64, i64)>,
 }
 
 /// Size and modification time, used to skip files that haven't changed.
@@ -75,27 +74,9 @@ fn stamp(path: &Path) -> Option<(i64, i64)> {
     Some((m.len() as i64, modified))
 }
 
-/// Read one file into the database. Returns how many pages changed.
-pub fn ingest_file(cfg: &Config, db: &Db, reader: &Reader, path: &Path) -> Result<usize> {
-    let source = path.to_string_lossy().to_string();
-    if !path.exists() {
-        db.remove_file(&source)?;
-        return Ok(0);
-    }
-    if !is_supported(path) {
-        return Ok(0);
-    }
-    if let Some((size, modified)) = stamp(path)
-        && db.file_unchanged(&source, size, modified)?
-    {
-        return Ok(0);
-    }
-    let ex = extract(cfg, path)?;
-    store(cfg, db, reader, ex)
-}
-
 /// The slow, file-only part: parse text, find handwritten pages, render those pages.
 fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
+    let stamp = stamp(path);
     if !is_pdf(path) {
         let text = std::fs::read_to_string(path)?;
         return Ok(Extracted {
@@ -105,6 +86,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
                 needs_reading: false,
                 image: None,
             }],
+            stamp,
         });
     }
     let bytes = std::fs::read(path)?;
@@ -145,90 +127,129 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     Ok(Extracted {
         path: path.to_path_buf(),
         raw,
+        stamp,
     })
 }
 
-/// The database part: read handwriting (cached) and store each page.
-fn store(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<usize> {
-    let path = ex.path.as_path();
-    let source = path.to_string_lossy().to_string();
-    let notebook = notebook_name(cfg, path);
-    let mut pages = Vec::with_capacity(ex.raw.len());
-    let mut all_read = !reader.is_none();
-    for (i, raw) in ex.raw.into_iter().enumerate() {
-        let image_hash = raw
-            .image
-            .as_ref()
-            .map(|r| blake3::hash(&r.png).to_hex().to_string())
-            .unwrap_or_default();
-        let read = match &raw.image {
-            Some(img) if raw.needs_reading && !reader.is_none() => {
-                match db.cached_read(&image_hash, &reader.id())? {
-                    Some(t) => t,
-                    None => {
-                        info!(notebook, page = i + 1, "reading handwriting");
-                        match reader.read(&img.png) {
-                            Ok(t) => {
-                                db.store_read(&image_hash, &reader.id(), &t)?;
-                                t
-                            }
-                            Err(e) => {
-                                warn!(notebook, page = i + 1, error = %e, "could not read page");
-                                all_read = false;
-                                String::new()
-                            }
-                        }
-                    }
-                }
-            }
-            _ => String::new(),
-        };
-        // Prefer eru's reading; keep the file's own text when there is nothing better.
-        let own = raw.text.chars().filter(|c| !c.is_whitespace()).count();
-        let text = if read.trim().is_empty() || (reader.is_rough() && own > 20) {
-            raw.text
-        } else if own > 200 {
-            format!("{}\n{read}", raw.text)
-        } else {
-            read
-        };
-        pages.push(Page {
-            text,
-            image_path: raw.image.map(|r| r.path.to_string_lossy().to_string()),
-            handwritten: raw.needs_reading,
-            fingerprint: image_hash,
-        });
-    }
+/// A page whose handwriting still has to be read. The picture stays on disk to save memory.
+struct ToRead {
+    page: i64,
+    image: PathBuf,
+    /// The picture's hash.
+    hash: String,
+    /// The text the file itself has for this page.
+    own: String,
+}
 
+/// A file with handwriting still to be read.
+struct Unread {
+    path: PathBuf,
+    notebook: String,
+    stamp: (i64, i64),
+    pages: VecDeque<ToRead>,
+    /// A page couldn't be read, so the file has to be looked at again another time.
+    failed: bool,
+}
+
+fn length(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Prefer eru's reading; keep the file's own text when there is nothing better.
+fn combine(reader: &Reader, own: &str, read: &str) -> String {
+    if read.trim().is_empty() || (reader.is_rough() && length(own) > 20) {
+        own.to_string()
+    } else if length(own) > 200 {
+        format!("{own}\n{read}")
+    } else {
+        read.to_string()
+    }
+}
+
+/// Save every page of a file with the text there is right now. Returns how many pages changed,
+/// and the handwriting still to be read.
+fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize, Option<Unread>)> {
+    let Extracted {
+        path,
+        raw,
+        stamp: stamped,
+    } = ex;
+    let source = path.to_string_lossy().to_string();
+    let notebook = notebook_name(cfg, &path);
     // Count the study time when the file was last changed, not when eru happened to read it.
-    let now = stamp(path)
+    let at = stamped
         .and_then(|(_, ms)| chrono::DateTime::from_timestamp_millis(ms))
         .unwrap_or_else(Utc::now);
+    let count = raw.len() as i64;
     let mut changed = 0;
-    for (i, p) in pages.iter().enumerate() {
+    let mut pages = VecDeque::new();
+    for (page, raw) in (1..).zip(raw) {
+        let mut text = raw.text;
+        let mut hash = String::new();
+        if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
+            hash = blake3::hash(&img.png).to_hex().to_string();
+            // Until there is a better reading, the page keeps the one it has.
+            let before = db
+                .text_of_picture(&source, page, &hash)?
+                .filter(|t| !t.trim().is_empty() && *t != text);
+            // The rough reader never replaces text.
+            let done =
+                reader.is_none() || (reader.is_rough() && (before.is_some() || length(&text) > 20));
+            let cached = if done {
+                None
+            } else {
+                db.cached_read(&hash, &reader.id())?
+            };
+            if let Some(read) = cached {
+                text = combine(reader, &text, &read);
+            } else {
+                if !done {
+                    pages.push_back(ToRead {
+                        page,
+                        image: img.path.clone(),
+                        hash: hash.clone(),
+                        own: text.clone(),
+                    });
+                }
+                text = before.unwrap_or(text);
+            }
+        }
+        let image_path = raw.image.map(|r| r.path.to_string_lossy().to_string());
         let input = PageInput {
             notebook: &notebook,
             source_path: &source,
-            page: i as i64 + 1,
-            text: &p.text,
-            image_path: p.image_path.as_deref(),
-            flagged: is_flagged(&p.text),
-            handwritten: p.handwritten,
-            fingerprint: &p.fingerprint,
+            page,
+            text: &text,
+            image_path: image_path.as_deref(),
+            flagged: is_flagged(&text),
+            handwritten: raw.needs_reading,
+            fingerprint: &hash,
         };
-        if db.upsert_page(&input, now)? {
+        if db.upsert_page(&input, at)? {
             changed += 1;
         }
     }
-    db.trim_pages(&source, pages.len() as i64)?;
-    if let Some((size, modified)) = stamp(path) {
-        let read_by = if all_read { reader.id() } else { String::new() };
+    db.trim_pages(&source, count)?;
+    if let Some((size, modified)) = stamped {
+        // Without a reader's name, the file is looked at again when eru starts next time.
+        let read_by = if reader.is_none() || !pages.is_empty() {
+            String::new()
+        } else {
+            reader.id()
+        };
         db.mark_file(&source, size, modified, &read_by)?;
     }
     if changed > 0 {
         info!(notebook, changed, "indexed");
     }
-    Ok(changed)
+    let unread = stamped.filter(|_| !pages.is_empty()).map(|stamp| Unread {
+        path,
+        notebook,
+        stamp,
+        pages,
+        failed: false,
+    });
+    Ok((changed, unread))
 }
 
 fn is_pdf(path: &Path) -> bool {
@@ -237,14 +258,52 @@ fn is_pdf(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
-/// What this process is indexing right now: (files done, files to do).
-static NOW: Mutex<Option<(usize, usize)>> = Mutex::new(None);
+/// How far indexing is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Progress {
+    /// The notes are saved and can be used; now their handwriting is being read.
+    pub handwriting: bool,
+    /// Files, or pages when reading handwriting.
+    pub done: usize,
+    pub total: usize,
+    /// About how much longer, once that can be told.
+    pub left: Option<Duration>,
+}
 
-pub fn now() -> Option<(usize, usize)> {
+impl Progress {
+    pub fn message(&self) -> String {
+        let (done, total) = (self.done, self.total);
+        if !self.handwriting {
+            return format!("Reading notebooks… {done} of {total}");
+        }
+        let page = (done + 1).min(total);
+        let left = self
+            .left
+            .map(|l| format!(", {} left", about(l)))
+            .unwrap_or_default();
+        format!("Reading handwriting… page {page} of {total}{left}")
+    }
+}
+
+/// A rough length of time in words.
+fn about(time: Duration) -> String {
+    match time.as_secs().div_ceil(60) {
+        0 | 1 => "about a minute".into(),
+        m @ 2..10 => format!("about {m} minutes"),
+        m @ 10..53 => format!("about {} minutes", (m + 2) / 5 * 5),
+        53..90 => "about an hour".into(),
+        m => format!("about {} hours", (m + 30) / 60),
+    }
+}
+
+/// What this process is indexing right now.
+static NOW: Mutex<Option<Progress>> = Mutex::new(None);
+
+pub fn now() -> Option<Progress> {
     NOW.lock().ok().and_then(|n| *n)
 }
 
-fn set_now(value: Option<(usize, usize)>) {
+fn set_now(value: Option<Progress>) {
     if let Ok(mut n) = NOW.lock() {
         *n = value;
     }
@@ -259,76 +318,320 @@ impl Drop for Working {
     }
 }
 
-/// Index every supported file in the configured folders. Unchanged files are skipped,
-/// and files are read in parallel.
-pub fn index_all(cfg: &Config, db: &Db, reader: &Reader) -> Result<usize> {
-    index_all_with(cfg, db, reader, &|_, _| {})
-}
+/// How often to look for changed files while handwriting is being read.
+const LOOK_AGAIN: Duration = Duration::from_secs(300);
+/// How many pages to time before saying how long the rest takes.
+const TIMED: u32 = 3;
 
-/// Like `index_all`, reporting (files done, files to do) as it goes.
-pub fn index_all_with(
+/// Index every supported file in the configured folders. All notes are saved first, with the
+/// text there is; then their handwriting is read page by page, which can take hours.
+/// `settings` is `settings_time()` from before `cfg` was loaded: when the settings change, this
+/// stops early, and the next run continues with the new ones.
+pub fn index_all(
     cfg: &Config,
     db: &Db,
     reader: &Reader,
-    progress: &dyn Fn(usize, usize),
+    settings: Option<SystemTime>,
+    progress: &dyn Fn(Progress),
 ) -> Result<usize> {
-    use rayon::prelude::*;
-
     // One eru process at a time: several AI apps may each have started one, and reading
     // handwriting twice at once would need twice the memory. Whoever waits finds the work done.
-    std::fs::create_dir_all(&cfg.data_dir)?;
-    let lock = std::fs::File::create(cfg.data_dir.join("index.lock"))?;
+    let lock = index_lock(cfg)?;
     lock.lock()?;
-    let _working = Working;
+    let stop = || settings_time() != settings;
+    // They may have changed during the wait.
+    if stop() {
+        return Ok(0);
+    }
+    let read = |png: &[u8]| reader.read(png);
+    let mut job = Job::new(cfg, db, reader, &read);
+    job.stop = &stop;
+    job.progress = progress;
+    job.all()
+}
 
-    prune(cfg, db)?;
-    if !reader.is_none() {
-        db.forget_unread(&reader.id())?;
+/// Index files that just changed. If eru is indexing already, that run finds them by itself.
+pub fn index_files(
+    cfg: &Config,
+    db: &Db,
+    reader: &Reader,
+    settings: Option<SystemTime>,
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> Result<usize> {
+    let lock = index_lock(cfg)?;
+    if lock.try_lock().is_err() {
+        return Ok(0);
     }
     let mut todo = vec![];
+    for path in paths {
+        let hidden = cfg.root_for(&path).is_none_or(|r| is_hidden(&path, r));
+        if hidden || !is_supported(&path) {
+            continue;
+        }
+        if !path.exists() {
+            db.remove_file(&path.to_string_lossy())?;
+        } else if changed_on_disk(db, &path)? {
+            todo.push(path);
+        }
+    }
+    if todo.is_empty() {
+        return Ok(0);
+    }
+    let read = |png: &[u8]| reader.read(png);
+    let stop = || settings_time() != settings;
+    let mut job = Job::new(cfg, db, reader, &read);
+    job.stop = &stop;
+    job.run(todo)
+}
+
+fn index_lock(cfg: &Config) -> Result<std::fs::File> {
+    std::fs::create_dir_all(&cfg.data_dir)?;
+    Ok(std::fs::File::create(cfg.data_dir.join("index.lock"))?)
+}
+
+fn changed_on_disk(db: &Db, path: &Path) -> Result<bool> {
+    Ok(match stamp(path) {
+        Some((size, modified)) => !db.file_unchanged(&path.to_string_lossy(), size, modified)?,
+        None => true,
+    })
+}
+
+/// Every file in the notes folders that changed since it was indexed.
+fn changed_files(cfg: &Config, db: &Db) -> Result<Vec<PathBuf>> {
+    let mut found = vec![];
     for root in &cfg.folders {
         for entry in walkdir::WalkDir::new(root)
             .into_iter()
             .filter_map(|e| e.ok())
         {
             let path = entry.path();
-            if entry.file_type().is_file() && is_supported(path) && !is_hidden(path, root) {
-                let source = path.to_string_lossy();
-                let unchanged = match stamp(path) {
-                    Some((size, modified)) => db.file_unchanged(&source, size, modified)?,
-                    None => false,
-                };
-                if !unchanged {
-                    todo.push(path.to_path_buf());
+            if entry.file_type().is_file()
+                && is_supported(path)
+                && !is_hidden(path, root)
+                && changed_on_disk(db, path)?
+            {
+                found.push(path.to_path_buf());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// One run of indexing.
+struct Job<'a> {
+    cfg: &'a Config,
+    db: &'a Db,
+    reader: &'a Reader,
+    /// Reads one picture (PNG) with `reader`.
+    read: &'a dyn Fn(&[u8]) -> Result<String>,
+    /// Should this run end early?
+    stop: &'a dyn Fn() -> bool,
+    progress: &'a dyn Fn(Progress),
+    look_again: Duration,
+    /// Most urgent file first.
+    queue: Vec<Unread>,
+}
+
+impl<'a> Job<'a> {
+    fn new(
+        cfg: &'a Config,
+        db: &'a Db,
+        reader: &'a Reader,
+        read: &'a dyn Fn(&[u8]) -> Result<String>,
+    ) -> Self {
+        Self {
+            cfg,
+            db,
+            reader,
+            read,
+            stop: &|| false,
+            progress: &|_| {},
+            look_again: LOOK_AGAIN,
+            queue: vec![],
+        }
+    }
+
+    fn report(&self, p: Progress) {
+        set_now(Some(p));
+        (self.progress)(p);
+    }
+
+    fn all(&mut self) -> Result<usize> {
+        prune(self.cfg, self.db)?;
+        if !self.reader.is_none() {
+            self.db.forget_unread(&self.reader.id())?;
+        }
+        let todo = changed_files(self.cfg, self.db)?;
+        if !todo.is_empty() {
+            info!(files = todo.len(), "files to index");
+        }
+        self.run(todo)
+    }
+
+    fn run(&mut self, todo: Vec<PathBuf>) -> Result<usize> {
+        let _working = Working;
+        let changed = self.save_files(&todo, true)?;
+        Ok(changed + self.read_handwriting()?)
+    }
+
+    /// First part: save these files with the text there is, and queue their handwriting.
+    fn save_files(&mut self, todo: &[PathBuf], report: bool) -> Result<usize> {
+        use rayon::prelude::*;
+
+        let show = |job: &Self, done| {
+            if report {
+                job.report(Progress {
+                    done,
+                    total: todo.len(),
+                    ..Default::default()
+                });
+            }
+        };
+        show(self, 0);
+        let (mut done, mut changed) = (0, 0);
+        // Small batches keep memory low while still using every CPU core.
+        for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
+            if (self.stop)() {
+                return Ok(changed);
+            }
+            let extracted: Vec<_> = batch
+                .par_iter()
+                .map(|p| (p, extract(self.cfg, p)))
+                .collect();
+            for (path, ex) in extracted {
+                match ex.and_then(|ex| save(self.cfg, self.db, self.reader, ex)) {
+                    Ok((n, unread)) => {
+                        changed += n;
+                        self.queue.extend(unread);
+                    }
+                    Err(e) => warn!(file = %path.display(), error = %e, "skipped"),
+                }
+                done += 1;
+                show(self, done);
+            }
+        }
+        self.sort()?;
+        self.prepare_meaning();
+        Ok(changed)
+    }
+
+    /// Areas that matter most come first, then what changed last.
+    fn sort(&mut self) -> Result<()> {
+        if self.queue.len() < 2 {
+            return Ok(());
+        }
+        let courses = lessons::courses(self.db, &[], chrono::Local::now().date_naive())?;
+        let most = review::matter_most(&self.cfg.plan, &courses);
+        self.queue
+            .sort_by_key(|f| (!most.contains(&f.notebook), Reverse(f.stamp.1)));
+        Ok(())
+    }
+
+    fn prepare_meaning(&self) {
+        if let Err(e) = embed::catch_up(self.cfg, self.db) {
+            warn!(error = %e, "could not prepare search by meaning");
+        }
+    }
+
+    /// Second part: read the queued pages one at a time, saving each at once.
+    fn read_handwriting(&mut self) -> Result<usize> {
+        if self.queue.is_empty() {
+            return Ok(0);
+        }
+        let (mut done, mut changed) = (0, 0);
+        let (mut timed, mut spent) = (0u32, Duration::ZERO);
+        let mut looked = Instant::now();
+        while !(self.stop)() {
+            if looked.elapsed() >= self.look_again {
+                changed += self.look_for_changes()?;
+                looked = Instant::now();
+            }
+            let left: usize = self.queue.iter().map(|f| f.pages.len()).sum();
+            self.report(Progress {
+                handwriting: true,
+                done,
+                total: done + left,
+                left: (timed >= TIMED).then(|| spent / timed * left as u32),
+            });
+            let Some(file) = self.queue.first_mut() else {
+                break;
+            };
+            if let Some(page) = file.pages.pop_front() {
+                match read_page(self.db, self.reader, self.read, file, &page) {
+                    Ok(Some(time)) => {
+                        timed += 1;
+                        spent += time;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        warn!(notebook = file.notebook, page = page.page, error = %e, "could not read page");
+                        file.failed = true;
+                    }
+                }
+                done += 1;
+            }
+            if file.pages.is_empty() {
+                let file = self.queue.remove(0);
+                if !file.failed {
+                    let (size, modified) = file.stamp;
+                    let source = file.path.to_string_lossy();
+                    self.db
+                        .mark_file(&source, size, modified, &self.reader.id())?;
                 }
             }
         }
+        self.prepare_meaning();
+        Ok(changed)
     }
-    if !todo.is_empty() {
-        info!(files = todo.len(), "files to index");
-    }
-    let total = todo.len();
-    let mut done = 0;
-    progress(0, total);
-    set_now(Some((0, total)));
-    let mut changed = 0;
-    // Small batches keep memory low while still using every CPU core.
-    for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
-        let extracted: Vec<_> = batch.par_iter().map(|p| (p, extract(cfg, p))).collect();
-        for (path, ex) in extracted {
-            match ex.and_then(|ex| store(cfg, db, reader, ex)) {
-                Ok(n) => changed += n,
-                Err(e) => warn!(file = %path.display(), error = %e, "skipped"),
-            }
-            done += 1;
-            progress(done, total);
-            set_now(Some((done, total)));
+
+    /// Notes that changed while handwriting is being read are saved right away.
+    fn look_for_changes(&mut self) -> Result<usize> {
+        prune(self.cfg, self.db)?;
+        self.queue.retain(|f| stamp(&f.path) == Some(f.stamp));
+        let todo = changed_files(self.cfg, self.db)?;
+        if todo.is_empty() {
+            return Ok(0);
         }
+        self.queue.retain(|f| !todo.contains(&f.path));
+        self.save_files(&todo, false)
     }
-    if let Err(e) = embed::catch_up(cfg, db) {
-        warn!(error = %e, "could not prepare search by meaning");
-    }
-    Ok(changed)
+}
+
+/// Read one page and save its text. Returns how long the reader took, if it was needed.
+fn read_page(
+    db: &Db,
+    reader: &Reader,
+    read: &dyn Fn(&[u8]) -> Result<String>,
+    file: &Unread,
+    page: &ToRead,
+) -> Result<Option<Duration>> {
+    let id = reader.id();
+    let mut took = None;
+    // The same picture may have come up earlier in this run.
+    let text = match db.cached_read(&page.hash, &id)? {
+        Some(t) => t,
+        None => {
+            let png = std::fs::read(&page.image)?;
+            anyhow::ensure!(
+                blake3::hash(&png).to_hex().as_str() == page.hash,
+                "the page changed in the meantime"
+            );
+            info!(
+                notebook = file.notebook,
+                page = page.page,
+                "reading handwriting"
+            );
+            let start = Instant::now();
+            let t = read(&png)?;
+            took = Some(start.elapsed());
+            db.store_read(&page.hash, &id, &t)?;
+            t
+        }
+    };
+    let text = combine(reader, &page.own, &text);
+    let source = file.path.to_string_lossy();
+    db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
+    Ok(took)
 }
 
 /// Forget files the user deleted, and files outside the folders they chose.
@@ -366,6 +669,7 @@ pub fn is_hidden(path: &Path, root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
     fn test_cfg(dir: &Path) -> Config {
         Config {
@@ -378,6 +682,10 @@ mod tests {
             reader: Default::default(),
             drive: None,
         }
+    }
+
+    fn index(cfg: &Config, db: &Db) -> Result<usize> {
+        index_all(cfg, db, &Reader::None, settings_time(), &|_| {})
     }
 
     #[test]
@@ -395,7 +703,7 @@ mod tests {
         std::fs::write(dir.path().join("cs/.obsidian/x.md"), "ignored")?;
         let cfg = test_cfg(dir.path());
         let db = Db::open_in_memory()?;
-        assert_eq!(index_all(&cfg, &db, &Reader::None)?, 1);
+        assert_eq!(index(&cfg, &db)?, 1);
         let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
         Ok(())
@@ -413,17 +721,207 @@ mod tests {
         let mut cfg = test_cfg(dir.path());
         cfg.folders = vec![notes.clone(), usb.clone()];
         let db = Db::open_in_memory()?;
-        index_all(&cfg, &db, &Reader::None)?;
+        index(&cfg, &db)?;
         assert_eq!(db.page_count()?, 4);
 
         std::fs::remove_file(notes.join("a.md"))?;
         std::fs::remove_dir_all(&usb)?;
-        index_all(&cfg, &db, &Reader::None)?;
+        index(&cfg, &db)?;
         assert_eq!(db.page_count()?, 3);
 
         cfg.folders = vec![notes];
         prune(&cfg, &db)?;
         assert_eq!(db.page_count()?, 1);
         Ok(())
+    }
+
+    /// A PDF with only drawn lines: one page per height, each a different picture.
+    fn write_drawing(path: &Path, heights: &[i64]) -> Result<()> {
+        use lopdf::{Document, Object, Stream, dictionary};
+        let mut doc = Document::with_version("1.5");
+        let pages = doc.new_object_id();
+        let kids: Vec<Object> = heights
+            .iter()
+            .map(|h| {
+                let line = format!("5 w 10 10 m 90 {h} l S");
+                let content = doc.add_object(Stream::new(dictionary! {}, line.into_bytes()));
+                doc.add_object(dictionary! {
+                    "Type" => "Page", "Parent" => pages, "Contents" => content,
+                    "Resources" => dictionary! {},
+                    "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+                })
+                .into()
+            })
+            .collect();
+        let count = kids.len() as i64;
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        doc.save(path)?;
+        Ok(())
+    }
+
+    fn set_age(path: &Path, minutes: u64) -> Result<()> {
+        let file = std::fs::File::options().write(true).open(path)?;
+        file.set_modified(SystemTime::now() - Duration::from_secs(minutes * 60))?;
+        Ok(())
+    }
+
+    /// Never asked anything: the tests pass their own way to read.
+    fn model(name: &str) -> Reader {
+        Reader::Ollama {
+            url: String::new(),
+            model: name.into(),
+        }
+    }
+
+    fn texts(db: &Db, notebook: &str) -> Vec<String> {
+        let pages = db.read_pages(notebook, 1, 99).unwrap();
+        pages.into_iter().map(|p| p.text).collect()
+    }
+
+    #[test]
+    fn saves_first_reads_later_and_continues_after_a_stop() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        write_drawing(&dir.path().join("bio/cells.pdf"), &[20, 50, 80])?;
+        std::fs::write(dir.path().join("bio/plants.md"), "leaves")?;
+
+        let count = Cell::new(0);
+        let read = |_: &[u8]| {
+            assert_eq!(db.page_count()?, 4, "everything is saved before reading");
+            count.set(count.get() + 1);
+            Ok(format!("reading {}", count.get()))
+        };
+        let stop = || count.get() == 1;
+        let mut job = Job::new(&cfg, &db, &reader, &read);
+        job.stop = &stop;
+        assert_eq!(job.all()?, 4);
+        assert_eq!(texts(&db, "bio/cells"), ["reading 1", "", ""]);
+
+        assert_eq!(Job::new(&cfg, &db, &reader, &read).all()?, 0);
+        assert_eq!(count.get(), 3, "the first page isn't read twice");
+        assert_eq!(
+            texts(&db, "bio/cells"),
+            ["reading 1", "reading 2", "reading 3"]
+        );
+        assert_eq!(db.search("reading", None, 9)?.len(), 3);
+        assert!(db.page_infos()?.iter().all(|p| p.revisions == 1));
+        assert_eq!(Job::new(&cfg, &db, &reader, &read).all()?, 0);
+        assert_eq!(count.get(), 3, "nothing is left to read");
+        Ok(())
+    }
+
+    #[test]
+    fn a_better_reader_replaces_the_text_only_when_it_is_done() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        write_drawing(&dir.path().join("cells.pdf"), &[20, 50])?;
+        let rough = |_: &[u8]| Ok("cels".to_string());
+        Job::new(&cfg, &db, &Reader::Windows, &rough).all()?;
+        assert_eq!(texts(&db, "cells"), ["cels", "cels"]);
+        let events = || db.sessions(Default::default(), 30).map(|s| s[0].started);
+        let (before, times) = (events()?, db.study_times()?.len());
+
+        // The better one fails on the second page, so that page keeps its text.
+        let good = model("good");
+        let calls = Cell::new(0);
+        let read = |_: &[u8]| {
+            assert!(texts(&db, "cells").contains(&"cels".to_string()));
+            calls.set(calls.get() + 1);
+            anyhow::ensure!(calls.get() != 2, "out of memory");
+            Ok("cells".to_string())
+        };
+        Job::new(&cfg, &db, &good, &read).all()?;
+        assert_eq!(texts(&db, "cells"), ["cells", "cels"]);
+        // The rough reader leaves the good text alone, and the failed page is tried again.
+        Job::new(&cfg, &db, &Reader::Windows, &rough).all()?;
+        assert_eq!(texts(&db, "cells"), ["cells", "cels"]);
+        Job::new(&cfg, &db, &good, &read).all()?;
+        assert_eq!(texts(&db, "cells"), ["cells", "cells"]);
+        assert_eq!(calls.get(), 3);
+
+        assert!(db.page_infos()?.iter().all(|p| p.revisions == 1));
+        assert_eq!((events()?, db.study_times()?.len()), (before, times));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_what_matters_most_first_and_notices_changes() -> Result<()> {
+        use crate::config::{Area, Emphasis};
+        let dir = tempfile::tempdir()?;
+        let mut cfg = test_cfg(dir.path());
+        cfg.plan.areas = vec![Area {
+            name: "Bio".into(),
+            emphasis: Emphasis::Most,
+        }];
+        let file = |name: &str| dir.path().join(name);
+        write_drawing(&file("art/old.pdf"), &[10])?;
+        write_drawing(&file("art/new.pdf"), &[20])?;
+        write_drawing(&file("art/gone.pdf"), &[30])?;
+        write_drawing(&file("bio/cells.pdf"), &[40, 50])?;
+        set_age(&file("art/old.pdf"), 30)?;
+        set_age(&file("art/new.pdf"), 20)?;
+        set_age(&file("art/gone.pdf"), 40)?;
+        set_age(&file("bio/cells.pdf"), 50)?;
+
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        let count = Cell::new(0);
+        let read = |_: &[u8]| {
+            count.set(count.get() + 1);
+            if count.get() == 1 {
+                std::fs::remove_file(file("art/gone.pdf"))?;
+                write_drawing(&file("bio/late.pdf"), &[60])?;
+            }
+            Ok(format!("{}", count.get()))
+        };
+        let shown = RefCell::new(vec![]);
+        let progress = |p: Progress| {
+            if p.handwriting {
+                shown.borrow_mut().push((p.done, p.total));
+            }
+        };
+        let mut job = Job::new(&cfg, &db, &reader, &read);
+        job.look_again = Duration::ZERO;
+        job.progress = &progress;
+        job.all()?;
+        assert_eq!(texts(&db, "bio/cells"), ["1", "3"]);
+        assert_eq!(texts(&db, "bio/late"), ["2"], "joins at its place");
+        assert_eq!(texts(&db, "art/new"), ["4"]);
+        assert_eq!(texts(&db, "art/old"), ["5"]);
+        assert!(texts(&db, "art/gone").is_empty());
+        assert_eq!(shown.borrow()[..2], [(0, 5), (1, 5)]);
+        assert_eq!(shown.borrow().last(), Some(&(5, 5)));
+        Ok(())
+    }
+
+    #[test]
+    fn says_how_long_it_takes() {
+        let p = |done, left: Option<u64>| {
+            Progress {
+                handwriting: true,
+                done,
+                total: 664,
+                left: left.map(|m| Duration::from_secs(m * 60)),
+            }
+            .message()
+        };
+        assert_eq!(p(0, None), "Reading handwriting… page 1 of 664");
+        assert_eq!(
+            p(39, Some(190)),
+            "Reading handwriting… page 40 of 664, about 3 hours left"
+        );
+        assert!(p(600, Some(23)).ends_with("about 25 minutes left"));
+        assert!(p(660, Some(1)).ends_with("about a minute left"));
+        assert!(p(600, Some(89)).ends_with("about an hour left"));
+        assert!(p(600, Some(90)).ends_with("about 2 hours left"));
     }
 }

@@ -145,6 +145,33 @@ impl Weak {
     }
 }
 
+/// Which area each notebook belongs to.
+fn area_of(courses: &[Course]) -> HashMap<&str, &str> {
+    let mut area_of: HashMap<&str, &str> = HashMap::new();
+    for l in courses.iter().flat_map(|c| &c.lessons) {
+        if let Some(n) = &l.notebook {
+            area_of.entry(n).or_insert(&l.course);
+        }
+    }
+    area_of
+}
+
+/// The notebooks in the areas that matter most to the user.
+pub fn matter_most(plan: &Plan, courses: &[Course]) -> HashSet<String> {
+    let key = |s: &str| s.trim().to_lowercase();
+    let most: HashSet<String> = plan
+        .areas
+        .iter()
+        .filter(|a| a.emphasis == Emphasis::Most)
+        .map(|a| key(&a.name))
+        .collect();
+    area_of(courses)
+        .into_iter()
+        .filter(|(_, area)| most.contains(&key(area)))
+        .map(|(notebook, _)| notebook.to_string())
+        .collect()
+}
+
 /// Put everything about reviewing together.
 pub fn overview<Tz: TimeZone>(
     db: &Db,
@@ -162,12 +189,7 @@ pub fn overview<Tz: TimeZone>(
         .map(|a| (key(&a.name), a.emphasis))
         .collect();
 
-    let mut area_of: HashMap<&str, &str> = HashMap::new();
-    for l in courses.iter().flat_map(|c| &c.lessons) {
-        if let Some(n) = &l.notebook {
-            area_of.entry(n).or_insert(&l.course);
-        }
-    }
+    let area_of = area_of(courses);
     let wanted = |notebook: &str| {
         chosen.is_empty()
             || area_of

@@ -238,6 +238,21 @@ CREATE TRIGGER IF NOT EXISTS pages_au AFTER UPDATE OF text ON pages BEGIN
 END;
 "#;
 
+/// What identifies a page by its text (and its picture, if it has one).
+fn text_hash(text: &str, fingerprint: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher
+        .update(text.as_bytes())
+        .update(b"\0")
+        .update(fingerprint.as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
+/// What identifies a handwritten page: only its picture.
+fn picture_hash(fingerprint: &str) -> String {
+    format!("image:{fingerprint}")
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -284,6 +299,24 @@ impl Db {
         {
             return Err(e.into());
         }
+        // Until 0.7, pages from older versions were not marked as handwritten when they should be.
+        conn.execute(
+            "UPDATE pages SET handwritten = 1 WHERE handwritten = 0 AND hash GLOB 'image:*'",
+            [],
+        )?;
+        // Until 0.6, a model in Ollama that thought for too long left pages empty, as if they were
+        // blank. They are read once more; really blank ones are quick now.
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < 1 {
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 DELETE FROM read_cache WHERE reader LIKE 'ollama:%' AND trim(text) = '';
+                 UPDATE files SET reader = '' WHERE reader LIKE 'ollama:%' AND source_path IN
+                     (SELECT source_path FROM pages WHERE handwritten = 1 AND trim(text) = '');
+                 PRAGMA user_version = 1;
+                 COMMIT;",
+            )?;
+        }
         // Until 0.6, Windows paths were stored in their long form (\\?\C:\...).
         if cfg!(windows) {
             conn.execute_batch(
@@ -297,41 +330,39 @@ impl Db {
     /// Store a page. Returns true when it is new or its content changed,
     /// in which case an edit event is recorded for study tracking.
     pub fn upsert_page(&self, p: &PageInput, at: DateTime<Utc>) -> Result<bool> {
-        let mut hasher = blake3::Hasher::new();
-        hasher
-            .update(p.text.as_bytes())
-            .update(b"\0")
-            .update(p.fingerprint.as_bytes());
-        let with_text = hasher.finalize().to_hex().to_string();
+        let with_text = text_hash(p.text, p.fingerprint);
         // A handwritten page changed when its picture did. Reading the same picture better
         // (say, after downloading the handwriting reader) is not the student rewriting it.
         let hash = if p.handwritten && !p.fingerprint.is_empty() {
-            format!("image:{}", p.fingerprint)
+            picture_hash(p.fingerprint)
         } else {
             with_text.clone()
         };
         let now = at.to_rfc3339();
-        let existing: Option<(i64, String)> = self
+        // Versions before 0.5 made pictures of typed pages too, which is part of their hash.
+        let existing: Option<(i64, String, bool)> = self
             .conn
             .query_row(
-                "SELECT id, hash FROM pages WHERE source_path = ?1 AND page = ?2",
-                params![p.source_path, p.page],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                "SELECT id, hash, NOT handwritten AND text = ?3 FROM pages
+                 WHERE source_path = ?1 AND page = ?2",
+                params![p.source_path, p.page, p.text],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
 
         let id = match existing {
-            Some((id, old)) if old == hash || old == with_text => {
-                if hash != with_text {
-                    self.conn.execute(
-                        "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4
-                         WHERE id=?5 AND (text != ?1 OR hash != ?2 OR image_path IS NOT ?3)",
-                        params![p.text, hash, p.image_path, p.flagged, id],
-                    )?;
-                }
+            Some((id, old, same_typed))
+                if old == hash || old == with_text || (same_typed && !p.handwritten) =>
+            {
+                self.conn.execute(
+                    "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4, handwritten=?5
+                     WHERE id=?6 AND (text != ?1 OR hash != ?2 OR image_path IS NOT ?3
+                     OR flagged != ?4 OR handwritten != ?5)",
+                    params![p.text, hash, p.image_path, p.flagged, p.handwritten, id],
+                )?;
                 return Ok(false);
             }
-            Some((id, _)) => {
+            Some((id, ..)) => {
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4,
                      revisions=revisions+1, last_changed=?5, notebook=?6, handwritten=?7 WHERE id=?8",
@@ -364,6 +395,46 @@ impl Db {
             params![id, now],
         )?;
         Ok(true)
+    }
+
+    /// The text a handwritten page has now, if it still shows the same picture.
+    pub fn text_of_picture(
+        &self,
+        source_path: &str,
+        page: i64,
+        fingerprint: &str,
+    ) -> Result<Option<String>> {
+        let row: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT text, hash FROM pages WHERE source_path = ?1 AND page = ?2",
+                params![source_path, page],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row
+            .filter(|(text, hash)| {
+                *hash == picture_hash(fingerprint) || *hash == text_hash(text, fingerprint)
+            })
+            .map(|(text, _)| text))
+    }
+
+    /// Give a page the text read from its picture, unless the page changed since. This is not
+    /// a revision: the student wrote nothing new.
+    pub fn store_reading(
+        &self,
+        source_path: &str,
+        page: i64,
+        fingerprint: &str,
+        text: &str,
+        flagged: bool,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE pages SET text = ?1, flagged = ?2
+             WHERE source_path = ?3 AND page = ?4 AND hash = ?5",
+            params![text, flagged, source_path, page, picture_hash(fingerprint)],
+        )?;
+        Ok(())
     }
 
     /// Remove pages of a file beyond its current page count (pages were deleted).
@@ -416,15 +487,16 @@ impl Db {
         Ok(())
     }
 
-    /// Have files whose handwriting nothing read yet looked at again, for example after the
+    /// Have files whose handwriting was not (completely) read yet looked at again, for example after the
     /// handwriting reader was downloaded. A model also replaces the plainer reading of Apple Vision or Windows.
     /// Otherwise a different reader doesn't start over: that could take hours.
+    /// Older versions didn't mark every handwritten page, so any page with a picture counts.
     pub fn forget_unread(&self, reader: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM files WHERE
              (reader = '' OR (reader IN ('apple', 'windows') AND ?1 NOT IN ('apple', 'windows')))
              AND source_path IN
-             (SELECT source_path FROM pages WHERE handwritten = 1)",
+             (SELECT source_path FROM pages WHERE handwritten = 1 OR image_path IS NOT NULL)",
             params![reader],
         )?;
         Ok(())
@@ -1061,6 +1133,72 @@ mod tests {
         assert_eq!(db.page_infos()?[0].revisions, 1);
         assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), t0)?);
         assert_eq!(db.page_infos()?[0].revisions, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_handwritten_pages_from_older_versions() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let t0 = Utc::now();
+        // How an older version stored a handwritten page and a typed one.
+        for n in [1, 2] {
+            db.upsert_page(
+                &PageInput {
+                    fingerprint: "a",
+                    image_path: Some("p.png"),
+                    ..page("heaps", n, false)
+                },
+                t0,
+            )?;
+        }
+        db.mark_file("/n/alg.pdf", 1, 2, "")?;
+        db.forget_unread("builtin")?;
+        assert!(!db.file_unchanged("/n/alg.pdf", 1, 2)?);
+        let hand = PageInput {
+            fingerprint: "a",
+            handwritten: true,
+            ..page("heaps", 1, false)
+        };
+        assert!(!db.upsert_page(&hand, t0)?);
+        assert!(!db.upsert_page(&page("heaps", 2, false), t0)?);
+        assert_eq!(db.handwriting_counts()?, (1, 0));
+        assert_eq!(db.study_times()?.len(), 1, "no new events");
+
+        // A page that lost its mark gets it back when the database is opened.
+        db.conn.execute("UPDATE pages SET handwritten = 0", [])?;
+        let db = Db::prepare(db.conn)?;
+        assert_eq!(db.handwriting_counts()?, (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn pages_ollama_left_empty_are_read_once_more() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let empty = PageInput {
+            fingerprint: "a",
+            handwritten: true,
+            ..page("", 1, false)
+        };
+        db.upsert_page(&empty, Utc::now())?;
+        let save = |db: &Db| -> Result<()> {
+            db.store_read("a", "ollama:m", "")?;
+            db.store_read("b", "ollama:m", "heaps")?;
+            db.mark_file("/n/alg.pdf", 1, 2, "ollama:m")
+        };
+        save(&db)?;
+        db.conn.execute_batch("PRAGMA user_version = 0")?;
+        let db = Db::prepare(db.conn)?;
+        db.forget_unread("ollama:m")?;
+        assert_eq!(db.cached_read("a", "ollama:m")?, None);
+        assert!(db.cached_read("b", "ollama:m")?.is_some());
+        assert!(!db.file_unchanged("/n/alg.pdf", 1, 2)?);
+
+        // A page that is really blank stays that way.
+        save(&db)?;
+        let db = Db::prepare(db.conn)?;
+        db.forget_unread("ollama:m")?;
+        assert!(db.cached_read("a", "ollama:m")?.is_some());
+        assert!(db.file_unchanged("/n/alg.pdf", 1, 2)?);
         Ok(())
     }
 

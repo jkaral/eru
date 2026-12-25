@@ -28,6 +28,8 @@ struct IndexState {
     done: usize,
     total: usize,
     message: String,
+    /// The notes are saved and only their handwriting is still being read.
+    usable: bool,
 }
 
 static INDEX: Mutex<Option<IndexState>> = Mutex::new(None);
@@ -95,14 +97,15 @@ fn index_state() -> IndexState {
         .and_then(|s| s.clone())
         .unwrap_or_default();
     // The background watcher may be reading right now, and the button waits for it.
-    if let Some((done, total)) = ingest::now()
-        && (total > 0 || s.running)
+    if let Some(p) = ingest::now()
+        && (p.total > 0 || s.running)
     {
         s = IndexState {
             running: true,
-            done,
-            total,
-            message: format!("Reading notebooks… {done} of {total}"),
+            done: p.done,
+            total: p.total,
+            message: p.message(),
+            usable: p.handwriting,
         };
     }
     s
@@ -270,7 +273,12 @@ fn state() -> Result<Value> {
         .collect();
     let downloaded = reader::builtin_installed(&cfg.data_dir);
     // Without a question to Ollama this is instant.
-    let r = if downloaded || cfg.reader.backend != "auto" {
+    let asks_ollama = match cfg.reader.backend.as_str() {
+        "builtin" | "apple" | "windows" | "none" => false,
+        "ollama" => true,
+        _ => !downloaded,
+    };
+    let r = if !asks_ollama {
         reader::Reader::detect(&cfg.reader, &cfg.data_dir)
     } else {
         slow.as_ref()
@@ -645,6 +653,7 @@ fn start_index() -> Result<Value> {
         }
     });
     std::thread::spawn(|| {
+        let settings = watch::settings_time();
         let result = (|| -> Result<usize> {
             let cfg = config()?;
             if let Some(d) = &cfg.drive {
@@ -653,16 +662,14 @@ fn start_index() -> Result<Value> {
             }
             let db = Db::open(&cfg.db_path())?;
             let r = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
-            ingest::index_all_with(&cfg, &db, &r, &|done, total| {
-                set_index(|s| {
-                    s.done = done;
-                    s.total = total;
-                })
-            })
+            // How far it is comes from `ingest::now`.
+            ingest::index_all(&cfg, &db, &r, settings, &|_| {})
         })();
         set_index(|s| {
             s.running = false;
             s.message = match result {
+                // It stopped early, and the watcher continues with the new settings.
+                Ok(_) if watch::settings_time() != settings => String::new(),
                 Ok(0) => "Everything is up to date.".into(),
                 Ok(n) => format!("Done: {n} pages updated."),
                 Err(e) => format!("Stopped: {e}"),

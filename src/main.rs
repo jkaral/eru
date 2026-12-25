@@ -161,11 +161,14 @@ fn main() -> Result<()> {
             );
         }
         Command::Index => {
+            let settings = watch::settings_time();
             let cfg = Config::load()?;
             let db = db::Db::open(&cfg.db_path())?;
             let reader = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
             eprintln!("Handwriting reader: {}", reader.describe());
-            let changed = ingest::index_all(&cfg, &db, &reader)?;
+            let changed = ingest::index_all(&cfg, &db, &reader, settings, &|p| {
+                eprintln!("{}", p.message())
+            })?;
             println!(
                 "{changed} pages changed, {} pages indexed in total.",
                 db.page_count()?

@@ -1,4 +1,4 @@
-//! Making the built-in reader's job smaller: trimming blank paper off a page image before it
+//! Making the job of the built-in reader and Ollama smaller: trimming blank paper off a page image before it
 //! is read, and noticing when the model has started to repeat itself.
 //!
 //! Reading time grows with the size of the image and the length of the answer, so both matter
@@ -59,16 +59,21 @@ pub fn for_assistant(png: Vec<u8>, max: usize) -> Result<Vec<u8>> {
     let mut scale = 0.75;
     loop {
         let small = shrink(&page, scale);
-        let mut out = vec![];
-        let mut encoder = png::Encoder::new(&mut out, small.width as u32, small.height as u32);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header()?.write_image_data(&small.data)?;
+        let out = encode(&small)?;
         if out.len() <= max || scale < 0.2 {
             return Ok(out);
         }
         scale *= 0.75;
     }
+}
+
+pub fn encode(img: &Rgb) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    let mut encoder = png::Encoder::new(&mut out, img.width as u32, img.height as u32);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&img.data)?;
+    Ok(out)
 }
 
 fn decode(bytes: &[u8]) -> Result<Rgb> {

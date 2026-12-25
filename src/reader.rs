@@ -5,18 +5,21 @@
 //!   but it only returns text: diagrams are not described.
 //! - **windows**: Windows' built-in text recognition. No download, but made for print: it is
 //!   rough on handwriting, so it only fills in pages that have no text at all.
-//! - **ollama**: a vision model (default `qwen3-vl:8b`) served by Ollama on this computer.
+//! - **ollama**: a vision model (default `qwen3-vl:8b-instruct`) served by Ollama on this computer.
 //!   Best for messy handwriting, math and diagrams.
 //! - **none**: pages are still tracked and their images still returned, but not searchable.
 //!
 //! `auto` (the default) uses Ollama if it is running with the model installed, otherwise
 //! what the system has built in (Apple Vision or Windows), otherwise none.
 
+use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+
+use crate::prep;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReaderConfig {
@@ -36,8 +39,20 @@ fn default_ollama_url() -> String {
     "http://localhost:11434".into()
 }
 fn default_ollama_model() -> String {
-    "qwen3-vl:8b".into()
+    OLLAMA_MODELS[0].into()
 }
+
+/// What eru picks from when the user hasn't chosen a model, best first. The last one thinks
+/// before it answers, and Ollama can't turn that off, so every page takes far longer.
+const OLLAMA_MODELS: [&str; 4] = [
+    "qwen3-vl:8b-instruct",
+    "qwen3-vl:4b-instruct",
+    "qwen3-vl:2b-instruct",
+    OLD_DEFAULT,
+];
+/// The default until 0.6. It was written into everyone's settings, so there it doesn't mean
+/// that the user chose it.
+const OLD_DEFAULT: &str = "qwen3-vl:8b";
 
 impl Default for ReaderConfig {
     fn default() -> Self {
@@ -55,10 +70,9 @@ sketch or figure, write [Diagram: ...] with a short description of what it shows
 arrows; if it is a flowchart, graph or tree, also give it as a Mermaid code block. If a word is \
 unreadable, write [?]. Output only the transcription.";
 
-/// The built-in model is much smaller than the Ollama one. Asked for every diagram, it invents
+/// The 2B model (built in, or run by Ollama) is much smaller. Asked for every diagram, it invents
 /// them on pages that have none, so it gets a plainer prompt.
-#[cfg(feature = "builtin-reader")]
-const BUILTIN_PROMPT: &str = "Transcribe this page of handwritten study notes exactly as written, \
+const SMALL_PROMPT: &str = "Transcribe this page of handwritten study notes exactly as written, \
 top to bottom, keeping headings and lists. Write each line once. Write math in LaTeX between $ \
 signs. If a word is unreadable, write [?]. If there is a drawing, describe it in one line \
 starting with [Diagram: and naming its labels and arrows. Do not summarize or add anything that \
@@ -85,21 +99,27 @@ impl Reader {
         let builtin = || Reader::Builtin {
             data_dir: data_dir.to_path_buf(),
         };
-        let ollama = || Reader::Ollama {
+        let ollama = |model| Reader::Ollama {
             url: cfg.ollama_url.clone(),
-            model: cfg.ollama_model.clone(),
+            model,
         };
         match cfg.backend.as_str() {
             "builtin" => builtin(),
             "apple" => Reader::Apple,
             "windows" => Reader::Windows,
-            "ollama" => ollama(),
+            "ollama" => ollama(ollama_model(cfg).unwrap_or_else(|| {
+                // Reading will say what is wrong: Ollama isn't running, or has no such model.
+                match cfg.ollama_model.as_str() {
+                    OLD_DEFAULT => default_ollama_model(),
+                    chosen => chosen.to_string(),
+                }
+            })),
             "none" => Reader::None,
             _ => {
                 if builtin_installed(data_dir) {
                     builtin()
-                } else if ollama_has_model(&cfg.ollama_url, &cfg.ollama_model) {
-                    ollama()
+                } else if let Some(model) = ollama_model(cfg) {
+                    ollama(model)
                 } else if cfg!(target_os = "macos") {
                     Reader::Apple
                 } else if windows_ocr::available() {
@@ -120,6 +140,11 @@ impl Reader {
             Reader::Windows => "Windows' own text reader. It is rough on handwriting, and the \
                  downloaded reader does much better."
                 .into(),
+            Reader::Ollama { model, url } if model == OLD_DEFAULT => format!(
+                "Ollama, model {model} at {url}. This model thinks for a long time about every \
+                 page. Run `ollama pull {}` and eru will use that one, which is much faster.",
+                OLLAMA_MODELS[0]
+            ),
             Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
             Reader::None => "Not installed yet: handwritten pages are tracked but not searchable. \
                  Download the handwriting reader (about 1.9 GB) from eru's Settings, \
@@ -135,6 +160,10 @@ impl Reader {
             Reader::Builtin { .. } => "builtin:qwen3-vl-2b:2".into(),
             Reader::Apple => "apple".into(),
             Reader::Windows => "windows".into(),
+            // As good as the old default, only faster, so pages that one read are kept.
+            Reader::Ollama { model, .. } if model == OLLAMA_MODELS[0] => {
+                format!("ollama:{OLD_DEFAULT}")
+            }
             Reader::Ollama { model, .. } => format!("ollama:{model}"),
             Reader::None => "none".into(),
         }
@@ -181,7 +210,7 @@ pub fn builtin_read_timed(
     data_dir: &std::path::Path,
     png: &[u8],
 ) -> Result<(String, crate::vlm::Stats)> {
-    let (text, stats) = crate::vlm::read(data_dir, png, BUILTIN_PROMPT)?;
+    let (text, stats) = crate::vlm::read(data_dir, png, SMALL_PROMPT)?;
     Ok((strip_thinking(&text).trim().to_string(), stats))
 }
 #[cfg(not(feature = "builtin-reader"))]
@@ -205,55 +234,119 @@ struct TagModel {
     name: String,
 }
 
-/// Is Ollama running here, with the model pulled?
-pub fn ollama_has_model(url: &str, model: &str) -> bool {
-    let Ok(mut resp) = agent(Duration::from_secs(2))
-        .get(format!("{url}/api/tags"))
+/// The model to use, if Ollama is running here and has it.
+fn ollama_model(cfg: &ReaderConfig) -> Option<String> {
+    let mut resp = agent(Duration::from_secs(2))
+        .get(format!("{}/api/tags", cfg.ollama_url))
         .call()
-    else {
-        return false;
-    };
-    let Ok(tags) = resp.body_mut().read_json::<Tags>() else {
-        return false;
-    };
-    let want = if model.contains(':') {
-        model.to_string()
-    } else {
-        format!("{model}:latest")
-    };
-    tags.models.iter().any(|m| m.name == want)
+        .ok()?;
+    let tags = resp.body_mut().read_json::<Tags>().ok()?;
+    let has = |name: &str| tags.models.iter().any(|m| m.name == name);
+    let chosen = cfg.ollama_model.as_str();
+    if chosen == OLD_DEFAULT || chosen == OLLAMA_MODELS[0] {
+        return OLLAMA_MODELS
+            .into_iter()
+            .find(|m| has(m))
+            .map(str::to_string);
+    }
+    (has(chosen) || has(&format!("{chosen}:latest"))).then(|| chosen.to_string())
 }
 
+/// The longest answer to keep, in tokens. A full page with a diagram needs about half.
+const MAX_ANSWER: usize = 3000;
+/// Room for the thinking of models that can't answer without it.
+const MAX_THINKING: usize = 9000;
+
+/// The Qwen3-VL models that think first, even when asked not to.
+fn always_thinks(model: &str) -> bool {
+    model.starts_with("qwen3-vl") && !model.contains("instruct")
+}
+
+/// One line of Ollama's reply: a few more letters, or what went wrong.
 #[derive(Deserialize)]
-struct GenerateResponse {
+struct Piece {
+    #[serde(default)]
     response: String,
+    #[serde(default)]
+    done: bool,
+    /// "length" when the model ran out of room.
+    done_reason: Option<String>,
+    error: Option<String>,
 }
 
 fn ollama_read(url: &str, model: &str, png: &[u8]) -> Result<String> {
-    let image = base64::engine::general_purpose::STANDARD.encode(png);
+    let Some(image) = prep::prepare(png).context("could not open page image")? else {
+        return Ok(String::new());
+    };
+    let image = base64::engine::general_purpose::STANDARD.encode(prep::encode(&image)?);
+    let prompt = if model.starts_with("qwen3-vl:2b") {
+        SMALL_PROMPT
+    } else {
+        PROMPT
+    };
+    let thinking = if always_thinks(model) {
+        MAX_THINKING
+    } else {
+        0
+    };
     let body = serde_json::json!({
         "model": model,
-        "prompt": PROMPT,
+        "prompt": prompt,
         "images": [image],
-        "stream": false,
+        "stream": true,
         "think": false,
-        "options": { "temperature": 0 }
+        // Loading the model takes a while, so it stays for the next page.
+        "keep_alive": "10m",
+        "options": {
+            "temperature": 0,
+            "num_predict": MAX_ANSWER + thinking,
+            // The picture and the question take up to about 1500 tokens.
+            "num_ctx": 2048 + MAX_ANSWER + thinking,
+        }
     });
-    let mut resp = agent(Duration::from_secs(600))
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(1200)))
+        // Ollama says what is wrong in the reply.
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut resp = agent
         .post(format!("{url}/api/generate"))
         .send_json(&body)
         .with_context(|| format!("could not reach Ollama at {url} - is it running?"))?;
-    let out: GenerateResponse = resp
-        .body_mut()
-        .read_json()
-        .context("unexpected reply from Ollama")?;
-    Ok(strip_thinking(&out.response).trim().to_string())
+    let status = resp.status();
+    let mut out = String::new();
+    // Leaving this loop early closes the connection, which makes Ollama stop writing.
+    for line in BufReader::new(resp.body_mut().as_reader()).lines() {
+        let line = line.context("the reply from Ollama broke off")?;
+        let piece: Piece = serde_json::from_str(&line)
+            .with_context(|| format!("unexpected reply from Ollama ({status})"))?;
+        if let Some(e) = piece.error {
+            bail!("Ollama: {e}");
+        }
+        out.push_str(&piece.response);
+        let answer = strip_thinking(&out);
+        if piece.response.contains('\n')
+            && let Some(i) = prep::repeat_start(answer)
+        {
+            return Ok(prep::trim_filler(&answer[..i]).to_string());
+        }
+        if piece.done {
+            if answer.trim().is_empty() && piece.done_reason.as_deref() == Some("length") {
+                bail!("{model} ran out of room before it wrote down the page");
+            }
+            return Ok(prep::trim_filler(answer).to_string());
+        }
+    }
+    bail!("the reply from Ollama broke off ({status})")
 }
 
-/// Some models wrap their reasoning in <think> tags; keep only the answer.
+/// Some models wrap their reasoning in <think> tags; keep only the answer. While the model is
+/// still thinking there is none.
 fn strip_thinking(s: &str) -> &str {
     match s.find("</think>") {
         Some(i) => &s[i + "</think>".len()..],
+        None if s.trim_start().starts_with("<think>") => "",
         None => s,
     }
 }
@@ -364,6 +457,154 @@ mod tests {
     fn strips_think_blocks() {
         assert_eq!(strip_thinking("<think>hmm</think>\nHello"), "\nHello");
         assert_eq!(strip_thinking("Hello"), "Hello");
+        assert_eq!(strip_thinking("<think>still going"), "");
+    }
+
+    /// Stands in for Ollama: gives every request the same reply, and passes the requests on.
+    fn fake_ollama(reply: &str) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reply = reply.to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut s = BufReader::new(stream.unwrap());
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") && s.read_line(&mut head).unwrap() > 0 {}
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("content-length: ")?
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                let mut body = vec![0; len];
+                s.read_exact(&mut body).unwrap();
+                tx.send(head + &String::from_utf8(body).unwrap()).unwrap();
+                // The reader may hang up before the end.
+                let _ = write!(
+                    s.get_mut(),
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{reply}"
+                );
+            }
+        });
+        (url, rx)
+    }
+
+    /// Ollama's reply with each of `pieces` on a line of its own.
+    fn stream(pieces: &[&str], done_reason: &str) -> String {
+        let mut out = String::new();
+        for p in pieces {
+            out += &format!("{}\n", serde_json::json!({ "response": p, "done": false }));
+        }
+        out + &format!(
+            "{}\n",
+            serde_json::json!({ "response": "", "done": true, "done_reason": done_reason })
+        )
+    }
+
+    /// A page with a black bar on the given rows.
+    fn page(ink: std::ops::Range<usize>) -> Vec<u8> {
+        let (width, height) = (1400, 1980);
+        let mut data = vec![255; width * height * 3];
+        for y in ink {
+            data[(y * width + 300) * 3..(y * width + 500) * 3].fill(0);
+        }
+        prep::encode(&prep::Rgb {
+            width,
+            height,
+            data,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn ollama_gets_a_small_picture_and_its_pieces_are_joined() {
+        let (url, requests) = fake_ollama(&stream(&["# He", "aps\n", "A tree\n[?]\n"], "stop"));
+        let png = page(400..800);
+        let text = ollama_read(&url, "qwen3-vl:8b-instruct", &png).unwrap();
+        assert_eq!(text, "# Heaps\nA tree");
+        let request = requests.recv().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let sent = base64::engine::general_purpose::STANDARD
+            .decode(body["images"][0].as_str().unwrap())
+            .unwrap();
+        // The width in a PNG's header.
+        assert_eq!(sent[16..20], 864u32.to_be_bytes());
+        assert_eq!(body["options"]["num_predict"], MAX_ANSWER);
+    }
+
+    #[test]
+    fn blank_pages_never_reach_ollama() {
+        let (url, requests) = fake_ollama(&stream(&["made up"], "stop"));
+        assert_eq!(ollama_read(&url, "m", &page(0..0)).unwrap(), "");
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn stops_ollama_when_it_loops() {
+        let line = "The heap is a tree with a root\n";
+        // No last line: only stopping by itself gives an answer.
+        let reply = stream(&["Heaps\n", line, line, line, line, line], "stop");
+        let (reply, _) = reply.trim_end().rsplit_once('\n').unwrap();
+        let (url, _requests) = fake_ollama(&format!("{reply}\n"));
+        assert_eq!(
+            ollama_read(&url, "m", &page(400..800)).unwrap(),
+            format!("Heaps\n{}", line.trim())
+        );
+    }
+
+    #[test]
+    fn a_page_without_an_answer_is_an_error() {
+        let cases = [
+            (stream(&["", ""], "length"), "ran out of room"),
+            (stream(&["<think>Let me see"], "length"), "ran out of room"),
+            ("{\"error\":\"no such model\"}\n".into(), "no such model"),
+            ("{\"response\":\"Hea\"}\n".into(), "broke off"),
+        ];
+        for (reply, problem) in cases {
+            let (url, _requests) = fake_ollama(&reply);
+            let e = ollama_read(&url, "qwen3-vl:8b", &page(400..800)).unwrap_err();
+            assert!(e.to_string().contains(problem), "{e}");
+        }
+    }
+
+    #[test]
+    fn picks_the_fast_model_unless_the_user_chose_one() {
+        let pick = |installed: &[&str], chosen: &str| {
+            let models: Vec<_> = installed
+                .iter()
+                .map(|n| serde_json::json!({ "name": n }))
+                .collect();
+            let (url, requests) = fake_ollama(&serde_json::json!({ "models": models }).to_string());
+            let cfg = ReaderConfig {
+                backend: "ollama".into(),
+                ollama_url: url,
+                ollama_model: chosen.into(),
+            };
+            let reader = Reader::detect(&cfg, std::path::Path::new("/nonexistent"));
+            assert_eq!(requests.try_iter().count(), 1);
+            let Reader::Ollama { model, .. } = &reader else {
+                panic!("{reader:?}");
+            };
+            (model.clone(), reader.describe().contains("ollama pull"))
+        };
+        let (old, fast) = ("qwen3-vl:8b", "qwen3-vl:8b-instruct");
+        assert_eq!(pick(&[old, fast], old), (fast.into(), false));
+        assert_eq!(
+            pick(&[old, "qwen3-vl:2b-instruct", "qwen3-vl:4b-instruct"], old),
+            ("qwen3-vl:4b-instruct".into(), false)
+        );
+        assert_eq!(pick(&[old], fast), (old.into(), true));
+        assert_eq!(pick(&[], old), (fast.into(), false));
+        assert_eq!(
+            pick(&[fast, "llava:latest"], "llava"),
+            ("llava".into(), false)
+        );
     }
 
     #[test]

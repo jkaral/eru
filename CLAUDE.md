@@ -12,8 +12,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 ## Code map (src/)
 
-- `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon), stores pages. Files nothing could
-  read yet are tried again once there is a reader. Forgets deleted files, but not when their whole drive is missing
+- `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon) and saves all pages at once with the text there is.
+  Then it reads handwriting page by page (areas that matter most, then newest), looking for changed files every 5 minutes.
+  A file gets the reader's name only when all its pages are read; until then it is tried again. Forgets deleted files, but not when their whole drive is missing
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)

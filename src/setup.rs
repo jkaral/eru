@@ -133,9 +133,14 @@ pub fn run(yes: bool) -> Result<()> {
     }
     let reader = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
     println!("Handwriting reader: {}", reader.describe());
-    println!("Indexing (handwritten pages take a few seconds each the first time)...");
+    println!(
+        "Indexing. Handwritten pages can take a while the first time. Your notes are ready to use \
+         before that, and if you stop with Ctrl+C, eru continues later."
+    );
     let db = Db::open(&cfg.db_path())?;
-    ingest::index_all(&cfg, &db, &reader)?;
+    ingest::index_all(&cfg, &db, &reader, crate::watch::settings_time(), &|p| {
+        println!("{}", p.message())
+    })?;
     let (hw, unread) = db.handwriting_counts()?;
     println!(
         "\nDone: {} pages indexed ({hw} handwritten, {unread} not readable yet).",
