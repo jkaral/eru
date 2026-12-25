@@ -95,6 +95,9 @@ node "$env:TEMP\ask.js"
 if ($LASTEXITCODE -ne 0) { $problems += 'an AI app could not use eru' }
 Get-Process eru -ErrorAction SilentlyContinue | Stop-Process -Force
 
+# Someone who used the normal version before: this app still starts another program.
+Set-Content "$env:USERPROFILE\.cursor\mcp.json" '{"mcpServers":{"eru":{"command":"C:\\Windows\\notepad.exe","args":["serve"]}}}'
+
 # The window, opened from the Start menu.
 Start-Process "shell:AppsFolder\$($installed.PackageFamilyName)!App"
 $port = $null
@@ -105,8 +108,15 @@ foreach ($i in 1..60) {
     Start-Sleep 1
 }
 if (-not $port) { $problems += 'the window did not open' } else {
+    Start-Sleep 5
     $state = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/api/state").Content
     Write-Host $state
+    # The window has to use the same notes and address as the AI apps.
+    $state = $state | ConvertFrom-Json
+    if (-not ($state.folders -like '*\eru-notes')) { $problems += "the window doesn't see the notes" }
+    if (($state.snippet | ConvertFrom-Json).mcpServers.eru.command -ne $alias) { $problems += "the window offers $($state.snippet)" }
+    if (($state.apps | Where-Object id -eq 'claude-desktop').status -ne 'connected') { $problems += "the window doesn't see that Claude Desktop is connected" }
+    if (($state.apps | Where-Object id -eq 'cursor').status -ne 'moved') { $problems += "the window doesn't notice that Cursor starts another program" }
     Start-Sleep 8
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds

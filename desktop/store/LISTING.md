@@ -255,7 +255,7 @@ Hello, and thank you for testing eru. You don't need an account, a password or a
 
 Optional downloads: the handwriting reader (about 1.9 GB) and search by meaning (37 MB) are AI models from Hugging Face. eru downloads them only when the user asks for them. They are data files, not programs, and they run on this computer. The steps above don't need them. Google Drive sign-in is optional too.
 
-Connecting an AI app: eru edits another app's own settings file only when the user clicks Connect or Disconnect for that app. It adds or removes its own entry, leaves the other settings in place, and keeps a copy of the earlier file next to it. The connected app then starts eru on this computer to search the notes. To test this you need an AI app such as Claude Desktop, which may ask for its own account.
+Connecting an AI app: eru edits another app's own settings file only when the user clicks Connect or Disconnect for that app. It adds or removes its own entry, and leaves the other settings in place. The connected app then starts eru on this computer to search the notes. To test this you need an AI app such as Claude Desktop, which may ask for its own account.
 
 eru declares runFullTrust because it is a desktop program that reads the folders the user chooses.
 ```

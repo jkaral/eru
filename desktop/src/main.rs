@@ -19,6 +19,10 @@ use tauri_plugin_opener::OpenerExt;
 struct Server(Mutex<Option<Child>>);
 
 fn main() {
+    #[cfg(windows)]
+    if tauri::webview_version().is_err() {
+        return explain_webview2();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             // Opening eru again brings the open window forward.
@@ -50,6 +54,30 @@ fn main() {
                 let _ = child.wait();
             }
         });
+}
+
+/// The normal installer adds WebView2 where it's missing. The Microsoft Store version can't, and
+/// a few Windows 10 computers don't have it.
+#[cfg(windows)]
+fn explain_webview2() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(window: isize, text: *const u16, title: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let text = wide(
+        "eru needs Microsoft Edge WebView2, a free part of Windows that is missing on this \
+         computer.\n\nClick OK to download it from Microsoft. Install it, then open eru again.",
+    );
+    const OK_CANCEL: u32 = 1;
+    const OK: i32 = 1;
+    // SAFETY: both texts end in a zero and live until the box is closed.
+    if unsafe { MessageBoxW(0, text.as_ptr(), wide("eru").as_ptr(), OK_CANCEL) } == OK {
+        let _ = tauri_plugin_opener::open_url(
+            "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+            None::<&str>,
+        );
+    }
 }
 
 /// eru's own pages: the opening screen, and the page `eru` serves on this computer.

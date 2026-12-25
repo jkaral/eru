@@ -18,6 +18,9 @@ by Microsoft, so they install without that warning. Every release builds a Store
    | `STORE_PUBLISHER` | Package/Identity/Publisher (starts with `CN=`) |
    | `STORE_PUBLISHER_NAME` | Package/Properties/PublisherDisplayName |
 
+4. Update `site/privacy.html`: the Store version keeps its data in `%LOCALAPPDATA%\Packages\<eru's package>\LocalState`, and
+   Windows deletes it with the app.
+
 ## For every version
 
 1. After the Release workflow finishes, open its run in the

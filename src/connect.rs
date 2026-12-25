@@ -232,11 +232,21 @@ pub fn status(app: &str) -> Status {
     } else if commands
         .iter()
         .flatten()
-        .any(|(command, _)| Path::new(command).is_absolute() && !is_program(Path::new(command)))
+        .any(|(command, _)| !current(command))
     {
         Status::Moved
     } else {
         Status::Connected
+    }
+}
+
+/// Does this command still start the right eru? The Store version has its own notes, so there an
+/// AI app that starts another copy would look in the wrong place.
+fn current(command: &str) -> bool {
+    let path = Path::new(command);
+    match crate::store::command() {
+        Some(store) => path == store,
+        None => !path.is_absolute() || is_program(path),
     }
 }
 
