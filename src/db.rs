@@ -1,10 +1,11 @@
 //! The SQLite store: pages, their revision history, edit events and keyword search.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::Result;
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -72,18 +73,6 @@ pub struct Notebook {
     pub image: Option<String>,
 }
 
-/// Where a notebook stands in its review schedule.
-#[derive(Debug, Serialize)]
-pub struct Review {
-    pub notebook: String,
-    pub last_studied: DateTime<Utc>,
-    pub days_ago: i64,
-    /// Days past the date it should have been looked at again (0 = due today).
-    pub overdue: i64,
-    /// On how many different days it was studied so far.
-    pub times: usize,
-}
-
 /// One thing to learn, as saved by the user or by an AI app for them.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SavedLesson {
@@ -129,13 +118,34 @@ pub struct AgentCall {
     pub detail: String,
 }
 
-/// How many of the AI apps' look-ups to remember.
-const KEEP_CALLS: i64 = 500;
+/// One AI app's chats that used the notes.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Chats {
+    pub app: String,
+    pub chats: usize,
+    pub lookups: usize,
+    pub last: DateTime<Utc>,
+    /// When each chat started, oldest first.
+    pub started: Vec<DateTime<Utc>>,
+}
 
-/// Days to wait after the 1st, 2nd, 3rd... day of study before looking at a notebook again.
-const REVIEW_AFTER: [i64; 6] = [1, 3, 7, 14, 30, 60];
-/// Notebooks untouched for longer than this are finished courses, not overdue reviews.
-const REVIEW_WINDOW: i64 = 120;
+/// How well an AI app thought the user knew something after going over it with them.
+#[derive(Debug, Clone, Serialize)]
+pub struct Recall {
+    pub at: DateTime<Utc>,
+    pub app: String,
+    pub notebook: String,
+    pub page: Option<i64>,
+    pub topic: String,
+    /// 0 (no idea) to 100 (knows it cold).
+    pub confidence: i64,
+    pub note: String,
+}
+
+/// How many of the AI apps' look-ups to remember.
+const KEEP_CALLS: i64 = 20_000;
+/// Look-ups by one app with less than this many minutes between them are one chat.
+const CHAT_GAP: i64 = 30;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS pages (
@@ -191,6 +201,28 @@ CREATE TABLE IF NOT EXISTS read_cache (
     text       TEXT NOT NULL,
     PRIMARY KEY (image_hash, reader)
 );
+CREATE TABLE IF NOT EXISTS recalls (
+    id         INTEGER PRIMARY KEY,
+    at         TEXT NOT NULL,
+    app        TEXT NOT NULL,
+    notebook   TEXT NOT NULL,
+    page       INTEGER,
+    topic      TEXT NOT NULL,
+    confidence INTEGER NOT NULL,
+    note       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meanings (
+    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    part    INTEGER NOT NULL,
+    model   TEXT NOT NULL,
+    text    TEXT NOT NULL,
+    vector  BLOB NOT NULL,
+    PRIMARY KEY (page_id, part)
+);
+CREATE TRIGGER IF NOT EXISTS pages_meaning AFTER UPDATE OF text ON pages
+WHEN old.text != new.text BEGIN
+    DELETE FROM meanings WHERE page_id = old.id;
+END;
 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
     text, content='pages', content_rowid='id', tokenize='porter unicode61'
 );
@@ -211,11 +243,21 @@ impl Db {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        // Preparing can write, and then waits for whoever is storing notes right now. The window
+        // opens the database for every request, so do it only once per process.
+        static PREPARED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+        let mut prepared = PREPARED.lock().unwrap_or_else(|e| e.into_inner());
+        let prepared = prepared.get_or_insert_default();
+        let known = path.exists() && prepared.contains(path);
         let conn = Connection::open(path)?;
-        conn.execute_batch(
-            "PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;",
-        )?;
-        Self::prepare(conn)
+        conn.execute_batch("PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;")?;
+        if known {
+            return Ok(Self { conn });
+        }
+        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+        let db = Self::prepare(conn)?;
+        prepared.insert(path.to_path_buf());
+        Ok(db)
     }
 
     #[cfg(test)]
@@ -375,11 +417,12 @@ impl Db {
     }
 
     /// Have files whose handwriting nothing read yet looked at again, for example after the
-    /// handwriting reader was downloaded. A model also replaces Apple Vision's plainer reading.
+    /// handwriting reader was downloaded. A model also replaces the plainer reading of Apple Vision or Windows.
     /// Otherwise a different reader doesn't start over: that could take hours.
     pub fn forget_unread(&self, reader: &str) -> Result<()> {
         self.conn.execute(
-            "DELETE FROM files WHERE (reader = '' OR (reader = 'apple' AND ?1 != 'apple'))
+            "DELETE FROM files WHERE
+             (reader = '' OR (reader IN ('apple', 'windows') AND ?1 NOT IN ('apple', 'windows')))
              AND source_path IN
              (SELECT source_path FROM pages WHERE handwritten = 1)",
             params![reader],
@@ -562,16 +605,6 @@ impl Db {
         )?)
     }
 
-    /// How many pages are marked for review, and how many others were revised a lot.
-    pub fn weak_counts(&self, min_revisions: i64) -> Result<(i64, i64)> {
-        Ok(self.conn.query_row(
-            "SELECT COALESCE(SUM(flagged = 1), 0),
-                    COALESCE(SUM(flagged = 0 AND revisions >= ?1), 0) FROM pages",
-            params![min_revisions],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?)
-    }
-
     /// Record that the user went over a notebook without editing it.
     pub fn mark_reviewed(&self, notebook: &str, at: DateTime<Utc>) -> Result<()> {
         self.conn.execute(
@@ -730,6 +763,181 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// How often each AI app was used to chat about the notes, most chats first. AI apps don't say
+    /// when a chat starts, so look-ups close together count as one.
+    pub fn chats(&self) -> Result<Vec<Chats>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT app, at FROM agent_calls WHERE tool != 'connected' ORDER BY app, at",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut out: Vec<Chats> = vec![];
+        for (app, at) in rows {
+            let at = DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc);
+            if out.last().is_none_or(|c| c.app != app) {
+                out.push(Chats {
+                    app,
+                    chats: 0,
+                    lookups: 0,
+                    last: at,
+                    started: vec![],
+                });
+            }
+            let c = out.last_mut().expect("just added");
+            if c.lookups == 0 || at - c.last > Duration::minutes(CHAT_GAP) {
+                c.chats += 1;
+                c.started.push(at);
+            }
+            c.lookups += 1;
+            c.last = at;
+        }
+        out.sort_by_key(|c| std::cmp::Reverse(c.chats));
+        Ok(out)
+    }
+
+    pub fn save_recall(&self, r: &Recall) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO recalls (at, app, notebook, page, topic, confidence, note)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                r.at.to_rfc3339(),
+                r.app,
+                r.notebook,
+                r.page,
+                r.topic,
+                r.confidence,
+                r.note
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Every confidence score about notes that still exist, oldest first.
+    pub fn recalls(&self) -> Result<Vec<Recall>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT at, app, notebook, page, topic, confidence, note FROM recalls
+             WHERE notebook IN (SELECT notebook FROM pages) ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    Recall {
+                        at: Default::default(),
+                        app: r.get(1)?,
+                        notebook: r.get(2)?,
+                        page: r.get(3)?,
+                        topic: r.get(4)?,
+                        confidence: r.get(5)?,
+                        note: r.get(6)?,
+                    },
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(at, r)| {
+                Ok(Recall {
+                    at: DateTime::parse_from_rfc3339(&at)?.with_timezone(&Utc),
+                    ..r
+                })
+            })
+            .collect()
+    }
+
+    /// Pages with text that search by meaning doesn't know yet: (id, text).
+    pub fn pages_without_meaning(&self, model: &str, limit: i64) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, text FROM pages WHERE trim(text) != '' AND NOT EXISTS
+             (SELECT 1 FROM meanings m WHERE m.page_id = pages.id AND m.model = ?1)
+             ORDER BY last_changed DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![model, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How many pages with text are ready for search by meaning, and how many there are.
+    pub fn meaning_counts(&self, model: &str) -> Result<(i64, i64)> {
+        Ok(self.conn.query_row(
+            "SELECT (SELECT COUNT(DISTINCT page_id) FROM meanings WHERE model = ?1),
+                    (SELECT COUNT(*) FROM pages WHERE trim(text) != '')",
+            params![model],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    /// Store a page's pieces for search by meaning, unless its text changed in the meantime.
+    pub fn store_meaning(
+        &self,
+        page_id: i64,
+        model: &str,
+        text: &str,
+        parts: &[(Vec<u8>, String)],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.conn
+            .execute("DELETE FROM meanings WHERE page_id = ?1", params![page_id])?;
+        // A page with nothing to compare gets an empty entry, so it isn't tried again.
+        let nothing = [(vec![], String::new())];
+        let parts = if parts.is_empty() { &nothing } else { parts };
+        for (i, (vector, piece)) in parts.iter().enumerate() {
+            self.conn.execute(
+                "INSERT INTO meanings (page_id, part, model, text, vector)
+                 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS
+                 (SELECT 1 FROM pages WHERE id = ?1 AND text = ?6)",
+                params![page_id, i as i64, model, piece, vector, text],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// The pages whose best piece scores highest, if at least `min`.
+    pub fn closest(
+        &self,
+        model: &str,
+        notebook: Option<&str>,
+        limit: usize,
+        min: f32,
+        score: &dyn Fn(&[u8]) -> f32,
+    ) -> Result<Vec<SearchHit>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.rowid, m.page_id, m.vector FROM meanings m JOIN pages p ON p.id = m.page_id
+             WHERE m.model = ?1 AND (?2 IS NULL OR p.notebook = ?2)",
+        )?;
+        let mut best: HashMap<i64, (f32, i64)> = HashMap::new();
+        let mut rows = stmt.query(params![model, notebook])?;
+        while let Some(r) = rows.next()? {
+            let s = score(r.get_ref(2)?.as_blob()?);
+            let top = best.entry(r.get(1)?).or_insert((f32::MIN, 0));
+            if s >= min && s > top.0 {
+                *top = (s, r.get(0)?);
+            }
+        }
+        let mut best: Vec<(f32, i64)> = best.into_values().filter(|b| b.1 != 0).collect();
+        best.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut hit = self.conn.prepare(
+            "SELECT p.notebook, p.page, m.text, p.image_path, p.handwritten
+             FROM meanings m JOIN pages p ON p.id = m.page_id WHERE m.rowid = ?1",
+        )?;
+        best.iter()
+            .take(limit)
+            .map(|(_, id)| {
+                Ok(hit.query_row(params![id], |r| {
+                    let text: String = r.get(2)?;
+                    let words: Vec<&str> = text.split_whitespace().collect();
+                    let more = if words.len() > 32 { " …" } else { "" };
+                    Ok(SearchHit {
+                        notebook: r.get(0)?,
+                        page: r.get(1)?,
+                        snippet: words[..words.len().min(32)].join(" ") + more,
+                        image_path: r.get(3)?,
+                        handwritten: r.get(4)?,
+                    })
+                })?)
+            })
+            .collect()
+    }
+
     pub fn clear_agent_calls(&self) -> Result<()> {
         self.conn.execute("DELETE FROM agent_calls", [])?;
         Ok(())
@@ -766,40 +974,6 @@ impl Db {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
-}
-
-/// Notebooks due for another look, most overdue first. The wait grows each day a notebook is
-/// studied, as in spaced repetition.
-pub fn reviews_due<Tz: TimeZone>(
-    times: &[(String, DateTime<Utc>)],
-    now: DateTime<Utc>,
-    tz: &Tz,
-) -> Vec<Review> {
-    let mut by_notebook: HashMap<&str, (DateTime<Utc>, HashSet<NaiveDate>)> = HashMap::new();
-    for (notebook, at) in times {
-        let (last, days) = by_notebook
-            .entry(notebook)
-            .or_insert_with(|| (*at, HashSet::new()));
-        *last = (*last).max(*at);
-        days.insert(at.with_timezone(tz).date_naive());
-    }
-    let today = now.with_timezone(tz).date_naive();
-    let mut out: Vec<Review> = by_notebook
-        .into_iter()
-        .filter_map(|(notebook, (last, days))| {
-            let days_ago = (today - last.with_timezone(tz).date_naive()).num_days();
-            let wait = REVIEW_AFTER[days.len().min(REVIEW_AFTER.len()) - 1];
-            (days_ago >= wait && days_ago <= REVIEW_WINDOW).then(|| Review {
-                notebook: notebook.to_string(),
-                last_studied: last,
-                days_ago,
-                overdue: days_ago - wait,
-                times: days.len(),
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| (b.overdue, &a.notebook).cmp(&(a.overdue, &b.notebook)));
-    out
 }
 
 /// Days studied in a row up to today, and the longest run ever. Not having studied yet today
@@ -941,17 +1115,55 @@ mod tests {
     }
 
     #[test]
-    fn review_waits_grow_and_marking_reviewed_resets_them() -> Result<()> {
+    fn look_ups_close_together_are_one_chat() -> Result<()> {
         let db = Db::open_in_memory()?;
-        let now = Utc::now();
-        db.upsert_page(&page("a", 1, false), now - Duration::days(5))?;
-        let due = reviews_due(&db.study_times()?, now, &Utc);
-        assert_eq!((due[0].times, due[0].overdue), (1, 4));
-        db.mark_reviewed("Algorithms", now - Duration::days(2))?;
-        // Studied on two days now, so the wait is 3 days and only 2 have passed.
-        assert!(reviews_due(&db.study_times()?, now, &Utc).is_empty());
-        db.mark_reviewed("No such notebook", now)?;
-        assert_eq!(db.study_times()?.len(), 2);
+        let t0 = Utc::now() - Duration::days(1);
+        for (minutes, app, tool) in [
+            (0, "Claude Desktop", "connected"),
+            (1, "Claude Desktop", "search_notes"),
+            (20, "Claude Desktop", "read_notes"),
+            (45, "Claude Desktop", "search_notes"),
+            (30, "Cursor", "search_notes"),
+            (90, "Claude Desktop", "search_notes"),
+        ] {
+            db.log_call(t0 + Duration::minutes(minutes), app, tool, "")?;
+        }
+        let c = db.chats()?;
+        assert_eq!(
+            (c[0].app.as_str(), c[0].chats, c[0].lookups),
+            ("Claude Desktop", 2, 4)
+        );
+        assert_eq!((c[1].app.as_str(), c[1].chats), ("Cursor", 1));
+        Ok(())
+    }
+
+    #[test]
+    fn changed_pages_are_prepared_for_meaning_again() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let t0 = Utc::now();
+        db.upsert_page(&page("heaps", 1, false), t0)?;
+        let (id, text) = db.pages_without_meaning("m", 9)?.remove(0);
+        db.store_meaning(id, "m", "older text", &[(vec![1], "old".into())])?;
+        assert_eq!(
+            db.meaning_counts("m")?,
+            (0, 1),
+            "the text changed meanwhile"
+        );
+        db.store_meaning(
+            id,
+            "m",
+            &text,
+            &[(vec![1], "heaps".into()), (vec![9], "b".into())],
+        )?;
+        assert_eq!(db.meaning_counts("m")?, (1, 1));
+        let hits = db.closest("m", None, 5, 2.0, &|v| v[0] as f32)?;
+        assert_eq!((hits.len(), hits[0].snippet.as_str()), (1, "b"));
+        assert!(
+            db.closest("m", Some("other"), 5, 0.0, &|v| v[0] as f32)?
+                .is_empty()
+        );
+        db.upsert_page(&page("queues", 1, false), t0)?;
+        assert_eq!(db.pages_without_meaning("m", 9)?.len(), 1);
         Ok(())
     }
 

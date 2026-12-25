@@ -44,6 +44,28 @@ const ready = async () => { while (!seen || document.hidden || still.matches) aw
 })();
 new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe($('.ask'));
 
+// "For exam week" runs through other times to use eru, from everyday to serious.
+// Screen readers and anyone who asked for less motion get the one line in the page.
+const whens = ['For a quick look', 'For homework', 'For quiz day', 'For lab reports', 'For term papers', 'For midterms', 'For exam week'], when = $('#when');
+if (!still.matches) (async () => {
+  let shown = false;
+  new IntersectionObserver(([e]) => { shown = e.isIntersecting; }).observe(when);
+  when.setAttribute('role', 'img'); when.setAttribute('aria-label', 'For homework, quizzes, term papers and exam week');
+  for (let i = 0; ; i = (i + 1) % whens.length) {
+    when.textContent = whens[i]; when.className = 'in';
+    await wait(1700); while (!shown || document.hidden) await wait(300);
+    when.className = 'cut'; await wait(800);
+    when.className = 'cut out'; await wait(260);
+  }
+})();
+
+// The two rows of logos: repeat each until it is wider than the screen, then let it run
+if (!still.matches) $$('.belt').forEach((b) => {
+  const one = b.firstElementChild;
+  for (let i = 0; i < 3; i++) { const more = one.cloneNode(true); more.setAttribute('aria-hidden', 'true'); b.append(more); }
+  b.classList.add('go');
+});
+
 // The film plays while it's on screen. Anyone who asked for less motion can press play.
 const film = $('#film');
 let stopped = false;

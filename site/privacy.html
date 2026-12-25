@@ -22,17 +22,17 @@
 <main id="main" class="doc">
   <h1>Privacy</h1>
   <p class="lead">eru runs on your computer. It has no account, no server and no tracking, so the people who make eru never receive your notes or anything about how you use it.</p>
-  <p><small>Last changed December 24, 2026</small></p>
+  <p><small>Last changed December 25, 2026</small></p>
 
   <h2>What eru reads and keeps</h2>
   <p>eru reads the PDF, Markdown and text files in the folders you choose. It never changes them. On your computer it keeps a search index, pictures of handwritten pages, the text it read from them, and the times your notes changed, which is how it estimates study sessions.</p>
-  <p>It also keeps the courses, lessons and dates you add. All of it is in one folder, and deleting that folder removes it:</p>
+  <p>It also keeps the courses, lessons and dates you add, what you said you want to study and how, a list of what your AI apps looked up, and the scores they save when they quiz you. All of it is in one folder, and deleting that folder removes it:</p>
   <ul><li><b>Windows:</b> <code>%APPDATA%\eru</code></li><li><b>Mac:</b> <code>~/Library/Application Support/eru</code></li><li><b>Linux:</b> <code>~/.local/share/eru</code></li></ul>
 
   <h2>When eru uses the internet</h2>
   <ul>
-    <li><b>Your AI app asks something.</b> eru hands it the matching text, a picture for handwritten pages, and your study times or lessons if it asks for them. An app such as Claude, ChatGPT or Cursor then sends that to its own service, under its own privacy terms. This only happens with apps you connect.</li>
-    <li><b>You download the handwriting reader.</b> The model comes from Hugging Face, once. Your pages are read on your computer and are not sent there.</li>
+    <li><b>Your AI app asks something.</b> eru hands it the matching text, a picture for handwritten pages, and your study times, lessons, study plan or quiz scores if it asks for them. An app such as Claude, ChatGPT or Cursor then sends that to its own service, under its own privacy terms. This only happens with apps you connect.</li>
+    <li><b>You download the handwriting reader or search by meaning.</b> Each is a model that comes from Hugging Face, once. Your pages are read on your computer and are not sent there.</li>
     <li><b>You connect Google Drive.</b> This is optional and explained below.</li>
     <li><b>You use Ollama.</b> If you choose Ollama as your handwriting reader, eru sends page pictures to the Ollama address in your settings. That is your own computer unless you change it.</li>
   </ul>

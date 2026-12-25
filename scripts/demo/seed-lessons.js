@@ -18,5 +18,8 @@ const lessons = [
     const r = await fetch(url + '/api/lessons/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ course, title, notebook, first_page, last_page, status, due: due ? day(due) : undefined }) });
     if (!r.ok) throw new Error(await r.text());
   }
+  // Answer the first-run questions, so they don't cover the pages being filmed
+  const r = await fetch(url + '/api/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ style: 'steady', areas: [] }) });
+  if (!r.ok) throw new Error(await r.text());
   console.log(lessons.length, 'lessons added');
 })();

@@ -1,0 +1,494 @@
+//! What to look at next: the areas the user studies, how long ago they opened each notebook, when
+//! each one is due, and how sure they were the last time an AI app went over it with them.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use anyhow::Result;
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use serde::Serialize;
+
+use crate::config::{Emphasis, Plan, Style};
+use crate::db::{Db, Recall, WeakSpot};
+use crate::lessons::{Course, WEAK_REVISIONS};
+
+/// Notebooks untouched for longer than this are finished courses, not overdue reviews, unless the
+/// user says they are studying them.
+const FORGOTTEN_AFTER: i64 = 120;
+/// Days since a notebook was opened, in steps. Longest ago comes first.
+pub const STEPS: [i64; 5] = [3, 7, 14, 30, 60];
+/// Below this the user was shaky on something.
+pub const SHAKY: i64 = 70;
+/// From here on a weak spot is no longer one.
+pub const SOLID: i64 = 80;
+
+/// Days to wait after the 1st, 2nd, 3rd... day of study before looking at a notebook again.
+fn waits(style: Style) -> [i64; 6] {
+    match style {
+        Style::Steady => [1, 3, 7, 14, 30, 60],
+        Style::Weekly => [7, 7, 14, 14, 30, 60],
+        Style::Exam => [1, 2, 4, 7, 10, 14],
+    }
+}
+
+/// How long to wait before a notebook comes back.
+fn wait(style: Style, emphasis: Emphasis, days_studied: usize, confidence: Option<i64>) -> i64 {
+    let waits = waits(style);
+    let mut days = waits[days_studied.clamp(1, waits.len()) - 1];
+    days = match emphasis {
+        Emphasis::Light => days * 3 / 2,
+        Emphasis::Normal => days,
+        Emphasis::Most => (days * 2 + 2) / 3,
+    };
+    if confidence.is_some_and(|c| c < SHAKY) {
+        days = (days + 1) / 2;
+    }
+    days.max(1)
+}
+
+#[derive(Debug, Serialize)]
+pub struct Item {
+    pub notebook: String,
+    pub area: String,
+    pub emphasis: Emphasis,
+    pub last_studied: DateTime<Utc>,
+    pub days_ago: i64,
+    /// Days past the date it should have been looked at again (0 = due today, below 0 = not yet).
+    pub overdue: i64,
+    /// On how many different days it was studied so far.
+    pub times: usize,
+    pub weak_pages: usize,
+    pub confidence: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AreaInfo {
+    pub name: String,
+    pub chosen: bool,
+    pub emphasis: Emphasis,
+    pub notebooks: usize,
+    /// Days since any of its notebooks was studied.
+    pub days_ago: Option<i64>,
+    pub weak_pages: usize,
+    pub confidence: Option<i64>,
+}
+
+/// Something an AI app went over with the user, and how that changed.
+#[derive(Debug, Serialize)]
+pub struct Topic {
+    pub topic: String,
+    pub notebook: String,
+    pub page: Option<i64>,
+    pub app: String,
+    pub at: DateTime<Utc>,
+    /// The first score and the latest one.
+    pub first: i64,
+    pub confidence: i64,
+    pub times: usize,
+    pub note: String,
+    /// The user was unsure of it at first, or it is on a weak page.
+    pub shaky: bool,
+}
+
+/// How sure the user is of the things they were shaky on.
+#[derive(Debug, Default, Serialize)]
+pub struct Confidence {
+    pub start: Option<i64>,
+    pub now: Option<i64>,
+    pub shaky: usize,
+    pub solid: usize,
+    /// The average after each review, oldest first.
+    pub history: Vec<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Weak {
+    #[serde(flatten)]
+    pub spot: WeakSpot,
+    pub confidence: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Overview {
+    pub areas: Vec<AreaInfo>,
+    /// Every notebook in the chosen areas, longest ago first.
+    pub items: Vec<Item>,
+    pub weak_spots: Vec<Weak>,
+    pub topics: Vec<Topic>,
+    pub confidence: Confidence,
+}
+
+impl Overview {
+    /// Notebooks due for another look, most overdue first.
+    pub fn due(&self) -> Vec<&Item> {
+        let anything_chosen = self.areas.iter().any(|a| a.chosen);
+        let mut due: Vec<&Item> = self
+            .items
+            .iter()
+            .filter(|i| i.overdue >= 0 && (anything_chosen || i.days_ago <= FORGOTTEN_AFTER))
+            .collect();
+        due.sort_by(|a, b| (b.overdue, &a.notebook).cmp(&(a.overdue, &b.notebook)));
+        due
+    }
+
+    /// Weak pages the user isn't sure of yet: (marked, rewritten often).
+    pub fn weak_counts(&self) -> (usize, usize) {
+        let open = || self.weak_spots.iter().filter(|w| !w.is_solid());
+        let marked = open().filter(|w| w.spot.flagged).count();
+        (marked, open().count() - marked)
+    }
+}
+
+impl Weak {
+    pub fn is_solid(&self) -> bool {
+        self.confidence.is_some_and(|c| c >= SOLID)
+    }
+}
+
+/// Put everything about reviewing together.
+pub fn overview<Tz: TimeZone>(
+    db: &Db,
+    plan: &Plan,
+    courses: &[Course],
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Result<Overview> {
+    let key = |s: &str| s.trim().to_lowercase();
+    let today = now.with_timezone(tz).date_naive();
+    let days_since = |at: DateTime<Utc>| (today - at.with_timezone(tz).date_naive()).num_days();
+    let chosen: HashMap<String, Emphasis> = plan
+        .areas
+        .iter()
+        .map(|a| (key(&a.name), a.emphasis))
+        .collect();
+
+    let mut area_of: HashMap<&str, &str> = HashMap::new();
+    for l in courses.iter().flat_map(|c| &c.lessons) {
+        if let Some(n) = &l.notebook {
+            area_of.entry(n).or_insert(&l.course);
+        }
+    }
+    let wanted = |notebook: &str| {
+        chosen.is_empty()
+            || area_of
+                .get(notebook)
+                .is_some_and(|a| chosen.contains_key(&key(a)))
+    };
+
+    let recalls = db.recalls()?;
+    let mut weak = weak_spots(db, &recalls, WEAK_REVISIONS)?;
+    let weak_pages: HashSet<(String, i64)> = weak
+        .iter()
+        .map(|w| (w.spot.notebook.clone(), w.spot.page))
+        .collect();
+    let topics = topics(&recalls, &weak_pages);
+    let sure = |notebook: &str| {
+        average(
+            topics
+                .iter()
+                .filter(|t| t.notebook == notebook)
+                .map(|t| t.confidence),
+        )
+    };
+
+    let mut studied: HashMap<String, (DateTime<Utc>, BTreeSet<NaiveDate>)> = HashMap::new();
+    for (notebook, at) in db.study_times()? {
+        let (last, days) = studied
+            .entry(notebook)
+            .or_insert_with(|| (at, BTreeSet::new()));
+        *last = (*last).max(at);
+        days.insert(at.with_timezone(tz).date_naive());
+    }
+    let mut items: Vec<Item> = studied
+        .into_iter()
+        .filter_map(|(notebook, (last, days))| {
+            let area = area_of.get(notebook.as_str())?.to_string();
+            let emphasis = chosen.get(&key(&area)).copied().unwrap_or_default();
+            let confidence = sure(&notebook);
+            let days_ago = days_since(last).max(0);
+            Some(Item {
+                emphasis,
+                last_studied: last,
+                days_ago,
+                overdue: days_ago - wait(plan.style, emphasis, days.len(), confidence),
+                times: days.len(),
+                weak_pages: weak
+                    .iter()
+                    .filter(|w| w.spot.notebook == notebook && !w.is_solid())
+                    .count(),
+                confidence,
+                area,
+                notebook,
+            })
+        })
+        .collect();
+
+    let mut areas: Vec<AreaInfo> = courses
+        .iter()
+        .map(|c| {
+            let mine = || items.iter().filter(|i| key(&i.area) == key(&c.course));
+            let emphasis = chosen.get(&key(&c.course));
+            AreaInfo {
+                name: c.course.clone(),
+                chosen: emphasis.is_some(),
+                emphasis: emphasis.copied().unwrap_or_default(),
+                notebooks: mine().count(),
+                days_ago: mine().map(|i| i.days_ago).min(),
+                weak_pages: mine().map(|i| i.weak_pages).sum(),
+                confidence: average(mine().filter_map(|i| i.confidence)),
+            }
+        })
+        .collect();
+    // Areas the user typed in before there were any notes for them.
+    for a in &plan.areas {
+        if !areas.iter().any(|x| key(&x.name) == key(&a.name)) {
+            areas.push(AreaInfo {
+                name: a.name.clone(),
+                chosen: true,
+                emphasis: a.emphasis,
+                notebooks: 0,
+                days_ago: None,
+                weak_pages: 0,
+                confidence: None,
+            });
+        }
+    }
+
+    items.retain(|i| wanted(&i.notebook));
+    let step = |i: &Item| STEPS.iter().filter(|&&s| i.days_ago >= s).count();
+    items.sort_by(|a, b| {
+        let order = |i: &Item| Reverse((step(i), i.emphasis, i.days_ago));
+        order(a)
+            .cmp(&order(b))
+            .then_with(|| a.notebook.cmp(&b.notebook))
+    });
+    weak.retain(|w| wanted(&w.spot.notebook));
+    Ok(Overview {
+        areas,
+        items,
+        weak_spots: weak,
+        confidence: confidence(&recalls, &topics),
+        topics,
+    })
+}
+
+/// Weak spots with the latest confidence for each page. The ones that are solid now come last.
+pub fn weak_spots(db: &Db, recalls: &[Recall], min_revisions: i64) -> Result<Vec<Weak>> {
+    let mut latest: HashMap<(&str, i64), i64> = HashMap::new();
+    for r in recalls {
+        if let Some(page) = r.page {
+            latest.insert((&r.notebook, page), r.confidence);
+        }
+    }
+    let mut out: Vec<Weak> = db
+        .weak_spots(min_revisions, 1000)?
+        .into_iter()
+        .map(|spot| Weak {
+            confidence: latest.get(&(spot.notebook.as_str(), spot.page)).copied(),
+            spot,
+        })
+        .collect();
+    out.sort_by_key(|w| w.is_solid());
+    Ok(out)
+}
+
+fn average(values: impl Iterator<Item = i64>) -> Option<i64> {
+    let (sum, n) = values.fold((0, 0), |(s, n), v| (s + v, n + 1));
+    (n > 0).then(|| (sum + n / 2) / n)
+}
+
+/// One entry per topic, the last reviewed first.
+fn topics(recalls: &[Recall], weak_pages: &HashSet<(String, i64)>) -> Vec<Topic> {
+    let mut out: Vec<Topic> = vec![];
+    for r in recalls {
+        match out.iter_mut().find(|t| same_topic(t, r)) {
+            Some(t) => {
+                t.app = r.app.clone();
+                t.at = r.at;
+                t.confidence = r.confidence;
+                t.note = r.note.clone();
+                t.page = r.page.or(t.page);
+                t.times += 1;
+            }
+            None => out.push(Topic {
+                topic: r.topic.clone(),
+                notebook: r.notebook.clone(),
+                page: r.page,
+                app: r.app.clone(),
+                at: r.at,
+                first: r.confidence,
+                confidence: r.confidence,
+                times: 1,
+                note: r.note.clone(),
+                shaky: false,
+            }),
+        }
+    }
+    for t in &mut out {
+        t.shaky = t.first < SHAKY
+            || t.page
+                .is_some_and(|p| weak_pages.contains(&(t.notebook.clone(), p)));
+    }
+    out.sort_by_key(|t| Reverse(t.at));
+    out
+}
+
+fn same_topic(t: &Topic, r: &Recall) -> bool {
+    t.notebook == r.notebook && t.topic.to_lowercase() == r.topic.to_lowercase()
+}
+
+fn confidence(recalls: &[Recall], topics: &[Topic]) -> Confidence {
+    let shaky: Vec<&Topic> = topics.iter().filter(|t| t.shaky).collect();
+    let mut latest: HashMap<usize, i64> = HashMap::new();
+    let mut history = vec![];
+    for r in recalls {
+        if let Some(i) = shaky.iter().position(|t| same_topic(t, r)) {
+            latest.insert(i, r.confidence);
+            history.extend(average(latest.values().copied()));
+        }
+    }
+    Confidence {
+        start: average(shaky.iter().map(|t| t.first)),
+        now: average(shaky.iter().map(|t| t.confidence)),
+        shaky: shaky.len(),
+        solid: shaky.iter().filter(|t| t.confidence >= SOLID).count(),
+        history: history.split_off(history.len().saturating_sub(24)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Area;
+    use crate::db::PageInput;
+    use crate::lessons;
+    use chrono::Duration;
+
+    fn add(db: &Db, notebook: &str, days_ago: i64) -> Result<()> {
+        db.upsert_page(
+            &PageInput {
+                notebook,
+                source_path: &format!("/n/{notebook}.pdf"),
+                page: 1,
+                text: "why??",
+                image_path: None,
+                flagged: true,
+                handwritten: false,
+                fingerprint: "",
+            },
+            Utc::now() - Duration::days(days_ago),
+        )?;
+        Ok(())
+    }
+
+    fn look(db: &Db, plan: &Plan) -> Result<Overview> {
+        let now = Utc::now();
+        let courses = lessons::courses(db, &[], now.date_naive())?;
+        overview(db, plan, &courses, now, &Utc)
+    }
+
+    fn area(name: &str, emphasis: Emphasis) -> Area {
+        Area {
+            name: name.into(),
+            emphasis,
+        }
+    }
+
+    fn recall(db: &Db, topic: &str, confidence: i64) -> Result<()> {
+        db.save_recall(&Recall {
+            at: Utc::now(),
+            app: "Claude Desktop".into(),
+            notebook: "CS/Heaps".into(),
+            page: Some(1),
+            topic: topic.into(),
+            confidence,
+            note: String::new(),
+        })
+    }
+
+    #[test]
+    fn waits_follow_the_plan() {
+        use Emphasis::*;
+        assert_eq!(wait(Style::Steady, Normal, 1, None), 1);
+        assert_eq!(wait(Style::Steady, Normal, 3, None), 7);
+        assert_eq!(wait(Style::Steady, Most, 3, None), 5);
+        assert_eq!(wait(Style::Steady, Light, 3, None), 10);
+        assert_eq!(wait(Style::Steady, Normal, 3, Some(40)), 4);
+        assert_eq!(wait(Style::Steady, Normal, 99, Some(90)), 60);
+        assert_eq!(wait(Style::Weekly, Normal, 1, None), 7);
+        assert_eq!(wait(Style::Exam, Normal, 9, None), 14);
+    }
+
+    #[test]
+    fn reviewing_makes_the_wait_longer() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, "CS/Heaps", 5)?;
+        let plan = Plan::default();
+        let o = look(&db, &plan)?;
+        assert_eq!((o.due()[0].times, o.due()[0].overdue), (1, 4));
+        db.mark_reviewed("CS/Heaps", Utc::now() - Duration::days(2))?;
+        // Studied on two days now, so the wait is 3 days and only 2 have passed.
+        assert!(look(&db, &plan)?.due().is_empty());
+        db.mark_reviewed("No such notebook", Utc::now())?;
+        assert_eq!(db.study_times()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn shows_only_chosen_areas_longest_ago_first() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (n, d) in [
+            ("CS/Heaps", 8),
+            ("CS/Tries", 200),
+            ("Bio/Cells", 12),
+            ("Art/Old", 40),
+        ] {
+            add(&db, n, d)?;
+        }
+        let names =
+            |o: &Overview| -> Vec<String> { o.items.iter().map(|i| i.notebook.clone()).collect() };
+        let all = look(&db, &Plan::default())?;
+        assert_eq!(
+            names(&all),
+            ["CS/Tries", "Art/Old", "Bio/Cells", "CS/Heaps"]
+        );
+        assert_eq!(all.due().len(), 3, "200 days ago is a finished course");
+
+        let plan = Plan {
+            areas: vec![
+                area("cs", Emphasis::Most),
+                area("Bio", Emphasis::Normal),
+                area("Latin", Emphasis::Normal),
+            ],
+            ..Default::default()
+        };
+        let o = look(&db, &plan)?;
+        // 8 and 12 days are in the same step, so the course that matters most goes first.
+        assert_eq!(names(&o), ["CS/Tries", "CS/Heaps", "Bio/Cells"]);
+        assert_eq!(o.due().len(), 3);
+        assert_eq!(o.weak_spots.len(), 3);
+        let latin = o.areas.iter().find(|a| a.name == "Latin").unwrap();
+        assert!(latin.chosen && latin.notebooks == 0 && latin.days_ago.is_none());
+        assert!(o.areas.iter().any(|a| a.name == "Art" && !a.chosen));
+        Ok(())
+    }
+
+    #[test]
+    fn confidence_follows_what_the_user_was_shaky_on() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, "CS/Heaps", 1)?;
+        assert!(look(&db, &Plan::default())?.confidence.now.is_none());
+        recall(&db, "Sift down", 40)?;
+        assert_eq!(look(&db, &Plan::default())?.weak_counts(), (1, 0));
+        recall(&db, "Building a heap", 60)?;
+        recall(&db, "sift down", 90)?;
+        let o = look(&db, &Plan::default())?;
+        assert_eq!((o.confidence.start, o.confidence.now), (Some(50), Some(75)));
+        assert_eq!((o.confidence.shaky, o.confidence.solid), (2, 1));
+        assert_eq!(o.confidence.history, [40, 50, 75]);
+        assert_eq!(o.topics[0].times, 2);
+        // The page's latest score is solid, so it isn't a weak spot anymore.
+        assert_eq!(o.weak_counts(), (0, 0));
+        Ok(())
+    }
+}

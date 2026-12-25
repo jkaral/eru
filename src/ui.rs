@@ -4,17 +4,19 @@
 use std::collections::{BTreeSet, HashMap};
 use std::net::TcpListener;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use chrono::{Datelike, Duration, Local, Timelike, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::{Config, full_path};
+use crate::config::{Area, Config, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
-use crate::lessons::{self, LessonInput, WEAK_REVISIONS};
-use crate::{connect, detect, drive, ingest, reader, setup, watch};
+use crate::lessons::{self, LessonInput};
+use crate::{connect, detect, drive, embed, ingest, reader, review, setup, watch};
 
 const PAGE: &str = include_str!("ui.html");
 /// Inter, kept inside eru so the page never loads anything from the internet.
@@ -30,7 +32,61 @@ struct IndexState {
 
 static INDEX: Mutex<Option<IndexState>> = Mutex::new(None);
 /// Handwriting model download: (running, bytes done, bytes total, message).
-static DOWNLOAD: Mutex<(bool, u64, u64, String)> = Mutex::new((false, 0, 0, String::new()));
+static DOWNLOAD: Mutex<Download> = Mutex::new((false, 0, 0, String::new()));
+/// The same for the small model behind search by meaning.
+static MEANING: Mutex<Download> = Mutex::new((false, 0, 0, String::new()));
+type Download = (bool, u64, u64, String);
+
+/// What takes long to find out: note folders (cloud drives answer slowly) and whether Ollama is
+/// running (Windows takes 2 seconds to say no). The window must never wait for it, so it is
+/// looked up in the background and shown a little later.
+#[derive(Clone)]
+struct Slow {
+    at: Instant,
+    detected: Vec<detect::Found>,
+    apps: Vec<bool>,
+    reader: reader::Reader,
+}
+
+static SLOW: Mutex<Option<Slow>> = Mutex::new(None);
+/// How old it may get before eru looks again.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn slow() -> Option<Slow> {
+    static LOOKING: AtomicBool = AtomicBool::new(false);
+    let known = SLOW.lock().ok().and_then(|s| s.clone());
+    if known.as_ref().is_none_or(|s| s.at.elapsed() > LOOK_AGAIN)
+        && !LOOKING.swap(true, Ordering::SeqCst)
+    {
+        std::thread::spawn(|| {
+            /// Lets the next look start, also if this one crashes.
+            struct Done;
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    LOOKING.store(false, Ordering::SeqCst);
+                }
+            }
+            let _done = Done;
+            let Ok(cfg) = config() else { return };
+            let found = std::thread::spawn(|| detect::find(&home()));
+            let reader = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
+            let apps = connect::APPS
+                .iter()
+                .map(|a| connect::is_installed(a.id))
+                .collect();
+            let detected = found.join().unwrap_or_default();
+            if let Ok(mut s) = SLOW.lock() {
+                *s = Some(Slow {
+                    at: Instant::now(),
+                    detected,
+                    apps,
+                    reader,
+                });
+            }
+        });
+    }
+    known
+}
 
 fn index_state() -> IndexState {
     let mut s = INDEX
@@ -71,6 +127,7 @@ pub fn run(port: Option<u16>, open: bool) -> Result<()> {
         let _ = webbrowser::open(&url);
     }
     std::thread::spawn(watch::keep_up_to_date);
+    slow();
     http::serve(listener, |req| {
         handle(&req, port).unwrap_or_else(|e| {
             let error = json!({ "error": format!("{e:#}") });
@@ -144,6 +201,8 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/index") => start_index(),
         ("POST", "/api/reviewed") => mark_reviewed(body),
         ("POST", "/api/name") => set_name(body),
+        ("POST", "/api/plan") => set_plan(body),
+        ("POST", "/api/meaning/download") => start_meaning(),
         ("POST", "/api/drive/login") => drive_login(body),
         ("POST", "/api/reader/download") => start_download(),
         _ => return not_found(),
@@ -193,24 +252,39 @@ fn state() -> Result<Value> {
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
     let (handwritten, unread) = db.handwriting_counts()?;
-    let detected: Vec<Value> = detect::find(&home())
-        .into_iter()
+    let slow = slow();
+    let detected: Vec<Value> = slow
+        .iter()
+        .flat_map(|s| &s.detected)
         .map(
             |f| json!({ "path": f.path, "label": f.label, "added": cfg.folders.contains(&f.path) }),
         )
         .collect();
     let apps: Vec<Value> = connect::APPS
         .iter()
-        .map(|a| {
-            json!({ "id": a.id, "name": a.name, "installed": connect::is_installed(a.id),
-                    "status": connect::status(a.id) })
+        .enumerate()
+        .map(|(i, a)| {
+            json!({ "id": a.id, "name": a.name, "status": connect::status(a.id),
+                    "installed": slow.as_ref().is_some_and(|s| s.apps[i]) })
         })
         .collect();
-    let r = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
+    let downloaded = reader::builtin_installed(&cfg.data_dir);
+    // Without a question to Ollama this is instant.
+    let r = if downloaded || cfg.reader.backend != "auto" {
+        reader::Reader::detect(&cfg.reader, &cfg.data_dir)
+    } else {
+        slow.as_ref()
+            .map_or(reader::Reader::None, |s| s.reader.clone())
+    };
+    let (known, to_know) = db.meaning_counts(embed::MODEL)?;
     let d = cfg.drive.clone().unwrap_or_default();
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "name": cfg.name,
+        "plan": cfg.plan,
+        "goal": cfg.weekly_goal_minutes,
+        // False for the first moment, until the note folders and apps have been looked for.
+        "looked": slow.is_some(),
         "folders": cfg.folders,
         "detected": detected,
         "apps": apps,
@@ -218,8 +292,15 @@ fn state() -> Result<Value> {
         "reader": {
             "ready": !r.is_none(),
             "name": r.describe(),
-            "can_download": cfg!(feature = "builtin-reader") && !reader::builtin_installed(&cfg.data_dir),
-            "download": DOWNLOAD.lock().map(|d| json!({ "running": d.0, "done": d.1, "total": d.2, "message": d.3 })).unwrap_or(Value::Null),
+            "can_download": cfg!(feature = "builtin-reader") && !downloaded,
+            "download": progress_of(&DOWNLOAD),
+        },
+        "meaning": {
+            "available": cfg!(feature = "builtin-reader"),
+            "ready": embed::is_installed(&cfg.data_dir),
+            "pages": known,
+            "of": to_know,
+            "download": progress_of(&MEANING),
         },
         "drive": {
             "has_key": !d.client_id.is_empty() || setup::builtin_google_client().is_some(),
@@ -229,6 +310,12 @@ fn state() -> Result<Value> {
         "counts": { "pages": db.page_count()?, "handwritten": handwritten, "unread": unread },
         "index": index_state(),
     }))
+}
+
+fn progress_of(d: &Mutex<Download>) -> Value {
+    d.lock()
+        .map(|d| json!({ "running": d.0, "done": d.1, "total": d.2, "message": d.3 }))
+        .unwrap_or(Value::Null)
 }
 
 /// About how many bars the study graph has. Many thin bars show the rhythm of a whole year.
@@ -293,7 +380,14 @@ fn stats(days: i64) -> Result<Value> {
         .map(|(_, at)| at.with_timezone(&Local).date_naive())
         .collect();
     let (streak, best) = db::streak(&studied, today);
-    let (marked, revised) = db.weak_counts(WEAK_REVISIONS)?;
+    let review = review::overview(
+        &db,
+        &cfg.plan,
+        &lessons::courses(&db, &[], today)?,
+        now,
+        &Local,
+    )?;
+    let (marked, revised) = review.weak_counts();
     let minutes = sessions.iter().map(|s| s.minutes).sum::<i64>();
     Ok(json!({
         "days": days,
@@ -308,9 +402,10 @@ fn stats(days: i64) -> Result<Value> {
         "sessions": sessions.iter().take(100).collect::<Vec<_>>(),
         "pages_added": db.pages_added(now - Duration::days(30))?,
         "streak": { "days": streak, "best": best },
-        "due": db::reviews_due(&times, now, &Local),
+        "due": review.due(),
         "weak": { "marked": marked, "revised": revised },
-        "weak_spots": db.weak_spots(WEAK_REVISIONS, 30)?,
+        "weak_spots": review.weak_spots.iter().take(30).collect::<Vec<_>>(),
+        "review": { "areas": review.areas, "items": review.items },
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
     }))
 }
@@ -366,7 +461,7 @@ fn encode(s: &str) -> String {
 fn search(q: &str) -> Result<Value> {
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
-    let mut hits = db.search(q, None, 12)?;
+    let mut hits = embed::search(&cfg.data_dir, &db, q, None, 12)?;
     for h in &mut hits {
         h.image_path = image_url(h.image_path.take());
     }
@@ -424,7 +519,15 @@ fn check_app(body: &str) -> Result<Value> {
 
 fn calls() -> Result<Value> {
     let db = Db::open(&config()?.db_path())?;
-    Ok(json!({ "calls": db.agent_calls(100)? }))
+    let courses = lessons::courses(&db, &[], Local::now().date_naive())?;
+    // Everything an AI app went over counts here, also outside the areas studied now.
+    let o = review::overview(&db, &Plan::default(), &courses, Utc::now(), &Local)?;
+    Ok(json!({
+        "calls": db.agent_calls(100)?,
+        "chats": db.chats()?,
+        "confidence": o.confidence,
+        "topics": o.topics.iter().take(50).collect::<Vec<_>>(),
+    }))
 }
 
 fn clear_calls() -> Result<Value> {
@@ -486,6 +589,46 @@ fn set_goal(body: &str) -> Result<Value> {
     let mut cfg = config()?;
     // A week has 168 hours.
     cfg.weekly_goal_minutes = arg.minutes.clamp(0, 168 * 60);
+    cfg.save()?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct PlanArg {
+    style: Style,
+    areas: Vec<Area>,
+    #[serde(default)]
+    minutes: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Save what the user studies and how. This also ends the first-run questions.
+fn set_plan(body: &str) -> Result<Value> {
+    let arg: PlanArg = serde_json::from_str(body)?;
+    let mut cfg = config()?;
+    let mut areas: Vec<Area> = vec![];
+    for mut a in arg.areas {
+        a.name = a.name.trim().chars().take(120).collect();
+        if !a.name.is_empty()
+            && !areas
+                .iter()
+                .any(|b| b.name.to_lowercase() == a.name.to_lowercase())
+        {
+            areas.push(a);
+        }
+    }
+    cfg.plan = Plan {
+        onboarded: true,
+        style: arg.style,
+        areas,
+    };
+    if let Some(m) = arg.minutes {
+        cfg.weekly_goal_minutes = m.clamp(0, 168 * 60);
+    }
+    if let Some(n) = arg.name {
+        cfg.name = n.trim().chars().take(40).collect();
+    }
     cfg.save()?;
     Ok(json!({ "ok": true }))
 }
@@ -572,22 +715,34 @@ fn drive_login(body: &str) -> Result<Value> {
     Ok(json!({ "ok": true, "folders": names }))
 }
 
-fn start_download() -> Result<Value> {
+/// Downloads to the data folder, and says how far it is: bytes so far and in all.
+type Fetch = fn(&std::path::Path, &dyn Fn(u64, u64)) -> Result<()>;
+
+/// Download in the background, then read the notes again to use what was downloaded.
+fn start(state: &'static Mutex<Download>, done: &'static str, download: Fetch) -> Result<Value> {
     {
-        let mut d = DOWNLOAD.lock().map_err(|_| anyhow!("busy"))?;
+        let mut d = state.lock().map_err(|_| anyhow!("busy"))?;
         if d.0 {
             return Ok(json!({ "ok": true }));
         }
         *d = (true, 0, 0, "Starting download…".into());
     }
-    std::thread::spawn(|| {
-        let result = download_model();
-        if let Ok(mut d) = DOWNLOAD.lock() {
+    std::thread::spawn(move || {
+        let result = config().and_then(|cfg| {
+            download(&cfg.data_dir, &|done, total| {
+                if let Ok(mut d) = state.lock() {
+                    d.1 = done;
+                    d.2 = total;
+                    d.3 = format!("Downloading… {} of {} MB", done >> 20, total >> 20);
+                }
+            })
+        });
+        if let Ok(mut d) = state.lock() {
             d.0 = false;
             d.3 = match result {
                 Ok(()) => {
                     let _ = start_index();
-                    "Downloaded. eru is reading your handwriting now.".into()
+                    done.into()
                 }
                 Err(e) => format!("Download stopped: {e}"),
             };
@@ -596,20 +751,23 @@ fn start_download() -> Result<Value> {
     Ok(json!({ "ok": true }))
 }
 
-#[cfg(feature = "builtin-reader")]
-fn download_model() -> Result<()> {
-    let cfg = config()?;
-    crate::vlm::download(&cfg.data_dir, &|done, total| {
-        if let Ok(mut d) = DOWNLOAD.lock() {
-            d.1 = done;
-            d.2 = total;
-            d.3 = format!("Downloading… {} of {} MB", done >> 20, total >> 20);
-        }
-    })
+fn start_download() -> Result<Value> {
+    start(
+        &DOWNLOAD,
+        "Downloaded. eru is reading your handwriting now.",
+        download_reader,
+    )
 }
 
+fn start_meaning() -> Result<Value> {
+    start(&MEANING, "", embed::download)
+}
+
+#[cfg(feature = "builtin-reader")]
+use crate::vlm::download as download_reader;
+
 #[cfg(not(feature = "builtin-reader"))]
-fn download_model() -> Result<()> {
+fn download_reader(_: &std::path::Path, _: &dyn Fn(u64, u64)) -> Result<()> {
     Err(anyhow!(
         "this copy of eru was built without the handwriting reader"
     ))

@@ -1,0 +1,243 @@
+//! Search by meaning: a small model (bge-small-en-v1.5, 37 MB, MIT) run inside eru turns each
+//! piece of a page into numbers, and pieces that mean the same get similar numbers. "How plants
+//! make energy" then finds a page about photosynthesis. English only.
+
+use std::path::Path;
+
+use anyhow::Result;
+
+use crate::config::Config;
+use crate::db::{Db, SearchHit};
+
+/// Stored with the numbers, so another model starts over.
+pub const MODEL: &str = "bge-small-en-v1.5:q8:1";
+/// Characters per piece. The model reads at most 512 tokens, and math uses many.
+const PIECE: usize = 900;
+/// Pieces less alike than this are about something else. The model rates even unrelated English
+/// text at up to about 0.52.
+const ALIKE: f32 = 0.56;
+/// Softens how much the first places count when two rankings are merged.
+const RANK: f32 = 60.0;
+
+/// Cut a page into pieces at line or word ends.
+fn pieces(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut now = String::new();
+    let mut length = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let n = word.chars().count();
+        if length > 0 && length + n > PIECE {
+            out.push(std::mem::take(&mut now));
+            length = 0;
+        }
+        // A "word" without spaces can be longer than a piece, for example in other scripts.
+        now.extend(word.chars().take(PIECE));
+        length += n.min(PIECE);
+    }
+    out.push(now);
+    out.retain(|p| p.chars().filter(|c| c.is_alphanumeric()).count() >= 3);
+    out
+}
+
+fn to_bytes(v: &[f32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+/// How alike two pieces are. Both have length 1, so this is the cosine of their angle.
+fn alike(a: &[f32], stored: &[u8]) -> f32 {
+    a.iter()
+        .zip(stored.as_chunks::<4>().0)
+        .map(|(x, b)| x * f32::from_le_bytes(*b))
+        .sum()
+}
+
+/// Prepare every page that isn't ready for search by meaning yet.
+pub fn catch_up(cfg: &Config, db: &Db) -> Result<()> {
+    if !is_installed(&cfg.data_dir) {
+        return Ok(());
+    }
+    loop {
+        // In small steps, so other eru processes can write in between.
+        let pages = db.pages_without_meaning(MODEL, 50)?;
+        if pages.is_empty() {
+            return Ok(());
+        }
+        for (id, text) in pages {
+            let parts = pieces(&text)
+                .into_iter()
+                .map(|p| Ok((to_bytes(&model::embed(&cfg.data_dir, &p)?), p)))
+                .collect::<Result<Vec<_>>>()?;
+            db.store_meaning(id, MODEL, &text, &parts)?;
+        }
+    }
+}
+
+/// Find pages by words and, when the model is there, by meaning too.
+pub fn search(
+    data_dir: &Path,
+    db: &Db,
+    query: &str,
+    notebook: Option<&str>,
+    limit: i64,
+) -> Result<Vec<SearchHit>> {
+    let words = db.search(query, notebook, limit.max(20))?;
+    if !is_installed(data_dir) || query.trim().is_empty() {
+        return Ok(words.into_iter().take(limit as usize).collect());
+    }
+    // The question goes in with the words the model was trained to expect.
+    let question: String = query.chars().take(PIECE).collect();
+    let wanted = match model::embed(
+        data_dir,
+        &format!("Represent this sentence for searching relevant passages: {question}"),
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "searching by words only");
+            return Ok(words.into_iter().take(limit as usize).collect());
+        }
+    };
+    let close = db.closest(MODEL, notebook, limit.max(20) as usize, ALIKE, &|stored| {
+        alike(&wanted, stored)
+    })?;
+    Ok(merge(words, close, limit as usize))
+}
+
+/// Merge two rankings: what is high in either one, or in both, comes first.
+fn merge(words: Vec<SearchHit>, close: Vec<SearchHit>, limit: usize) -> Vec<SearchHit> {
+    let mut out: Vec<(f32, SearchHit)> = vec![];
+    for list in [words, close] {
+        for (i, hit) in list.into_iter().enumerate() {
+            let points = 1.0 / (RANK + i as f32);
+            match out
+                .iter_mut()
+                .find(|(_, h)| h.notebook == hit.notebook && h.page == hit.page)
+            {
+                Some((p, _)) => *p += points,
+                None => out.push((points, hit)),
+            }
+        }
+    }
+    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.into_iter().take(limit).map(|(_, h)| h).collect()
+}
+
+pub use model::{download, is_installed};
+
+#[cfg(feature = "builtin-reader")]
+mod model {
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    use anyhow::{Result, anyhow};
+    use llama_cpp_2::context::params::{LlamaContextParams, LlamaPoolingType};
+    use llama_cpp_2::llama_batch::LlamaBatch;
+    use llama_cpp_2::model::LlamaModel;
+    use llama_cpp_2::model::params::LlamaModelParams;
+
+    use crate::llama;
+
+    const REPO: &str = "https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main";
+    const FILE: &str = "bge-small-en-v1.5-q8_0.gguf";
+    /// The most the model reads at once.
+    const MAX_TOKENS: usize = 512;
+
+    pub fn is_installed(data_dir: &Path) -> bool {
+        llama::models_dir(data_dir).join(FILE).is_file()
+    }
+
+    pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64)) -> Result<()> {
+        llama::download(data_dir, REPO, &[FILE], progress)
+    }
+
+    pub fn embed(data_dir: &Path, text: &str) -> Result<Vec<f32>> {
+        static MODEL: OnceLock<std::result::Result<LlamaModel, String>> = OnceLock::new();
+        let model = MODEL
+            .get_or_init(|| {
+                let path = llama::models_dir(data_dir).join(FILE);
+                let backend = llama::backend().map_err(|e| e.to_string())?;
+                LlamaModel::load_from_file(backend, path, &LlamaModelParams::default())
+                    .map_err(|e| format!("could not load the search model: {e}"))
+            })
+            .as_ref()
+            .map_err(|e| anyhow!("{e}"))?;
+        let mut tokens = model.vocab().tokenize(text.as_bytes(), true, false);
+        if tokens.len() > MAX_TOKENS
+            && let Some(&end) = tokens.last()
+        {
+            tokens.truncate(MAX_TOKENS - 1);
+            tokens.push(end);
+        }
+        let threads = num_cpus::get_physical().min(4) as i32;
+        let params = LlamaContextParams::default()
+            .with_n_ctx(std::num::NonZeroU32::new(MAX_TOKENS as u32))
+            .with_n_batch(MAX_TOKENS as u32)
+            .with_n_ubatch(MAX_TOKENS as u32)
+            .with_n_threads(threads)
+            .with_n_threads_batch(threads)
+            .with_pooling_type(LlamaPoolingType::Cls)
+            .with_embeddings(true);
+        let mut ctx = model
+            .new_context(llama::backend()?, params)
+            .map_err(|e| anyhow!("{e}"))?;
+        let mut batch = LlamaBatch::new(MAX_TOKENS, 1);
+        batch.add_sequence(&tokens, 0, true)?;
+        ctx.encode(&mut batch).map_err(|e| anyhow!("{e}"))?;
+        let v = ctx.embeddings_seq_ith(0).map_err(|e| anyhow!("{e}"))?;
+        let length = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+        Ok(v.iter().map(|x| x / length).collect())
+    }
+}
+
+#[cfg(not(feature = "builtin-reader"))]
+mod model {
+    use std::path::Path;
+
+    use anyhow::{Result, bail};
+
+    pub fn is_installed(_: &Path) -> bool {
+        false
+    }
+    pub fn download(_: &Path, _: &dyn Fn(u64, u64)) -> Result<()> {
+        bail!("this copy of eru was built without search by meaning")
+    }
+    pub fn embed(_: &Path, _: &str) -> Result<Vec<f32>> {
+        bail!("this copy of eru was built without search by meaning")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuts_pages_into_pieces() {
+        assert_eq!(pieces("a heap\nis a tree"), ["a heap\nis a tree"]);
+        assert!(pieces(" \n . ").is_empty());
+        let long = "word ".repeat(500);
+        let p = pieces(&long);
+        assert_eq!(p.len(), 3);
+        assert!(p.iter().all(|p| p.chars().count() <= PIECE));
+        assert_eq!(p.concat(), long);
+        assert_eq!(pieces(&"字".repeat(2000)).len(), 1);
+    }
+
+    #[test]
+    fn found_both_ways_comes_first() {
+        let hit = |n: &str| SearchHit {
+            notebook: n.into(),
+            page: 1,
+            snippet: String::new(),
+            image_path: None,
+            handwritten: false,
+        };
+        let out = merge(vec![hit("a"), hit("b")], vec![hit("c"), hit("b")], 2);
+        let names: Vec<_> = out.iter().map(|h| h.notebook.as_str()).collect();
+        assert_eq!(names, ["b", "a"]);
+    }
+
+    #[test]
+    fn stored_numbers_compare_the_same() {
+        let v = [0.6f32, 0.8];
+        assert!((alike(&v, &to_bytes(&v)) - 1.0).abs() < 1e-6);
+    }
+}
