@@ -8,7 +8,7 @@ on:
     types: [published]
   workflow_dispatch:
   pull_request:
-    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs]
+    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs, src/store.rs, src/connect.rs]
 
 permissions:
   contents: read
@@ -159,6 +159,12 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}
 
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-window
+          path: desktop/target/${{ matrix.target }}/release/eru-app.exe
+
   # Install it like a user would, open it, and remove it again.
   try:
     needs: desktop
@@ -188,6 +194,42 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: screenshot-${{ matrix.os }}
+          path: screenshot.png
+          if-no-files-found: ignore
+
+  # The Microsoft Store version, see desktop/store/README.md. `publish` doesn't wait for it, and its
+  # name doesn't start with eru-, so it isn't offered as a download: only the Store can sign it.
+  store:
+    needs: [build, desktop]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: eru-windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: store-window
+      - shell: pwsh
+        env:
+          # From Partner Center. Without them the package is only for testing.
+          STORE_NAME: ${{ vars.STORE_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+        run: |
+          Expand-Archive eru-windows-x64.zip unpacked
+          desktop/store/build.ps1 -Eru unpacked/eru.exe -App eru-app.exe -Out "$PWD\store-eru.msix"
+      - shell: powershell
+        run: desktop/try/store.ps1 store-eru.msix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-eru.msix
+          path: store-eru.msix
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-store
           path: screenshot.png
           if-no-files-found: ignore
 

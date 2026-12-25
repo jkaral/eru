@@ -10,12 +10,15 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::config::full_path;
+use crate::store::is_program;
 
 pub struct App {
     pub id: &'static str,
     pub name: &'static str,
     /// What to do after connecting.
     next: &'static str,
+    /// How the user makes the app create its settings file, when eru can't.
+    first: &'static str,
 }
 
 pub const APPS: &[App] = &[
@@ -23,26 +26,31 @@ pub const APPS: &[App] = &[
         id: "claude-desktop",
         name: "Claude Desktop",
         next: "Quit Claude Desktop completely (on Windows, also from the tray by the clock) and reopen it.",
+        first: "In Claude Desktop, open Settings > Developer and click Edit Config. Then connect again.",
     },
     App {
         id: "chatgpt",
         name: "ChatGPT desktop app and Codex",
         next: "Quit ChatGPT completely and reopen it, then check Settings > MCP servers.",
+        first: "Open it once, then connect again.",
     },
     App {
         id: "cursor",
         name: "Cursor",
         next: "Restart Cursor, then check that eru is turned on in its MCP settings.",
+        first: "Open it once, then connect again.",
     },
     App {
         id: "claude-code",
         name: "Claude Code",
         next: "Start a new Claude Code session to use it.",
+        first: "Open it once, then connect again.",
     },
     App {
         id: "vscode",
         name: "VS Code (Copilot)",
         next: "Reload VS Code, then allow eru when Copilot asks.",
+        first: "In VS Code, press Ctrl+Shift+P and run \"MCP: Open User Configuration\". Then connect again.",
     },
 ];
 
@@ -90,7 +98,7 @@ impl Dirs {
     /// Microsoft Store reads a private copy, not the file its own "Edit Config" button opens.
     fn files(&self, app: &str) -> Result<(Vec<PathBuf>, Format)> {
         let json = Format::Json("mcpServers");
-        Ok(match app {
+        let (mut files, format) = match app {
             "claude-desktop" => {
                 let file = |dir: PathBuf| dir.join("Claude").join("claude_desktop_config.json");
                 let mut files = vec![file(self.config.clone())];
@@ -115,7 +123,19 @@ impl Dirs {
                 "unknown app `{other}`: use {}",
                 APPS.iter().map(|a| a.id).collect::<Vec<_>>().join(", ")
             ),
-        })
+        };
+        if crate::store::command().is_some() && files.iter().any(|f| f.exists()) {
+            files.retain(|f| f.exists());
+        }
+        Ok((files, format))
+    }
+
+    /// Would Windows put this file in a private copy that only eru sees? It does that with files
+    /// the Microsoft Store version of eru creates in AppData, but not with ones it changes.
+    fn hidden_if_created(&self, file: &Path) -> bool {
+        crate::store::command().is_some()
+            && !file.exists()
+            && (file.starts_with(&self.config) || file.starts_with(&self.local))
     }
 
     /// Is this app on this computer, as far as eru can tell?
@@ -147,6 +167,9 @@ pub fn this_eru() -> Result<PathBuf> {
     if let Some(image) = std::env::var_os("APPIMAGE") {
         return Ok(image.into());
     }
+    if let Some(command) = crate::store::command() {
+        return Ok(command);
+    }
     Ok(full_path(&std::env::current_exe()?)?)
 }
 
@@ -154,7 +177,11 @@ pub fn this_eru() -> Result<PathBuf> {
 pub fn run(app: &str) -> Result<String> {
     let info = find(app)?;
     let exe = this_eru()?.to_string_lossy().to_string();
-    let (files, format) = Dirs::new()?.files(app)?;
+    let dirs = Dirs::new()?;
+    let (files, format) = dirs.files(app)?;
+    if files.iter().any(|f| dirs.hidden_if_created(f)) {
+        bail!("{} has no settings file yet. {}", info.name, info.first);
+    }
     if app != "claude-code" || !claude_code_add(&exe) {
         for file in &files {
             edit(file, format, Some(&exe))
@@ -205,11 +232,21 @@ pub fn status(app: &str) -> Status {
     } else if commands
         .iter()
         .flatten()
-        .any(|(command, _)| Path::new(command).is_absolute() && !Path::new(command).is_file())
+        .any(|(command, _)| !current(command))
     {
         Status::Moved
     } else {
         Status::Connected
+    }
+}
+
+/// Does this command still start the right eru? The Store version has its own notes, so there an
+/// AI app that starts another copy would look in the wrong place.
+fn current(command: &str) -> bool {
+    let path = Path::new(command);
+    match crate::store::command() {
+        Some(store) => path == store,
+        None => !path.is_absolute() || is_program(path),
     }
 }
 
