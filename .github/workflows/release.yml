@@ -8,7 +8,7 @@ on:
     types: [published]
   workflow_dispatch:
   pull_request:
-    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs]
+    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs, src/store.rs, src/connect.rs]
 
 permissions:
   contents: read
@@ -159,6 +159,22 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}
 
+      # Named without eru- in front, so it isn't offered as a download: only the Store can sign it.
+      - name: Microsoft Store package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          # From Partner Center, see desktop/store/README.md. Without them it's only for testing.
+          STORE_NAME: ${{ vars.STORE_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+        run: desktop/store/build.ps1 -Eru downloads/eru.exe -App desktop/target/${{ matrix.target }}/release/eru-app.exe -Out "$PWD\store-eru.msix"
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-eru.msix
+          path: store-eru.msix
+
   # Install it like a user would, open it, and remove it again.
   try:
     needs: desktop
@@ -167,6 +183,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, name: eru-windows-setup.exe }
+          - { os: windows-latest, name: store-eru.msix }
           - { os: macos-latest, name: eru-macos.dmg }
           - { os: macos-15-intel, name: eru-macos.dmg }
           - { os: ubuntu-22.04, name: eru-linux-x64.deb }
@@ -179,15 +196,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.name }}
-      - if: runner.os == 'Windows'
+      - if: matrix.name == 'eru-windows-setup.exe'
         shell: pwsh
         run: desktop/try/windows.ps1 ${{ matrix.name }}
+      - if: matrix.name == 'store-eru.msix'
+        shell: powershell
+        run: desktop/try/store.ps1 ${{ matrix.name }}
       - if: runner.os != 'Windows'
         run: bash desktop/try/${{ runner.os == 'macOS' && 'macos' || 'linux' }}.sh ${{ matrix.name }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshot-${{ matrix.os }}
+          name: screenshot-${{ matrix.os }}-${{ matrix.name }}
           path: screenshot.png
           if-no-files-found: ignore
 

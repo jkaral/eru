@@ -5,13 +5,9 @@ in Partner Center for an MSIX app. Text in a block is ready to paste. Everything
 
 ## Before you submit
 
-- **The capability `unvirtualizedResources` may be refused.** Microsoft's documentation says it is for certain PC games
-  and for apps packaged with an external location, and "not intended to be used for other scenarios". A refusal fails
-  certification, with feedback. See "Restricted capabilities" for a way to do without it.
-- The Store package (MSIX) has to exist and be tried on Windows first. Check that every step in "Notes for
-  certification" works in that package, and that connected AI apps can still start eru after an update.
-- `privacy.html` gives `%APPDATA%\eru` as the data folder. If the package lets Windows redirect AppData, the real folder
-  is a different one, so update that page.
+- Follow the steps in `desktop/store/README.md` first: the package needs the name Microsoft gives eru.
+- `privacy.html` gives `%APPDATA%\eru` as the data folder. The Store version keeps its data in
+  `%LOCALAPPDATA%\Packages\<eru's package>\LocalState` instead, and Windows deletes it with the app. Add that to the page.
 
 ## Product name
 
@@ -185,8 +181,7 @@ Recommended hardware:
 About 1.9 GB of free disk space for the optional handwriting reader
 ```
 
-The minimum Windows version comes from the package. If it uses `unvirtualizedResources`, that is Windows 10 version 1903
-(build 18362) or newer.
+The minimum Windows version comes from the package: Windows 10 version 2004 (build 19041).
 
 ### Keywords (formerly "Search terms")
 
@@ -262,12 +257,12 @@ Optional downloads: the handwriting reader (about 1.9 GB) and search by meaning 
 
 Connecting an AI app: eru edits another app's own settings file only when the user clicks Connect or Disconnect for that app. It adds or removes its own entry, leaves the other settings in place, and keeps a copy of the earlier file next to it. The connected app then starts eru on this computer to search the notes. To test this you need an AI app such as Claude Desktop, which may ask for its own account.
 
-eru declares runFullTrust because it is a desktop program that reads the folders the user chooses. It declares unvirtualizedResources because Connect must write to the real settings file of Claude Desktop in AppData. Otherwise Windows can redirect a new file to a private copy that Claude Desktop never sees. The section on restricted capabilities explains both in more detail.
+eru declares runFullTrust because it is a desktop program that reads the folders the user chooses.
 ```
 
 ### Restricted capabilities
 
-Required, because the package declares both. Microsoft asks for the reason for each one.
+The package declares one. Microsoft asks for the reason.
 
 **runFullTrust**
 
@@ -275,25 +270,9 @@ Required, because the package declares both. Microsoft asks for the reason for e
 eru is a desktop program (Win32), not a UWP app. Its window starts a second program from the same package, which reads the PDF, Markdown and text files in folders the user chooses, keeps a search index, and shows eru's page from a local address (127.0.0.1) that only this computer can reach. AI apps that the user connects also start that program to search the notes. This needs a normal desktop process with the user's own rights. eru doesn't ask for administrator rights.
 ```
 
-**unvirtualizedResources**
-
-```
-eru's main purpose is to let the user's AI apps search their notes. To do that, eru has to add an entry to the AI app's own settings file. For Claude Desktop, this is claude_desktop_config.json in the user's AppData folder.
-
-That file may not exist yet. With file system virtualization on, Windows would put a file that eru creates there into a private copy for eru. Claude Desktop would never see it, and Connect would appear to work but do nothing.
-
-eru writes to another app's settings only when the user clicks Connect or Disconnect for that app. It changes only its own entry and keeps a copy of the earlier file. Disconnect removes the entry again. We ask to turn off virtualization for files only, not for the registry.
-```
-
-Notes for you:
-
-- The last sentence is only true if the manifest turns off `FileSystemWriteVirtualization` and leaves
-  `RegistryWriteVirtualization` alone. Check it before pasting. Windows 11 can also limit this to single folders with
-  `ExcludedDirectories`, which makes the request smaller.
-- **If Microsoft refuses it:** since Windows 10 version 1903, a packaged app's changes to AppData files that already
-  exist go to the real file. Only new files are redirected. So eru could ask the user to create Claude Desktop's
-  settings file first, then edit it. This needs a test on Windows, and probably a code change, because the copy eru
-  keeps next to the file would still be redirected.
+The package doesn't ask for `unvirtualizedResources`. Microsoft says it isn't meant for apps like eru, so asking could fail
+certification. Without it, eru can change an AI app's settings file in AppData but not create one there, so it tells the user
+how to make the app create it first.
 
 ## Where the limits come from
 

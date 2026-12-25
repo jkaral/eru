@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { key: probe, save-if: true }
+        with: { key: probe, cache-on-failure: true }
       - run: cargo build --no-default-features
       - shell: pwsh
         run: |
@@ -22,10 +22,20 @@ jobs:
       - shell: powershell
         run: desktop/try/store.ps1 store-eru.msix
       - if: always()
+        continue-on-error: true
+        shell: powershell
+        timeout-minutes: 12
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          & $kit reset
+          & $kit test -appxpackagepath "$env:TEMP\eru-test.msix" -reportoutputpath "$PWD\wack.xml"
+          ([xml](Get-Content wack.xml)).REPORT.REQUIREMENTS.REQUIREMENT.TEST | ForEach-Object { "$($_.RESULT.'#cdata-section') $($_.NAME) $($_.MESSAGES.MESSAGE.TEXT)" }
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: probe
           path: |
             screenshot.png
             store-eru.msix
+            wack.xml
           if-no-files-found: ignore

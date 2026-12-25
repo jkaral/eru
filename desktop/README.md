@@ -34,5 +34,5 @@ The builds aren't signed yet, so Windows shows "Windows protected your PC" and m
   release is then signed and checked by Apple without further changes.
 - **Windows:** only the Microsoft Store removes the warning right away. With a certificate (SignPath Foundation, free for
   open source but needs approval, or Azure Artifact Signing, about $10 a month, individuals in the US and Canada only)
-  it fades as more people install eru. The Store version needs an MSIX package, which isn't built yet. See
+  it fades as more people install eru. The Store package is ready for submission, see `store/README.md`. See also
   [Microsoft's comparison](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options).

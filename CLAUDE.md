@@ -45,6 +45,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
+- `store.rs`: the Microsoft Store version's own data folder and the fixed address AI apps start it by
 - `detect.rs`, `setup.rs`, `config.rs`
 
 ## Desktop app (desktop/)
@@ -78,9 +79,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 1. Verify the built-in reader and Windows text recognition on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
 2. Desktop app: tray icon, updates from inside the app
 3. Remove the "unknown publisher" warning when someone installs eru. The owner's goal (Dec 2026): it looks completely
-   unprofessional, so it has to be fixed eventually. Not started; options and steps are in `desktop/README.md`.
-   - Windows ("Windows protected your PC"): a free Microsoft Store version (MSIX) is the only route that removes it right
-     away. A signing certificate only makes it fade as more people install eru.
+   unprofessional, so it has to be fixed eventually. Options are in `desktop/README.md`.
+   - Windows ("Windows protected your PC"): a free Microsoft Store version is the only route that removes it right away. The package is built with
+     every release; what's left is the owner's Store account and submission (`desktop/store/README.md`). A signing certificate only makes it fade as more people install eru.
    - macOS (refuses to open the first time): Apple Developer Program, $99 a year. `release.yml` already signs once the
      Apple secrets are set.
 4. OneDrive/Dropbox direct sync, Apple Notes reader, Goodnotes' own data on a Mac (private format: needs a Mac and a sample file)

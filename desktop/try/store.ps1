@@ -13,8 +13,8 @@ $reader.Close(); $zip.Dispose()
 $test = "$env:TEMP\eru-test.msix"
 Copy-Item $Package $test -Force
 $cert = New-SelfSignedCertificate -Type Custom -Subject $identity.Publisher -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-Export-Certificate $cert "$env:TEMP\eru.cer" | Out-Null
-Import-Certificate "$env:TEMP\eru.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+Export-Certificate -Cert $cert -FilePath "$env:TEMP\eru.cer" | Out-Null
+Import-Certificate -FilePath "$env:TEMP\eru.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Select-Object -Last 1
 & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $test
 if ($LASTEXITCODE -ne 0) { throw 'could not sign the test copy' }
@@ -33,6 +33,10 @@ New-Item -ItemType Directory -Force $notes, "$env:APPDATA\Claude", "$env:APPDATA
 Set-Content "$notes\graphs.md" "# Graphs`nDijkstra's algorithm uses a priority queue."
 [IO.File]::WriteAllText("$env:APPDATA\Claude\claude_desktop_config.json", '{"theme":"dark"}')
 Remove-Item "$env:APPDATA\Code\User\mcp.json" -ErrorAction SilentlyContinue
+# Claude Desktop from the Store reads this one instead.
+$claude = "$env:LOCALAPPDATA\Packages\Claude_test\LocalCache\Roaming\Claude"
+New-Item -ItemType Directory -Force $claude | Out-Null
+[IO.File]::WriteAllText("$claude\claude_desktop_config.json", '{}')
 & $alias init $notes
 & $alias index
 if ($LASTEXITCODE -ne 0) { throw 'reading the notes failed' }
@@ -42,8 +46,8 @@ if (-not (Test-Path "$data\data\eru.db")) { throw "no database in $data" }
 $problems = @()
 foreach ($app in @(
         @{ id = 'claude-desktop'; file = "$env:APPDATA\Claude\claude_desktop_config.json"; key = 'mcpServers' },
-        @{ id = 'cursor'; file = "$env:USERPROFILE\.cursor\mcp.json"; key = 'mcpServers' },
-        @{ id = 'vscode'; file = "$env:APPDATA\Code\User\mcp.json"; key = 'servers' })) {
+        @{ id = 'claude-desktop'; file = "$claude\claude_desktop_config.json"; key = 'mcpServers' },
+        @{ id = 'cursor'; file = "$env:USERPROFILE\.cursor\mcp.json"; key = 'mcpServers' })) {
     & $alias connect $app.id
     if (-not (Test-Path $app.file)) { $problems += "$($app.id): $($app.file) isn't there for other apps"; continue }
     $settings = Get-Content $app.file -Raw | ConvertFrom-Json
@@ -51,6 +55,12 @@ foreach ($app in @(
     if ($command -ne $alias) { $problems += "$($app.id): starts '$command'" }
     Write-Host "$($app.id): $command"
 }
+# Windows would hide a new file from the other app, so eru has to say what to do instead.
+$ErrorActionPreference = 'Continue'
+$message = & $alias connect vscode 2>&1 | Out-String
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($code -eq 0 -or $message -notlike '*no settings file yet*') { $problems += "vscode without settings: $message" }
 if ((Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" -Raw | ConvertFrom-Json).theme -ne 'dark') { $problems += 'other settings were lost' }
 
 # Talk to it the way Claude and Cursor do: Node starts the command and uses its input and output.
