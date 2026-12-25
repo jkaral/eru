@@ -77,7 +77,12 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 1. Verify the built-in reader and Windows text recognition on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
 2. Desktop app: tray icon, updates from inside the app
-3. Code signing (Windows SmartScreen, macOS Gatekeeper)
+3. Remove the "unknown publisher" warning when someone installs eru. The owner's goal (Dec 2026): it looks completely
+   unprofessional, so it has to be fixed eventually. Not started; options and steps are in `desktop/README.md`.
+   - Windows ("Windows protected your PC"): a free Microsoft Store version (MSIX) is the only route that removes it right
+     away. A signing certificate only makes it fade as more people install eru.
+   - macOS (refuses to open the first time): Apple Developer Program, $99 a year. `release.yml` already signs once the
+     Apple secrets are set.
 4. OneDrive/Dropbox direct sync, Apple Notes reader, Goodnotes' own data on a Mac (private format: needs a Mac and a sample file)
 5. v2 web mode so claude.ai and chatgpt.com in a browser can connect (HTTP + tunnel + sign-in). This sends notes through a
    tunnel service, so it needs the owner's decision

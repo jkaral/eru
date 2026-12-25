@@ -176,7 +176,7 @@ cargo install --git https://github.com/jkaral/eru
 - [x] Built-in handwriting reader (Qwen3-VL 2B via llama.cpp), no Ollama needed
 - [x] eru's window: setup, study dashboard, search
 - [x] Desktop app with installers for Windows, macOS and Ubuntu
-- [ ] Signed installers (no first-time warning)
+- [ ] No "unknown publisher" warning when installing (Microsoft Store version for Windows, Apple signing for Mac)
 - [x] Search by meaning (local embeddings)
 - [ ] Apple Notes reader (macOS)
 - [ ] Web mode so claude.ai and chatgpt.com in a browser can connect
