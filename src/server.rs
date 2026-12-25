@@ -30,6 +30,8 @@ use crate::{connect, embed, prep, review};
 const MAX_TEXT: usize = 40_000;
 /// The most page pictures one answer carries.
 const MAX_IMAGES: usize = 3;
+/// How many pages one look-up can move to the front of the reading queue.
+const ASK_FOR: usize = 6;
 /// The most lessons one answer lists.
 const MAX_LESSONS: usize = 300;
 
@@ -63,7 +65,8 @@ pub struct ReadArgs {
     /// Last page to read (default: as far as fits).
     pub last_page: Option<i64>,
     /// Also return pictures of the pages (at most 3), to see diagrams, formulas and handwriting.
-    /// Pages with empty text always come with their picture, unless this is false.
+    /// Pages whose handwriting isn't read properly yet (no text, or rough_text) come with their
+    /// picture anyway, unless this is false.
     pub include_images: Option<bool>,
 }
 
@@ -263,6 +266,11 @@ impl Eru {
             };
             return Ok(CallToolResult::success(vec![ContentBlock::text(why)]));
         }
+        if let Some(h) = hits.first().filter(|h| h.handwritten)
+            && let Err(e) = db.ask_for(&h.notebook, h.page)
+        {
+            tracing::warn!(error = %e, "could not ask for a page");
+        }
         drop(db);
         let list: Vec<Value> = hits
             .iter()
@@ -303,6 +311,17 @@ impl Eru {
             Err(e) => return Ok(problem(e)),
         };
         let mut pages = db.read_pages(&notebook, first, last).map_err(internal)?;
+        // Read these next. The last one asked for comes first.
+        let rough: Vec<_> = pages
+            .iter()
+            .filter(|p| p.rough_text)
+            .take(ASK_FOR)
+            .collect();
+        for p in rough.into_iter().rev() {
+            if let Err(e) = db.ask_for(&notebook, p.page) {
+                tracing::warn!(error = %e, "could not ask for a page");
+            }
+        }
         drop(db);
         if pages.is_empty() {
             return Ok(problem(format!("{notebook} has no page {first}.")));
@@ -323,12 +342,23 @@ impl Eru {
         if cut {
             pages[0].text = pages[0].text.chars().take(MAX_TEXT).collect();
         }
+        let note = if cut {
+            Some(
+                "This page is very long and was cut off. Use search_notes with this notebook to find later parts.",
+            )
+        } else if pages.iter().any(|p| p.rough_text) {
+            Some(
+                "The handwriting on pages with rough_text has not been read properly yet, so their text can be wrong or incomplete. Trust the picture of the page over the text. At most 3 pictures fit in one answer, in page order: for later pages, read 3 pages at a time.",
+            )
+        } else {
+            None
+        };
         let mut content = vec![ContentBlock::json(json!({
             "notebook": notebook, "pages": pages, "next_page": next,
-            "note": cut.then_some("This page is very long and was cut off. Use search_notes with this notebook to find later parts."),
+            "note": note,
         }))?];
-        // Handwriting that hasn't been turned into text can still be read from its picture.
-        let unread = |p: &db::PageText| p.text.trim().is_empty();
+        // Handwriting that hasn't been turned into good text can still be read from its picture.
+        let unread = |p: &db::PageText| p.text.trim().is_empty() || p.rough_text;
         let paths: Vec<&str> = pages
             .iter()
             .filter(|p| a.include_images.unwrap_or(unread(p)))

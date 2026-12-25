@@ -13,7 +13,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 ## Code map (src/)
 
 - `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon) and saves all pages at once with the text there is.
-  Then it reads handwriting page by page (areas that matter most, then newest), looking for changed files every 5 minutes.
+  Then it reads handwriting page by page (pages someone just opened, pages without text, areas that matter most, newest), looking for changed files every 5 minutes.
   A file gets the reader's name only when all its pages are read; until then it is tried again. Forgets deleted files, but not when their whole drive is missing
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
@@ -29,7 +29,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
 - `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
   A handwritten page counts as revised when its picture changes, not when it is read better.
-  `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save. The schema is prepared once per process
+  `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save, `asked` the opened pages to read next. The schema is prepared once per process
 - `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
   Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
 - `lessons.rs`: courses (folders), lessons (every notebook until the user splits it up) and weekly study time

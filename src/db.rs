@@ -105,6 +105,9 @@ pub struct PageText {
     pub page: i64,
     pub text: String,
     pub handwritten: bool,
+    /// The handwriting wasn't read properly yet: the text is only what the note app recognized.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rough_text: bool,
     #[serde(skip)]
     pub image_path: Option<String>,
 }
@@ -202,6 +205,11 @@ CREATE TABLE IF NOT EXISTS read_cache (
     text       TEXT NOT NULL,
     PRIMARY KEY (image_hash, reader)
 );
+CREATE TABLE IF NOT EXISTS asked (
+    notebook TEXT NOT NULL,
+    page     INTEGER NOT NULL,
+    PRIMARY KEY (notebook, page)
+);
 CREATE TABLE IF NOT EXISTS recalls (
     id         INTEGER PRIMARY KEY,
     at         TEXT NOT NULL,
@@ -238,6 +246,11 @@ CREATE TRIGGER IF NOT EXISTS pages_au AFTER UPDATE OF text ON pages BEGIN
     INSERT INTO pages_fts(rowid, text) VALUES (new.id, new.text);
 END;
 "#;
+
+/// Is this page's handwriting still to be read, or only read by Windows' rough reader?
+/// 'image:' in front of a picture's hash is 6 letters long.
+const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
+    WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows'))";
 
 /// What identifies a page by its text (and its picture, if it has one).
 fn text_hash(text: &str, fingerprint: &str) -> String {
@@ -281,6 +294,11 @@ impl Db {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         Self::prepare(conn)
+    }
+
+    #[cfg(test)]
+    pub fn conn_for_tests(&self) -> &Connection {
+        &self.conn
     }
 
     /// Create what's missing, and bring databases from older versions up to date.
@@ -545,6 +563,46 @@ impl Db {
         Ok(())
     }
 
+    /// Someone wants this page now, so its handwriting should be read next.
+    pub fn ask_for(&self, notebook: &str, page: i64) -> Result<()> {
+        self.conn.execute(
+            &format!(
+                "INSERT OR REPLACE INTO asked (notebook, page) SELECT notebook, page FROM pages
+                 WHERE notebook = ?1 AND page = ?2 AND {ROUGH}"
+            ),
+            params![notebook, page],
+        )?;
+        Ok(())
+    }
+
+    /// The same, for the page with this picture.
+    pub fn ask_for_picture(&self, image_path: &str) -> Result<()> {
+        self.conn.execute(
+            &format!(
+                "INSERT OR REPLACE INTO asked (notebook, page) SELECT notebook, page FROM pages
+                 WHERE image_path = ?1 AND {ROUGH}"
+            ),
+            params![image_path],
+        )?;
+        Ok(())
+    }
+
+    /// The pages asked for since the last time, newest first.
+    pub fn take_asked(&self) -> Result<Vec<(String, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT notebook, page, rowid FROM asked ORDER BY rowid DESC")?;
+        let rows: Vec<(String, i64, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        if let Some((.., newest)) = rows.first() {
+            // Not the ones that came in since.
+            self.conn
+                .execute("DELETE FROM asked WHERE rowid <= ?1", params![newest])?;
+        }
+        Ok(rows.into_iter().map(|(n, p, _)| (n, p)).collect())
+    }
+
     /// How many indexed pages are handwritten, and how many of those have no text yet.
     pub fn handwriting_counts(&self) -> Result<(i64, i64)> {
         Ok(self.conn.query_row(
@@ -750,16 +808,17 @@ impl Db {
 
     /// The pages of a notebook from `first` to `last`, in full.
     pub fn read_pages(&self, notebook: &str, first: i64, last: i64) -> Result<Vec<PageText>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT page, text, handwritten, image_path FROM pages
-             WHERE notebook = ?1 AND page BETWEEN ?2 AND ?3 ORDER BY page, source_path",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT page, text, handwritten, image_path, {ROUGH} FROM pages
+             WHERE notebook = ?1 AND page BETWEEN ?2 AND ?3 ORDER BY page, source_path"
+        ))?;
         let rows = stmt.query_map(params![notebook, first, last], |r| {
             Ok(PageText {
                 page: r.get(0)?,
                 text: r.get(1)?,
                 handwritten: r.get(2)?,
                 image_path: r.get(3)?,
+                rough_text: r.get(4)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1174,6 +1233,43 @@ mod tests {
         assert_eq!(db.page_infos()?[0].revisions, 1);
         assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), t0)?);
         assert_eq!(db.page_infos()?[0].revisions, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn knows_which_pages_still_have_rough_text() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (n, fingerprint) in [(1, "a"), (2, "b"), (3, "c")] {
+            let hand = PageInput {
+                fingerprint,
+                handwritten: true,
+                image_path: Some(fingerprint),
+                ..page("heeps", n, false)
+            };
+            db.upsert_page(&hand, Utc::now())?;
+        }
+        db.upsert_page(&page("typed", 4, false), Utc::now())?;
+        db.store_read("a", "windows", "heeps")?;
+        db.store_read("b", "ollama:m", "heaps")?;
+        let notebook = page("", 1, false).notebook;
+        let rough: Vec<i64> = db
+            .read_pages(notebook, 1, 9)?
+            .iter()
+            .filter(|p| p.rough_text)
+            .map(|p| p.page)
+            .collect();
+        assert_eq!(rough, [1, 3]);
+
+        // Only those are worth asking for.
+        for n in 1..=4 {
+            db.ask_for(notebook, n)?;
+        }
+        db.ask_for_picture("a")?;
+        assert_eq!(
+            db.take_asked()?,
+            [(notebook.into(), 1), (notebook.into(), 3)]
+        );
+        assert!(db.take_asked()?.is_empty());
         Ok(())
     }
 
