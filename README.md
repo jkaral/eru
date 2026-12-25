@@ -89,6 +89,8 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 
 eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect roughly 10 to 40 seconds per page, depending on your computer and how much is written. To check yours, run `eru reader test notes.pdf --page 3`.
 
+You don't have to wait for that. Your notes are usable at once with the text they already have, and eru reads the rest in the background: pages without any text first, and any page you or your assistant opens right away. Until a page is read, your assistant gets its picture along with the text.
+
 When a search hits a handwritten page, eru also sends the page image itself, so your assistant sees your exact writing and diagrams.
 
 To choose a reader yourself, edit the config file (`eru status` shows where it is):
@@ -121,7 +123,7 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 |---|---|
 | `get_study_overview` | One answer with recent study, courses and progress, dated lessons, reviews due and weak spots |
 | `search_notes` | Matching pages with highlighted excerpts, plus the page image for handwritten pages |
-| `read_notes` | The full text of a notebook or some of its pages, with page images when asked |
+| `read_notes` | The full text of a notebook or some of its pages, with page images when asked, or while their handwriting is still being read |
 | `list_notebooks` | Every notebook, its size and when it last changed |
 | `get_lessons` | Your courses and lessons, with status, dates and where the notes are |
 | `save_lessons` | Adds or updates lessons, when you ask for it |

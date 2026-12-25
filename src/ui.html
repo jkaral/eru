@@ -488,7 +488,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-books]')) showBooks();
   const go = e.target.closest('[data-go]'), img = e.target.closest('[data-img]'), seen = e.target.closest('[data-seen]');
   if (go) show(go.dataset.go);
-  if (img) { $('#photo img').src = img.dataset.img; $('#photo img').alt = $('#photoT').textContent = img.dataset.name; $('#photo').showModal(); }
+  if (img) { $('#photo img').src = img.dataset.img; $('#photo img').alt = $('#photoT').textContent = img.dataset.name; $('#photo').showModal(); api('/api/opened', { path: new URL(img.dataset.img, location).searchParams.get('path') }).catch(() => {}); }
   const copy = e.target.closest('[data-copy]');
   if (copy) toClipboard(copy.dataset.copy).then(() => { const u = copy.querySelector('use'); u.setAttribute('href', '#check-i'); setTimeout(() => u.setAttribute('href', '#copy-i'), 1500); });
   if (seen) { const back = (seen.closest('.rank') ? '.rank ' : '.garden ') + `[data-seen="${CSS.escape(seen.dataset.seen)}"]`; seen.disabled = true; api('/api/reviewed', { notebook: seen.dataset.seen }).then(changed).finally(() => { seen.disabled = false; if (document.activeElement === document.body) $(back)?.focus({ preventScroll: true }); }); }

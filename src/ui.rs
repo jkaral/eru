@@ -202,6 +202,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/lessons/delete") => delete_lesson(body),
         ("POST", "/api/goal") => set_goal(body),
         ("POST", "/api/index") => start_index(),
+        ("POST", "/api/opened") => opened(body),
         ("POST", "/api/reviewed") => mark_reviewed(body),
         ("POST", "/api/name") => set_name(body),
         ("POST", "/api/plan") => set_plan(body),
@@ -487,6 +488,13 @@ fn search(q: &str) -> Result<Value> {
 #[derive(Deserialize)]
 struct PathArg {
     path: String,
+}
+
+/// The user looks at a page, so its handwriting is read next.
+fn opened(body: &str) -> Result<Value> {
+    let arg: PathArg = serde_json::from_str(body)?;
+    Db::open(&config()?.db_path())?.ask_for_picture(&arg.path)?;
+    Ok(json!({ "ok": true }))
 }
 
 fn edit_folders(body: &str, add: bool) -> Result<Value> {

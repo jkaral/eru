@@ -139,7 +139,12 @@ struct ToRead {
     hash: String,
     /// The text the file itself has for this page.
     own: String,
+    /// It has next to no text until it is read, so nobody can find it.
+    bare: bool,
 }
+
+/// Pages with less text than this can hardly be found by searching.
+const BARE: usize = 20;
 
 /// A file with handwriting still to be read.
 struct Unread {
@@ -157,7 +162,7 @@ fn length(text: &str) -> usize {
 
 /// Prefer eru's reading; keep the file's own text when there is nothing better.
 fn combine(reader: &Reader, own: &str, read: &str) -> String {
-    if read.trim().is_empty() || (reader.is_rough() && length(own) > 20) {
+    if read.trim().is_empty() || (reader.is_rough() && length(own) > BARE) {
         own.to_string()
     } else if length(own) > 200 {
         format!("{own}\n{read}")
@@ -205,7 +210,7 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
             // The rough reader never replaces text.
             let done = reader.is_none()
                 || known
-                || (reader.is_rough() && (before.is_some() || length(&text) > 20));
+                || (reader.is_rough() && (before.is_some() || length(&text) > BARE));
             let cached = if done {
                 None
             } else {
@@ -214,15 +219,17 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
             if let Some(read) = cached {
                 text = combine(reader, &text, &read);
             } else {
+                let own = text;
+                text = before.unwrap_or_else(|| own.clone());
                 if !done {
                     pages.push_back(ToRead {
                         page,
                         image: img.path.clone(),
                         hash: hash.clone(),
-                        own: text.clone(),
+                        own,
+                        bare: length(&text) <= BARE,
                     });
                 }
-                text = before.unwrap_or(text);
             }
         }
         let image_path = raw.image.map(|r| r.path.to_string_lossy().to_string());
@@ -441,6 +448,8 @@ struct Job<'a> {
     look_again: Duration,
     /// Most urgent file first.
     queue: Vec<Unread>,
+    /// Pages someone opened, newest first. They go before everything else.
+    asked: Vec<(String, i64)>,
 }
 
 impl<'a> Job<'a> {
@@ -459,6 +468,7 @@ impl<'a> Job<'a> {
             progress: &|_| {},
             look_again: LOOK_AGAIN,
             queue: vec![],
+            asked: vec![],
         }
     }
 
@@ -538,6 +548,29 @@ impl<'a> Job<'a> {
         Ok(())
     }
 
+    /// Which page to read next, as places in the queue and in that file: one that someone just
+    /// opened, then pages without text, then the rest.
+    fn next(&mut self) -> Result<Option<(usize, usize)>> {
+        let mut asked = self.db.take_asked()?;
+        asked.append(&mut self.asked);
+        self.asked = asked;
+        while !self.asked.is_empty() {
+            let (notebook, page) = self.asked.remove(0);
+            let found = self.queue.iter().enumerate().find_map(|(f, file)| {
+                let p = file.pages.iter().position(|p| p.page == page)?;
+                (file.notebook == notebook).then_some((f, p))
+            });
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        let bare = self.queue.iter().enumerate().find_map(|(f, file)| {
+            let p = file.pages.iter().position(|p| p.bare)?;
+            Some((f, p))
+        });
+        Ok(bare.or((!self.queue.is_empty()).then_some((0, 0))))
+    }
+
     fn prepare_meaning(&self) {
         if let Err(e) = embed::catch_up(self.cfg, self.db) {
             warn!(error = %e, "could not prepare search by meaning");
@@ -555,6 +588,8 @@ impl<'a> Job<'a> {
         while !(self.stop)() {
             if looked.elapsed() >= self.look_again {
                 changed += self.look_for_changes()?;
+                // Pages read since the last time have new text.
+                self.prepare_meaning();
                 looked = Instant::now();
             }
             let left: usize = self.queue.iter().map(|f| f.pages.len()).sum();
@@ -564,10 +599,11 @@ impl<'a> Job<'a> {
                 total: done + left,
                 left: (timed >= TIMED).then(|| spent / timed * left as u32),
             });
-            let Some(file) = self.queue.first_mut() else {
+            let Some((at, page)) = self.next()? else {
                 break;
             };
-            if let Some(page) = file.pages.pop_front() {
+            let file = &mut self.queue[at];
+            if let Some(page) = file.pages.remove(page) {
                 match read_page(self.db, self.reader, self.read, file, &page) {
                     Ok(Some(time)) => {
                         timed += 1;
@@ -582,7 +618,7 @@ impl<'a> Job<'a> {
                 done += 1;
             }
             if file.pages.is_empty() {
-                let file = self.queue.remove(0);
+                let file = self.queue.remove(at);
                 if !file.failed {
                     let (size, modified) = file.stamp;
                     let source = file.path.to_string_lossy();
@@ -948,6 +984,38 @@ mod tests {
         assert!(texts(&db, "art/gone").is_empty());
         assert_eq!(shown.borrow()[..2], [(0, 5), (1, 5)]);
         assert_eq!(shown.borrow().last(), Some(&(5, 5)));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_opened_pages_first_then_pages_without_text() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        write_drawing(&dir.path().join("new.pdf"), &[10, 20, 30])?;
+        let old = dir.path().join("old.pdf");
+        write_drawing(&old, &[40, 50])?;
+        set_age(&old, 60)?;
+        let db = Db::open_in_memory()?;
+        let rough = |_: &[u8]| Ok("a rough reading of a whole page".to_string());
+        Job::new(&cfg, &db, &Reader::Windows, &rough).all()?;
+        // One page of the older notebook has no text.
+        db.conn_for_tests().execute(
+            "UPDATE pages SET text = '' WHERE notebook = 'old' AND page = 2",
+            [],
+        )?;
+
+        let reader = model("a");
+        let count = Cell::new(0);
+        let read = |_: &[u8]| {
+            count.set(count.get() + 1);
+            if count.get() == 1 {
+                db.ask_for("new", 3)?;
+            }
+            Ok(count.get().to_string())
+        };
+        Job::new(&cfg, &db, &reader, &read).all()?;
+        assert_eq!(texts(&db, "old"), ["5", "1"]);
+        assert_eq!(texts(&db, "new"), ["3", "4", "2"]);
         Ok(())
     }
 
