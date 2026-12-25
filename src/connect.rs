@@ -10,6 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::config::full_path;
+use crate::store::is_program;
 
 pub struct App {
     pub id: &'static str,
@@ -147,6 +148,9 @@ pub fn this_eru() -> Result<PathBuf> {
     if let Some(image) = std::env::var_os("APPIMAGE") {
         return Ok(image.into());
     }
+    if let Some(command) = crate::store::command() {
+        return Ok(command);
+    }
     Ok(full_path(&std::env::current_exe()?)?)
 }
 
@@ -205,7 +209,7 @@ pub fn status(app: &str) -> Status {
     } else if commands
         .iter()
         .flatten()
-        .any(|(command, _)| Path::new(command).is_absolute() && !Path::new(command).is_file())
+        .any(|(command, _)| Path::new(command).is_absolute() && !is_program(Path::new(command)))
     {
         Status::Moved
     } else {

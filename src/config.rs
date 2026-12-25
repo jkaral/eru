@@ -105,11 +105,18 @@ fn project_dirs() -> Result<ProjectDirs> {
 
 impl Config {
     pub fn path() -> Result<PathBuf> {
-        Ok(project_dirs()?.config_dir().join("config.toml"))
+        let dir = crate::store::data_dir().map_or_else(
+            || project_dirs().map(|d| d.config_dir().to_path_buf()),
+            |d| Ok(d.join("config")),
+        )?;
+        Ok(dir.join("config.toml"))
     }
 
     pub fn default_data_dir() -> Result<PathBuf> {
-        Ok(project_dirs()?.data_dir().to_path_buf())
+        match crate::store::data_dir() {
+            Some(dir) => Ok(dir.join("data")),
+            None => Ok(project_dirs()?.data_dir().to_path_buf()),
+        }
     }
 
     pub fn load() -> Result<Self> {
