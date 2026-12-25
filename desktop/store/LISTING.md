@@ -141,7 +141,7 @@ One is required, Microsoft recommends at least four, and the most is 10 for desk
 - **Captions:** optional, up to 200 characters.
 - Keep the important part in the top two thirds. Don't add logos or marketing text. Use made-up notes, never real ones.
 
-Take these six in the Windows app:
+`screenshots.js` in this folder takes these six with made-up notes:
 
 | Screen | Caption |
 |---|---|
@@ -154,7 +154,7 @@ Take these six in the Windows app:
 
 ### Store logos
 
-Upload a **1:1 app tile icon, 300 x 300 PNG**. Microsoft strongly recommends it for apps. Poster art and box art are for
+Upload a **1:1 app tile icon, 300 x 300 PNG**: `listing-icon-300.png` in this folder. Microsoft strongly recommends it for apps. Poster art and box art are for
 games and Xbox. Trailers are optional.
 
 ### Short description

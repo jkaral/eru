@@ -36,8 +36,8 @@ foreach ($key in $values.Keys) {
 [IO.File]::WriteAllText("$dir\package\AppxManifest.xml", $manifest)
 
 function Run($exe) {
-    & "$kit\$exe" @args | Select-Object -Last 5 | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "$exe failed" }
+    $output = & "$kit\$exe" @args 2>&1
+    if ($LASTEXITCODE -ne 0) { $output | Out-Host; throw "$exe failed" }
 }
 # An index of the icon sizes, so the taskbar shows the icon without a coloured square behind it.
 Run makepri.exe createconfig /cf "$dir\pri.xml" /dq en-US /o
