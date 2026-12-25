@@ -244,7 +244,10 @@ jobs:
         with:
           pattern: eru-*
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.release.tag_name }}
-          files: eru-*
+      # Only adds files. Changing the release itself fails when its target is an older commit
+      # than the newest change to a workflow, which happened with v0.7.0.
+      - run: gh release upload "$TAG" eru-* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
