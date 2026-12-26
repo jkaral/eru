@@ -33,7 +33,8 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
   // In the order a pen would write it: the bar first, then around to the left
   const turn = (a, b) => (Math.atan2(7.5 - b, a - 8) + 6.283) % 6.283;
   const bits = E.flatMap((row, b) => [...row].flatMap((k, a) => (k === '.' ? [] : [{ a, b, at: b > 6 && b < 10 ? a / 15 : 1.2 + turn(a, b) }]))).sort((p, q) => p.at - q.at);
-  const draw = (fn) => { x.clearRect(0, 0, N, N); bits.forEach((p, i) => { const [dx, dy, ink] = fn(p, i) || [0, 99]; x.fillStyle = ink || blue; x.fillRect(Math.round(2 + p.a + dx), Math.round(3 + p.b + dy), 1, 1); }); };
+  const nav = home.closest('.nav');
+  const draw = (fn) => { x.clearRect(0, 0, N, N); const plain = nav.classList.contains('dim') ? '#ffffff' : blue; bits.forEach((p, i) => { const [dx, dy, ink] = fn(p, i) || [0, 99]; x.fillStyle = !ink || ink === blue ? plain : ink; x.fillRect(Math.round(2 + p.a + dx), Math.round(3 + p.b + dy), 1, 1); }); };
   const ACTS = {
     *write() { for (let n = 0; n <= bits.length + 6; n += 5) { draw((p, i) => i < n && [0, 0, i > n - 8 ? '#f5c02e' : blue]); yield; } },
     *shine() { for (let n = -4; n < 34; n += 2) { draw((p) => [0, 0, Math.abs(p.a + p.b - n) < 2 ? '#dfe8ff' : Math.abs(p.a + p.b - n) < 4 ? '#8fb0fa' : blue]); yield; } },

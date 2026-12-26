@@ -47,14 +47,10 @@ const PENS = [
   (w, h) => [.62, .57].map((y, i) => [curve(along(5, (t) => [w * (-.03 + 1.06 * t), h * (y - .16 * Math.sin(t * 3.1) + .1 * t + some(-.02, .02))])), '#1650d2', h * (.06 - i * .025), 300 - i * 90, 1]),
   // two red lines, there and back
   (w, h) => [[-.02, 1.03, .46, .52], [1.01, .03, .64, .58]].map(([a, b, y, z]) => [curve(along(4, (t) => [w * (a + (b - a) * t), h * (y + (z - y) * t + some(-.025, .025))])), '#d6315b', h * .045, 210, 1]),
-  // a dense zigzag
-  (w, h) => { const n = Math.round(w / h * 5); return [['M' + along(n, (t, i) => [w * (-.01 + 1.02 * t) + some(-4, 4), h * (i % 2 ? some(.72, .82) : some(.26, .38))]).join('L'), '#0a2a8c', h * .03, 560, 1]]; },
   // a marker, then a thin pen on top, right to left
   (w, h) => [[curve(along(3, (t) => [w * (-.02 + 1.04 * t), h * (.6 + some(-.03, .03))])), '#f5c02e', h * .4, 260, .6], [curve(along(6, (t) => [w * (1.02 - 1.05 * t), h * (.56 + some(-.05, .05))])), '#26282d', h * .028, 230, 1]],
   // a big cross
   (w, h) => [[[-.01, .16], [1.01, .9]], [[1, .1], [.01, .95]]].map(([a, b]) => [curve([a, [some(.4, .6), some(.44, .6)], b].map(([x, y]) => [x * w, y * h])), '#f0782b', h * .065, 230, 1]),
-  // loops
-  (w, h) => { const n = Math.round(w / h * 2.2); return [[curve(along(n * 8, (t) => { const a = t * n * 6.283; return [w * t + h * .2 * Math.sin(a), h * (.55 - .19 * Math.cos(a))]; })), '#2f9e6b', h * .032, 640, 1]]; },
   // short slanted strokes, one after another
   (w, h) => along(Math.round(w / h * 3), (t) => { const x = w * t; return [`M${x + h * .13} ${h * some(.22, .34)}L${x - h * .13} ${h * some(.76, .88)}`, '#8fb0fa', h * some(.03, .07), 34, 1]; }),
   // a slow wave
