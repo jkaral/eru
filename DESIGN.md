@@ -13,7 +13,14 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 - **Big serif titles, set to the left.** Not small and centred.
 - **A simple page with one path**: why you need it, what it does, how to get it. Cut a section before adding one.
 
+- **A liquid glass bar** at the top of the website (`site/glass.js`): clear, with light bending at the rim. Links stay readable on it.
+- **Big, readable lists.** The three reasons and the three steps were made 1.5 and 2.5 times larger at the owner's request.
+- Compatible apps in two rows: note apps on top, AI apps below, the best known first.
+
 ## Turned down
+- The zigzag and the coiled cross-out.
+- Explaining text around the connect scene: the title, the scene and the button are enough.
+- The crossed-out line sticking to the screen and sliding under the next section. It scrolls like everything else.
 - Pause buttons on the logo carousel and the connect scene. People who ask their system for less motion get still versions; keep that.
 - A list of MCP tool names on the website. Visitors don't need it.
 - The grey textured panel with four plain white tiles ("Any app that saves to a folder"). Plain boxes with a word in them say nothing.
