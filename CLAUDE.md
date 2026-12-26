@@ -85,8 +85,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
   and is frosted elsewhere. `.dim` turns its letters light over dark sections: add new dark sections there.
-- `site/garden.js` is the garden behind the first two screens, and behind the app's dashboard too: `ui.rs` serves the same file, so check both
-  after a change. It must stay light (slower at rest, stopped out of sight) and keep off the words it is given.
+- `site/garden.js` is the garden behind every page of the website, and behind the app's dashboard too: `ui.rs` serves the same file, so check both
+  after a change. It stands still at the bottom of the window while the page scrolls; dark and paper sections hold a `.meadow` that shows it in their own
+  colours (`INKS`), so give a new coloured section one too. It must stay light (slower at rest, stopped out of sight) and keep off the words it is given.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
 - One path: why, what, try it, download, questions. Facts about limits and privacy live in the questions.
 - Pixel art: `site/pixels.js` draws the moving e, the connect scene people press (canvas, one art pixel = 4px) and the plant that grows with the checklist;

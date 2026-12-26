@@ -9,7 +9,9 @@ const clamp = (n) => Math.max(0, Math.min(1, n));
 document.documentElement.classList.add('js');
 
 // Scroll: navigation pill, window size, step progress
-eruGarden($('#garden'), () => $$('.say > *, .ledger h2, .ledger li svg, .ledger li span'), true);
+// The garden keeps off all the words on the page itself. Those on cards don't need it: cards stand in front of it
+const words = $$('h1, h2, h3, p, small, summary, .pill, .ledger li svg, .ledger li span, .steps nav a, .belt, footer a, footer span').filter((e) => !e.closest('.nav, .rail, .scene, .beam, aside, .track, .send'));
+eruGarden($('#garden'), () => words, { sinks: true, tints: [['.apps', 'night'], ['.paper', 'paper'], ['footer', 'blue']].map(([s, ink]) => [$(s + ' > .meadow'), ink]) });
 
 const tabs = $$('#tabs a'), arts = tabs.map((a) => $(a.hash)), hero = $('.hero');
 let queued = false;
