@@ -30,6 +30,8 @@ struct IndexState {
     message: String,
     /// The notes are saved and only their handwriting is still being read.
     usable: bool,
+    /// This many handwritten pages wait until the computer isn't being used.
+    waiting: usize,
 }
 
 static INDEX: Mutex<Option<IndexState>> = Mutex::new(None);
@@ -48,6 +50,8 @@ struct Slow {
     detected: Vec<detect::Found>,
     apps: Vec<bool>,
     reader: reader::Reader,
+    /// Note folders that can't be opened right now.
+    missing: Vec<std::path::PathBuf>,
 }
 
 static SLOW: Mutex<Option<Slow>> = Mutex::new(None);
@@ -77,12 +81,19 @@ fn slow() -> Option<Slow> {
                 .map(|a| connect::is_installed(a.id))
                 .collect();
             let detected = found.join().unwrap_or_default();
+            let missing = cfg
+                .folders
+                .iter()
+                .filter(|f| std::fs::read_dir(f).is_err())
+                .cloned()
+                .collect();
             if let Ok(mut s) = SLOW.lock() {
                 *s = Some(Slow {
                     at: Instant::now(),
                     detected,
                     apps,
                     reader,
+                    missing,
                 });
             }
         });
@@ -100,12 +111,21 @@ fn index_state() -> IndexState {
     if let Some(p) = ingest::now()
         && (p.total > 0 || s.running)
     {
+        if p.waiting {
+            return IndexState {
+                usable: true,
+                waiting: p.total - p.done,
+                message: p.message() + ".",
+                ..Default::default()
+            };
+        }
         s = IndexState {
             running: true,
             done: p.done,
             total: p.total,
             message: p.message(),
             usable: p.handwriting,
+            waiting: 0,
         };
     }
     s
@@ -117,7 +137,96 @@ fn set_index(f: impl FnOnce(&mut IndexState)) {
     }
 }
 
-pub fn run(port: Option<u16>, open: bool) -> Result<()> {
+/// Is this the desktop app's window, on a system where the app can stay in the background? The
+/// Store version can't start with Windows yet, and Linux desktops often have no tray.
+static IN_APP: AtomicBool = AtomicBool::new(false);
+
+fn can_stay() -> bool {
+    IN_APP.load(Ordering::Relaxed)
+        && cfg!(any(windows, target_os = "macos"))
+        && crate::store::command().is_none()
+}
+
+/// The desktop app reads these lines: whether to stay when its window closes, and what to
+/// show in the tray.
+fn tell_app() {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    let Ok(cfg) = config() else { return };
+    let stay = can_stay() && cfg.always_on == Some(true);
+    let status = Db::open(&cfg.db_path())
+        .and_then(|db| status(&cfg, &db))
+        .unwrap_or_default();
+    let now = format!("always-on {stay}\nstatus {status}");
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if *said != now {
+        use std::io::Write;
+        // Not `println!`, which panics when the app has just closed.
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{now}").and_then(|()| out.flush());
+        *said = now;
+    }
+}
+
+/// How eru is doing, in one short line.
+fn status(cfg: &Config, db: &Db) -> Result<String> {
+    if let Some(problem) = problems(cfg, db)?.first() {
+        return Ok(problem.0.clone());
+    }
+    Ok(match db.last_note()? {
+        Some(at) => format!("Last change to your notes: {}", ago(Utc::now() - at)),
+        None => "No notes yet".into(),
+    })
+}
+
+fn ago(time: Duration) -> String {
+    let count = |n: i64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
+    match time.num_minutes() {
+        ..2 => "just now".into(),
+        m @ 2..60 => count(m, "minute"),
+        m @ 60..1440 => count(m / 60, "hour"),
+        m => count(m / 1440, "day"),
+    }
+}
+
+/// Without a change for this many days, the backup may have stopped.
+const QUIET_DAYS: i64 = 7;
+
+/// What keeps new notes from arriving: a short title, and what to do about it.
+fn problems(cfg: &Config, db: &Db) -> Result<Vec<(String, String)>> {
+    let mut list = vec![];
+    if db.kept(db::SIGNED_OUT)?.is_some() && cfg.drive.is_some() {
+        list.push((
+            "Google Drive needs you to sign in again".into(),
+            "New notes don't arrive until you do. It's in Settings.".into(),
+        ));
+    }
+    for f in slow().map(|s| s.missing).unwrap_or_default() {
+        if cfg.folders.contains(&f) {
+            list.push((
+                "eru can't open a notes folder".into(),
+                format!(
+                    "Is the drive connected, and its app running? {}",
+                    f.display()
+                ),
+            ));
+        }
+    }
+    if let Some(at) = db.last_note()?
+        && (Utc::now() - at).num_days() >= QUIET_DAYS
+    {
+        list.push((
+            format!(
+                "No changes to your notes for {} days",
+                (Utc::now() - at).num_days()
+            ),
+            "If you have been writing, check that Auto-Backup is still on in your note app.".into(),
+        ));
+    }
+    Ok(list)
+}
+
+pub fn run(port: Option<u16>, open: bool, app: bool) -> Result<()> {
+    IN_APP.store(app, Ordering::Relaxed);
     // Only this computer can reach it.
     let listener = TcpListener::bind(("127.0.0.1", port.unwrap_or(0)))
         .map_err(|e| anyhow!("could not start: {e}"))?;
@@ -131,6 +240,15 @@ pub fn run(port: Option<u16>, open: bool) -> Result<()> {
     }
     std::thread::spawn(watch::keep_up_to_date);
     slow();
+    if app {
+        std::thread::spawn(|| {
+            loop {
+                tell_app();
+                // Not more often: this also looks at the notes folders, with the window closed.
+                std::thread::sleep(std::time::Duration::from_secs(300));
+            }
+        });
+    }
     http::serve(listener, |req| {
         handle(&req, port).unwrap_or_else(|e| {
             let error = json!({ "error": format!("{e:#}") });
@@ -202,6 +320,9 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/lessons/delete") => delete_lesson(body),
         ("POST", "/api/goal") => set_goal(body),
         ("POST", "/api/index") => start_index(),
+        ("POST", "/api/index/now") => read_now(body),
+        ("POST", "/api/always-on") => set_always_on(body),
+        ("POST", "/api/readings/forget") => forget_readings(),
         ("POST", "/api/opened") => opened(body),
         ("POST", "/api/reviewed") => mark_reviewed(body),
         ("POST", "/api/name") => set_name(body),
@@ -324,11 +445,19 @@ fn state() -> Result<Value> {
         },
         "drive": {
             "has_key": !d.client_id.is_empty() || setup::builtin_google_client().is_some(),
-            "signed_in": drive::is_signed_in(&cfg.data_dir),
+            "signed_in": drive::is_signed_in(&cfg.data_dir) && db.kept(db::SIGNED_OUT)?.is_none(),
             "folders": d.folders.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
         },
         "counts": { "pages": db.page_count()?, "handwritten": handwritten, "unread": unread },
         "index": index_state(),
+        "read_now": db.kept(db::READ_NOW)?.is_some(),
+        "ai_readings": db.ai_readings()?,
+        "last_note": db.last_note()?,
+        "problems": problems(&cfg, &db)?
+            .into_iter()
+            .map(|(title, text)| json!({ "title": title, "text": text }))
+            .collect::<Vec<_>>(),
+        "always_on": { "offered": can_stay(), "on": cfg.always_on },
     }))
 }
 
@@ -660,6 +789,34 @@ fn set_plan(body: &str) -> Result<Value> {
     Ok(json!({ "ok": true }))
 }
 
+#[derive(Deserialize)]
+struct OnArg {
+    on: bool,
+}
+
+/// Read the handwriting while the user works, or wait for a break again.
+fn read_now(body: &str) -> Result<Value> {
+    let arg: OnArg = serde_json::from_str(body)?;
+    Db::open(&config()?.db_path())?.keep(db::READ_NOW, arg.on.then_some("yes"))?;
+    Ok(json!({ "ok": true }))
+}
+
+fn set_always_on(body: &str) -> Result<Value> {
+    let arg: OnArg = serde_json::from_str(body)?;
+    change_config(|cfg| cfg.always_on = Some(arg.on))?;
+    tell_app();
+    Ok(json!({ "ok": true }))
+}
+
+fn forget_readings() -> Result<Value> {
+    Db::open(&config()?.db_path())?.forget_ai_readings()?;
+    ingest::folder_changed();
+    start_index()
+}
+
+/// How long the button waits for an eru that is busy with the notes already.
+const PATIENCE: usize = 20;
+
 fn start_index() -> Result<Value> {
     if index_state().running {
         return Ok(json!({ "ok": true }));
@@ -680,6 +837,20 @@ fn start_index() -> Result<Value> {
                 drive::sync(d, &cfg.data_dir)?;
             }
             let db = Db::open(&cfg.db_path())?;
+            // Whoever has the notes right now, such as the eru of an AI app, may be waiting for
+            // the user to take a break. It looks for new notes in the meantime.
+            let lock = ingest::index_lock(&cfg)?;
+            for _ in 0..PATIENCE {
+                if lock.try_lock().is_ok() {
+                    break;
+                }
+                ingest::folder_changed();
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            if lock.try_lock().is_err() {
+                return Ok(0);
+            }
+            drop(lock);
             let r = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
             // How far it is comes from `ingest::now`.
             ingest::index_all(&cfg, &db, &r, settings, &|_| {})
@@ -733,6 +904,7 @@ fn drive_login(body: &str) -> Result<Value> {
     let mirror = drive::mirror_root(&cfg.data_dir);
     std::fs::create_dir_all(&mirror)?;
     let names: Vec<String> = d.folders.iter().map(|f| f.name.clone()).collect();
+    Db::open(&cfg.db_path())?.keep(db::SIGNED_OUT, None)?;
     // The user may have changed other settings while Google's page was open.
     change_config(|cfg| {
         if !cfg.folders.contains(&mirror) {
@@ -769,6 +941,9 @@ fn start(state: &'static Mutex<Download>, done: &'static str, download: Fetch) -
             d.0 = false;
             d.3 = match result {
                 Ok(()) => {
+                    // Saving the settings again has whichever eru keeps the notes up to date
+                    // start over with what was downloaded.
+                    let _ = change_config(|_| ());
                     let _ = start_index();
                     done.into()
                 }
@@ -804,6 +979,14 @@ fn download_reader(_: &std::path::Path, _: &dyn Fn(u64, u64)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_how_long_ago_in_words() {
+        assert_eq!(ago(Duration::seconds(-5)), "just now");
+        assert_eq!(ago(Duration::minutes(4)), "4 minutes ago");
+        assert_eq!(ago(Duration::minutes(61)), "1 hour ago");
+        assert_eq!(ago(Duration::days(9)), "9 days ago");
+    }
 
     #[test]
     fn only_answers_its_own_page() {

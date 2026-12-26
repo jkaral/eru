@@ -17,6 +17,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 
+# The icon next to the clock. On Linux it would need a library that many systems don't have.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

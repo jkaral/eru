@@ -10,7 +10,7 @@ use notify::{RecursiveMode, Watcher};
 use tracing::{info, warn};
 
 use crate::config::Config;
-use crate::db::Db;
+use crate::db::{self, Db};
 use crate::ingest;
 use crate::reader::Reader;
 
@@ -68,7 +68,14 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
     let mut reader = Reader::detect(&cfg.reader, &cfg.data_dir);
     info!(reader = %reader.describe(), "handwriting");
     let (tx, rx) = mpsc::channel();
-    let mut watcher = notify::recommended_watcher(tx)?;
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        // Reading a file isn't a change, and eru reads them all.
+        if event.as_ref().is_ok_and(|e| e.kind.is_access()) {
+            return;
+        }
+        ingest::folder_changed();
+        let _ = tx.send(event);
+    })?;
     for folder in &cfg.folders {
         match watcher.watch(folder, RecursiveMode::Recursive) {
             Ok(()) => info!(folder = %folder.display(), "watching"),
@@ -77,10 +84,22 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
     }
 
     if let Some(drive) = cfg.drive.clone().filter(|d| !d.folders.is_empty()) {
-        let data_dir = cfg.data_dir.clone();
+        let (data_dir, db_path) = (cfg.data_dir.clone(), cfg.db_path());
         std::thread::spawn(move || {
             while settings_time() == settings {
-                match crate::drive::sync(&drive, &data_dir) {
+                let result = crate::drive::sync(&drive, &data_dir);
+                // Being offline passes by itself; a sign-in that ended needs the user.
+                let signed_out = match &result {
+                    Ok(_) => Some(false),
+                    Err(e) => crate::drive::is_signed_out(e).then_some(true),
+                };
+                if let Some(out) = signed_out
+                    && let Err(e) = Db::open(&db_path)
+                        .and_then(|db| db.keep(db::SIGNED_OUT, out.then_some("yes")))
+                {
+                    warn!(error = %e, "could not note the Google sign-in");
+                }
+                match result {
                     Ok(0) => {}
                     Ok(n) => info!(files = n, "Google Drive updated"),
                     Err(e) => warn!(error = %e, "Google Drive sync failed, will retry"),

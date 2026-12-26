@@ -183,6 +183,15 @@ impl Reader {
         matches!(self, Reader::None)
     }
 
+    /// No page comes up for a while, so the model's memory can go to other programs. Ollama does
+    /// that by itself.
+    pub fn rest(&self) {
+        #[cfg(feature = "builtin-reader")]
+        if matches!(self, Reader::Builtin { .. }) {
+            crate::vlm::rest();
+        }
+    }
+
     /// Read the text of one page image (PNG bytes).
     pub fn read(&self, png: &[u8]) -> Result<String> {
         match self {
@@ -337,6 +346,7 @@ fn ollama_read(url: &str, model: &str, png: &[u8]) -> Result<String> {
     let mut out = String::new();
     // Leaving this loop early closes the connection, which makes Ollama stop writing.
     for line in BufReader::new(resp.body_mut().as_reader()).lines() {
+        crate::idle::check()?;
         let line = line.context("the reply from Ollama broke off")?;
         let piece: Piece = serde_json::from_str(&line)
             .with_context(|| format!("unexpected reply from Ollama ({status})"))?;

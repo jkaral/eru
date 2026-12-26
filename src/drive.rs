@@ -211,6 +211,16 @@ fn access_token(cfg: &DriveConfig, data_dir: &Path) -> Result<String> {
     Ok(resp.access_token)
 }
 
+/// Did Google say that the saved sign-in no longer counts?
+pub fn is_signed_out(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<ureq::Error>(),
+            Some(ureq::Error::StatusCode(400 | 401))
+        )
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FileList {
@@ -515,6 +525,18 @@ mod tests {
                 .unwrap()
                 .contains("connected to Google Drive")
         );
+    }
+
+    #[test]
+    fn tells_a_lost_sign_in_from_being_offline() {
+        let refused = |code| {
+            Err::<(), _>(ureq::Error::StatusCode(code))
+                .context("could not refresh the Google sign-in")
+                .unwrap_err()
+        };
+        assert!(is_signed_out(&refused(400)));
+        assert!(!is_signed_out(&refused(503)));
+        assert!(!is_signed_out(&anyhow::anyhow!("no network")));
     }
 
     #[test]

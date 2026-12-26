@@ -37,7 +37,51 @@ $image = New-Object Drawing.Bitmap $b.Width, $b.Height
 [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
 $image.Save("$PWD\screenshot.png")
 
-# Closing the window, even by force, may not leave eru running.
+# With "Keep eru running" on, closing the window leaves eru and it starts with Windows.
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+function Starts-With-Windows { (Get-ItemProperty $run).eru }
+function Set-Always-On($on) {
+    $body = @{ on = $on } | ConvertTo-Json
+    Invoke-WebRequest "http://127.0.0.1:$port/api/always-on" -Method Post -ContentType 'application/json' -Body $body | Out-Null
+    Start-Sleep 3
+}
+if (Starts-With-Windows) { throw 'eru starts with Windows without being asked to' }
+Set-Always-On $true
+if ((Starts-With-Windows) -ne "`"$dir\eru-app.exe`" --hidden") { throw "wrong start command: $(Starts-With-Windows)" }
+$app.Refresh()
+if (-not $app.CloseMainWindow()) { throw 'there is no window to close' }
+Start-Sleep 5
+$app.Refresh()
+if ($app.HasExited) { throw 'closing the window stopped the app' }
+(Invoke-WebRequest "http://127.0.0.1:$port/api/state").StatusCode
+if ($app.MainWindowHandle -ne 0) { throw 'the window is still there' }
+# Opening eru again shows it.
+Start-Process "$dir\eru-app.exe"
+Start-Sleep 8
+$app.Refresh()
+if ($app.MainWindowHandle -eq 0) { throw 'the window did not come back' }
+# The way Windows starts it: no window.
+Stop-Process -Id $app.Id -Force
+Start-Sleep 2
+$app = Start-Process "$dir\eru-app.exe" -ArgumentList '--hidden' -PassThru
+Start-Sleep 10
+$app.Refresh()
+if ($app.HasExited) { throw 'eru did not stay after a hidden start' }
+if ($app.MainWindowHandle -ne 0) { throw 'a hidden start showed a window' }
+$server = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='eru.exe'"
+$port = (Get-NetTCPConnection -State Listen -OwningProcess $server.ProcessId).LocalPort
+# Turned off without a window: nothing is left.
+Set-Always-On $false
+if (Starts-With-Windows) { throw 'eru still starts with Windows' }
+if (-not $app.HasExited) { throw 'the app stayed although it was turned off' }
+if (Get-Process eru -ErrorAction SilentlyContinue) { throw 'eru kept running after it was turned off' }
+
+# Ending the app by force may not leave eru running either. Uninstalling has to clean up.
+$app = Start-Process "$dir\eru-app.exe" -PassThru
+Start-Sleep 10
+$server = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='eru.exe'"
+$port = (Get-NetTCPConnection -State Listen -OwningProcess $server.ProcessId).LocalPort
+Set-Always-On $true
 Stop-Process -Id $app.Id -Force
 Start-Sleep 2
 if (Get-Process eru -ErrorAction SilentlyContinue) { throw 'eru kept running' }
@@ -52,7 +96,9 @@ if ($busy.HasExited) { throw 'eru did not stay open for the update test' }
 Install
 if (-not $busy.HasExited) { throw 'the update did not stop the old eru' }
 & "$dir\eru.exe" --version
+if (-not (Starts-With-Windows)) { throw 'the update turned off starting with Windows' }
 
 Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
 Start-Sleep 5
 if (Test-Path "$dir\eru.exe") { throw 'eru.exe is still there after uninstalling' }
+if (Starts-With-Windows) { throw 'uninstalling left the entry that starts eru' }
