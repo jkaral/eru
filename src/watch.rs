@@ -111,7 +111,9 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
             Err(mpsc::RecvTimeoutError::Timeout) if !pending.is_empty() => {
                 ingest::index_files(cfg, &db, &reader, settings, pending.drain())?;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                ingest::read_opened(cfg, &db, &reader, settings)?;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }

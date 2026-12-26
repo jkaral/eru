@@ -72,7 +72,7 @@ unreadable, write [?]. Output only the transcription.";
 
 /// The 2B model (built in, or run by Ollama) is much smaller. Asked for every diagram, it invents
 /// them on pages that have none, so it gets a plainer prompt.
-const SMALL_PROMPT: &str = "Transcribe this page of handwritten study notes exactly as written, \
+pub const SMALL_PROMPT: &str = "Transcribe this page of handwritten study notes exactly as written, \
 top to bottom, keeping headings and lists. Write each line once. Write math in LaTeX between $ \
 signs. If a word is unreadable, write [?]. If there is a drawing, describe it in one line \
 starting with [Diagram: and naming its labels and arrows. Do not summarize or add anything that \
@@ -133,9 +133,10 @@ impl Reader {
 
     pub fn describe(&self) -> String {
         match self {
-            Reader::Builtin { .. } => {
-                "eru's built-in reader (Qwen3-VL 2B, runs on this computer)".into()
-            }
+            Reader::Builtin { data_dir } => format!(
+                "eru's built-in reader ({}, runs on this computer)",
+                builtin_model(data_dir).1
+            ),
             Reader::Apple => "Apple Vision (built into macOS)".into(),
             Reader::Windows => "Windows' own text reader. It is rough on handwriting, and the \
                  downloaded reader does much better."
@@ -147,17 +148,16 @@ impl Reader {
             ),
             Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
             Reader::None => "Not installed yet: handwritten pages are tracked but not searchable. \
-                 Download the handwriting reader (about 1.9 GB) from eru's Settings, \
+                 Download the handwriting reader (about 1 GB) from eru's Settings, \
                  or run `eru reader download`."
                 .into(),
         }
     }
 
     /// A short id stored with cached results, so switching readers re-reads pages.
-    /// Raise the number at the end when the built-in reader's prompt or image size changes.
     pub fn id(&self) -> String {
         match self {
-            Reader::Builtin { .. } => "builtin:qwen3-vl-2b:2".into(),
+            Reader::Builtin { data_dir } => builtin_model(data_dir).0.into(),
             Reader::Apple => "apple".into(),
             Reader::Windows => "windows".into(),
             // As good as the old default, only faster, so pages that one read are kept.
@@ -172,6 +172,11 @@ impl Reader {
     /// Worse than the text note apps already hide in their PDFs, when they do.
     pub fn is_rough(&self) -> bool {
         matches!(self, Reader::Windows)
+    }
+
+    /// Takes a minute or so for a page, so it doesn't read what can be used as it is.
+    pub fn is_slow(&self) -> bool {
+        matches!(self, Reader::Builtin { .. } | Reader::Ollama { .. })
     }
 
     pub fn is_none(&self) -> bool {
@@ -192,26 +197,39 @@ impl Reader {
 
 #[cfg(feature = "builtin-reader")]
 pub fn builtin_installed(data_dir: &std::path::Path) -> bool {
-    crate::vlm::is_installed(data_dir)
+    crate::vlm::installed(data_dir).is_some()
 }
 #[cfg(not(feature = "builtin-reader"))]
 pub fn builtin_installed(_: &std::path::Path) -> bool {
     false
 }
 
+/// Is there a newer or first model to download?
 #[cfg(feature = "builtin-reader")]
-fn builtin_read(data_dir: &std::path::Path, png: &[u8]) -> Result<String> {
-    Ok(builtin_read_timed(data_dir, png)?.0)
+pub fn can_download(data_dir: &std::path::Path) -> bool {
+    !crate::vlm::LIGHTON.is_installed(data_dir)
+}
+#[cfg(not(feature = "builtin-reader"))]
+pub fn can_download(_: &std::path::Path) -> bool {
+    false
 }
 
-/// Read a page with the built-in reader and say how long each step took.
+/// The id and the name of the model the built-in reader uses.
 #[cfg(feature = "builtin-reader")]
-pub fn builtin_read_timed(
-    data_dir: &std::path::Path,
-    png: &[u8],
-) -> Result<(String, crate::vlm::Stats)> {
-    let (text, stats) = crate::vlm::read(data_dir, png, SMALL_PROMPT)?;
-    Ok((strip_thinking(&text).trim().to_string(), stats))
+fn builtin_model(data_dir: &std::path::Path) -> (&'static str, &'static str) {
+    let model = crate::vlm::installed(data_dir).unwrap_or(&crate::vlm::LIGHTON);
+    (model.id, model.name)
+}
+#[cfg(not(feature = "builtin-reader"))]
+fn builtin_model(_: &std::path::Path) -> (&'static str, &'static str) {
+    ("builtin", "not in this copy of eru")
+}
+
+#[cfg(feature = "builtin-reader")]
+fn builtin_read(data_dir: &std::path::Path, png: &[u8]) -> Result<String> {
+    let model = crate::vlm::installed(data_dir).unwrap_or(&crate::vlm::LIGHTON);
+    let (text, _) = crate::vlm::read(model, data_dir, png)?;
+    Ok(strip_thinking(&text).trim().to_string())
 }
 #[cfg(not(feature = "builtin-reader"))]
 fn builtin_read(_: &std::path::Path, _: &[u8]) -> Result<String> {
@@ -275,7 +293,8 @@ struct Piece {
 }
 
 fn ollama_read(url: &str, model: &str, png: &[u8]) -> Result<String> {
-    let Some(image) = prep::prepare(png).context("could not open page image")? else {
+    let Some(image) = prep::prepare(png, prep::QWEN_SIZE).context("could not open page image")?
+    else {
         return Ok(String::new());
     };
     let image = base64::engine::general_purpose::STANDARD.encode(prep::encode(&image)?);
@@ -534,7 +553,7 @@ mod tests {
             .decode(body["images"][0].as_str().unwrap())
             .unwrap();
         // The width in a PNG's header.
-        assert_eq!(sent[16..20], 864u32.to_be_bytes());
+        assert_eq!(sent[16..20], 247u32.to_be_bytes());
         assert_eq!(body["options"]["num_predict"], MAX_ANSWER);
     }
 
@@ -549,7 +568,7 @@ mod tests {
     fn stops_ollama_when_it_loops() {
         let line = "The heap is a tree with a root\n";
         // No last line: only stopping by itself gives an answer.
-        let reply = stream(&["Heaps\n", line, line, line, line, line], "stop");
+        let reply = stream(&[&["Heaps\n"][..], &[line; 7]].concat(), "stop");
         let (reply, _) = reply.trim_end().rsplit_once('\n').unwrap();
         let (url, _requests) = fake_ollama(&format!("{reply}\n"));
         assert_eq!(

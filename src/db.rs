@@ -252,6 +252,14 @@ END;
 const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
     WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows'))";
 
+pub struct UnreadPage {
+    pub source_path: String,
+    pub text: String,
+    pub image_path: String,
+    /// The picture's hash.
+    pub picture: String,
+}
+
 /// What identifies a page by its text (and its picture, if it has one).
 fn text_hash(text: &str, fingerprint: &str) -> String {
     let mut hasher = blake3::Hasher::new();
@@ -601,6 +609,29 @@ impl Db {
                 .execute("DELETE FROM asked WHERE rowid <= ?1", params![newest])?;
         }
         Ok(rows.into_iter().map(|(n, p, _)| (n, p)).collect())
+    }
+
+    /// A handwritten page that no good reader has read yet.
+    pub fn unread_page(&self, notebook: &str, page: i64) -> Result<Option<UnreadPage>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT source_path, text, image_path, substr(hash, 7) FROM pages
+                     WHERE notebook = ?1 AND page = ?2 AND image_path IS NOT NULL
+                     AND hash LIKE 'image:%' AND {ROUGH}"
+                ),
+                params![notebook, page],
+                |r| {
+                    Ok(UnreadPage {
+                        source_path: r.get(0)?,
+                        text: r.get(1)?,
+                        image_path: r.get(2)?,
+                        picture: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// How many indexed pages are handwritten, and how many of those have no text yet.

@@ -981,7 +981,7 @@ const downloadBody = (d, id, text) => `${d.running || d.message ? `<p class="mut
 function readerBody(r) {
   const d = r.download || {};
   if (!r.can_download && !d.running) return d.message ? `<p class="muted">${esc(d.message)}</p>` : '';
-  return `<p class="muted">Reads your handwriting, math and diagrams right on this computer. One download, about 1.9 GB.</p>
+  return `<p class="muted">${r.better ? 'A better reader is ready to download: it makes fewer mistakes and needs far less memory.' : 'Reads your handwriting, math and diagrams right on this computer.'} One download, about 1 GB.</p>
     ${downloadBody(d, 'dlBtn', 'Download handwriting reader')}`;
 }
 async function act(path, body, err) {
