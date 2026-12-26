@@ -66,6 +66,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
 - Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews or users.
   `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
+- Pixel art: `site/pixels.js` draws the connect scene (canvas, one art pixel = 4px) and the plant that grows with the checklist;
+  still pictures are `px-` symbols in `index.html`. Same colours and plants as `INK` and `PIX` in `src/ui.html`. The `pixelcore` skill
+  (github.com/xikhar/pixelcore) is the guide for changing it: one pixel size, whole-pixel moves. Its engine is not on the site.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
   in `release.yml` the same, and publish a release before describing new features on the site.
 - `privacy.html` must stay true to what the code does: update it (and its date) when eru stores or sends something new.

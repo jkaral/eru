@@ -1,6 +1,6 @@
 // eru's website. Everything on the page reads fine without this file; it adds
-// the travelling window, typing, the connection beams and the setup checklist.
-// Loader, segmented control, checklist and beams follow affectUI's free
+// the travelling window, typing and the setup checklist (pixels.js draws the pixel art).
+// Loader, segmented control and checklist follow affectUI's free
 // components (MIT, see affectui-LICENSE.txt), rewritten without React.
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -25,7 +25,7 @@ addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimatio
 // On phones the window sits at the end of the hero (style.css) instead of travelling
 function place() {
   if (innerWidth <= 900) $('#float').style.transform = '';
-  onScroll(); beams(); arrows();
+  onScroll(); arrows();
 }
 
 // Questions typing themselves
@@ -95,19 +95,6 @@ $$('.arrows button').forEach((b) => (b.onclick = () => move(+b.dataset.d)));
 cards.addEventListener('scroll', arrows, { passive: true });
 cards.addEventListener('keydown', (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); move(d); } });
 
-// Beams are drawn from where the tiles really are
-function beams() {
-  const box = $('#beam'), svg = $('svg', box), o = box.getBoundingClientRect(), up = innerWidth <= 560;
-  const at = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top, x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2 }; };
-  const m = at($('.mark', box));
-  svg.innerHTML = $$('ul', box).map((ul, side) => $$('li', ul).filter((li) => li.offsetWidth).map((li, i) => {
-    const t = at(li); let d;
-    if (up) { const [a, b] = side ? [{ x: m.x, y: m.b }, { x: t.x, y: t.t }] : [{ x: t.x, y: t.b }, { x: m.x, y: m.t }]; const h = (a.y + b.y) / 2; d = `M${a.x} ${a.y}C${a.x} ${h} ${b.x} ${h} ${b.x} ${b.y}`; }
-    else { const [a, b] = side ? [{ x: m.r, y: m.y }, { x: t.l, y: t.y }] : [{ x: t.r, y: t.y }, { x: m.l, y: m.y }]; const h = (a.x + b.x) / 2; d = `M${a.x} ${a.y}C${h} ${a.y} ${h} ${b.y} ${b.x} ${b.y}`; }
-    return `<path d="${d}"/><path class="go" d="${d}" style="animation-delay:${side * 1.1 + i * .35}s"/>`;
-  }).join('')).join('');
-}
-
 // Which computer
 const seg = $('#seg'), radios = $$('button', seg);
 function setOs(os, focus) {
@@ -140,6 +127,7 @@ function track() {
   boxes.forEach((b) => b.setAttribute('aria-checked', done.has(b.id)));
   $('#n').textContent = done.size;
   $('#track').style.setProperty('--done', done.size / boxes.length);
+  growPlant(done.size / boxes.length);
   $('#yay').textContent = done.size === boxes.length ? 'All set. Go ask your notes something.' : '';
   store.set('eru-setup', [...done].join(','));
 }
