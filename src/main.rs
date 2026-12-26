@@ -7,6 +7,7 @@ mod detect;
 mod drive;
 mod embed;
 mod http;
+mod idle;
 mod ingest;
 mod lessons;
 #[cfg(feature = "builtin-reader")]
@@ -145,7 +146,7 @@ fn main() -> Result<()> {
             if app {
                 stop_when_stdin_closes();
             }
-            ui::run(port, !no_open && !app)?
+            ui::run(port, !no_open && !app, app)?
         }
         Command::Init { folders } => {
             let mut resolved = vec![];
@@ -165,6 +166,8 @@ fn main() -> Result<()> {
             );
         }
         Command::Index => {
+            // Whoever types this wants it now.
+            ingest::read_now();
             let settings = watch::settings_time();
             let cfg = Config::load()?;
             let db = db::Db::open(&cfg.db_path())?;

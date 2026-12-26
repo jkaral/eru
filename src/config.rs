@@ -24,6 +24,10 @@ pub struct Config {
     /// How many minutes the user wants to study each week (0 = no goal).
     #[serde(default)]
     pub weekly_goal_minutes: i64,
+    /// Should the desktop app start with the computer and keep running when its window closes?
+    /// Nothing until the user has answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always_on: Option<bool>,
     /// What the user studies and how they want to learn, from the first-run questions.
     #[serde(default)]
     pub plan: Plan,
@@ -177,6 +181,7 @@ impl Config {
             data_dir: Self::default_data_dir()?,
             session_gap_minutes: default_session_gap(),
             weekly_goal_minutes: 0,
+            always_on: None,
             plan: Plan::default(),
             reader: Default::default(),
             drive: None,

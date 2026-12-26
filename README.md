@@ -50,7 +50,9 @@ eru setup            # from a zip: ./eru setup, or .\eru.exe setup on Windows
 
 It finds your note folders by itself (Goodnotes and Notability backups in Google Drive, OneDrive, Dropbox or iCloud Drive, and Obsidian vaults), offers to connect Google Drive directly, connects Claude Desktop, Cursor and Claude Code if you have them, and indexes your notes. Then restart your AI app.
 
-From then on, whenever your AI app is open, eru keeps your notes up to date in the background. `eru status` shows what's indexed.
+From then on, whenever eru or your AI app is open, eru keeps your notes up to date in the background. `eru status` shows what's indexed.
+
+On Windows and Mac you can turn on **Keep eru running** in Settings. eru then starts with your computer and stays next to the clock when you close its window, so new notes come in without opening anything. Its menu shows when your notes last changed, or what needs your attention, such as a notes folder it can't open. (The Microsoft Store version can't do this yet.)
 
 <details>
 <summary>Doing it by hand instead</summary>
@@ -64,7 +66,7 @@ eru index
 
 ## Google Drive sign-in
 
-With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDFs and Markdown files, and only when they change (it checks every 2 minutes while your AI app is open).
+With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDFs and Markdown files, and only when they change (it checks every 2 minutes while eru or your AI app is running).
 
 Google requires every app that reads Drive to have its own sign-in key. Until eru ships with one, make your own once (about 5 minutes, free):
 
@@ -87,9 +89,9 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 | **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
 | **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b-instruct` (larger and more accurate). Plain `qwen3-vl:8b` works too, but it thinks about every page first and is much slower. |
 
-eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect from half a minute to two minutes per page on a laptop, depending on how much is written. It uses half of your processor cores, so you can keep working. To check yours, run `eru reader test notes.pdf --page 3`.
+eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect from half a minute to two minutes per page on a laptop, depending on how much is written. It waits until you haven't touched the computer for 3 minutes and it is plugged in, and stops when you come back; click **Read handwriting now** in Settings if you don't want to wait. (On Linux it only waits for the power cable.) To check yours, run `eru reader test notes.pdf --page 3`.
 
-You don't have to wait for that. Your notes are usable at once with the text they already have, and eru reads the rest in the background: pages without any text first, then pages where Goodnotes' own text makes no sense, which is mostly math and science. Pages where that text is good enough are read when you or your assistant opens them. Until a page is read, your assistant gets its picture along with the text.
+You don't have to wait for that. Your notes are usable at once with the text they already have, and eru reads the rest in the background: pages without any text first, then pages where Goodnotes' own text makes no sense, which is mostly math and science. Pages where that text is good enough are read when you or your assistant opens them. Until a page is read, your assistant gets its picture along with the text. It can save what it reads there, and from then on that page is searchable for all your AI apps. Settings shows how many pages were read that way and can remove those readings.
 
 When a search hits a handwritten page, eru also sends the page image itself, so your assistant sees your exact writing and diagrams.
 
@@ -128,9 +130,12 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 | `get_lessons` | Your courses and lessons, with status, dates and where the notes are |
 | `save_lessons` | Adds or updates lessons, when you ask for it |
 | `mark_reviewed` | Notes that you went over a notebook |
+| `save_reading` | Saves what a handwritten page says, after it read the page's picture |
 | `save_confidence` | Saves how well you knew a topic, from 0 to 100, after it quizzed you |
 | `get_recent_study_activity` | Study sessions per notebook (when, how long, pages touched) and notebooks you haven't reviewed lately |
 | `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:`, and topics you aren't sure of yet |
+
+When an app connects, eru also tells it which notebooks you worked on in the last week and which are due for review. Many apps connect once, when you open them.
 
 Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes`, `plan-my-week` and `set-up-my-lessons`.
 
@@ -180,6 +185,7 @@ cargo install --git https://github.com/jkaral/eru
 - [x] Desktop app with installers for Windows, macOS and Ubuntu
 - [ ] No "unknown publisher" warning when installing (Microsoft Store version for Windows, Apple signing for Mac)
 - [x] Search by meaning (local embeddings)
+- [x] Keeps running next to the clock (Windows and Mac)
 - [ ] Apple Notes reader (macOS)
 - [ ] Web mode so claude.ai and chatgpt.com in a browser can connect
 

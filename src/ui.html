@@ -573,6 +573,8 @@ document.addEventListener('click', (e) => {
   if (go) show(go.dataset.go);
   if (img) { $('#photo img').src = img.dataset.img; $('#photo img').alt = $('#photoT').textContent = img.dataset.name; $('#photo').showModal(); api('/api/opened', { path: new URL(img.dataset.img, location).searchParams.get('path') }).catch(() => {}); }
   const copy = e.target.closest('[data-copy]');
+  const stay = e.target.closest('[data-stay]');
+  if (stay) act('/api/always-on', { on: !!stay.dataset.stay });
   if (copy) toClipboard(copy.dataset.copy).then(() => { const u = copy.querySelector('use'); u.setAttribute('href', '#check-i'); setTimeout(() => u.setAttribute('href', '#copy-i'), 1500); });
   if (seen) { const back = (seen.closest('.rank') ? '.rank ' : '.garden ') + `[data-seen="${CSS.escape(seen.dataset.seen)}"]`; seen.disabled = true; api('/api/reviewed', { notebook: seen.dataset.seen }).then(changed).finally(() => { seen.disabled = false; if (document.activeElement === document.body) $(back)?.focus({ preventScroll: true }); }); }
   if (!e.target.closest('#bell')) { $('#pop').hidden = true; $('#bell').setAttribute('aria-expanded', 'false'); }
@@ -580,10 +582,10 @@ document.addEventListener('click', (e) => {
 });
 
 function notices() {
-  const list = [], due = stats.due.length;
+  const list = state.problems.map((p) => [p.title, p.text, 'setup']), due = stats.due.length;
   if (state.index.running) list.push(['Reading your notes', state.index.message, 'setup']);
   if (due) list.push([`${plural(due, 'notebook')} due for review`, `Start with ${short(stats.due[0].notebook)}.`, 'review']);
-  if (state.counts.unread) list.push([`${plural(state.counts.unread, 'handwritten page')} not read yet`, state.reader.ready ? (state.index.running ? 'eru is reading your handwriting now.' : 'Read your notes again to pick them up.') : 'Turn on the handwriting reader to search them.', 'setup']);
+  if (state.counts.unread) list.push([`${plural(state.counts.unread, 'handwritten page')} not read yet`, state.reader.ready ? (state.index.running ? 'eru is reading your handwriting now.' : state.index.waiting ? 'eru reads them while you take a break.' : 'Read your notes again to pick them up.') : 'Turn on the handwriting reader to search them.', 'setup']);
   const late = prog.courses.flatMap((c) => c.lessons).filter((l) => l.late);
   if (late.length) list.push([`${plural(late.length, 'lesson')} past the date`, `Start with ${late[0].title}.`, 'lessons']);
   state.apps.filter((a) => a.status === 'moved').forEach((a) => list.push([`${a.name} can't find eru`, 'eru was moved. Connect the app again.', 'agents']));
@@ -638,7 +640,9 @@ function drawDash() {
   const running = state.index.running;
   const read = c.handwritten - c.unread, pct = c.handwritten ? Math.floor(read / c.handwritten * 100) : 0;
   const weak = s.weak.marked + s.weak.revised;
-  el.innerHTML = nowPanel() + `<div class="dash">
+  // Asked once, after the first steps. Settings has it too.
+  const ask = state.plan.settled && state.always_on.offered && state.always_on.on == null;
+  el.innerHTML = nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
     <div class="blue"><h2>Time Studied</h2>
       <div class="tools"><label class="pick"><select class="glass" id="range" aria-label="Time range">${Object.entries(RANGES).map(([d, n]) => `<option value="${d}" ${+d === days ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chev')}</label>
         <button class="glass c" id="csv" aria-label="Save this graph as a spreadsheet" title="Save as a spreadsheet">${icon('share')}</button></div>
@@ -861,7 +865,7 @@ function drawProgress() {
 }
 
 // ---- AI apps ----
-const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what you studied', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew' };
+const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what you studied', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew', save_reading: 'Saved what a page says' };
 const ASKS = ['What should I study today? Use eru.', 'Quiz me on my weak spots, using my own notes, and save how well I knew each topic in eru.', 'Explain this topic the way I wrote it in my notes: ', 'Split my notes for this course into lessons and save them in eru: ', 'Plan my week around what is due for review.'];
 const DOWNLOADS = { 'claude-desktop': 'https://claude.ai/download', chatgpt: 'https://chatgpt.com/download', cursor: 'https://cursor.com' };
 function feed(limit) {
@@ -975,6 +979,8 @@ function drawSetup() {
   $('#setup').innerHTML = step('folder', 'Your notes', `<p class="muted">Turn on Auto-Backup (PDF) in Goodnotes or Notability. eru looks in Google Drive, OneDrive, Dropbox and iCloud Drive.</p>
       <div class="rows">${s.detected.map((f) => row(f.label, f.path, f.added)).join('')}${extra.map((p) => row('Folder', p, true)).join('') || (s.detected.length ? '' : s.looked ? '<p class="muted">No note folders found yet.</p>' : `<p class="muted">${loading}Looking for your notes…</p>`)}</div>
       <div class="line"><input class="field" id="newpath" placeholder="Or paste a folder path" aria-label="Folder path"><button class="btn light" id="addPath">Add folder</button></div><div class="err" id="folderErr"></div>`)
+    + (s.problems.length ? step('weak', '', s.problems.map((p) => `<h2>${esc(p.title)}</h2><p class="muted path">${esc(p.text)}</p>`).join('')) : '')
+    + (s.always_on.offered ? step('plug', 'Keep eru running', stayBody()) : '')
     + step('sync', 'Google Drive <span class="muted">(optional)</span>', (d.signed_in ? `<p class="muted">Connected${d.folders.length ? ': ' + esc(d.folders.join(', ')) : ''}</p>` : `<p class="muted">Lets eru download your backups itself, so you don't need the Google Drive app.${d.has_key ? '' : ' Needs a Google key first.'}</p>
       ${d.has_key ? '' : '<div class="line"><input class="field" id="cid" placeholder="Google client ID" aria-label="Google client ID"><input class="field" id="csec" type="password" placeholder="Client secret" aria-label="Client secret"></div>'}
       <div class="line"><button class="btn" id="driveBtn">Sign in with Google</button></div>`) + '<div class="err" id="driveErr"></div>')
@@ -982,7 +988,8 @@ function drawSetup() {
     + (s.meaning.available ? step('find', 'Search by meaning', `<p class="muted">${s.meaning.ready ? (s.meaning.pages < s.meaning.of ? `Ready for ${s.meaning.pages.toLocaleString()} of ${plural(s.meaning.of, 'page')}. eru does the rest in the background.` : 'On. Searching for an idea also finds pages that say it in other words.') : 'Finds pages about an idea even when they use other words. Works best in English. One small download, 37 MB, and your notes stay on this computer.'}</p>${s.meaning.ready ? '' : downloadBody(s.meaning.download, 'meaningBtn', 'Turn on search by meaning')}`) : '')
     + step('book', '', `<details class="nbs" id="books" ${booksOpen ? 'open' : ''}><summary><h2>Notebooks <span class="muted">${books.length}</span></h2>${icon('chev')}</summary>
       <div class="line"><input class="field" id="bookFilter" type="search" placeholder="Filter by name" aria-label="Filter notebooks" value="${esc(bookFilter)}"></div><div class="rows" style="display:block" id="bookRows"></div></details>`)
-    + step('star', 'Read your notes', `<p class="muted">${idx.running ? loading : ''}${esc(idx.message || `${plural(s.counts.pages, 'page')} indexed so far.`)}</p>${idx.running ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}${idx.usable ? '<p class="muted small">Your notes are ready to use in the meantime.</p>' : ''}<div class="line"><button class="btn" id="idxBtn" ${idx.running ? 'disabled' : ''}>${idx.running ? 'Reading…' : 'Read my notes now'}</button></div>`)
+    + step('star', 'Read your notes', `<p class="muted">${idx.running ? loading : ''}${esc(idx.message || `${plural(s.counts.pages, 'page')} indexed so far.`)}</p>${idx.running ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}${idx.usable ? '<p class="muted small">Your notes are ready to use in the meantime.</p>' : ''}${s.last_note ? `<p class="muted small">Last change to your notes: ${when(s.last_note)}</p>` : ''}<div class="line"><button class="btn" id="idxBtn" ${idx.running ? 'disabled' : ''}>${idx.running ? 'Reading…' : 'Look for new notes'}</button>${idx.waiting || s.read_now ? `<button class="btn light" id="paceBtn">${s.read_now ? 'Wait until I take a break' : 'Read handwriting now'}</button>` : ''}</div>
+      ${s.ai_readings ? `<div class="line"><span class="muted">${plural(s.ai_readings, 'page')} read by your AI apps</span><button class="btn light sm" id="forgetBtn">Remove these readings</button></div>` : ''}`)
     + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}. ${s.goal ? `Goal: ${hm(s.goal)} a week` : 'No weekly goal'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
     + step('plant0', 'Your name <span class="muted">(optional)</span>', `<p class="muted">For the greeting on your dashboard. It stays on this computer.</p><form class="line" id="nameForm"><input class="field" id="name" maxlength="40" value="${esc(s.name)}" placeholder="What should eru call you?" aria-label="Your name"><button class="btn light">Save</button></form>`);
   $$('[data-folder]').forEach((b) => b.onclick = () => {
@@ -993,6 +1000,8 @@ function drawSetup() {
   $('#addPath').onclick = () => { const path = $('#newpath').value; $('#newpath').value = ''; folder(true, path); };
   $('#newpath').onkeydown = (e) => { if (e.key === 'Enter') $('#addPath').click(); };
   $('#idxBtn').onclick = () => act('/api/index', {});
+  if ($('#paceBtn')) $('#paceBtn').onclick = () => act('/api/index/now', { on: !s.read_now });
+  if ($('#forgetBtn')) $('#forgetBtn').onclick = (e) => { if (e.target.textContent !== 'Remove them all?') { e.target.textContent = 'Remove them all?'; return; } act('/api/readings/forget', {}); };
   $('#replan').onclick = () => welcome(1, true);
   $('#rerun').onclick = () => welcome();
   $('#books').ontoggle = (e) => { booksOpen = e.target.open; };
@@ -1004,6 +1013,8 @@ function drawSetup() {
   if ($('#dlBtn')) $('#dlBtn').onclick = () => act('/api/reader/download', {});
   if (busy()) later(1000);
 }
+const STAY = 'eru starts with your computer and stays next to the clock when you close its window, so new notes come in by themselves. It reads handwriting only while you take a break and the computer is plugged in.';
+const stayBody = () => `<p class="muted">${STAY}</p><div class="line"><button class="btn ${state.always_on.on ? 'light' : ''}" data-stay="${state.always_on.on ? '' : 1}">${state.always_on.on ? 'Turn off' : 'Turn on'}</button></div>`;
 let booksOpen = false, bookFilter = '';
 function bookRows() {
   const wanted = bookFilter.trim().toLowerCase(), list = books.filter((b) => b.notebook.toLowerCase().includes(wanted));
