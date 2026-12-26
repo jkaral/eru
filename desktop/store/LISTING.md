@@ -78,7 +78,7 @@ YOUR NOTES, AS THEY ARE
 eru works with folders of PDF, Markdown and text files. That includes PDF backups from Goodnotes and Notability, and Obsidian vaults. You keep writing where you write now. eru picks up new and changed pages and never changes your notes.
 
 HANDWRITING
-eru can use the text recognition that comes with Windows, which is rough on handwriting. For better results, you can download eru's handwriting reader once, about 1.9 GB. It is a generative AI model that runs on your own computer and writes out what is on each page. A page takes roughly 10 to 40 seconds, depending on your computer and how much is written. It can make mistakes, so eru also gives your assistant the picture of a handwritten page.
+eru can use the text recognition that comes with Windows, which is rough on handwriting. For better results, you can download eru's handwriting reader once, about 1 GB. It is a generative AI model that runs on your own computer and writes out what is on each page. A full page took one to two minutes in our tests, so eru reads in the background. It can make mistakes, so eru also gives your assistant the picture of a handwritten page.
 
 SEARCH
 Search all your notebooks from one window. If you want to find pages that say the same thing in other words, turn on search by meaning. It is an optional 37 MB download and works best with English notes.
@@ -119,7 +119,7 @@ Let AI apps that support MCP look things up in your notes.
 Connect Claude Desktop, the ChatGPT desktop app, Cursor, Claude Code or VS Code with one click, and disconnect them the same way.
 See what each connected app looked up in your notes.
 Give your assistant the picture of a handwritten page, so it can see your drawings.
-Read handwriting on your own computer with an optional 1.9 GB download.
+Read handwriting on your own computer with an optional 1 GB download.
 Find pages that say the same thing in other words with an optional 37 MB download.
 Keep track of courses and lessons, with dates and what you have learned.
 See your study time per week, compared with your own goal.
@@ -178,7 +178,7 @@ A 64-bit (x64) processor
 Recommended hardware:
 
 ```
-About 1.9 GB of free disk space for the optional handwriting reader
+About 1 GB of free disk space for the optional handwriting reader
 ```
 
 The minimum Windows version comes from the package: Windows 10 version 2004 (build 19041).
@@ -253,7 +253,7 @@ Hello, and thank you for testing eru. You don't need an account, a password or a
 3. Finish the questions. If the note doesn't show up after a moment, open Settings and click "Read my notes now".
 4. Type photosynthesis into "Search your notes". Your note appears in the results.
 
-Optional downloads: the handwriting reader (about 1.9 GB) and search by meaning (37 MB) are AI models from Hugging Face. eru downloads them only when the user asks for them. They are data files, not programs, and they run on this computer. The steps above don't need them. Google Drive sign-in is optional too.
+Optional downloads: the handwriting reader (about 1 GB) and search by meaning (37 MB) are AI models from Hugging Face. eru downloads them only when the user asks for them. They are data files, not programs, and they run on this computer. The steps above don't need them. Google Drive sign-in is optional too.
 
 Connecting an AI app: eru edits another app's own settings file only when the user clicks Connect or Disconnect for that app. It adds or removes its own entry, and leaves the other settings in place. The connected app then starts eru on this computer to search the notes. To test this you need an AI app such as Claude Desktop, which may ask for its own account.
 
