@@ -15,6 +15,7 @@ use llama_cpp_2::mtmd::{
     MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText, mtmd_default_marker,
 };
 use llama_cpp_2::sampling::LlamaSampler;
+use llama_cpp_2::token::LlamaToken;
 
 use crate::{llama, prep};
 
@@ -53,7 +54,7 @@ pub static LIGHTON: Model = Model {
         short_side: 1152.0,
         max_tokens: 2400,
     },
-    id: "builtin:lightonocr-3-0.8b:1",
+    id: "builtin:lightonocr-3-0.8b:2",
     name: "LightOnOCR-3 0.8B",
     loaded: OnceLock::new(),
 };
@@ -90,6 +91,9 @@ pub static GLM_OCR: Model = Model {
 const MAX_OUTPUT: usize = 3000;
 /// Caps how many tokens one page image becomes. `prep` normally sends well under this.
 const IMAGE_MAX_TOKENS: i32 = 2600;
+/// A word is marked "[?]" when the model gave its pick less than an even chance. On three of the
+/// owner's pages of prose that marked 27 of the 59 misread words, and 29 of the 921 right ones.
+const UNSURE: f32 = 0.5;
 
 impl Model {
     fn files(&self, data_dir: &Path) -> (PathBuf, PathBuf) {
@@ -233,6 +237,7 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     let mut sampler = LlamaSampler::greedy();
     let mut batch = LlamaBatch::new(1, 1);
     let mut out = vec![];
+    let mut unsure = vec![];
     #[allow(clippy::explicit_counter_loop)]
     for _ in 0..MAX_OUTPUT {
         let token = sampler.sample(&ctx, -1);
@@ -243,7 +248,11 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         stats.output_tokens += 1;
         // Some loops never finish a line.
         let check = piece.contains(&b'\n') || stats.output_tokens.is_multiple_of(32);
+        let from = out.len();
         out.extend(piece);
+        if chance(ctx.get_logits(), token) < UNSURE {
+            unsure.push(from..out.len());
+        }
         if check && let Some(i) = prep::repeat_start(&String::from_utf8_lossy(&out)) {
             // Only the last letter can be incomplete, so `i` fits `out` too.
             out.truncate(i);
@@ -255,6 +264,18 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         n_past += 1;
     }
     stats.writing = started.elapsed();
-    let text = String::from_utf8_lossy(&out);
+    // Repairing broken letters would shift the marks, but that hardly ever happens.
+    let text = match String::from_utf8(out) {
+        Ok(text) => prep::mark_unsure(&text, &unsure),
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    };
     Ok((prep::trim_filler(&text).to_string(), stats))
+}
+
+/// How likely the model found `token`, from 0 to 1.
+fn chance(logits: &[f32], token: LlamaToken) -> f32 {
+    let Some(&own) = logits.get(token.0 as usize) else {
+        return 1.0;
+    };
+    1.0 / logits.iter().map(|l| (l - own).exp()).sum::<f32>()
 }

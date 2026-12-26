@@ -30,6 +30,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   measuring: related pages score 0.58 to 0.73, unrelated ones up to 0.52
 - `prep.rs`: makes the built-in reader fast: crops blank paper, sizes the image, stops the model when it loops.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
+  Words the model gave less than an even chance get "[?]" behind them (`mark_unsure`), and AI apps are told what that means
 - `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
   A handwritten page counts as revised when its picture changes, not when it is read better.
   `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save, `asked` the opened pages to read next. The schema is prepared once per process

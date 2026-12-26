@@ -234,7 +234,8 @@ impl Eru {
     #[tool(
         description = "Search the user's own handwritten and typed notes. Use it to find their \
         definitions, proofs, examples or architecture sketches before explaining or writing code. \
-        Returns short excerpts: use read_notes for the full pages.",
+        Returns short excerpts: use read_notes for the full pages. [?] after a word means that \
+        eru wasn't sure it read the handwriting right.",
         annotations(title = "Search notes", read_only_hint = true, open_world_hint = false)
     )]
     async fn search_notes(
@@ -349,6 +350,10 @@ impl Eru {
         } else if pages.iter().any(|p| p.rough_text) {
             Some(
                 "The handwriting on pages with rough_text has not been read properly yet, so their text can be wrong or incomplete. Trust the picture of the page over the text. At most 3 pictures fit in one answer, in page order: for later pages, read 3 pages at a time.",
+            )
+        } else if pages.iter().any(|p| p.text.contains("[?]")) {
+            Some(
+                "[?] after a word or formula means that eru wasn't sure it read the handwriting right. Before you rely on one, look at the page: call read_notes for that page with include_images. Other words can be misread too.",
             )
         } else {
             None
