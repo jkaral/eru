@@ -18,37 +18,73 @@ use llama_cpp_2::sampling::LlamaSampler;
 
 use crate::{llama, prep};
 
-/// Where the model files come from (Apache-2.0, published by the Qwen team).
-const REPO: &str = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main";
-const MODEL_FILE: &str = "Qwen3VL-2B-Instruct-Q4_K_M.gguf";
-const PROJECTOR_FILE: &str = "mmproj-Qwen3VL-2B-Instruct-F16.gguf";
+/// A model that can read page pictures.
+pub struct Model {
+    /// Where its files come from.
+    repo: &'static str,
+    file: &'static str,
+    projector: &'static str,
+    /// What goes before and after the picture and the question.
+    template: [&'static str; 2],
+    loaded: OnceLock<std::result::Result<Loaded, String>>,
+}
+
+/// The reader eru uses (Apache-2.0, published by the Qwen team).
+pub static QWEN: Model = Model {
+    repo: "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main",
+    file: "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+    projector: "mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+    template: ["<|im_start|>user\n", "<|im_end|>\n<|im_start|>assistant\n"],
+    loaded: OnceLock::new(),
+};
+
+/// Only for `eru reader test --model glm-ocr`, to compare (MIT, by Z.ai, 1.4 GB). It answers
+/// fixed questions, and doesn't describe diagrams.
+pub static GLM_OCR: Model = Model {
+    repo: "https://huggingface.co/ggml-org/GLM-OCR-GGUF/resolve/main",
+    file: "GLM-OCR-Q8_0.gguf",
+    projector: "mmproj-GLM-OCR-Q8_0.gguf",
+    template: ["[gMASK]<sop><|user|>\n", "<|assistant|>\n"],
+    loaded: OnceLock::new(),
+};
+pub const GLM_OCR_PROMPT: &str = "Text Recognition:";
+
 /// The longest transcription of one page, in tokens.
 const MAX_OUTPUT: usize = 1500;
 /// Caps how many tokens one page image becomes. `prep` normally sends well under this.
 const IMAGE_MAX_TOKENS: i32 = 1280;
 
-fn files(data_dir: &Path) -> (PathBuf, PathBuf) {
-    let dir = llama::models_dir(data_dir);
-    (dir.join(MODEL_FILE), dir.join(PROJECTOR_FILE))
+impl Model {
+    fn files(&self, data_dir: &Path) -> (PathBuf, PathBuf) {
+        let dir = llama::models_dir(data_dir);
+        (dir.join(self.file), dir.join(self.projector))
+    }
+
+    /// Download what's missing, reporting (bytes done, bytes total).
+    pub fn download(&self, data_dir: &Path, progress: &dyn Fn(u64, u64)) -> Result<()> {
+        llama::download(data_dir, self.repo, &[self.file, self.projector], progress)
+    }
+
+    pub fn is_installed(&self, data_dir: &Path) -> bool {
+        let (m, p) = self.files(data_dir);
+        m.is_file() && p.is_file()
+    }
 }
 
 /// Has the model been downloaded?
 pub fn is_installed(data_dir: &Path) -> bool {
-    let (m, p) = files(data_dir);
-    m.is_file() && p.is_file()
+    QWEN.is_installed(data_dir)
 }
 
 /// Download the model files, reporting (bytes done, bytes total).
 pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64)) -> Result<()> {
-    llama::download(data_dir, REPO, &[MODEL_FILE, PROJECTOR_FILE], progress)
+    QWEN.download(data_dir, progress)
 }
 
 struct Loaded {
     model: LlamaModel,
     mtmd: Mutex<MtmdContext>,
 }
-
-static LOADED: OnceLock<std::result::Result<Loaded, String>> = OnceLock::new();
 
 /// One thread per physical core: the model keeps each core's math units busy, so a second
 /// thread on the same core only gets in the way. `ERU_READER_THREADS` overrides it.
@@ -60,10 +96,10 @@ fn threads() -> i32 {
         .max(1)
 }
 
-fn load(data_dir: &Path) -> Result<&'static Loaded> {
-    let loaded = LOADED.get_or_init(|| {
+fn load(which: &'static Model, data_dir: &Path) -> Result<&'static Loaded> {
+    let loaded = which.loaded.get_or_init(|| {
         (|| -> Result<Loaded> {
-            let (model_path, projector_path) = files(data_dir);
+            let (model_path, projector_path) = which.files(data_dir);
             if !model_path.is_file() || !projector_path.is_file() {
                 bail!("the handwriting model isn't downloaded yet");
             }
@@ -107,7 +143,12 @@ pub struct Stats {
 }
 
 /// Transcribe one page image (PNG bytes). Blank pages give an empty text.
-pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<(String, Stats)> {
+pub fn read(
+    which: &'static Model,
+    data_dir: &Path,
+    png: &[u8],
+    prompt: &str,
+) -> Result<(String, Stats)> {
     let mut stats = Stats {
         threads: threads(),
         ..Default::default()
@@ -116,7 +157,7 @@ pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<(String, Stats)
         return Ok((String::new(), stats));
     };
     let started = Instant::now();
-    let l = load(data_dir)?;
+    let l = load(which, data_dir)?;
     stats.load = started.elapsed();
     let mut mtmd = l.mtmd.lock().map_err(|_| anyhow!("reader is busy"))?;
     let ctx_params = LlamaContextParams::default()
@@ -131,10 +172,8 @@ pub fn read(data_dir: &Path, png: &[u8], prompt: &str) -> Result<(String, Stats)
 
     let bitmap = MtmdBitmap::from_image_data(image.width as u32, image.height as u32, &image.data)
         .map_err(|e| anyhow!("could not open page image: {e}"))?;
-    let text = format!(
-        "<|im_start|>user\n{}{prompt}<|im_end|>\n<|im_start|>assistant\n",
-        mtmd_default_marker()
-    );
+    let [before, after] = which.template;
+    let text = format!("{before}{}{prompt}{after}", mtmd_default_marker());
     let chunks = mtmd
         .tokenize(
             MtmdInputText {

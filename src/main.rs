@@ -111,6 +111,9 @@ enum ReaderAction {
         /// Which page of the PDF to read.
         #[arg(long, default_value_t = 1)]
         page: usize,
+        /// Try another model to compare: "glm-ocr" (downloads about 1.4 GB the first time).
+        #[arg(long, value_parser = ["qwen3-vl", "glm-ocr"], default_value = "qwen3-vl")]
+        model: String,
     },
 }
 
@@ -197,10 +200,10 @@ fn main() -> Result<()> {
             println!("\nDone. Run `eru index` to read your handwritten pages.");
         }
         Command::Reader {
-            action: ReaderAction::Test { file, page },
+            action: ReaderAction::Test { file, page, model },
         } => {
             let cfg = Config::load_or_new()?;
-            test_reader(&cfg, &file, page)?;
+            test_reader(&cfg, &file, page, &model)?;
         }
         Command::Drive { action } => {
             let cfg = Config::load()?;
@@ -249,14 +252,17 @@ fn stop_when_stdin_closes() {
 
 #[cfg(feature = "builtin-reader")]
 fn download_reader(cfg: &Config) -> Result<()> {
-    vlm::download(&cfg.data_dir, &|done, total| {
-        let pct = (done * 100).checked_div(total).unwrap_or(0);
-        eprint!(
-            "\rDownloading handwriting reader: {pct}% ({} of {} MB)   ",
-            done >> 20,
-            total >> 20
-        );
-    })
+    vlm::download(&cfg.data_dir, &show_download)
+}
+
+#[cfg(feature = "builtin-reader")]
+fn show_download(done: u64, total: u64) {
+    let pct = (done * 100).checked_div(total).unwrap_or(0);
+    eprint!(
+        "\rDownloading handwriting reader: {pct}% ({} of {} MB)   ",
+        done >> 20,
+        total >> 20
+    );
 }
 
 #[cfg(not(feature = "builtin-reader"))]
@@ -265,7 +271,7 @@ fn download_reader(_: &Config) -> Result<()> {
 }
 
 #[cfg(feature = "builtin-reader")]
-fn test_reader(cfg: &Config, file: &std::path::Path, page: usize) -> Result<()> {
+fn test_reader(cfg: &Config, file: &std::path::Path, page: usize, model: &str) -> Result<()> {
     let bytes = std::fs::read(file)?;
     let png = if bytes.starts_with(b"\x89PNG") {
         bytes
@@ -281,8 +287,23 @@ fn test_reader(cfg: &Config, file: &std::path::Path, page: usize) -> Result<()> 
             None => bail!("{} has no page {page}", file.display()),
         }
     };
-    eprintln!("Reading...");
-    let (text, s) = reader::builtin_read_timed(&cfg.data_dir, &png)?;
+    let glm = model == "glm-ocr";
+    if glm && !vlm::GLM_OCR.is_installed(&cfg.data_dir) {
+        vlm::GLM_OCR.download(&cfg.data_dir, &show_download)?;
+        eprintln!();
+    }
+    if std::fs::File::open(cfg.data_dir.join("index.lock")).is_ok_and(|f| f.try_lock().is_err()) {
+        eprintln!(
+            "Note: eru is reading your notes in the background right now, so this takes longer \
+             than usual. Close eru and your AI apps to measure the real speed."
+        );
+    }
+    eprintln!("Reading with {model}...");
+    let (text, s) = if glm {
+        vlm::read(&vlm::GLM_OCR, &cfg.data_dir, &png, vlm::GLM_OCR_PROMPT)?
+    } else {
+        reader::builtin_read_timed(&cfg.data_dir, &png)?
+    };
     if s.input_tokens == 0 {
         println!("This page is blank, so there was nothing to read.");
         return Ok(());
@@ -308,6 +329,6 @@ fn test_reader(cfg: &Config, file: &std::path::Path, page: usize) -> Result<()> 
 }
 
 #[cfg(not(feature = "builtin-reader"))]
-fn test_reader(_: &Config, _: &std::path::Path, _: usize) -> Result<()> {
+fn test_reader(_: &Config, _: &std::path::Path, _: usize, _: &str) -> Result<()> {
     bail!("this copy of eru was built without the handwriting reader")
 }

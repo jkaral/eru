@@ -210,7 +210,7 @@ pub fn builtin_read_timed(
     data_dir: &std::path::Path,
     png: &[u8],
 ) -> Result<(String, crate::vlm::Stats)> {
-    let (text, stats) = crate::vlm::read(data_dir, png, SMALL_PROMPT)?;
+    let (text, stats) = crate::vlm::read(&crate::vlm::QWEN, data_dir, png, SMALL_PROMPT)?;
     Ok((strip_thinking(&text).trim().to_string(), stats))
 }
 #[cfg(not(feature = "builtin-reader"))]
