@@ -82,6 +82,12 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   If only its last step fails, `attach.yml` puts the files it built on the release.
 - The owner uses Windows 11 with Goodnotes backing up to `G:\My Drive\GoodNotes` (Google Drive for desktop).
 
+## Software factory (factory/)
+
+- Jobs that agents repeat, called lines. Read `factory/README.md` and the line's own file before working on one; handwriting reading
+  (accuracy, speed, choice of model) is the first. Keep a line's details there, not here.
+- The repository is public: never put the owner's notes, or pictures or text from them, in code, issues or pull requests.
+
 ## Roadmap
 
 1. Verify the built-in reader and Windows text recognition on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
