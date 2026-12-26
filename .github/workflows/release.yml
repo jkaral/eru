@@ -18,6 +18,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The website's buttons download from the newest release. Until this one has its files it counts as a
+  # pre-release, so the buttons keep giving people the one before it. `publish` turns that off again.
+  hold:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      held: ${{ steps.hold.outcome == 'success' }}
+    steps:
+      # Fails when the release's target is an older commit than the newest change to a workflow. Then the
+      # buttons don't work until the files are there, and nothing else changes.
+      - id: hold
+        continue-on-error: true
+        run: gh release edit "$TAG" --prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+
   # The `eru` program itself.
   build:
     strategy:
@@ -234,8 +254,8 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: github.event_name == 'release'
-    needs: [build, desktop, try]
+    if: ${{ !cancelled() && github.event_name == 'release' && needs.build.result == 'success' && needs.desktop.result == 'success' && needs.try.result == 'success' }}
+    needs: [hold, build, desktop, try]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -245,8 +265,15 @@ jobs:
           pattern: eru-*
           merge-multiple: true
       # Only adds files. Changing the release itself fails when its target is an older commit
-      # than the newest change to a workflow, which happened with v0.7.0.
+      # than the newest change to a workflow, which happened with v0.7.0. So that is a step of its own.
       - run: gh release upload "$TAG" eru-* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+      - if: needs.hold.outputs.held == 'true'
+        run: |
+          gh release edit "$TAG" --prerelease=false --latest || { echo "::error::The files are on $TAG, but it still counts as a pre-release. Edit it on GitHub, untick 'Set as a pre-release' and tick 'Set as the latest release'."; exit 1; }
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

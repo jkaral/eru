@@ -62,7 +62,7 @@
       <ul>
         <li><svg class="px"><use href="#px-pen"/></svg><span><b>Answers in your words.</b> Your handwriting, sketches and diagrams, not a generic explanation</span></li>
         <li><svg class="px"><use href="#plant1"/></svg><span><b>Nothing left to wilt.</b> eru tells you which notebook you haven’t opened for too long</span></li>
-        <li><svg class="px"><use href="#px-laptop"/></svg><span><b>Your notes stay yours.</b> eru runs on your computer and never changes your files</span></li>
+        <li><svg class="px"><use href="#px-laptop"/></svg><span><b>Your notes stay yours.</b> eru runs on your computer and never changes your files. Your AI app only gets the pages it looks up</span></li>
       </ul>
     </div>
   </section>
@@ -143,14 +143,14 @@
 </div></section>
 
 <section class="see">
-  <h2>See it on real pages</h2>
+  <h2>See eru at work</h2>
   <div class="scene dusk film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search, the handwritten page it finds, the Review page with its plants, and the AI Apps page"></video></div>
   <p>The film shows eru with made-up notes.</p>
 </section>
 
 <section class="get" id="download">
-  <div class="gethead"><h2>Get eru on your computer</h2><p>It’s free, and takes about ten minutes. <span class="live">Tick things off as you go, and your place is saved in this browser.</span></p></div>
-  <div class="send" id="send" hidden><div><h3>You’re on a phone or tablet</h3><p>eru runs on a computer. Send yourself this page and open it there.</p></div><div><button class="pill big" type="button">Send me the link</button><p role="status"></p></div></div>
+  <div class="gethead"><h2>Get eru on your computer</h2><p>It’s free, and takes about ten minutes, plus the time your first backup needs. You need an AI app on your computer, such as Claude Desktop, ChatGPT or Cursor. Their websites can’t reach your notes. <span class="live">Tick things off as you go, and your place is saved in this browser.</span></p></div>
+  <div class="send" id="send" hidden><div><h3>You’re on a phone or tablet</h3><p>eru runs on a computer. Send yourself this page and open it there. If you write on this one, you can already do the second step below: turn on backup in your note app.</p></div><div><button class="pill big" type="button">Send me the link</button><p role="status"></p></div></div>
   <div class="guide">
     <aside>
       <div class="seg" id="seg" role="radiogroup" aria-label="Your computer"><i></i><button role="radio" data-os="win">Windows</button><button role="radio" data-os="mac">Mac</button><button role="radio" data-os="linux">Linux</button></div>
@@ -166,16 +166,16 @@
           <p data-for="win">Open <code>eru-windows-setup.exe</code> from Downloads and follow the steps. Windows may say it protected your PC, because eru isn’t code-signed yet. Choose More info, then Run anyway.</p>
           <p data-for="mac">Open <code>eru-macos.dmg</code> from Downloads and drag eru into Applications.</p>
           <div data-for="linux"><p>Install it from a terminal.</p><pre><code>sudo apt install ~/Downloads/eru-linux-x64.deb</code></pre></div></div></li>
+        <li><button role="checkbox" aria-checked="false" aria-label="Done: turn on backup" id="s3"><svg><use href="#tick"/></svg></button><div><h4>Turn on backup in your note app</h4>
+          <details open><summary>Goodnotes</summary><p>On your iPad, open the menu in the top right corner, then Cloud &amp; Backup, Automatic Backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format. Keep Goodnotes on the screen until the first backup is done.</p></details>
+          <details><summary>Notability</summary><p>Settings, Auto-backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format.</p></details>
+          <details><summary>Obsidian, Logseq or Notable</summary><p>Nothing to do. Your notes are already in a folder.</p></details>
+          <p>For Goodnotes and Notability, also install the desktop app of the cloud service you chose, so the files reach your computer.</p></div></li>
         <li><button role="checkbox" aria-checked="false" aria-label="Done: open eru" id="s2"><svg><use href="#tick"/></svg></button><div><h4>Open eru</h4>
           <p data-for="win">Find eru in the Start menu. It opens in its own window.</p>
           <p data-for="mac">Open eru from Applications. macOS will block it the first time, because eru isn’t signed with Apple yet. Close the message, open System Settings, then Privacy &amp; Security, scroll down and choose Open Anyway.</p>
           <p data-for="linux">Find eru in your list of apps. It opens in its own window.</p></div></li>
-        <li><button role="checkbox" aria-checked="false" aria-label="Done: turn on backup" id="s3"><svg><use href="#tick"/></svg></button><div><h4>Turn on backup in your note app</h4>
-          <details open><summary>Goodnotes</summary><p>Settings, Cloud &amp; Backup, Auto-Backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format.</p></details>
-          <details><summary>Notability</summary><p>Settings, Auto-backup. Choose Google Drive, Dropbox or OneDrive, and PDF as the format.</p></details>
-          <details><summary>Obsidian, Logseq or Notable</summary><p>Nothing to do. Your notes are already in a folder.</p></details>
-          <p>For cloud backups, install that service’s desktop app so the files reach your computer.</p></div></li>
-        <li><button role="checkbox" aria-checked="false" aria-label="Done: answer eru’s questions" id="s4"><svg><use href="#tick"/></svg></button><div><h4>Answer eru’s questions</h4><p>The first time it opens, eru asks where your notes are, what you’re studying and how you like to learn. It suggests the folders it finds. If you write by hand, also open Settings and press Download handwriting reader (1 GB, once).</p></div></li>
+        <li><button role="checkbox" aria-checked="false" aria-label="Done: answer eru’s questions" id="s4"><svg><use href="#tick"/></svg></button><div><h4>Answer eru’s questions</h4><p>The first time it opens, eru asks where your notes are, what you’re studying and how you like to learn. It suggests the folders it finds. If you write by hand, press Get the reader on the dashboard afterwards (1 GB, once).</p></div></li>
         <li><button role="checkbox" aria-checked="false" aria-label="Done: connect your AI app" id="s5"><svg><use href="#tick"/></svg></button><div><h4>Connect your AI app</h4><p>It’s eru’s last question, and it’s on the AI Apps page too. Press Connect next to Claude Desktop, ChatGPT, Cursor, Claude Code or VS Code. Quit that app fully, open it again, and ask: “What should I study today? Use eru.”</p></div></li>
       </ol>
       <p class="yay" role="status" id="yay"></p>
