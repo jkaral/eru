@@ -39,42 +39,52 @@ $image.Save("$PWD\screenshot.png")
 
 # With "Keep eru running" on, closing the window leaves eru and it starts with Windows.
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+# Not MainWindowHandle: the app also has a window of its own that nobody sees.
+Add-Type -Namespace Eru -Name Windows -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr a, IntPtr b);
+'@
+function Get-Window {
+    $w = [Eru.Windows]::FindWindowW([NullString]::Value, 'eru')
+    if ($w -ne [IntPtr]::Zero -and [Eru.Windows]::IsWindowVisible($w)) { $w }
+}
 function Starts-With-Windows { (Get-ItemProperty $run -ErrorAction SilentlyContinue).eru }
 function Set-Always-On($on) {
     $body = @{ on = $on } | ConvertTo-Json
     Invoke-WebRequest "http://127.0.0.1:$port/api/always-on" -Method Post -ContentType 'application/json' -Body $body | Out-Null
     Start-Sleep 3
 }
-if (Starts-With-Windows) { throw 'eru starts with Windows without being asked to' }
+$problems = @()
+if (Starts-With-Windows) { $problems += 'eru starts with Windows without being asked to' }
 Set-Always-On $true
-if ((Starts-With-Windows) -ne "`"$dir\eru-app.exe`" --hidden") { throw "wrong start command: $(Starts-With-Windows)" }
-$app.Refresh()
-if (-not $app.CloseMainWindow()) { throw 'there is no window to close' }
+if ((Starts-With-Windows) -ne "`"$dir\eru-app.exe`" --hidden") { $problems += "wrong start command: $(Starts-With-Windows)" }
+$window = Get-Window
+if (-not $window) { throw 'there is no window to close' }
+$WM_CLOSE = 0x10
+[Eru.Windows]::PostMessageW($window, $WM_CLOSE, 0, 0) | Out-Null
 Start-Sleep 5
-$app.Refresh()
-if ($app.HasExited) { throw 'closing the window stopped the app' }
+if ($app.HasExited) { $problems += 'closing the window stopped the app' }
 (Invoke-WebRequest "http://127.0.0.1:$port/api/state").StatusCode
-if ($app.MainWindowHandle -ne 0) { throw 'the window is still there' }
+if (Get-Window) { $problems += 'the window is still there' }
 # Opening eru again shows it.
 Start-Process "$dir\eru-app.exe"
 Start-Sleep 8
-$app.Refresh()
-if ($app.MainWindowHandle -eq 0) { throw 'the window did not come back' }
+if (-not (Get-Window)) { $problems += 'the window did not come back' }
 # The way Windows starts it: no window.
 Stop-Process -Id $app.Id -Force
 Start-Sleep 2
 $app = Start-Process "$dir\eru-app.exe" -ArgumentList '--hidden' -PassThru
 Start-Sleep 10
-$app.Refresh()
-if ($app.HasExited) { throw 'eru did not stay after a hidden start' }
-if ($app.MainWindowHandle -ne 0) { throw 'a hidden start showed a window' }
+if ($app.HasExited) { $problems += 'eru did not stay after a hidden start' }
+if (Get-Window) { $problems += 'a hidden start showed a window' }
 $server = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='eru.exe'"
 $port = (Get-NetTCPConnection -State Listen -OwningProcess $server.ProcessId).LocalPort
 # Turned off without a window: nothing is left.
 Set-Always-On $false
-if (Starts-With-Windows) { throw 'eru still starts with Windows' }
-if (-not $app.HasExited) { throw 'the app stayed although it was turned off' }
-if (Get-Process eru -ErrorAction SilentlyContinue) { throw 'eru kept running after it was turned off' }
+if (Starts-With-Windows) { $problems += 'eru still starts with Windows' }
+if (-not $app.HasExited) { $problems += 'the app stayed although it was turned off' }
+if (Get-Process eru -ErrorAction SilentlyContinue) { $problems += 'eru kept running after it was turned off' }
 
 # Ending the app by force may not leave eru running either. Uninstalling has to clean up.
 $app = Start-Process "$dir\eru-app.exe" -PassThru
@@ -101,4 +111,5 @@ if (-not (Starts-With-Windows)) { throw 'the update turned off starting with Win
 Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
 Start-Sleep 5
 if (Test-Path "$dir\eru.exe") { throw 'eru.exe is still there after uninstalling' }
-if (Starts-With-Windows) { throw 'uninstalling left the entry that starts eru' }
+if (Starts-With-Windows) { $problems += 'uninstalling left the entry that starts eru' }
+if ($problems) { $problems | ForEach-Object { Write-Host "PROBLEM: $_" }; exit 1 }
