@@ -11,6 +11,7 @@ the owner's Claude project files under `reader-test/`, never in this repository 
 
 1. Read every page with the reader eru uses now and with the change, on the same computer. Note the computer, the model,
    the picture width and the number of threads. `eru reader test <file> --page N` shows the text and time for one page.
+   The readings saved as `REAL-*` in the results folder come from the build in pull request 13; compare later changes with those.
 2. Score them: `python3 factory/score.py <correct text> <reading> [<reading> ...]`. It gives the share of the page's words found,
    and how many extra words the reading has.
 3. Compare each reading with the page yourself. The score ignores word order, so it misses reversed statements and jumbled columns.
@@ -56,3 +57,4 @@ More accurate but slower or heavier is a judgment call: show both numbers and as
 
 - eru runs on the user's computer, with no cloud APIs.
 - No long test runs on the owner's laptop (2026-12-26).
+- Switch the built-in reader to LightOnOCR-3, and read the pages with the worst text first (2026-12-26, pull request 13).
