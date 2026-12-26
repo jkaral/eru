@@ -994,6 +994,7 @@ function drawSetup() {
   $('#newpath').onkeydown = (e) => { if (e.key === 'Enter') $('#addPath').click(); };
   $('#idxBtn').onclick = () => act('/api/index', {});
   $('#replan').onclick = () => welcome(1, true);
+  $('#rerun').onclick = () => welcome();
   $('#books').ontoggle = (e) => { booksOpen = e.target.open; };
   $('#bookFilter').oninput = (e) => { bookFilter = e.target.value; bookRows(); };
   bookRows(); if (scrolled) $('#bookRows').scrollTop = scrolled;
