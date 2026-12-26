@@ -26,7 +26,9 @@ Main jobs are a mix of bugs and improvements a student would notice, and bugs ha
 1. A bug that loses notes or progress, shows them wrong, or lets something else reach them always goes first.
 2. Then finish the main job already started. There is no size limit: a big job can take several nights. It stays on its branch,
    with a note on its issue saying what is done and what comes next.
-3. Then the bug that hurts students most. After two bugs in a row as main jobs, the next one is the improvement a student would
+3. Then the issue labelled `first`. The owner put it there, which is also the yes to build it, within the limits it lists. Do one
+   part at a time, and make every other main job one from step 4, so that it doesn't take over. Only the owner sets this label.
+4. Then the bug that hurts students most. After two bugs in a row as main jobs, the next one is the improvement a student would
    notice most, so that there is always a mix.
 
 Improvements here make something eru already does better, such as reading more words correctly. New features are ideas (below).
