@@ -625,6 +625,8 @@ struct PlanArg {
     minutes: Option<i64>,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    settled: bool,
 }
 
 /// Save what the user studies and how. This also ends the first-run questions.
@@ -644,6 +646,7 @@ fn set_plan(body: &str) -> Result<Value> {
     change_config(|cfg| {
         cfg.plan = Plan {
             onboarded: true,
+            settled: arg.settled || cfg.plan.settled,
             style: arg.style,
             areas,
         };

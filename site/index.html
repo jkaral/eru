@@ -6,7 +6,7 @@
 <title>eru</title>
 <meta name="description" content="eru reads your Goodnotes, Notability and Obsidian notes on your own computer, so the AI agents you use can look things up in them. Free for Windows, macOS and Linux.">
 <meta name="theme-color" content="#ffffff">
-<meta property="og:title" content="Your handwritten notes, for any AI agent">
+<meta property="og:title" content="Your AI has never read your notes">
 <meta property="og:description" content="eru reads your class notes on your own computer, so the AI agents you use can look things up in them.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jkaral.github.io/eru/">
@@ -24,7 +24,6 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="e" viewBox="0 0 40 40"><path d="M7.5 21.5h22.2c1.6-7.200-2.300-12.500-9-12.500-7.200 0-13.200 5.600-13.200 13 0 6 4.200 9.500 10.200 9.500 4 0 7.300-1.300 10-3.800" fill="none" stroke="currentColor" stroke-width="6.500" stroke-linejoin="round" transform="skewX(-10) translate(4 0)"/></symbol>
   <symbol id="down" viewBox="0 0 16 16"><path d="M8 2.500v10.500M3.800 9 8 13.200 12.200 9"/></symbol>
   <symbol id="cal" viewBox="0 0 16 16"><path d="M2.500 4.500a1.500 1.500 0 0 1 1.500-1.500h8a1.500 1.500 0 0 1 1.500 1.500v7.500a1.500 1.500 0 0 1-1.500 1.500H4A1.500 1.500 0 0 1 2.500 12zM2.500 6.500h11M5.500 1.500v2.500M10.500 1.500v2.500"/></symbol>
   <symbol id="page" viewBox="0 0 16 16"><path d="M4 1.800h5l3.500 3.500v8.900H4zM9 1.800v3.500h3.500"/></symbol>
@@ -36,19 +35,13 @@
   <symbol id="plant0" viewBox="0 0 16 16"><path fill="#f7a8bd" d="M6 0h3v1h-3zM5 1h1v1h-1zM9 1h1v1h-1zM12 1h2v1h-2zM5 2h1v1h-1zM9 2h1v1h-1zM11 2h1v1h-1zM14 2h1v1h-1zM5 3h1v1h-1zM9 3h1v1h-1zM11 3h1v1h-1zM14 3h1v1h-1zM6 4h3v1h-3zM12 4h2v1h-2z"/><path fill="#d6315b" d="M6 1h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM6 3h3v1h-3z"/><path fill="#f5c02e" d="M7 2h1v1h-1zM12 2h2v1h-2zM12 3h2v1h-2z"/><path fill="#2f9e6b" d="M2 4h2v1h-2zM1 5h4v1h-4zM7 5h1v1h-1zM11 5h2v1h-2zM2 6h4v1h-4zM7 6h1v1h-1zM10 6h4v1h-4zM4 7h4v1h-4zM9 7h3v1h-3zM7 8h3v1h-3z"/><path fill="#11694a" d="M6 8h1v1h-1zM7 9h2v1h-2zM7 10h2v1h-2z"/><path fill="#a4552e" d="M3 11h10v1h-10zM5 15h6v1h-6z"/><path fill="#c9713f" d="M3 12h10v1h-10zM4 13h8v1h-8zM4 14h8v1h-8z"/></symbol>
   <symbol id="px-pen" viewBox="0 0 16 16"><path fill="#d6315b" d="M12 1h2v1h-2zM11 2h4v1h-4zM11 3h4v1h-4zM12 4h2v1h-2z"/><path fill="#d5d6e0" d="M10 3h1v1h-1zM11 4h1v1h-1zM12 5h1v1h-1z"/><path fill="#f5c02e" d="M9 4h2v1h-2zM8 5h4v1h-4zM7 6h4v1h-4zM6 7h4v1h-4zM5 8h4v1h-4zM4 9h4v1h-4zM4 10h3v1h-3zM5 11h1v1h-1z"/><path fill="#f0782b" d="M11 6h1v1h-1zM10 7h1v1h-1zM9 8h1v1h-1zM8 9h1v1h-1zM7 10h1v1h-1zM6 11h1v1h-1z"/><path fill="#8b7355" d="M3 10h1v1h-1zM3 11h2v1h-2zM3 12h3v1h-3z"/><path fill="#0a0b10" d="M2 12h1v1h-1zM2 13h2v1h-2z"/><path fill="#1650d2" d="M1 15h10v1h-10z"/></symbol>
   <symbol id="px-laptop" viewBox="0 0 16 16"><path fill="#0a2a8c" d="M2 2h12v1h-12zM2 3h1v1h-1zM13 3h1v1h-1zM2 4h1v1h-1zM13 4h1v1h-1zM2 5h1v1h-1zM13 5h1v1h-1zM2 6h1v1h-1zM13 6h1v1h-1zM2 7h1v1h-1zM13 7h1v1h-1zM2 8h1v1h-1zM13 8h1v1h-1zM2 9h1v1h-1zM13 9h1v1h-1zM2 10h12v1h-12z"/><path fill="#1650d2" d="M3 3h10v1h-10zM3 4h1v1h-1zM6 4h7v1h-7zM3 5h10v1h-10zM3 6h1v1h-1zM9 6h4v1h-4zM3 7h10v1h-10zM3 8h1v1h-1zM11 8h2v1h-2zM3 9h10v1h-10z"/><path fill="#8fb0fa" d="M4 4h2v1h-2z"/><path fill="#ffffff" d="M4 6h5v1h-5zM4 8h7v1h-7z"/><path fill="#d5d6e0" d="M1 11h14v1h-14z"/><path fill="#8b8e9b" d="M0 12h16v1h-16z"/></symbol>
-  <symbol id="px-folder" viewBox="0 0 16 16"><path fill="#f0782b" d="M1 2h5v1h-5zM1 3h1v1h-1zM6 3h1v1h-1zM1 4h1v1h-1zM7 4h8v1h-8zM1 5h1v1h-1zM14 5h1v1h-1zM1 6h1v1h-1zM14 6h1v1h-1zM1 7h1v1h-1zM14 7h1v1h-1zM1 8h1v1h-1zM14 8h1v1h-1zM1 9h1v1h-1zM14 9h1v1h-1zM1 10h1v1h-1zM14 10h1v1h-1zM1 11h1v1h-1zM14 11h1v1h-1zM1 12h14v1h-14z"/><path fill="#f5c02e" d="M2 3h4v1h-4zM2 4h5v1h-5zM2 5h12v1h-12zM2 6h12v1h-12zM2 7h1v1h-1zM13 7h1v1h-1zM2 8h12v1h-12zM2 9h12v1h-12zM2 10h12v1h-12zM2 11h12v1h-12z"/><path fill="#ffffff" d="M3 7h10v1h-10z"/></symbol>
-  <symbol id="px-graph" viewBox="0 0 16 16"><path fill="#f0782b" d="M6 1h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM6 3h3v1h-3zM5 4h1v1h-1zM9 4h2v1h-2zM4 5h1v1h-1zM11 5h1v1h-1zM1 6h3v1h-3zM12 6h3v1h-3zM1 7h1v1h-1zM3 7h1v1h-1zM12 7h1v1h-1zM14 7h1v1h-1zM1 8h3v1h-3zM12 8h3v1h-3z"/><path fill="#ffffff" d="M7 2h1v1h-1zM2 7h1v1h-1zM13 7h1v1h-1zM7 13h1v1h-1z"/><path fill="#0a2a8c" d="M7 4h1v1h-1zM7 5h1v1h-1zM7 6h1v1h-1zM7 7h1v1h-1zM7 8h1v1h-1zM4 9h1v1h-1zM7 9h1v1h-1zM11 9h1v1h-1zM4 10h1v1h-1zM7 10h1v1h-1zM10 10h1v1h-1zM5 11h1v1h-1zM7 11h1v1h-1zM9 11h1v1h-1z"/><path fill="#1650d2" d="M6 12h3v1h-3zM6 13h1v1h-1zM8 13h1v1h-1zM6 14h3v1h-3z"/></symbol>
-  <symbol id="px-weak" viewBox="0 0 16 16"><path fill="#d6315b" d="M2 3h4v1h-4zM10 3h4v1h-4zM1 4h2v1h-2zM5 4h2v1h-2zM9 4h2v1h-2zM13 4h2v1h-2zM1 5h2v1h-2zM5 5h2v1h-2zM9 5h2v1h-2zM13 5h2v1h-2zM5 6h2v1h-2zM13 6h2v1h-2zM4 7h2v1h-2zM12 7h2v1h-2zM3 8h2v1h-2zM11 8h2v1h-2zM3 9h2v1h-2zM11 9h2v1h-2zM3 11h2v1h-2zM11 11h2v1h-2zM3 12h2v1h-2zM11 12h2v1h-2z"/></symbol>
-  <symbol id="px-bars" viewBox="0 0 16 16"><path fill="#f0782b" d="M11 1h2v1h-2zM11 2h2v1h-2zM11 3h2v1h-2zM11 4h2v1h-2zM11 5h2v1h-2zM11 6h2v1h-2zM11 7h2v1h-2zM11 8h2v1h-2zM11 9h2v1h-2zM11 10h2v1h-2zM11 11h2v1h-2zM11 12h2v1h-2zM11 13h2v1h-2z"/><path fill="#1650d2" d="M5 3h2v1h-2zM5 4h2v1h-2zM5 5h2v1h-2zM5 6h2v1h-2zM14 6h2v1h-2zM5 7h2v1h-2zM14 7h2v1h-2zM2 8h2v1h-2zM5 8h2v1h-2zM14 8h2v1h-2zM2 9h2v1h-2zM5 9h2v1h-2zM14 9h2v1h-2zM2 10h2v1h-2zM5 10h2v1h-2zM8 10h2v1h-2zM14 10h2v1h-2zM2 11h2v1h-2zM5 11h2v1h-2zM8 11h2v1h-2zM14 11h2v1h-2zM2 12h2v1h-2zM5 12h2v1h-2zM8 12h2v1h-2zM14 12h2v1h-2zM2 13h2v1h-2zM5 13h2v1h-2zM8 13h2v1h-2zM14 13h2v1h-2z"/><path fill="#0a2a8c" d="M1 14h15v1h-15z"/></symbol>
-  <symbol id="px-book" viewBox="0 0 16 16"><path fill="#0a2a8c" d="M1 2h6v1h-6zM8 2h7v1h-7zM1 3h1v1h-1zM7 3h1v1h-1zM14 3h1v1h-1zM1 4h1v1h-1zM8 4h1v1h-1zM14 4h1v1h-1zM1 5h1v1h-1zM8 5h1v1h-1zM14 5h1v1h-1zM1 6h1v1h-1zM8 6h1v1h-1zM14 6h1v1h-1zM1 7h1v1h-1zM8 7h1v1h-1zM14 7h1v1h-1zM1 8h1v1h-1zM8 8h1v1h-1zM14 8h1v1h-1zM1 9h1v1h-1zM8 9h1v1h-1zM14 9h1v1h-1zM1 10h1v1h-1zM8 10h1v1h-1zM14 10h1v1h-1zM1 11h14v1h-14zM8 12h1v1h-1z"/><path fill="#ffffff" d="M2 3h5v1h-5zM8 3h6v1h-6zM2 4h1v1h-1zM7 4h1v1h-1zM9 4h1v1h-1zM13 4h1v1h-1zM2 5h6v1h-6zM9 5h5v1h-5zM2 6h1v1h-1zM6 6h2v1h-2zM9 6h1v1h-1zM13 6h1v1h-1zM2 7h6v1h-6zM9 7h5v1h-5zM2 8h1v1h-1zM7 8h1v1h-1zM9 8h1v1h-1zM13 8h1v1h-1zM2 9h6v1h-6zM9 9h5v1h-5zM2 10h6v1h-6zM9 10h5v1h-5z"/><path fill="#8fb0fa" d="M3 4h4v1h-4zM10 4h3v1h-3zM3 6h3v1h-3zM10 6h3v1h-3zM3 8h4v1h-4zM10 8h3v1h-3z"/><path fill="#1650d2" d="M2 12h6v1h-6zM9 12h5v1h-5z"/></symbol>
-  <symbol id="px-pe" viewBox="0 0 16 16"><path fill="#ffffff" d="M7 1h6v1h-6zM6 2h8v1h-8zM4 3h11v1h-11zM3 4h6v1h-6zM11 4h5v1h-5zM2 5h5v1h-5zM13 5h3v1h-3zM2 6h4v1h-4zM13 6h3v1h-3zM1 7h4v1h-4zM13 7h3v1h-3zM1 8h15v1h-15zM1 9h15v1h-15zM0 10h15v1h-15zM0 11h4v1h-4zM12 11h1v1h-1zM0 12h4v1h-4zM10 12h4v1h-4zM1 13h13v1h-13zM1 14h11v1h-11zM3 15h7v1h-7z"/></symbol>
-  <symbol id="go" viewBox="0 0 16 16"><path d="M2.500 8h10.500M9 3.800 13.200 8 9 12.200"/></symbol>
+  <symbol id="px-pe" viewBox="0 0 16 16"><path fill="currentColor" d="M7 1h6v1h-6zM6 2h8v1h-8zM4 3h11v1h-11zM3 4h6v1h-6zM11 4h5v1h-5zM2 5h5v1h-5zM13 5h3v1h-3zM2 6h4v1h-4zM13 6h3v1h-3zM1 7h4v1h-4zM13 7h3v1h-3zM1 8h15v1h-15zM1 9h15v1h-15zM0 10h15v1h-15zM0 11h4v1h-4zM12 11h1v1h-1zM0 12h4v1h-4zM10 12h4v1h-4zM1 13h13v1h-13zM1 14h11v1h-11zM3 15h7v1h-7z"/></symbol>
 </svg>
 
 <header class="nav" id="nav"><div>
-  <a class="brand" href="#top" aria-label="eru, back to top"><svg><use href="#e"/></svg>eru</a>
-  <nav aria-label="Main"><a href="#how">How it works</a><a href="#features">Features</a><a href="#connect">AI apps</a><a href="#questions">Questions</a></nav>
-  <span class="ends"><a class="pill line" href="https://github.com/jkaral/eru">GitHub</a><a class="pill quiet" href="#download">Download</a></span>
+  <a class="brand" href="#top" aria-label="eru, back to top"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg></a>
+  <nav aria-label="Main"><a href="#why">Why eru</a><a href="#how">What it does</a><a href="#connect">Try it</a><a href="#questions">Questions</a></nav>
+  <span class="ends"><a class="pill quiet" href="#download">Download</a></span>
 </div></header>
 
 <main id="main">
@@ -56,20 +49,20 @@
   <section class="hero">
     <div class="collage" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"><svg viewBox="0 0 380 190"><g fill="none" stroke="#fff" stroke-opacity=".5"><path d="M40 160 92 118 150 132 206 74 262 92 334 28"/></g><g fill="#fff"><circle cx="40" cy="160" r="7"/><circle cx="92" cy="118" r="11"/><circle cx="150" cy="132" r="6"/><circle cx="206" cy="74" r="15"/><circle cx="262" cy="92" r="7"/><circle cx="334" cy="28" r="10"/></g></svg></i><i class="c4"><span>eru</span></i></div>
     <div class="say">
-      <h1>Your handwritten notes, for any AI agent</h1>
-      <p>eru reads your class notes on your own computer, <br>so the AI agents you use can look things up in them.</p>
+      <h1>Your AI has never read your notes</h1>
+      <p>So it answers like a textbook. eru reads your handwriting <br>on your own computer, and lets your AI apps answer <br>from what you wrote in class.</p>
       <a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
-      <small>For Windows, macOS and Linux. Open source.</small>
+      <small>Windows, macOS and Linux. No account. Open source.</small>
     </div>
   </section>
 
-  <section class="ledger">
+  <section class="ledger" id="why">
     <div>
-      <h2>Keep writing by hand. eru does the reading.</h2>
+      <h2>You took the notes. Get something back for it.</h2>
       <ul>
-        <li><svg class="px"><use href="#px-pen"/></svg><span>Reads <b>handwriting, sketches and diagrams</b> as well as typed text</span></li>
-        <li><svg class="px"><use href="#px-laptop"/></svg><span><b>Runs on your computer.</b> There is no eru account and no eru server</span></li>
-        <li><svg class="px"><use href="#px-folder"/></svg><span>Works with <b>Goodnotes, Notability, Obsidian</b> and any folder of PDFs</span></li>
+        <li><svg class="px"><use href="#px-pen"/></svg><span><b>Answers in your words.</b> Your handwriting, sketches and diagrams, not a generic explanation</span></li>
+        <li><svg class="px"><use href="#plant1"/></svg><span><b>Nothing left to wilt.</b> eru tells you which notebook you haven’t opened for too long</span></li>
+        <li><svg class="px"><use href="#px-laptop"/></svg><span><b>Your notes stay yours.</b> eru runs on your computer and never changes your files</span></li>
       </ul>
     </div>
   </section>
@@ -109,11 +102,10 @@
     <div class="belt back"><ul><li><i><img src="img/logos/claude.svg" alt="" width="30" height="30"></i>Claude</li><li><i><img src="img/logos/openai.svg" alt="" width="30" height="30"></i>ChatGPT</li><li><i><img src="img/logos/cursor.svg" alt="" width="30" height="30"></i>Cursor</li><li><i><img src="img/logos/visualstudiocode.svg" alt="" width="30" height="30"></i>VS Code</li><li><i><img src="img/logos/githubcopilot.svg" alt="" width="30" height="30"></i>GitHub Copilot</li><li><i><img src="img/logos/microsoftonedrive.svg" alt="" width="30" height="30"></i>OneDrive</li><li><i><img src="img/logos/icloud.svg" alt="" width="30" height="30"></i>iCloud Drive</li></ul></div>
     <p>All names and logos belong to their owners. eru is independent and not affiliated with them.</p>
   </section>
-  <button class="hold" id="hold" type="button" aria-label="Pause the moving headline and logos" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path class="ii" d="M5.500 3.500v9M10.500 3.500v9"/><path class="tri" d="M5 3l8 5-8 5z"/></svg></button>
 </div>
 
 <section class="how" id="how">
-  <h2>eru helps while you write, ask and review.</h2>
+  <h2>Write, ask, review. eru does the part in between.</h2>
   <div class="steps">
     <nav aria-label="Steps" id="tabs"><a href="#write">While you write</a><a href="#ask">When you ask</a><a href="#review">Before the exam</a></nav>
     <div>
@@ -139,56 +131,25 @@
   </div>
 </section>
 
-<section class="band">
-  <div><h2>Ask your own notes</h2></div>
-  <div class="ask"><p><span id="type">What did I study this week, and what haven’t I reviewed in a while?</span><i></i></p><span class="src"><svg><use href="#page"/></svg><b id="src">All your notebooks</b></span></div>
-</section>
-
-<section class="dark">
-  <h2>Questions only your notes can answer</h2>
-  <p>Type them into any AI agent you have connected to eru.</p>
-  <div class="cards" id="cards" tabindex="0" role="region" aria-label="Example questions">
-    <figure><small>Computer science</small><blockquote>Implement Dijkstra the way I wrote it in my algorithms notes.</blockquote><figcaption><b>Finds the page</b>and sends your diagram with it</figcaption><svg class="px"><use href="#px-graph"/></svg></figure>
-    <figure><small>Any subject</small><blockquote>Quiz me on the pages I marked with question marks.</blockquote><figcaption><b>Finds weak spots</b>and saves how well you knew each one</figcaption><svg class="px"><use href="#px-weak"/></svg></figure>
-    <figure><small>Sunday evening</small><blockquote>What did I study this week, and what have I left alone?</blockquote><figcaption><b>Reads your study history</b>by notebook and by day</figcaption><svg class="px"><use href="#px-bars"/></svg></figure>
-    <figure><small>Biology</small><blockquote>Make flashcards from my notes on cell respiration.</blockquote><figcaption><b>Uses your wording</b>and names the page it came from</figcaption><svg class="px"><use href="#px-book"/></svg></figure>
-  </div>
-  <div class="arrows"><button aria-label="Previous question" data-d="-1"><svg><use href="#go"/></svg></button><button aria-label="Next question" data-d="1"><svg><use href="#go"/></svg></button></div>
-</section>
-
-<section class="feat" id="features">
-  <h2>Works with the notes you already have</h2>
-  <a class="pill ink" href="#download">Download for free <svg><use href="#down"/></svg></a>
-
-  <article><h3>Get back the page you wrote</h3><p>Search for something you half remember, and eru shows you the page itself, drawings and all. Turn on search by meaning, a 37 MB download, to find pages that say it in other words. It works best in English. The film shows eru with made-up notes.</p>
-    <div class="scene dusk film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search, the handwritten page it finds, the Review page with its plants, and the AI Apps page"></video></div></article>
-
-  <article><h3>It can read your handwriting</h3><p>A reader built into eru turns each page into text you can search. It’s a one-time 1.9 GB download, and a page takes roughly 10 to 40 seconds depending on your computer. Until you get it, eru uses the text recognition in Windows or macOS. That is rough on Windows, and skips diagrams on a Mac.</p>
-    <div class="tiles two"><div class="scene alps"><div class="win crop"><span class="dots"><i></i><i></i><i></i></span><h3>Physics, page 7</h3><div class="hand"><p>F = ma → a = F / m</p><p>work = force × distance</p><p>only if same direction!!</p></div></div><div class="win over"><small>What eru read</small><p>F = ma, so a = F / m</p><p>work = force × distance</p><p>only if same direction!!</p></div></div><div class="tile lakebg"><b class="mark"><svg><use href="#e"/></svg></b></div></div></article>
-
-  <article><h3>Any app that saves to a folder</h3><p>Goodnotes and Notability back up as PDFs. Obsidian, Logseq and Notable are already folders. Turn it on once and leave it.</p>
-    <div class="tiles bone"><span>Goodnotes<small>PDF backup</small></span><span>Notability<small>PDF backup</small></span><span>Obsidian<small>Your vault</small></span><span>Any folder<small>PDF, Markdown</small></span></div></article>
-
-  <article><h3>See how each course is going</h3><p>What matters most to you, and what you were shaky on, comes back sooner. Your notebooks also become lessons you can plan, give a date and tick off. Study time is estimated from when your notes change.</p>
-    <div class="scene lake shot"><img src="img/dashboard.webp" width="1920" height="1520" loading="lazy" alt="eru’s Review page, titled What to look at next, with a pixel plant for each made-up course and notebooks ranked by how long they haven’t been opened"></div></article>
-
-  <article><h3>You decide who sees your notes</h3><p>eru keeps its index on your computer and never changes your files. When you ask a question, the AI app you chose receives the pages it looks up, and that app’s privacy terms apply to them. <a href="privacy.html">Read more about privacy</a></p>
-    <div class="scene dusk keep"><ul><li><b>Your note files</b><span>Read, never changed</span></li><li><b>The search index</b><span>On your computer</span></li><li><b>Handwriting reading</b><span>On your computer</span></li><li><b>Pages you ask about</b><span>Shared with your AI app</span></li></ul></div></article>
-</section>
-
 <section class="paper" id="connect"><div>
   <h2>One click to connect your AI app</h2>
-  <article><h3>Stop pasting your notes into chat</h3><p>MCP is how AI apps talk to tools on your computer. Press Connect on eru’s AI Apps page, restart the app, and it can look things up by itself. Ask it to quiz you, and it saves how sure you were of each topic. AI Apps shows how that changes, counts your chats and lists what was looked up.</p></article>
+  <article><h3>Try it. Press an app below.</h3><p>The Connect button in eru works like this. Press it, restart the app, and it can look things up in your notes by itself. No more pasting pages into a chat.</p></article>
   <div class="beam" id="beam"><canvas aria-hidden="true"></canvas>
-    <ul><li><img src="img/logos/goodnotes.webp" alt="" width="24" height="24">Goodnotes</li><li><img src="img/logos/notability.svg" alt="" width="24" height="24">Notability</li><li><img src="img/logos/obsidian.svg" alt="" width="24" height="24">Obsidian</li></ul>
+    <ul aria-label="Note apps"><li><button type="button"><img src="img/logos/goodnotes.webp" alt="" width="24" height="24">Goodnotes</button></li><li><button type="button"><img src="img/logos/notability.svg" alt="" width="24" height="24">Notability</button></li><li><button type="button"><img src="img/logos/obsidian.svg" alt="" width="24" height="24">Obsidian</button></li></ul>
     <b class="mark"><svg class="px"><use href="#px-pe"/></svg><span class="vh">eru</span></b>
-    <ul><li><img src="img/logos/claude.svg" alt="" width="24" height="24">Claude Desktop</li><li><img src="img/logos/openai.svg" alt="" width="24" height="24">ChatGPT desktop</li><li><img src="img/logos/cursor.svg" alt="" width="24" height="24">Cursor</li><li><img src="img/logos/claude.svg" alt="" width="24" height="24">Claude Code</li><li><img src="img/logos/visualstudiocode.svg" alt="" width="24" height="24">VS Code</li></ul>
-    <svg class="px hand-px" viewBox="0 0 12 14" aria-hidden="true"><path fill="#0a2a8c" d="M4 0h2v1h-2zM3 1h1v1h-1zM6 1h1v1h-1zM3 2h1v1h-1zM6 2h1v1h-1zM3 3h1v1h-1zM6 3h1v1h-1zM3 4h1v1h-1zM6 4h3v1h-3zM3 5h1v1h-1zM6 5h1v1h-1zM9 5h2v1h-2zM1 6h3v1h-3zM6 6h1v1h-1zM9 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM3 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM3 8h1v1h-1zM11 8h1v1h-1zM1 9h1v1h-1zM11 9h1v1h-1zM1 10h1v1h-1zM11 10h1v1h-1zM2 11h1v1h-1zM10 11h1v1h-1zM2 12h1v1h-1zM10 12h1v1h-1zM3 13h7v1h-7z"/><path fill="#ffffff" d="M4 1h2v1h-2zM4 2h2v1h-2zM4 3h2v1h-2zM4 4h2v1h-2zM4 5h2v1h-2zM7 5h2v1h-2zM4 6h2v1h-2zM7 6h2v1h-2zM10 6h1v1h-1zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h2v1h-2zM4 8h7v1h-7zM2 9h9v1h-9zM2 10h9v1h-9zM3 11h7v1h-7zM3 12h7v1h-7z"/></svg>
-    <button type="button" aria-label="Pause the animation" hidden><svg class="px" viewBox="0 0 8 8" aria-hidden="true"><path class="ii" d="M1 1h2v6h-2zM5 1h2v6h-2z"/><path class="tri" d="M2 0h1v8h-1zM3 1h1v6h-1zM4 2h1v4h-1zM5 3h1v2h-1z"/></svg></button></div>
+    <ul aria-label="AI apps"><li><button type="button" aria-pressed="false"><img src="img/logos/claude.svg" alt="" width="24" height="24">Claude Desktop</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/openai.svg" alt="" width="24" height="24">ChatGPT desktop</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/cursor.svg" alt="" width="24" height="24">Cursor</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/claude.svg" alt="" width="24" height="24">Claude Code</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/visualstudiocode.svg" alt="" width="24" height="24">VS Code</button></li></ul>
+    <svg class="px hand-px" viewBox="0 0 12 14" aria-hidden="true"><path fill="#0a2a8c" d="M4 0h2v1h-2zM3 1h1v1h-1zM6 1h1v1h-1zM3 2h1v1h-1zM6 2h1v1h-1zM3 3h1v1h-1zM6 3h1v1h-1zM3 4h1v1h-1zM6 4h3v1h-3zM3 5h1v1h-1zM6 5h1v1h-1zM9 5h2v1h-2zM1 6h3v1h-3zM6 6h1v1h-1zM9 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM3 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM3 8h1v1h-1zM11 8h1v1h-1zM1 9h1v1h-1zM11 9h1v1h-1zM1 10h1v1h-1zM11 10h1v1h-1zM2 11h1v1h-1zM10 11h1v1h-1zM2 12h1v1h-1zM10 12h1v1h-1zM3 13h7v1h-7z"/><path fill="#ffffff" d="M4 1h2v1h-2zM4 2h2v1h-2zM4 3h2v1h-2zM4 4h2v1h-2zM4 5h2v1h-2zM7 5h2v1h-2zM4 6h2v1h-2zM7 6h2v1h-2zM10 6h1v1h-1zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h2v1h-2zM4 8h7v1h-7zM2 9h9v1h-9zM2 10h9v1h-9zM3 11h7v1h-7zM3 12h7v1h-7z"/></svg></div>
+  <div class="next"><p id="said" role="status">Press an AI app to plug it in. Press a note app to send a page.</p><a class="pill big" href="#download">Get eru for free <svg><use href="#down"/></svg></a></div>
 </div></section>
 
+<section class="see">
+  <h2>See it on real pages</h2>
+  <div class="scene dusk film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search, the handwritten page it finds, the Review page with its plants, and the AI Apps page"></video></div>
+  <p>The film shows eru with made-up notes.</p>
+</section>
+
 <section class="get" id="download">
-  <div class="gethead"><h2>Get eru on your computer</h2><p>Set aside about ten minutes. <span class="live">Tick things off as you go, and your place is saved in this browser.</span></p></div>
+  <div class="gethead"><h2>Get eru on your computer</h2><p>It’s free, and takes about ten minutes. <span class="live">Tick things off as you go, and your place is saved in this browser.</span></p></div>
   <div class="send" id="send" hidden><div><h3>You’re on a phone or tablet</h3><p>eru runs on a computer. Send yourself this page and open it there.</p></div><div><button class="pill big" type="button">Send me the link</button><p role="status"></p></div></div>
   <div class="guide">
     <aside>
@@ -226,9 +187,11 @@
   <h2>Questions</h2>
   <div>
     <details><summary>Is eru free?</summary><p>Yes. eru is open source under the MIT license, and you can read all of its code on <a href="https://github.com/jkaral/eru">GitHub</a>. Your AI app may have its own price.</p></details>
+    <details><summary>Who can see my notes?</summary><p>eru keeps its index on your computer and never changes your files. When you ask a question, the AI app you chose receives the pages it looks up, and that app’s privacy terms apply to them. <a href="privacy.html">Read more about privacy</a></p></details>
+    <details><summary>Which note apps work?</summary><p>Any app that saves to a folder. Goodnotes and Notability back up as PDFs. Obsidian, Logseq and Notable are already folders. Turn it on once and leave it.</p></details>
     <details><summary>Does it work with ChatGPT or claude.ai in the browser?</summary><p>It works with their desktop apps. The browser versions can’t reach programs on your computer. There, you can press Create Report in eru and paste the report into the chat.</p></details>
     <details><summary>Can I use it on my iPad?</summary><p>You write on the iPad as usual, and eru runs on your computer. The backup from your note app gets the pages across.</p></details>
-    <details><summary>How well does it read messy handwriting?</summary><p>Neat writing works best, and it will get some words wrong. That’s why your AI app can also get a picture of the page, to check for itself.</p></details>
+    <details><summary>How well does it read messy handwriting?</summary><p>Neat writing works best, and it will get some words wrong. That’s why your AI app can also get a picture of the page, to check for itself. eru’s own reader is a one-time 1.9 GB download, and a page takes roughly 10 to 40 seconds depending on your computer. Until you get it, eru uses the text recognition in Windows or macOS. That is rough on Windows, and skips diagrams on a Mac.</p></details>
     <details><summary>Why does my computer warn me about it?</summary><p>Windows and macOS warn about any app that hasn’t paid for a signing certificate, and eru hasn’t yet. If you’d rather not run it as is, you can <a href="https://github.com/jkaral/eru#build-from-source">build it from the source code</a>.</p></details>
     <details><summary>How do I remove it?</summary><p>Uninstall it like any other app: from Settings on Windows, by moving it to the Trash on a Mac, or with <code>sudo apt remove eru</code> on Linux. Your notes are never touched. eru’s own data stays until you <a href="privacy.html">delete its folder</a>.</p></details>
   </div>
@@ -236,7 +199,7 @@
 </main>
 
 <footer>
-  <div><p>Try it on your own notes.</p><a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
+  <div><p>Let your AI read what you wrote.</p><a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
   <nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav></div>
   <b aria-hidden="true">eru</b>
 </footer>

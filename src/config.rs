@@ -41,6 +41,9 @@ pub struct Plan {
     /// The first-run questions were answered or skipped.
     #[serde(default)]
     pub onboarded: bool,
+    /// The first steps on the dashboard were finished or hidden, so they don't come back.
+    #[serde(default)]
+    pub settled: bool,
     #[serde(default)]
     pub style: Style,
     /// What they are studying now. Empty means everything.
@@ -205,6 +208,7 @@ mod tests {
         cfg.drive = Some(DriveConfig::default());
         cfg.plan = Plan {
             onboarded: true,
+            settled: false,
             style: Style::Exam,
             areas: vec![Area {
                 name: "CS 101".into(),
