@@ -11,13 +11,14 @@ The owner decides what gets merged. The idea comes from
 
 ## A scheduled run
 
-Each run first gets the open factory pull requests mergeable again (failed checks, conflicts, review comments). Then it does one
-new job from whichever line has the most valuable problem that can be proved. It doesn't wait for earlier pull requests to be
+Each run first gets the open factory pull requests mergeable again (failed checks, conflicts, review comments). Then it does
+new jobs, each from whichever line has the most valuable problem that can be proved. It doesn't wait for earlier pull requests to be
 approved. When nothing is worth changing, it says so and stops. The owner can pause the schedule at any time.
 
-The factory works only between 1:00 and 5:00 AM in the owner's time zone, to leave the day's Claude usage to the owner. Keep a run
-economical: one job, no subagents, short command output. Unfinished work stays on its branch, with a note on its issue, for the
-next night. Check results and comments that arrive during the day wait too, unless the owner asks.
+The factory works only between 1:00 and 5:00 AM in the owner's time zone, to leave the day's Claude usage to the owner. It does as
+many jobs as fit, one after another. No new job starts after 4:15, and everything stops by 5:00. Don't waste usage: no subagents,
+short command output. Unfinished work stays on its branch, with a note on its issue, for the next night. Check results and comments
+that arrive during the day wait too, unless the owner asks.
 
 ## How a job runs
 
