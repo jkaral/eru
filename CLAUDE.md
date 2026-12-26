@@ -5,6 +5,7 @@ context AI apps can use over MCP, plus a study dashboard. Everything runs on the
 no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 **Before changing how anything looks or reads, read `DESIGN.md`** (the owner's taste; it wins over general advice).
+`STRATEGY.md` says what to build after #43 and why: the moat, the marketing and the price, with an issue for each step.
 `.agents/product-marketing.md` says who eru is for and why the website and dashboard are ordered as they are.
 
 ## Commands
