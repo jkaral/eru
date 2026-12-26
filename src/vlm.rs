@@ -1,5 +1,5 @@
-//! The built-in handwriting reader: a small vision model (Qwen3-VL 2B) run inside eru with
-//! llama.cpp. No Ollama or other install: eru downloads the model once (about 1.9 GB).
+//! The built-in handwriting reader: a small vision model (LightOnOCR-3 0.8B) run inside eru
+//! with llama.cpp. No Ollama or other install: eru downloads the model once (about 1 GB).
 
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -26,15 +26,49 @@ pub struct Model {
     projector: &'static str,
     /// What goes before and after the picture and the question.
     template: [&'static str; 2],
+    prompt: &'static str,
+    size: prep::Size,
+    /// Stored with cached results, so switching models reads pages again when they come up.
+    /// Raise the number at the end when the prompt or the size changes.
+    pub id: &'static str,
+    pub name: &'static str,
     loaded: OnceLock<std::result::Result<Loaded, String>>,
 }
 
-/// The reader eru uses (Apache-2.0, published by the Qwen team).
+/// The reader eru uses (Apache-2.0, by LightOn). It takes no question, and describes drawings.
+/// On five of the owner's pages (Dec 2026) it found more words than Qwen on four and nearly as
+/// many on the fifth, with 1.4 GB of memory instead of 3.9. The Q4 file is a little faster, but
+/// it got stuck on a maths page.
+pub static LIGHTON: Model = Model {
+    repo: "https://huggingface.co/prithivMLmods/LightOnOCR-3-0.8B-GGUF/resolve/f611481b26ba00d786491c9681c33d14a21c4835",
+    file: "LightOnOCR-3-0.8B.Q8_0.gguf",
+    projector: "LightOnOCR-3-0.8B.mmproj-bf16.gguf",
+    template: [
+        "<|im_start|>user\n",
+        "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+    ],
+    prompt: "",
+    // Its vision part is small, so it can afford a sharper picture. At 864 it misread a lot more.
+    size: prep::Size {
+        short_side: 1152.0,
+        max_tokens: 2400,
+    },
+    id: "builtin:lightonocr-3-0.8b:1",
+    name: "LightOnOCR-3 0.8B",
+    loaded: OnceLock::new(),
+};
+
+/// The reader until 0.7 (Apache-2.0, by the Qwen team). Whoever downloaded it keeps using it
+/// until they download the new one.
 pub static QWEN: Model = Model {
     repo: "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/main",
     file: "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
     projector: "mmproj-Qwen3VL-2B-Instruct-F16.gguf",
     template: ["<|im_start|>user\n", "<|im_end|>\n<|im_start|>assistant\n"],
+    prompt: crate::reader::SMALL_PROMPT,
+    size: prep::QWEN_SIZE,
+    id: "builtin:qwen3-vl-2b:2",
+    name: "Qwen3-VL 2B",
     loaded: OnceLock::new(),
 };
 
@@ -45,14 +79,17 @@ pub static GLM_OCR: Model = Model {
     file: "GLM-OCR-Q8_0.gguf",
     projector: "mmproj-GLM-OCR-Q8_0.gguf",
     template: ["[gMASK]<sop><|user|>\n", "<|assistant|>\n"],
+    prompt: "Text Recognition:",
+    size: prep::QWEN_SIZE,
+    id: "builtin:glm-ocr:1",
+    name: "GLM-OCR",
     loaded: OnceLock::new(),
 };
-pub const GLM_OCR_PROMPT: &str = "Text Recognition:";
 
-/// The longest transcription of one page, in tokens.
-const MAX_OUTPUT: usize = 1500;
+/// The longest transcription of one page, in tokens. A full page of chemistry takes 2200.
+const MAX_OUTPUT: usize = 3000;
 /// Caps how many tokens one page image becomes. `prep` normally sends well under this.
-const IMAGE_MAX_TOKENS: i32 = 1280;
+const IMAGE_MAX_TOKENS: i32 = 2600;
 
 impl Model {
     fn files(&self, data_dir: &Path) -> (PathBuf, PathBuf) {
@@ -71,14 +108,16 @@ impl Model {
     }
 }
 
-/// Has the model been downloaded?
-pub fn is_installed(data_dir: &Path) -> bool {
-    QWEN.is_installed(data_dir)
+/// The model to read with, if one has been downloaded.
+pub fn installed(data_dir: &Path) -> Option<&'static Model> {
+    [&LIGHTON, &QWEN]
+        .into_iter()
+        .find(|m| m.is_installed(data_dir))
 }
 
 /// Download the model files, reporting (bytes done, bytes total).
 pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64)) -> Result<()> {
-    QWEN.download(data_dir, progress)
+    LIGHTON.download(data_dir, progress)
 }
 
 struct Loaded {
@@ -86,13 +125,15 @@ struct Loaded {
     mtmd: Mutex<MtmdContext>,
 }
 
-/// One thread per physical core: the model keeps each core's math units busy, so a second
-/// thread on the same core only gets in the way. `ERU_READER_THREADS` overrides it.
+/// Half the physical cores. The threads wait for each other all the time without letting go of
+/// their core, so as soon as another program needs one, everything stops: with a thread on
+/// every core, a page that takes 23 seconds wasn't done after 7 minutes. This also keeps the
+/// computer usable. `ERU_READER_THREADS` overrides it.
 fn threads() -> i32 {
     std::env::var("ERU_READER_THREADS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| num_cpus::get_physical().min(16) as i32)
+        .unwrap_or_else(|| (num_cpus::get_physical() / 2).min(8) as i32)
         .max(1)
 }
 
@@ -143,17 +184,12 @@ pub struct Stats {
 }
 
 /// Transcribe one page image (PNG bytes). Blank pages give an empty text.
-pub fn read(
-    which: &'static Model,
-    data_dir: &Path,
-    png: &[u8],
-    prompt: &str,
-) -> Result<(String, Stats)> {
+pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(String, Stats)> {
     let mut stats = Stats {
         threads: threads(),
         ..Default::default()
     };
-    let Some(image) = prep::prepare(png).context("could not open page image")? else {
+    let Some(image) = prep::prepare(png, which.size).context("could not open page image")? else {
         return Ok((String::new(), stats));
     };
     let started = Instant::now();
@@ -172,7 +208,7 @@ pub fn read(
 
     let bitmap = MtmdBitmap::from_image_data(image.width as u32, image.height as u32, &image.data)
         .map_err(|e| anyhow!("could not open page image: {e}"))?;
-    let [before, after] = which.template;
+    let ([before, after], prompt) = (which.template, which.prompt);
     let text = format!("{before}{}{prompt}{after}", mtmd_default_marker());
     let chunks = mtmd
         .tokenize(
@@ -205,10 +241,11 @@ pub fn read(
         }
         let piece = vocab.token_to_piece(token, false, None);
         stats.output_tokens += 1;
-        let line_done = piece.contains(&b'\n');
+        // Some loops never finish a line.
+        let check = piece.contains(&b'\n') || stats.output_tokens.is_multiple_of(32);
         out.extend(piece);
-        if line_done && let Some(i) = prep::repeat_start(&String::from_utf8_lossy(&out)) {
-            // Only whole lines are compared, so `out` is valid text here and `i` fits it.
+        if check && let Some(i) = prep::repeat_start(&String::from_utf8_lossy(&out)) {
+            // Only the last letter can be incomplete, so `i` fits `out` too.
             out.truncate(i);
             break;
         }

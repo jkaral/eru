@@ -4,18 +4,30 @@
 //! Reading time grows with the size of the image and the length of the answer, so both matter
 //! more than any other setting.
 
+use std::ops::Range;
+
 use anyhow::{Result, bail};
 
-/// Pixels across the short side of a full page. Smaller is faster, but cursive writing
-/// starts to be misread at about 740.
-const SHORT_SIDE: f32 = 864.0;
-/// The most pixels to keep (1280 image tokens of 32x32 pixels), for very long pages.
-const MAX_PIXELS: f32 = 1280.0 * 1024.0;
+/// How big a picture a model gets.
+#[derive(Clone, Copy)]
+pub struct Size {
+    /// Pixels across the short side of a full page.
+    pub short_side: f32,
+    /// The most image tokens (of 32x32 pixels), for very long pages.
+    pub max_tokens: u32,
+}
+
+/// For Qwen3-VL. Smaller is faster, but cursive writing starts to be misread at about 740.
+pub const QWEN_SIZE: Size = Size {
+    short_side: 864.0,
+    max_tokens: 1280,
+};
 /// How much a pixel must differ from the paper (in any color channel) to count as ink.
 /// Pale ruled lines, grids and dots stay below this.
 const INK: u8 = 64;
-/// Blank pixels kept around the writing.
+/// Blank pixels kept around the writing. A page is never cut narrower than this many of them.
 const MARGIN: usize = 30;
+const MIN_WIDTH: usize = 400;
 /// The widest a printed margin line can be, in pixels.
 const MARGIN_LINE: usize = 8;
 
@@ -26,23 +38,30 @@ pub struct Rgb {
     pub data: Vec<u8>,
 }
 
-/// Decode a page image, cut the blank paper above and below the writing, and shrink it.
+/// Decode a page image, cut the blank paper around the writing, and shrink it.
 /// `None` means the page is blank.
-pub fn prepare(png: &[u8]) -> Result<Option<Rgb>> {
+pub fn prepare(png: &[u8], size: Size) -> Result<Option<Rgb>> {
     let page = decode(png)?;
-    let Some((top, bottom)) = ink_rows(&page) else {
+    let Some((rows, columns)) = ink_box(&page) else {
         return Ok(None);
     };
     // The scale comes from the whole page, so cropping never changes how big the writing is.
     let short = page.width.min(page.height) as f32;
-    let height = bottom - top;
-    let scale = (SHORT_SIDE / short)
-        .min((MAX_PIXELS / (page.width * height) as f32).sqrt())
+    let (width, height) = (columns.len(), rows.len());
+    let max_pixels = size.max_tokens as f32 * 1024.0;
+    let scale = (size.short_side / short)
+        .min((max_pixels / (width * height) as f32).sqrt())
         .min(1.0);
     let cropped = Rgb {
-        width: page.width,
+        width,
         height,
-        data: page.data[top * page.width * 3..bottom * page.width * 3].to_vec(),
+        data: rows
+            .flat_map(|y| {
+                let row = y * page.width;
+                &page.data[(row + columns.start) * 3..(row + columns.end) * 3]
+            })
+            .copied()
+            .collect(),
     };
     Ok(Some(shrink(&cropped, scale)))
 }
@@ -110,8 +129,8 @@ fn decode(bytes: &[u8]) -> Result<Rgb> {
     })
 }
 
-/// The rows from the first to the last ink on the page, with a margin.
-fn ink_rows(img: &Rgb) -> Option<(usize, usize)> {
+/// The rows and columns from the first to the last ink on the page, with a margin.
+fn ink_box(img: &Rgb) -> Option<(Range<usize>, Range<usize>)> {
     let mut row_ink = vec![vec![]; img.height];
     let mut column_ink = vec![0usize; img.width];
     for (y, row) in img.data.chunks_exact(img.width * 3).enumerate() {
@@ -142,9 +161,13 @@ fn ink_rows(img: &Rgb) -> Option<(usize, usize)> {
     let written = |row: &Vec<usize>| row.iter().any(|&x| !margin_line[x]);
     let first = row_ink.iter().position(written)?;
     let last = row_ink.iter().rposition(written)?;
+    let column = |x: &usize| column_ink[*x] > 0 && !margin_line[*x];
+    let left = (0..img.width).find(column)?.saturating_sub(MARGIN);
+    let right = (0..img.width).rev().find(column)? + 1 + MARGIN;
+    let right = right.max(left + MIN_WIDTH).min(img.width);
     Some((
-        first.saturating_sub(MARGIN),
-        (last + 1 + MARGIN).min(img.height),
+        first.saturating_sub(MARGIN)..(last + 1 + MARGIN).min(img.height),
+        left.min(right.saturating_sub(MIN_WIDTH))..right,
     ))
 }
 
@@ -196,35 +219,30 @@ fn shrink(img: &Rgb, scale: f32) -> Rgb {
     }
 }
 
-/// If the finished lines of `text` end in a run of lines that all appeared before, the model is
-/// looping. Returns where that run starts, so it can be cut off.
+/// If `text` ends in the same stretch over and over, the model is looping. Returns where the
+/// repeats start, so they can be cut off.
 ///
-/// Notes do repeat short things (closing braces, table cells), so a run needs some length.
+/// Notes repeat things too: a maths page can have the same fraction on several lines, and a
+/// worksheet has long blanks. So it takes many copies, right after each other.
 pub fn repeat_start(text: &str) -> Option<usize> {
-    let mut seen = std::collections::HashSet::new();
-    let (mut start, mut lines, mut chars) = (0, 0, 0);
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let at = offset;
-        offset += line.len();
-        let line = match line.strip_suffix('\n') {
-            Some(l) => l.trim(),
-            None => break, // still being written
+    let b = text.as_bytes();
+    for size in 1..=b.len() / 4 {
+        // How much of the end equals what stands `size` bytes before it.
+        let same = (0..b.len() - size)
+            .take_while(|i| b[b.len() - 1 - i] == b[b.len() - 1 - i - size])
+            .count();
+        let length = same + size;
+        let lines = b[b.len() - size..].contains(&b'\n');
+        let looping = match length / size {
+            ..4 => false,
+            4..8 => lines && length >= 200,
+            _ => lines || length >= 400,
         };
-        if line.is_empty() {
-            continue;
-        }
-        if seen.insert(line) {
-            (lines, chars) = (0, 0);
-        } else {
-            if lines == 0 {
-                start = at;
-            }
-            lines += 1;
-            chars += line.chars().count();
+        if looping {
+            return (b.len() - same..b.len()).find(|&i| text.is_char_boundary(i));
         }
     }
-    ((lines >= 3 && chars >= 40) || lines >= 8).then_some(start)
+    None
 }
 
 /// Drop what the model adds after the last real line: "[?]" for empty lines, empty diagrams.
@@ -293,13 +311,14 @@ mod tests {
 
     #[test]
     fn blank_ruled_page_is_skipped() {
-        assert!(prepare(&page(0..0)).unwrap().is_none());
+        assert!(prepare(&page(0..0), QWEN_SIZE).unwrap().is_none());
     }
 
     #[test]
     fn crops_blank_paper_and_keeps_the_scale() {
-        let img = prepare(&page(400..800)).unwrap().unwrap();
-        assert_eq!(img.width, 864);
+        let img = prepare(&page(400..800), QWEN_SIZE).unwrap().unwrap();
+        // The writing is 200 wide, which is less than the narrowest cut (400), at 864/1400.
+        assert_eq!(img.width, 247);
         // 400 inked rows and two margins, at 864/1400.
         assert_eq!(img.height, 284);
         assert_eq!(img.data.len(), img.width * img.height * 3);
@@ -307,19 +326,30 @@ mod tests {
 
     #[test]
     fn a_full_page_stays_within_the_budget() {
-        let img = prepare(&page(0..1980)).unwrap().unwrap();
-        assert_eq!((img.width, img.height), (864, 1222));
+        let size = Size {
+            max_tokens: 200,
+            ..QWEN_SIZE
+        };
+        let img = prepare(&page(0..1980), size).unwrap().unwrap();
+        assert!(img.width * img.height <= 201 * 1024, "{}", img.height);
+        let img = prepare(&page(0..1980), QWEN_SIZE).unwrap().unwrap();
+        assert_eq!((img.width, img.height), (247, 1222));
     }
 
     #[test]
     fn notices_loops_but_not_normal_repeats() {
         let notes = "Causes of the war\nGermany invaded Belgium\nBritain entered the war\n";
         assert_eq!(repeat_start(notes), None);
-        let looping = format!("{notes}\n{notes}");
+        let looping = format!("Unit 1\n{}", notes.repeat(5));
         assert_eq!(
             repeat_start(&looping).map(|i| looping[..i].trim()),
-            Some(notes.trim())
+            Some(format!("Unit 1\n{notes}").trim())
         );
+        // A real maths page: the same step on three lines, between lines of dollar signs.
+        let step = "$$\n= \\frac{20}{29}\n$$\n\n";
+        assert_eq!(repeat_start(&format!("tan 2x\n{}", step.repeat(3))), None);
+        assert_eq!(repeat_start(&format!("Name: {}", "_".repeat(80))), None);
+        assert!(repeat_start(&"a, ".repeat(200)).is_some());
         assert_eq!(repeat_start("if a {\n}\nif b {\n}\n}\n}\n"), None);
         assert!(repeat_start(&"[?]\n".repeat(9)).is_some());
     }

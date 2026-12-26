@@ -156,6 +156,25 @@ struct Unread {
     failed: bool,
 }
 
+/// Can the text a note app put in the file be used as it is? Goodnotes reads prose fairly well,
+/// but turns maths and chemistry into loose letters. On the owner's pages, 69 to 78% of the
+/// prose was in ordinary words, and 14 to 26% of the maths and chemistry.
+fn readable(text: &str) -> bool {
+    let word = |t: &str| {
+        let t = t.trim_matches(|c: char| !c.is_alphanumeric());
+        let mut letters = t.chars().filter(|c| !"'’".contains(*c));
+        t.chars().count() >= 4
+            && letters.next().is_some_and(char::is_alphabetic)
+            && letters.all(|c| c.is_alphabetic() && !c.is_uppercase())
+    };
+    let words: usize = text
+        .split_whitespace()
+        .filter(|t| word(t))
+        .map(length)
+        .sum();
+    length(text) > BARE && words * 2 >= length(text)
+}
+
 fn length(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
@@ -222,13 +241,16 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
                 let own = text;
                 text = before.unwrap_or_else(|| own.clone());
                 if !done {
-                    pages.push_back(ToRead {
-                        page,
-                        image: img.path.clone(),
-                        hash: hash.clone(),
-                        own,
-                        bare: length(&text) <= BARE,
-                    });
+                    // The rest waits until someone opens the page (`Job::opened`).
+                    if !(reader.is_slow() && readable(&own)) {
+                        pages.push_back(ToRead {
+                            page,
+                            image: img.path.clone(),
+                            hash: hash.clone(),
+                            own,
+                            bare: length(&text) <= BARE,
+                        });
+                    }
                 }
             }
         }
@@ -402,7 +424,31 @@ pub fn index_files(
     job.run(todo)
 }
 
-fn index_lock(cfg: &Config) -> Result<std::fs::File> {
+/// Read the pages someone opened since the last time, unless eru is indexing: then that run
+/// reads them.
+pub fn read_opened(
+    cfg: &Config,
+    db: &Db,
+    reader: &Reader,
+    settings: Option<SystemTime>,
+) -> Result<()> {
+    let lock = index_lock(cfg)?;
+    if !reader.is_slow() || lock.try_lock().is_err() {
+        return Ok(());
+    }
+    let read = |png: &[u8]| reader.read(png);
+    let stop = || settings_time() != settings;
+    let mut job = Job::new(cfg, db, reader, &read);
+    job.stop = &stop;
+    job.asked = db.take_asked()?;
+    if !job.asked.is_empty() {
+        let _working = Working;
+        job.read_handwriting()?;
+    }
+    Ok(())
+}
+
+pub fn index_lock(cfg: &Config) -> Result<std::fs::File> {
     std::fs::create_dir_all(&cfg.data_dir)?;
     Ok(std::fs::File::create(cfg.data_dir.join("index.lock"))?)
 }
@@ -563,12 +609,40 @@ impl<'a> Job<'a> {
             if found.is_some() {
                 return Ok(found);
             }
+            if self.reader.is_slow()
+                && let Some(file) = self.opened(&notebook, page)?
+            {
+                self.queue.push(file);
+                return Ok(Some((self.queue.len() - 1, 0)));
+            }
         }
         let bare = self.queue.iter().enumerate().find_map(|(f, file)| {
             let p = file.pages.iter().position(|p| p.bare)?;
             Some((f, p))
         });
         Ok(bare.or((!self.queue.is_empty()).then_some((0, 0))))
+    }
+
+    /// A page that wasn't in the queue, because its text could be used as it was.
+    fn opened(&self, notebook: &str, page: i64) -> Result<Option<Unread>> {
+        let Some(p) = self.db.unread_page(notebook, page)? else {
+            return Ok(None);
+        };
+        let path = PathBuf::from(p.source_path);
+        Ok(stamp(&path).map(|stamp| Unread {
+            path,
+            notebook: notebook.to_string(),
+            stamp,
+            pages: VecDeque::from([ToRead {
+                page,
+                image: p.image_path.into(),
+                hash: p.picture,
+                own: p.text,
+                bare: false,
+            }]),
+            // This says nothing about the rest of the file, so it must not be marked as done.
+            failed: true,
+        }))
     }
 
     fn prepare_meaning(&self) {
@@ -579,7 +653,7 @@ impl<'a> Job<'a> {
 
     /// Second part: read the queued pages one at a time, saving each at once.
     fn read_handwriting(&mut self) -> Result<usize> {
-        if self.queue.is_empty() {
+        if self.queue.is_empty() && self.asked.is_empty() {
             return Ok(0);
         }
         let (mut done, mut changed) = (0, 0);
@@ -592,7 +666,12 @@ impl<'a> Job<'a> {
                 self.prepare_meaning();
                 looked = Instant::now();
             }
-            let left: usize = self.queue.iter().map(|f| f.pages.len()).sum();
+            let left: usize = self.queue.iter().map(|f| f.pages.len()).sum::<usize>()
+                + if self.queue.is_empty() {
+                    self.asked.len()
+                } else {
+                    0
+                };
             self.report(Progress {
                 handwriting: true,
                 done,
@@ -1016,6 +1095,76 @@ mod tests {
         Job::new(&cfg, &db, &reader, &read).all()?;
         assert_eq!(texts(&db, "old"), ["5", "1"]);
         assert_eq!(texts(&db, "new"), ["3", "4", "2"]);
+        Ok(())
+    }
+
+    const PROSE: &str = "Stalin goes back on the Atlantic treaties and began supporting communist \
+                         groups across Easter Europe .";
+
+    #[test]
+    fn tells_prose_from_garbled_maths() {
+        assert!(readable(PROSE));
+        assert!(readable("Le café était fermé, d'après l'étudiant"));
+        assert!(!readable(
+            "a) Al .moAl-mA33A73gAlImolAICIs 3) 42.Al.A 16 1 Total-Reacts = Left ove rRout allI"
+        ));
+        assert!(!readable(
+            "2 . 35 mo 2. (3Hy + 50 = 320 + 4H20 ) In t e = 36 b)"
+        ));
+        assert!(!readable("Unit 4"));
+    }
+
+    #[test]
+    fn readable_pages_are_read_only_when_opened() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        let raw = |n: usize, text: &str| {
+            let png = format!("picture {n}").into_bytes();
+            let path = dir.path().join(format!("{n}.png"));
+            std::fs::write(&path, &png).unwrap();
+            RawPage {
+                text: text.into(),
+                needs_reading: true,
+                image: Some(render::RenderedPage { png, path }),
+            }
+        };
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, "x")?;
+        let ex = Extracted {
+            stamp: stamp(&path),
+            raw: vec![
+                raw(1, PROSE),
+                raw(2, "2Cytomolo = 6moColCosttSO"),
+                raw(3, PROSE),
+            ],
+            path,
+        };
+        let read = |_: &[u8]| Ok("a good reading".to_string());
+        let (_, unread) = save(&cfg, &db, &reader, ex)?;
+        let mut job = Job::new(&cfg, &db, &reader, &read);
+        job.queue.extend(unread);
+        job.read_handwriting()?;
+        assert_eq!(texts(&db, "a"), [PROSE, "a good reading", PROSE]);
+        // Nothing is left over that would have the file looked at again.
+        db.forget_unread(&reader.id())?;
+        let (size, modified) = stamp(&dir.path().join("a.pdf")).unwrap();
+        let source = dir.path().join("a.pdf").to_string_lossy().to_string();
+        assert!(db.file_unchanged(&source, size, modified)?);
+
+        db.ask_for("a", 3)?;
+        job.read_handwriting()?;
+        assert_eq!(
+            texts(&db, "a"),
+            [PROSE, "a good reading", PROSE],
+            "not asked yet"
+        );
+        job.asked = db.take_asked()?;
+        job.read_handwriting()?;
+        assert_eq!(texts(&db, "a"), [PROSE, "a good reading", "a good reading"]);
+        db.ask_for("a", 3)?;
+        assert!(db.take_asked()?.is_empty(), "it has been read");
         Ok(())
     }
 

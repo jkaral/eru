@@ -102,7 +102,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ReaderAction {
-    /// Download the handwriting model (about 1.9 GB, once).
+    /// Download the handwriting model (about 1 GB, once).
     Download,
     /// Read one page with the built-in reader and show the text and how long it took.
     Test {
@@ -111,8 +111,8 @@ enum ReaderAction {
         /// Which page of the PDF to read.
         #[arg(long, default_value_t = 1)]
         page: usize,
-        /// Try another model to compare: "glm-ocr" (downloads about 1.4 GB the first time).
-        #[arg(long, value_parser = ["qwen3-vl", "glm-ocr"], default_value = "qwen3-vl")]
+        /// Another model to compare with (downloads 1.4 to 1.9 GB the first time).
+        #[arg(long, value_parser = ["lighton", "qwen3-vl", "glm-ocr"], default_value = "lighton")]
         model: String,
     },
 }
@@ -287,23 +287,25 @@ fn test_reader(cfg: &Config, file: &std::path::Path, page: usize, model: &str) -
             None => bail!("{} has no page {page}", file.display()),
         }
     };
-    let glm = model == "glm-ocr";
-    if glm && !vlm::GLM_OCR.is_installed(&cfg.data_dir) {
-        vlm::GLM_OCR.download(&cfg.data_dir, &show_download)?;
+    let model = match model {
+        "qwen3-vl" => &vlm::QWEN,
+        "glm-ocr" => &vlm::GLM_OCR,
+        _ => &vlm::LIGHTON,
+    };
+    if !model.is_installed(&cfg.data_dir) {
+        model.download(&cfg.data_dir, &show_download)?;
         eprintln!();
     }
-    if std::fs::File::open(cfg.data_dir.join("index.lock")).is_ok_and(|f| f.try_lock().is_err()) {
-        eprintln!(
-            "Note: eru is reading your notes in the background right now, so this takes longer \
-             than usual. Close eru and your AI apps to measure the real speed."
+    // Two readers at once can bring the whole computer to a halt.
+    let lock = ingest::index_lock(cfg)?;
+    if lock.try_lock().is_err() {
+        bail!(
+            "eru is reading your notes in the background right now. Close eru and your AI apps, \
+             then try again."
         );
     }
-    eprintln!("Reading with {model}...");
-    let (text, s) = if glm {
-        vlm::read(&vlm::GLM_OCR, &cfg.data_dir, &png, vlm::GLM_OCR_PROMPT)?
-    } else {
-        reader::builtin_read_timed(&cfg.data_dir, &png)?
-    };
+    eprintln!("Reading with {}...", model.name);
+    let (text, s) = vlm::read(model, &cfg.data_dir, &png)?;
     if s.input_tokens == 0 {
         println!("This page is blank, so there was nothing to read.");
         return Ok(());

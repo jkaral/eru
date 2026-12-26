@@ -14,15 +14,17 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 - `ingest.rs`: finds files, skips unchanged (size+mtime), extracts in parallel (rayon) and saves all pages at once with the text there is.
   Then it reads handwriting page by page (pages someone just opened, pages without text, areas that matter most, newest), looking for changed files every 5 minutes.
+  Slow readers skip pages whose own text is mostly ordinary words (`readable`) until someone opens them (`read_opened`, which `watch.rs` calls every 3 seconds).
   A file gets the reader's name only when all its pages are read; until then it is tried again. Forgets deleted files, but not when their whole drive is missing
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)
 - `reader.rs`: handwriting readers (auto order: built-in, Ollama, then Apple Vision or Windows.Media.Ocr); results cached by image hash.
   The Windows one is rough: it never replaces text a page already has, and its pages are read again by a better reader
-- `vlm.rs`: built-in reader, Qwen3-VL 2B via llama.cpp (`llama-cpp-2`, feature `builtin-reader`, default on).
-  Model downloads to `<data_dir>/models`. On the owner's Windows laptop one very dense page took about 3 minutes and was read badly (Dec 2026).
-  `eru reader test --model glm-ocr` tries GLM-OCR instead: on six Linux test pages it was as fast, with half the wrong words and better formulas, but it doesn't describe diagrams
+- `vlm.rs`: built-in reader, LightOnOCR-3 0.8B via llama.cpp (`llama-cpp-2`, feature `builtin-reader`, default on).
+  Model downloads to `<data_dir>/models`. Whoever still has the old one (Qwen3-VL 2B) keeps it until they download this one.
+  Chosen by the owner in Dec 2026 after tests on five of their pages. It uses half the cores: with a thread on every core, reading
+  all but stops as soon as another program needs one. `eru reader test --model qwen3-vl|glm-ocr` compares other models
 - `llama.rs`: what the two models share: starting llama.cpp once, and downloads that continue where they stopped
 - `embed.rs`: search by meaning (bge-small-en-v1.5, 37 MB, optional download), mixed with keyword search. `ALIKE` was set by
   measuring: related pages score 0.58 to 0.73, unrelated ones up to 0.52

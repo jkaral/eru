@@ -311,7 +311,8 @@ fn state() -> Result<Value> {
         "reader": {
             "ready": !r.is_none(),
             "name": r.describe(),
-            "can_download": cfg!(feature = "builtin-reader") && !downloaded,
+            "can_download": reader::can_download(&cfg.data_dir),
+            "better": downloaded,
             "download": progress_of(&DOWNLOAD),
         },
         "meaning": {

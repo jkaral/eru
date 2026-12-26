@@ -82,14 +82,14 @@ eru reads handwritten pages on your own computer. Pick whichever fits:
 
 | Reader | Where | Setup |
 |---|---|---|
-| **Built-in (Qwen3-VL 2B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Settings (or `eru reader download`). One download, about 1.9 GB; if it's interrupted, it continues where it stopped. Nothing else to install. |
+| **Built-in (LightOnOCR-3 0.8B)** | Mac, Windows, Linux | Click **Download handwriting reader** in eru's Settings (or `eru reader download`). One download, about 1 GB, and about 1.4 GB of memory while it reads; if it's interrupted, it continues where it stopped. Nothing else to install. |
 | **Windows text recognition** | Windows | None: built into Windows. Rough on handwriting, so eru reads the pages again once you download the built-in reader. |
 | **Apple Vision** | Mac | None: built into macOS. Reads handwriting but doesn't describe diagrams. |
 | **Ollama** | Mac, Windows, Linux | Optional, if you already use it: `ollama pull qwen3-vl:8b-instruct` (larger and more accurate). Plain `qwen3-vl:8b` works too, but it thinks about every page first and is much slower. |
 
-eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect roughly 10 to 40 seconds per page, depending on your computer and how much is written. To check yours, run `eru reader test notes.pdf --page 3`.
+eru picks automatically (built-in, then Ollama, then the one that comes with your Mac or Windows). Goodnotes PDFs contain Goodnotes' own handwriting recognition, which is rough; eru replaces it with its own reading and keeps Goodnotes' text as a fallback. Each page is read once and remembered. Reading runs on your CPU, so the first pass over a big notebook can take a while: expect from half a minute to two minutes per page on a laptop, depending on how much is written. It uses half of your processor cores, so you can keep working. To check yours, run `eru reader test notes.pdf --page 3`.
 
-You don't have to wait for that. Your notes are usable at once with the text they already have, and eru reads the rest in the background: pages without any text first, and any page you or your assistant opens right away. Until a page is read, your assistant gets its picture along with the text.
+You don't have to wait for that. Your notes are usable at once with the text they already have, and eru reads the rest in the background: pages without any text first, then pages where Goodnotes' own text makes no sense, which is mostly math and science. Pages where that text is good enough are read when you or your assistant opens them. Until a page is read, your assistant gets its picture along with the text.
 
 When a search hits a handwritten page, eru also sends the page image itself, so your assistant sees your exact writing and diagrams.
 
@@ -175,7 +175,7 @@ cargo install --git https://github.com/jkaral/eru
 - [ ] OneDrive and Dropbox direct download
 - [ ] Goodnotes' own database on Mac (no backup needed)
 - [x] Windows built-in text recognition (no download needed on Windows)
-- [x] Built-in handwriting reader (Qwen3-VL 2B via llama.cpp), no Ollama needed
+- [x] Built-in handwriting reader (LightOnOCR-3 via llama.cpp), no Ollama needed
 - [x] eru's window: setup, study dashboard, search
 - [x] Desktop app with installers for Windows, macOS and Ubuntu
 - [ ] No "unknown publisher" warning when installing (Microsoft Store version for Windows, Apple signing for Mac)
