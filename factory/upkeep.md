@@ -4,7 +4,7 @@
 - **Code:** everything that isn't in [reading.md](reading.md)
 - **Starts when:** a scheduled run finds a problem, an issue comes in, or a check fails on `main`
 
-## Where to look, most important first
+## Where to look for bugs, most important first
 
 1. Notes or progress that can be lost or shown wrong, and anything that could let another program or website reach them
 2. Reported issues, and checks that fail on `main`
@@ -13,6 +13,8 @@
 5. Slow screens, searches and indexing, measured
 6. Risky code without a test
 7. Instructions in `CLAUDE.md` and `factory/` that are wrong, missing or longer than they need to be
+
+For improvements, look for what a student meets most often and eru does poorly. [README.md](README.md) says when it's their turn.
 
 ## Proof
 
@@ -24,10 +26,11 @@
 ## Ready for review when
 
 - the proof is in the pull request, and `cargo fmt`, clippy and the tests pass,
-- the change is small enough to review in a few minutes. Split a larger one.
+- it solves one problem completely, however large the change is.
 
 ## Owner's decisions
 
 - eru runs on the user's computer, with no cloud APIs.
 - The factory doesn't wait for a pull request to be approved before it opens the next one (2026-12-26).
+- One main job a night with no size limit, a mix of bugs and noticeable improvements with bugs first, and an issue for every idea (2026-12-26).
 - The owner merges, releases and puts the website online.
