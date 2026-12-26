@@ -6,7 +6,14 @@ The owner decides what gets merged. The idea comes from
 
 | Line | File | Runs |
 | --- | --- | --- |
-| Handwriting reading | [reading.md](reading.md) | By hand, until the owner puts it on a schedule |
+| Handwriting reading | [reading.md](reading.md) | On a schedule, four times a day |
+| Upkeep: bugs, speed, tests, downloads, instructions | [upkeep.md](upkeep.md) | On the same schedule |
+
+## A scheduled run
+
+Each run first gets the open factory pull requests mergeable again (failed checks, conflicts, review comments). Then it does one
+new job from whichever line has the most valuable problem that can be proved. It doesn't wait for earlier pull requests to be
+approved. When nothing is worth changing, it says so and stops. The owner can pause the schedule at any time.
 
 ## How a job runs
 
@@ -24,7 +31,10 @@ The owner decides what gets merged. The idea comes from
 ## Rules for every line
 
 - Never merge, publish a release or put the website online. The owner does that, or asks for it.
-- One factory pull request open per line. If one is waiting for review, work on that one or stop.
+- Several pull requests can be open at once, so keep them independent: one problem each, on its own branch from the latest `main`,
+  never stacked on another. Don't change files that another open pull request changes; pick another job, or improve that one.
+- Don't open a pull request just to have one. Reproduce the problem first.
+- New features, design changes, new costs and anything that sends notes off the computer are suggestions for the owner, not jobs.
 - This repository is public. Never put the owner's notes, page pictures or text from them in it, in an issue or in a pull request.
   Say "a dense history page" and give the score.
 - Don't ask the owner for long test runs on their laptop. Test in the cloud, and say that the laptop wasn't tested.
@@ -45,6 +55,5 @@ If most of a line's last five needed the owner, improve its instructions before 
 
 ## Adding a line
 
-Add one when a job has been done by hand several times, its result can be checked without taste, and no
-factory pull requests are waiting. Copy `reading.md` and fill in the same headings. Run it by hand three times before
-putting it on a schedule. Next in line: checking every download link and the website after a release.
+Add one when a kind of job keeps coming back and its result can be checked without taste. Copy `reading.md` and fill in
+the same headings.

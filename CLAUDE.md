@@ -88,7 +88,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 ## Software factory (factory/)
 
 - Jobs that agents repeat, called lines. Read `factory/README.md` and the line's own file before working on one; handwriting reading
-  (accuracy, speed, choice of model) is the first. Keep a line's details there, not here.
+  (accuracy, speed, choice of model) and upkeep (everything else) are the two so far. Keep a line's details there, not here.
 - The repository is public: never put the owner's notes, or pictures or text from them, in code, issues or pull requests.
 
 ## Roadmap
