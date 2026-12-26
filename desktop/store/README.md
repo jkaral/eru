@@ -36,4 +36,4 @@ by Microsoft, so they install without that warning. Every release builds a Store
   their AI apps again, and should uninstall the normal version.
 - Windows hides new files it makes in AppData from other apps. It can change an existing settings file of Claude Desktop or
   VS Code, but if there is none, eru explains how to make the app create it.
-- The Store wants versions that start with at least 1, so 0.7.0 is 1.7.0 there.
+- The Store wants versions that start with at least 1, so 0.8.0 is 1.8.0 there.

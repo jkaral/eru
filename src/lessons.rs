@@ -96,6 +96,10 @@ fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+fn name_key(course: &str, title: &str) -> (String, String) {
+    (course.to_lowercase(), title.to_lowercase())
+}
+
 /// Every course with its lessons, most recently studied first.
 pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<Vec<Course>> {
     let infos = db.page_infos()?;
@@ -103,12 +107,17 @@ pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<V
     for p in &infos {
         notebooks.entry(&p.notebook).or_default().push(p);
     }
-    let course_by_notebook: HashMap<&str, String> = notebooks
+    let course_by_notebook: BTreeMap<&str, String> = notebooks
         .iter()
         .map(|(&n, pages)| (n, course_of(n, &pages[0].source_path)))
         .collect();
 
-    let mut lessons = vec![];
+    let mut same_name: HashMap<(String, String), usize> = HashMap::new();
+    for (n, c) in &course_by_notebook {
+        *same_name.entry(name_key(c, short(n))).or_default() += 1;
+    }
+
+    let mut lessons: Vec<Lesson> = vec![];
     let mut covered: HashSet<&str> = HashSet::new();
     for saved in db.saved_lessons()? {
         let mut lesson = Lesson {
@@ -146,11 +155,18 @@ pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<V
         }
         lessons.push(lesson);
     }
+    let taken: HashSet<_> = lessons
+        .iter()
+        .map(|l| name_key(&l.course, &l.title))
+        .collect();
     for (&n, pages) in notebooks.iter().filter(|(n, _)| !covered.contains(*n)) {
+        // Lessons are saved by course and title, so two can't share both.
+        let key = name_key(&course_by_notebook[n], short(n));
+        let unique = same_name[&key] == 1 && !taken.contains(&key);
         let mut lesson = Lesson {
             id: None,
             course: course_by_notebook[n].clone(),
-            title: short(n).to_string(),
+            title: if unique { short(n) } else { n }.to_string(),
             notebook: Some(n.to_string()),
             first_page: None,
             last_page: None,
@@ -464,6 +480,44 @@ mod tests {
         assert_eq!((algebra.lessons.len(), algebra.percent), (2, 50));
         assert_eq!(algebra.lessons[0].weak_pages, 0);
         assert_eq!(algebra.lessons[1].weak_pages, 1);
+        Ok(())
+    }
+
+    /// Semester 1/Math/Notes and Semester 2/Math/Notes are both "Notes" in the course Math.
+    #[test]
+    fn notebooks_with_the_same_name_keep_their_own_progress() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, "S1/Math/Notes", 1, "a")?;
+        add(&db, "S2/math/notes", 1, "b")?;
+        // What the lesson screen sends when a status is clicked.
+        let mark = |notebook: &str, status: &str| -> Result<()> {
+            let courses = courses(&db, &[], day())?;
+            let l = courses[0]
+                .lessons
+                .iter()
+                .find(|l| l.notebook.as_deref() == Some(notebook))
+                .unwrap();
+            save(
+                &db,
+                &LessonInput {
+                    notebook: l.notebook.clone(),
+                    status: Some(status.into()),
+                    ..input(&l.course, &l.title)
+                },
+            )
+        };
+        mark("S1/Math/Notes", "learned")?;
+        mark("S2/math/notes", "planned")?;
+        let c = courses(&db, &[], day())?;
+        let status: Vec<_> = c[0]
+            .lessons
+            .iter()
+            .map(|l| (l.notebook.as_deref().unwrap(), l.status.as_str()))
+            .collect();
+        assert_eq!(
+            status,
+            [("S1/Math/Notes", "learned"), ("S2/math/notes", "planned")]
+        );
         Ok(())
     }
 

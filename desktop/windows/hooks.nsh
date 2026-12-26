@@ -15,4 +15,8 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro STOP_ERU
+  ; What `login.rs` wrote. An update keeps it.
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "eru"
+  ${EndIf}
 !macroend

@@ -270,8 +270,12 @@ fn command_in(file: &Path, format: Format) -> Option<(String, Vec<String>)> {
     Some((entry["command"].as_str()?.into(), args.unwrap_or_default()))
 }
 
+/// How apps note that a server is turned off. Connecting turns it on again.
+const OFF: [&str; 2] = ["enabled", "disabled"];
+
 /// Add eru to a settings file, or take it out (`exe` = None). Everything else in the file stays,
-/// and a copy of how it was is kept next to it.
+/// also what the user set for eru itself, such as tools they turned off. A copy of how it
+/// was is kept next to it.
 fn edit(path: &Path, format: Format, exe: Option<&str>) -> Result<()> {
     let old = if path.exists() {
         std::fs::read_to_string(path)?
@@ -315,11 +319,18 @@ fn edit_json(text: &str, key: &str, exe: Option<&str>) -> Result<String> {
         .with_context(|| format!("{key} is not a JSON object"))?;
     match exe {
         Some(exe) => {
-            let mut entry = json!({ "command": exe, "args": ["serve"] });
+            let entry = servers.entry("eru").or_insert_with(|| json!({}));
+            if !entry.is_object() {
+                *entry = json!({});
+            }
+            entry["command"] = json!(exe);
+            entry["args"] = json!(["serve"]);
             if key == "servers" {
                 entry["type"] = json!("stdio");
             }
-            servers.insert("eru".into(), entry);
+            if let Some(entry) = entry.as_object_mut() {
+                entry.retain(|name, _| !OFF.contains(&name.as_str()));
+            }
         }
         None => {
             servers.remove("eru");
@@ -342,12 +353,23 @@ fn edit_toml(text: &str, exe: Option<&str>) -> Result<String> {
         .context("mcp_servers is not a table")?;
     match exe {
         Some(exe) => {
-            let mut entry = toml_edit::Table::new();
-            entry["command"] = toml_edit::value(exe);
-            entry["args"] = toml_edit::value(toml_edit::Array::from_iter(["serve"]));
+            if servers.get("eru").is_none_or(|e| !e.is_table_like()) {
+                servers.insert("eru", toml_edit::table());
+            }
+            let entry = servers
+                .get_mut("eru")
+                .and_then(|e| e.as_table_like_mut())
+                .context("eru is not a table")?;
+            for name in OFF {
+                entry.remove(name);
+            }
+            entry.insert("command", toml_edit::value(exe));
+            let args = toml_edit::Array::from_iter(["serve"]);
+            entry.insert("args", toml_edit::value(args));
             // Virus scanners can hold up the first start.
-            entry["startup_timeout_sec"] = toml_edit::value(30);
-            servers.insert("eru", toml_edit::Item::Table(entry));
+            entry
+                .entry("startup_timeout_sec")
+                .or_insert(toml_edit::value(30));
         }
         None => {
             servers.remove("eru");
@@ -477,6 +499,27 @@ mod tests {
         edit(&path, json, None)?;
         assert!(command_in(&path, json).is_none());
         assert!(std::fs::read_to_string(&path)?.contains("other"));
+        Ok(())
+    }
+
+    /// People turn single tools off in their AI app. Connecting again must not turn them back on.
+    #[test]
+    fn connecting_again_keeps_what_the_user_set() -> Result<()> {
+        let json = r#"{"mcpServers":{"eru":{"command":"/old","args":["x"],"env":{"A":"1"},"disabled":true}}}"#;
+        let v: Value = serde_json::from_str(&edit_json(json, "mcpServers", Some("/new"))?)?;
+        assert_eq!(
+            v["mcpServers"]["eru"],
+            json!({ "command": "/new", "args": ["serve"], "env": { "A": "1" } })
+        );
+
+        let toml = "[mcp_servers.eru]\ncommand = \"/old\"\nargs = [\"x\"]\nenabled = false\nstartup_timeout_sec = 90\n\
+                    disabled_tools = [\"read_notes\"] # mine\n\n[mcp_servers.eru.env]\nA = \"1\"\n";
+        assert_eq!(
+            edit_toml(toml, Some("/new"))?,
+            toml.replace("/old", "/new")
+                .replace("[\"x\"]", "[\"serve\"]")
+                .replace("enabled = false\n", "")
+        );
         Ok(())
     }
 

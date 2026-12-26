@@ -1,59 +1,158 @@
 //! eru's desktop window. It starts the `eru` program that is installed next to it, which serves
 //! the page on this computer only, and shows that page in a window of its own.
 //! AI apps are connected to `eru` itself, so they keep working when this window is closed.
+//! When the user wants eru to keep running, closing the window leaves `eru` and an icon next to
+//! the clock (`stay.rs`), and eru starts with the computer (`login.rs`).
 
 // No console window on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod login;
+mod stay;
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-/// The running `eru` program. It stops when its standard input closes, so it never outlives
-/// this window, even if the window crashes.
-struct Server(Mutex<Option<Child>>);
+/// Started with the computer: no window until the user asks for one.
+const HIDDEN: &str = "--hidden";
+
+#[derive(Default)]
+struct Eru {
+    /// The running `eru` program. It stops when its standard input closes, so it never outlives
+    /// this app, even if the app crashes.
+    server: Mutex<Option<Child>>,
+    /// The address of its page.
+    page: Mutex<Option<Url>>,
+    /// Why it isn't running.
+    problem: Mutex<Option<String>>,
+    /// Keep running without a window?
+    stay: AtomicBool,
+}
 
 fn main() {
     #[cfg(windows)]
     if tauri::webview_version().is_err() {
         return explain_webview2();
     }
+    let hidden = stay::POSSIBLE && std::env::args().any(|a| a == HIDDEN);
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            // Opening eru again brings the open window forward.
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+        // Opening eru again brings its window forward.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|a| a == HIDDEN) {
+                show(app);
             }
         }))
         .plugin(tauri_plugin_opener::init())
-        .manage(Server(Mutex::new(None)))
-        .setup(|app| {
-            let window = open_window(app.handle())?;
+        .manage(Eru::default())
+        .setup(move |app| {
+            if hidden {
+                // Until `eru` says otherwise.
+                stay::set(app.handle(), true);
+                stay::window_closed(app.handle());
+            } else {
+                open_window(app.handle(), None)?;
+            }
             let app = app.handle().clone();
-            std::thread::spawn(move || {
-                if let Err(problem) = start(&app, &window) {
-                    show_problem(&window, &problem);
-                }
-            });
+            std::thread::spawn(move || keep_running(&app));
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("could not open eru's window")
-        .run(|app, event| {
-            if let RunEvent::Exit = event
-                && let Some(mut child) = app.state::<Server>().0.lock().unwrap().take()
-            {
-                let _ = child.kill();
-                let _ = child.wait();
+        .run(|app, event| match event {
+            // Without a code, it is because the last window closed.
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } if app.state::<Eru>().stay.load(Ordering::Relaxed) => {
+                api.prevent_exit();
+                stay::window_closed(app);
             }
+            RunEvent::Exit => stop(app),
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => show(app),
+            _ => {}
         });
+}
+
+/// Bring the window forward, or open it again. In its own thread, because on Windows a window
+/// can't be made while another event is being handled.
+fn show(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+            return;
+        }
+        stay::window_opens(&app);
+        let page = || app.state::<Eru>().page.lock().unwrap().clone();
+        let known = page();
+        let Ok(window) = open_window(&app, known.clone()) else {
+            return;
+        };
+        let _ = window.set_focus();
+        // `eru` may have started while the window was being made.
+        if let Some(url) = page().filter(|u| known.as_ref() != Some(u)) {
+            let _ = window.navigate(url);
+        }
+        let problem = app.state::<Eru>().problem.lock().unwrap().clone();
+        if let Some(problem) = problem {
+            show_problem(&window, &problem);
+        }
+    });
+}
+
+fn stop(app: &AppHandle) {
+    let child = app.state::<Eru>().server.lock().unwrap().take();
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// How long to wait before starting `eru` again when it stopped by itself. Each time it doesn't
+/// last, the wait gets twice as long, so that a broken eru never keeps the computer busy.
+const AGAIN: Duration = Duration::from_secs(30);
+const AT_MOST: Duration = Duration::from_secs(3600);
+
+fn next_wait(before: Duration, lasted: Duration) -> Duration {
+    if lasted > Duration::from_secs(600) {
+        AGAIN
+    } else {
+        (before * 2).clamp(AGAIN, AT_MOST)
+    }
+}
+
+fn keep_running(app: &AppHandle) {
+    let eru = app.state::<Eru>();
+    let mut wait = Duration::ZERO;
+    loop {
+        let started = Instant::now();
+        let result = run(app);
+        stop(app);
+        *eru.page.lock().unwrap() = None;
+        let stay = eru.stay.load(Ordering::Relaxed);
+        if let Err(problem) = result {
+            *eru.problem.lock().unwrap() = Some(problem.clone());
+            stay::status(app, "eru couldn't start");
+            if let Some(window) = app.get_webview_window("main") {
+                show_problem(&window, &problem);
+            }
+        }
+        if !stay {
+            return;
+        }
+        wait = next_wait(wait, started.elapsed());
+        std::thread::sleep(wait);
+    }
 }
 
 /// The normal installer adds WebView2 where it's missing. The Microsoft Store version can't, and
@@ -97,14 +196,16 @@ fn fit(width: f64, height: f64) -> (f64, f64) {
     )
 }
 
-fn open_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+/// `page` is the address `eru` serves, or nothing while it is still starting.
+fn open_window(app: &AppHandle, page: Option<Url>) -> tauri::Result<WebviewWindow> {
     let (links, new_windows, downloads) = (app.clone(), app.clone(), app.clone());
     // Leave room for the taskbar or Dock on small screens.
     let (width, height) = app
         .primary_monitor()?
         .map(|m| m.size().to_logical::<f64>(m.scale_factor()))
         .map_or((1280.0, 860.0), |s| fit(s.width, s.height));
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    let page = page.map_or_else(WebviewUrl::default, WebviewUrl::External);
+    WebviewWindowBuilder::new(app, "main", page)
         .title("eru")
         .inner_size(width, height)
         .min_inner_size(420.0, 480.0)
@@ -161,7 +262,8 @@ fn free_name(dir: &Path, name: &Path) -> PathBuf {
     path
 }
 
-fn start(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+/// Start `eru`, show its page, and follow what it says until it stops.
+fn run(app: &AppHandle) -> Result<(), String> {
     let here = std::env::current_exe().map_err(|e| e.to_string())?;
     if in_temporary_place(&here) {
         return Err(
@@ -188,7 +290,8 @@ fn start(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
         .map_err(|e| format!("{} could not start: {e}", eru.display()))?;
     let stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
-    *app.state::<Server>().0.lock().unwrap() = Some(child);
+    let eru = app.state::<Eru>();
+    *eru.server.lock().unwrap() = Some(child);
 
     // Keep reading both, or `eru` would stall once a pipe is full.
     let errors = std::thread::spawn(move || {
@@ -207,8 +310,18 @@ fn start(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     let Some(url) = url else {
         return Err(errors.join().unwrap_or_default());
     };
-    window.navigate(url).map_err(|e| e.to_string())?;
-    lines.for_each(drop);
+    *eru.problem.lock().unwrap() = None;
+    *eru.page.lock().unwrap() = Some(url.clone());
+    if let Some(window) = app.get_webview_window("main") {
+        window.navigate(url).map_err(|e| e.to_string())?;
+    }
+    for line in lines {
+        match line.split_once(' ') {
+            Some(("always-on", on)) => stay::set(app, on == "true"),
+            Some(("status", text)) => stay::status(app, text),
+            _ => {}
+        }
+    }
     Ok(())
 }
 
@@ -233,7 +346,7 @@ fn show_problem(window: &WebviewWindow, problem: &str) {
     // The opening screen may still be loading.
     for _ in 0..10 {
         let _ = window.eval(&js);
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(300));
     }
 }
 
@@ -268,6 +381,15 @@ mod tests {
         assert_eq!(fit(1920.0, 1080.0), (1280.0, 860.0));
         assert_eq!(fit(1366.0, 768.0), (1280.0, 628.0));
         assert_eq!(fit(1024.0, 768.0), (984.0, 628.0));
+    }
+
+    #[test]
+    fn waits_longer_each_time_eru_does_not_last() {
+        let (short, long) = (Duration::from_secs(1), Duration::from_secs(9000));
+        assert_eq!(next_wait(Duration::ZERO, short), AGAIN);
+        assert_eq!(next_wait(AGAIN, short), AGAIN * 2);
+        assert_eq!(next_wait(AT_MOST, short), AT_MOST);
+        assert_eq!(next_wait(AT_MOST, long), AGAIN);
     }
 
     #[test]

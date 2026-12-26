@@ -258,9 +258,117 @@ pub fn trim_filler(text: &str) -> &str {
     }
 }
 
+/// Put "[?]" after the words the model wasn't sure of, so nobody takes a guess for the notes.
+/// `unsure` are the parts of `text` it hesitated over. Formulas get one mark, behind them, so
+/// they can still be drawn. HTML tags and descriptions of drawings get none.
+pub fn mark_unsure(text: &str, unsure: &[Range<usize>]) -> String {
+    let quiet = quiet_parts(text);
+    let mut marks: Vec<usize> = unsure
+        .iter()
+        .filter_map(|r| {
+            let (at, last) = text
+                .get(r.clone())?
+                .char_indices()
+                .rfind(|(_, c)| c.is_alphanumeric())?;
+            let at = r.start + at;
+            if let Some((part, mark)) = quiet.iter().find(|(part, _)| part.contains(&at)) {
+                return mark.then_some(part.end);
+            }
+            // The rest of the word. "3.4" and "wasn't" are one word, "notes. Then" isn't.
+            let mut end = at + last.len_utf8();
+            let mut rest = text[end..].chars().peekable();
+            while let Some(c) = rest.next() {
+                let joins = "'’.,".contains(c) && rest.peek().is_some_and(|n| n.is_alphanumeric());
+                if !c.is_alphanumeric() && !joins {
+                    break;
+                }
+                end += c.len_utf8();
+            }
+            Some(end)
+        })
+        .collect();
+    marks.sort_unstable();
+    marks.dedup();
+    let mut out = String::with_capacity(text.len() + marks.len() * 3);
+    let mut from = 0;
+    for at in marks {
+        out.push_str(&text[from..at]);
+        out.push_str("[?]");
+        from = at;
+    }
+    out + &text[from..]
+}
+
+/// Where a mark would break something: formulas (true: put it behind them), and HTML tags and
+/// descriptions of drawings (false: no mark).
+fn quiet_parts(text: &str) -> Vec<(Range<usize>, bool)> {
+    let mut parts = vec![];
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
+        let rest = &text[i..];
+        let line = rest.split('\n').next().unwrap_or(rest);
+        let found = if let Some(formula) = rest.strip_prefix("$$") {
+            formula.find("$$").map(|n| (n + 4, true))
+        } else if c == '$' && !line[1..].starts_with(' ') {
+            // "$20 and $30" is money: a formula doesn't end in a space.
+            line[1..]
+                .find('$')
+                .filter(|&n| n > 0 && !line[1..=n].ends_with(' '))
+                .map(|n| (n + 2, true))
+        } else if rest.starts_with("![") || rest.starts_with("[Diagram") {
+            Some((line.rfind(']').map_or(line.len(), |n| n + 1), false))
+        } else if c == '<' && line[1..].starts_with(|c: char| c == '/' || c.is_ascii_alphabetic()) {
+            line.find('>').map(|n| (n + 1, false))
+        } else {
+            None
+        };
+        i += match found {
+            Some((length, mark)) => {
+                parts.push((i..i + length, mark));
+                length
+            }
+            None => c.len_utf8(),
+        };
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Marks the given words of a text.
+    fn marked(text: &str, words: &[&str]) -> String {
+        let at = |w: &&str| text.find(w).map(|i| i..i + w.len()).unwrap();
+        mark_unsure(text, &words.iter().map(at).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn marks_words_the_reader_was_unsure_of() {
+        assert_eq!(
+            marked("A leaf was seen.\nThen 3.45 m", &[" le", "se", "3"]),
+            "A leaf[?] was seen[?].\nThen 3.45[?] m"
+        );
+        // Two halves of one word, a word that isn't English, and punctuation.
+        assert_eq!(
+            marked("the été’s end.", &["ét", "é’", "."]),
+            "the été’s[?] end."
+        );
+        assert_eq!(marked("all sure", &[]), "all sure");
+    }
+
+    #[test]
+    fn marks_leave_formulas_and_tags_whole() {
+        assert_eq!(
+            marked(r"so $\frac{12}{7}$ and $x$", &["12", "7"]),
+            r"so $\frac{12}{7}$[?] and $x$"
+        );
+        assert_eq!(marked("$$\na = 4\n$$\nb", &["4"]), "$$\na = 4\n$$[?]\nb");
+        assert_eq!(marked("$20 or $30 each", &["20"]), "$20[?] or $30 each");
+        assert_eq!(marked("<td>oak</td>", &["td", "oak"]), "<td>oak[?]</td>");
+        assert_eq!(marked("![a tree] x", &["tree", "x"]), "![a tree] x[?]");
+        assert_eq!(marked("5 < b and $", &["b"]), "5 < b[?] and $");
+    }
 
     /// A white page with pale ruled lines, a margin line, and ink on the given rows.
     fn page(ink: std::ops::Range<usize>) -> Vec<u8> {

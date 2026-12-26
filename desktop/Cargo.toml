@@ -1,6 +1,6 @@
 [package]
 name = "eru-app"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "eru's desktop window"
 license = "MIT"
@@ -16,6 +16,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+
+[features]
+# The icon next to the clock. Turned on by `tauri.windows.conf.json` and `tauri.macos.conf.json`.
+# It can't be a dependency of only those systems: Tauri's installer tool doesn't look at which
+# system that is for, and would make the Linux package need a library that many systems don't have.
+tray = ["tauri/tray-icon"]
 
 [profile.release]
 opt-level = "s"

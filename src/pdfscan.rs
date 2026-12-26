@@ -53,7 +53,7 @@ fn scan_page(doc: &Document, page: ObjectId) -> TextAmounts {
                     .find_map(|r| r.get(b"XObject").ok().cloned())
             })
     });
-    walk(doc, &content, xobjects.as_ref(), &mut out, 0);
+    walk(doc, &content, xobjects.as_ref(), &mut out, 0, 0);
     out
 }
 
@@ -63,10 +63,14 @@ fn walk(
     xobjects: Option<&Object>,
     out: &mut TextAmounts,
     depth: u8,
+    // How text is drawn at the start (3 = invisible). A form begins like the page around it.
+    mut mode: i64,
 ) {
-    let mut mode = 0i64;
+    let mut saved = vec![];
     for op in &content.operations {
         match op.operator.as_str() {
+            "q" => saved.push(mode),
+            "Q" => mode = saved.pop().unwrap_or(mode),
             "Tr" => {
                 mode = op
                     .operands
@@ -117,7 +121,8 @@ fn walk(
                     .and_then(|r| resolve(doc, r).as_dict().ok())
                     .and_then(|r| r.get(b"XObject").ok())
                     .cloned();
-                walk(doc, &inner, inner_x.as_ref().or(xobjects), out, depth + 1);
+                let xobjects = inner_x.as_ref().or(xobjects);
+                walk(doc, &inner, xobjects, out, depth + 1, mode);
             }
             _ => {}
         }
@@ -142,6 +147,7 @@ fn string_len(o: &Object) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lopdf::{Stream, dictionary};
 
     #[test]
     fn typed_fixture_is_visible_text() {
@@ -150,6 +156,56 @@ mod tests {
         assert_eq!(pages.len(), 1);
         assert!(pages[0].visible >= 10, "{:?}", pages[0]);
         assert_eq!(pages[0].invisible, 0);
+    }
+
+    /// A one-page PDF that draws this, with a form called `F` it can use.
+    fn scan_drawing(page: &str, form: &str) -> TextAmounts {
+        let mut doc = Document::with_version("1.5");
+        let form = doc.add_object(Stream::new(
+            dictionary! { "Type" => "XObject", "Subtype" => "Form" },
+            form.into(),
+        ));
+        let content = doc.add_object(Stream::new(dictionary! {}, page.into()));
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages,
+            "Contents" => content,
+            "Resources" => dictionary! { "XObject" => dictionary! { "F" => form } },
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut bytes = vec![];
+        doc.save_to(&mut bytes).unwrap();
+        scan(&bytes)[0]
+    }
+
+    #[test]
+    fn hidden_text_ends_where_the_page_says() {
+        let amounts = |page, form| {
+            let a = scan_drawing(page, form);
+            (a.visible, a.invisible)
+        };
+        assert_eq!(
+            amounts("q BT 3 Tr (hidden) Tj ET Q BT (typed text) Tj ET", ""),
+            (10, 6),
+            "text after a hidden layer"
+        );
+        assert_eq!(
+            amounts("3 Tr q 0 Tr (typed) Tj Q (hidden) Tj", ""),
+            (5, 6),
+            "back to hidden"
+        );
+        assert_eq!(
+            amounts("3 Tr /F Do (hidden) Tj", "(also) Tj 0 Tr (typed) Tj"),
+            (5, 10),
+            "a form starts like the page around it and changes nothing there"
+        );
+        assert_eq!(amounts("Q (typed) Tj", ""), (5, 0), "one Q too many");
     }
 
     #[test]

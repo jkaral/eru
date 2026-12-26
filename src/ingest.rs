@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
@@ -14,7 +15,7 @@ use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
 use crate::watch::settings_time;
-use crate::{embed, lessons, pdfscan, render, review};
+use crate::{db, embed, idle, lessons, pdfscan, render, review};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -216,6 +217,15 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
         let mut hash = String::new();
         if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
             hash = blake3::hash(&img.png).to_hex().to_string();
+        }
+        let by_ai = if hash.is_empty() {
+            None
+        } else {
+            db.read_by_ai(&hash)?
+        };
+        if let Some(read) = by_ai {
+            text = read;
+        } else if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
             // A better reader may have read this same picture before, and be off right now.
             let better = match reader {
                 Reader::None | Reader::Apple | Reader::Windows => db.cached_better(&hash)?,
@@ -310,6 +320,8 @@ pub struct Progress {
     /// Files, or pages when reading handwriting.
     pub done: usize,
     pub total: usize,
+    /// The computer is in use, so the rest of the handwriting waits.
+    pub waiting: bool,
     /// About how much longer, once that can be told.
     pub left: Option<Duration>,
 }
@@ -319,6 +331,15 @@ impl Progress {
         let (done, total) = (self.done, self.total);
         if !self.handwriting {
             return format!("Reading notebooks… {done} of {total}");
+        }
+        if self.waiting {
+            let left = total - done;
+            let pages = if left == 1 {
+                "page waits"
+            } else {
+                "pages wait"
+            };
+            return format!("{left} handwritten {pages} until you take a break");
         }
         let page = (done + 1).min(total);
         let left = self
@@ -362,6 +383,58 @@ impl Drop for Working {
     }
 }
 
+/// When a folder last reported a change. The watcher sets it, so that a run that is reading or
+/// waiting picks up new notes within seconds.
+static CHANGED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Sync apps write files in bursts, so wait until it has been quiet this long.
+const QUIET: Duration = Duration::from_secs(3);
+
+pub fn folder_changed() {
+    if let Ok(mut c) = CHANGED.lock() {
+        *c = Some(Instant::now());
+    }
+}
+
+/// Did the folders change, and is it quiet again?
+fn take_change() -> bool {
+    CHANGED.lock().is_ok_and(|mut c| {
+        let quiet = c.is_some_and(|t| t.elapsed() >= QUIET);
+        if quiet {
+            *c = None;
+        }
+        quiet
+    })
+}
+
+/// This process reads without waiting for a break.
+static NO_WAITING: AtomicBool = AtomicBool::new(false);
+
+pub fn read_now() {
+    NO_WAITING.store(true, Ordering::Relaxed);
+}
+
+/// When may a slow reader work?
+#[derive(Clone, Copy, PartialEq)]
+enum Pace {
+    /// The user asked for it.
+    Now,
+    /// The user is away. When they come back, it stops.
+    Away,
+    Wait,
+}
+
+fn pace(db: &Db) -> Pace {
+    let asked =
+        NO_WAITING.load(Ordering::Relaxed) || db.kept(db::READ_NOW).is_ok_and(|v| v.is_some());
+    if asked {
+        Pace::Now
+    } else if idle::free() {
+        Pace::Away
+    } else {
+        Pace::Wait
+    }
+}
+
 /// How often to look for changed files while handwriting is being read.
 const LOOK_AGAIN: Duration = Duration::from_secs(300);
 /// How many pages to time before saying how long the rest takes.
@@ -390,6 +463,8 @@ pub fn index_all(
     let read = |png: &[u8]| reader.read(png);
     let mut job = Job::new(cfg, db, reader, &read);
     job.stop = &stop;
+    let pace = || pace(db);
+    job.pace = &pace;
     job.progress = progress;
     job.all()
 }
@@ -425,6 +500,8 @@ pub fn index_files(
     let stop = || settings_time() != settings;
     let mut job = Job::new(cfg, db, reader, &read);
     job.stop = &stop;
+    let pace = || pace(db);
+    job.pace = &pace;
     job.run(todo)
 }
 
@@ -444,6 +521,8 @@ pub fn read_opened(
     let stop = || settings_time() != settings;
     let mut job = Job::new(cfg, db, reader, &read);
     job.stop = &stop;
+    let pace = || pace(db);
+    job.pace = &pace;
     job.asked = db.take_asked()?;
     if !job.asked.is_empty() {
         let _working = Working;
@@ -496,6 +575,9 @@ struct Job<'a> {
     stop: &'a dyn Fn() -> bool,
     progress: &'a dyn Fn(Progress),
     look_again: Duration,
+    pace: &'a dyn Fn() -> Pace,
+    /// How long to wait before asking again whether the user is away.
+    nap: Duration,
     /// Most urgent file first.
     queue: Vec<Unread>,
     /// Pages someone opened, newest first. They go before everything else.
@@ -517,6 +599,8 @@ impl<'a> Job<'a> {
             stop: &|| false,
             progress: &|_| {},
             look_again: LOOK_AGAIN,
+            pace: &|| Pace::Now,
+            nap: Duration::from_secs(3),
             queue: vec![],
             asked: vec![],
         }
@@ -658,13 +742,14 @@ impl<'a> Job<'a> {
     /// Second part: read the queued pages one at a time, saving each at once.
     fn read_handwriting(&mut self) -> Result<usize> {
         if self.queue.is_empty() && self.asked.is_empty() {
+            self.db.keep(db::READ_NOW, None)?;
             return Ok(0);
         }
         let (mut done, mut changed) = (0, 0);
         let (mut timed, mut spent) = (0u32, Duration::ZERO);
         let mut looked = Instant::now();
         while !(self.stop)() {
-            if looked.elapsed() >= self.look_again {
+            if looked.elapsed() >= self.look_again || take_change() {
                 changed += self.look_for_changes()?;
                 // Pages read since the last time have new text.
                 self.prepare_meaning();
@@ -676,10 +761,33 @@ impl<'a> Job<'a> {
                 } else {
                     0
                 };
+            let pace = if self.reader.is_slow() {
+                (self.pace)()
+            } else {
+                Pace::Now
+            };
+            if pace == Pace::Wait {
+                self.reader.rest();
+                self.drop_known()?;
+                if self.queue.is_empty() && self.asked.is_empty() {
+                    break;
+                }
+                self.report(Progress {
+                    handwriting: true,
+                    done,
+                    total: done + left,
+                    waiting: true,
+                    left: None,
+                });
+                std::thread::sleep(self.nap);
+                continue;
+            }
+            idle::can_stop(pace == Pace::Away);
             self.report(Progress {
                 handwriting: true,
                 done,
                 total: done + left,
+                waiting: false,
                 left: (timed >= TIMED).then(|| spent / timed * left as u32),
             });
             let Some((at, page)) = self.next()? else {
@@ -693,6 +801,10 @@ impl<'a> Job<'a> {
                         spent += time;
                     }
                     Ok(None) => {}
+                    Err(e) if e.is::<idle::Paused>() => {
+                        file.pages.push_front(page);
+                        continue;
+                    }
                     Err(e) => {
                         warn!(notebook = file.notebook, page = page.page, error = %e, "could not read page");
                         file.failed = true;
@@ -710,8 +822,27 @@ impl<'a> Job<'a> {
                 }
             }
         }
+        idle::can_stop(false);
+        self.reader.rest();
+        if self.queue.is_empty() {
+            self.db.keep(db::READ_NOW, None)?;
+        }
         self.prepare_meaning();
         Ok(changed)
+    }
+
+    /// Opened pages that an AI app has read in the meantime need no reading any more.
+    fn drop_known(&mut self) -> Result<()> {
+        let mut asked = self.db.take_asked()?;
+        asked.append(&mut self.asked);
+        for (notebook, page) in asked {
+            if self.db.unread_page(&notebook, page)?.is_some()
+                && !self.asked.contains(&(notebook.clone(), page))
+            {
+                self.asked.push((notebook, page));
+            }
+        }
+        Ok(())
     }
 
     /// Notes that changed while handwriting is being read are saved right away.
@@ -736,6 +867,11 @@ fn read_page(
     page: &ToRead,
 ) -> Result<Option<Duration>> {
     let id = reader.id();
+    let source = file.path.to_string_lossy();
+    if let Some(text) = db.read_by_ai(&page.hash)? {
+        db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
+        return Ok(None);
+    }
     let mut took = None;
     // The same picture may have come up earlier in this run.
     let text = match db.cached_read(&page.hash, &id)? {
@@ -759,7 +895,6 @@ fn read_page(
         }
     };
     let text = combine(reader, &page.own, &text);
-    let source = file.path.to_string_lossy();
     db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
     Ok(took)
 }
@@ -818,6 +953,7 @@ mod tests {
             data_dir: dir.join("data"),
             session_gap_minutes: 30,
             weekly_goal_minutes: 0,
+            always_on: None,
             plan: Default::default(),
             reader: Default::default(),
             drive: None,
@@ -1193,12 +1329,84 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_reader_waits_until_the_computer_is_free() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        write_drawing(&dir.path().join("cells.pdf"), &[20, 50])?;
+
+        // The user is busy at first, then away, back in the middle of a page, and away again.
+        let (asked, tried) = (Cell::new(0), Cell::new(0));
+        let pace = || {
+            asked.set(asked.get() + 1);
+            if asked.get() < 3 {
+                assert_eq!(
+                    db.page_count().unwrap(),
+                    2,
+                    "notes are saved without waiting"
+                );
+                assert_eq!(tried.get(), 0);
+                Pace::Wait
+            } else {
+                Pace::Away
+            }
+        };
+        let read = |_: &[u8]| {
+            tried.set(tried.get() + 1);
+            if tried.get() == 1 {
+                return Err(idle::Paused.into());
+            }
+            Ok(format!("reading {}", tried.get()))
+        };
+        let waited = Cell::new(0);
+        let progress = |p: Progress| waited.set(waited.get() + usize::from(p.waiting));
+        let mut job = Job::new(&cfg, &db, &reader, &read);
+        job.pace = &pace;
+        job.progress = &progress;
+        job.nap = Duration::ZERO;
+        job.all()?;
+        assert_eq!(waited.get(), 2);
+        assert_eq!(texts(&db, "cells"), ["reading 2", "reading 3"]);
+        Ok(())
+    }
+
+    #[test]
+    fn what_an_ai_app_read_stays() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let file = dir.path().join("cells.pdf");
+        write_drawing(&file, &[20, 50])?;
+        let read = |_: &[u8]| Ok("a guess".to_string());
+        Job::new(&cfg, &db, &model("a"), &read).all()?;
+
+        let id = db.picture_id("cells", 1)?.unwrap();
+        let p = db.picture("cells", 1, &id)?.unwrap();
+        db.store_ai_reading("Claude Desktop", "cells", 1, &p, "Mitosis", false)?;
+        // Neither a new version of the file nor a better reader changes that.
+        write_drawing(&file, &[20, 80])?;
+        Job::new(&cfg, &db, &model("a"), &read).all()?;
+        assert_eq!(texts(&db, "cells"), ["Mitosis", "a guess"]);
+        write_drawing(&file, &[20, 80, 90])?;
+        let better = |_: &[u8]| Ok("a better guess".to_string());
+        Job::new(&cfg, &db, &model("b"), &better).all()?;
+        assert_eq!(texts(&db, "cells")[0], "Mitosis");
+
+        db.forget_ai_readings()?;
+        Job::new(&cfg, &db, &model("b"), &better).all()?;
+        assert_eq!(texts(&db, "cells"), ["a better guess"; 3]);
+        Ok(())
+    }
+
+    #[test]
     fn says_how_long_it_takes() {
         let p = |done, left: Option<u64>| {
             Progress {
                 handwriting: true,
                 done,
                 total: 664,
+                waiting: false,
                 left: left.map(|m| Duration::from_secs(m * 60)),
             }
             .message()
