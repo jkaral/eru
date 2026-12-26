@@ -7,8 +7,7 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 - **Pixel art is eru's signature**, on the website and in the app. One pixel size per picture, whole-pixel moves in held steps,
   eru's own palette (`INK`), and the potted plants: they grow with progress and wilt with neglect.
 - **Things people can press.** A demo reacts at once to what the visitor does; it doesn't play a film at them.
-- **Animation that feels alive and never repeats itself exactly.** The crossed-out headline changes pen, colour, thickness and direction
-  every time, starts within a second, and speeds up and brakes like a hand. No straight, even, linear movement.
+- **Animation that feels alive and never repeats itself exactly.** No straight, even, linear movement.
 - **The pixel "e" alone is the logo** at the top of the website. It keeps moving the whole time.
 - **Big serif titles, set to the left.** Not small and centred.
 - **A simple page with one path**: why you need it, what it does, how to get it. Cut a section before adding one.
@@ -17,14 +16,14 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 - **Big, readable lists.** The three reasons and the three steps were made 1.5 and 2.5 times larger at the owner's request.
 - Compatible apps in two rows: note apps on top, AI apps below, the best known first.
 
-- **The garden behind the top of the website and the dashboard** (`site/garden.js`). Chosen by the owner in Dec 2026 over a dotted notebook,
+- **The garden behind the whole website and the top of the dashboard** (`site/garden.js`). Chosen by the owner in Dec 2026 over a dotted notebook,
   a sky and a night scene. It answers the cursor: flowers come up, grass leans away, butterflies follow. It never covers words.
 
 ## Turned down
 - Flat photo tiles behind the notes window at the top of the website. The garden took their place.
-- The zigzag and the coiled cross-out.
 - Explaining text around the connect scene: the title, the scene and the button are enough.
-- The crossed-out line sticking to the screen and sliding under the next section. It scrolls like everything else.
+- The big "For homework", "For exam week" line that crossed itself out between two sections: it interrupted the page and added nothing.
+  Every section has to earn its place.
 - Pause buttons on the logo carousel and the connect scene. People who ask their system for less motion get still versions; keep that.
 - A list of MCP tool names on the website. Visitors don't need it.
 - The grey textured panel with four plain white tiles ("Any app that saves to a folder"). Plain boxes with a word in them say nothing.

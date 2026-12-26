@@ -19,6 +19,7 @@
   <a class="brand" href="./" aria-label="eru, home"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg></a>
   <span class="ends"><a class="pill line" href="https://github.com/jkaral/eru">GitHub</a><a class="pill" href="./#download">Download</a></span>
 </div></header>
+<div class="meadow" id="garden"></div>
 <main id="main" class="doc">
   <h1>Privacy</h1>
   <p class="lead">eru runs on your computer. It has no account, no server and no tracking, so the people who make eru never receive your notes or anything about how you use it.</p>
@@ -50,5 +51,7 @@
 </main>
 <script src="glass.js"></script>
 <script src="pixels.js"></script>
+<script src="garden.js"></script>
+<script>eruGarden(document.querySelector("#garden"), () => document.querySelectorAll(".doc > :not(ul), .doc li"), { sinks: true });</script>
 </body>
 </html>
