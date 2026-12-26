@@ -1,0 +1,36 @@
+name: Factory job
+description: For work on one of the lines in factory/. Issues are public, so leave notes and page pictures out.
+labels: [factory]
+body:
+  - type: dropdown
+    id: line
+    attributes:
+      label: Line
+      options: [Handwriting reading]
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: One problem, and what it means for someone using eru.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: The score or the steps that show it, with the eru version and the computer. Describe pages in general terms, such as "a dense history page".
+    validations:
+      required: true
+  - type: textarea
+    id: cause
+    attributes:
+      label: Likely cause
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: The check that will show it's fixed.
+    validations:
+      required: true
