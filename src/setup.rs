@@ -49,6 +49,26 @@ impl Prompt {
             a => a.starts_with('y'),
         }
     }
+
+    /// Ask for numbers from a list until the answer makes sense. Empty when they just press Enter.
+    fn pick(&self, question: &str, count: usize) -> Vec<usize> {
+        loop {
+            match numbers(&self.line(question), count) {
+                Some(picked) => return picked,
+                None => println!("  Type numbers from the list, for example: 1 3"),
+            }
+        }
+    }
+}
+
+/// The numbers in an answer like "1 3" or "1, 3". `None` when something in it isn't a number from
+/// the list. 0 stands for none of them.
+fn numbers(answer: &str, count: usize) -> Option<Vec<usize>> {
+    answer
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|n| !n.is_empty())
+        .map(|n| n.parse().ok().filter(|n| *n <= count))
+        .collect()
 }
 
 pub fn run(yes: bool) -> Result<()> {
@@ -70,12 +90,10 @@ pub fn run(yes: bool) -> Result<()> {
         for (i, f) in found.iter().enumerate() {
             println!("  {}. {}\n     {}", i + 1, f.label, f.path.display());
         }
-        let answer =
-            p.line("\nPress Enter to use all of them, or type the numbers to use (e.g. 1 3):");
-        let picked: Vec<usize> = answer
-            .split_whitespace()
-            .filter_map(|n| n.parse::<usize>().ok())
-            .collect();
+        let picked = p.pick(
+            "\nPress Enter to use all of them, or type the numbers to use (e.g. 1 3), or 0 for none:",
+            found.len(),
+        );
         for (i, f) in found.iter().enumerate() {
             if picked.is_empty() || picked.contains(&(i + 1)) {
                 cfg.folders.push(f.path.clone());
@@ -200,11 +218,10 @@ fn setup_drive(p: &Prompt, cfg: &mut Config) -> Result<()> {
         for (i, f) in candidates.iter().enumerate() {
             println!("  {}. {}", i + 1, f.name);
         }
-        let answer = p.line("Press Enter to use the first, or type the numbers to use:");
-        let picked: Vec<usize> = answer
-            .split_whitespace()
-            .filter_map(|n| n.parse().ok())
-            .collect();
+        let picked = p.pick(
+            "Press Enter to use the first, or type the numbers to use (e.g. 1 3), or 0 for none:",
+            candidates.len(),
+        );
         for (i, f) in candidates.into_iter().enumerate() {
             if (picked.is_empty() && i == 0) || picked.contains(&(i + 1)) {
                 println!("  Using {}", f.name);
@@ -230,4 +247,21 @@ pub fn which(cmd: &str) -> bool {
             || dir.join(format!("{cmd}.exe")).is_file()
             || dir.join(format!("{cmd}.cmd")).is_file()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_choice_is_never_misread_as_everything() {
+        assert_eq!(numbers("", 3), Some(vec![]));
+        for answer in ["1 3", "1,3", " 1, 3 "] {
+            assert_eq!(numbers(answer, 3), Some(vec![1, 3]), "{answer}");
+        }
+        assert_eq!(numbers("0", 3), Some(vec![0]));
+        for answer in ["none", "4", "1 x", "1-3"] {
+            assert_eq!(numbers(answer, 3), None, "{answer}");
+        }
+    }
 }
