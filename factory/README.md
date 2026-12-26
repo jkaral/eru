@@ -28,10 +28,7 @@ Main jobs are a mix of bugs and improvements a student would notice, and bugs ha
    with a note on its issue saying what is done and what comes next.
 3. Then the issue labelled `first`. The owner put it there, which is also the yes to build it, within the limits it lists. Do one
    part at a time, and make every other main job one from step 5, so that it doesn't take over. Only the owner decides what gets this label.
-4. When #43 is finished, the issues labelled `next` take its place, in the order in [STRATEGY.md](../STRATEGY.md) and by the same rules:
-   one part at a time, taking turns with other main jobs. The label is the owner's yes to build them within the limits they list, and only the
-   owner decides what gets it. #43 is finished when every part is ticked, has a dated note saying why it can't be done, or only waits for the owner.
-   Skip an issue that waits for another one, and do only the factory's half of one that is also labelled `owner`.
+4. When #43 is finished, the owner's private plan says what takes its place. It is kept outside this repository; without access to it, skip this step.
 5. Then the bug that hurts students most. After two bugs in a row as main jobs, the next one is the improvement a student would
    notice most, so that there is always a mix.
 
@@ -42,7 +39,7 @@ Improvements here make something eru already does better, such as reading more w
 Every recommendation gets its own issue: new features, design changes, and better ways to present eru. Label it `idea`. Say what a
 student would notice, why it's worth it, the smallest useful version, and what it costs or risks. Search the issues first.
 
-Don't build an idea until the owner says yes to it (the `next` label is a yes). After that it can be a main job, and counts as an improvement.
+Don't build an idea until the owner says yes to it. After that it can be a main job, and counts as an improvement.
 
 ## How a job runs
 
@@ -64,8 +61,8 @@ Don't build an idea until the owner says yes to it (the `next` label is a yes). 
   never stacked on another. Don't change files that another open pull request changes; pick another job, or improve that one.
 - Don't open a pull request just to have one. Reproduce the problem first.
 - New features, design changes, new costs and anything that sends notes off the computer need the owner's yes: open an idea.
-- Issues labelled `owner` and not `next` are not factory work.
-- This repository is public. Never put the owner's notes, page pictures or text from them in it, in an issue or in a pull request.
+- This repository is public. Plans, prices, rivals and the reasons for an order of work stay out of it, its issues and its pull requests.
+- Never put the owner's notes, page pictures or text from them in it, in an issue or in a pull request.
   Say "a dense history page" and give the score.
 - Don't ask the owner for long test runs on their laptop. Test in the cloud, and say that the laptop wasn't tested.
 - Don't change a test, its pages or its answers in the same pull request as the fix they judge.

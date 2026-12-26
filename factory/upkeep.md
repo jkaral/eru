@@ -10,11 +10,9 @@
 2. Reported issues, and checks that fail on `main`
 3. Crashes, freezes and steps that wait for a slow drive
 4. After a release: every download link, and the version and facts on the website against what the release does
-5. Once a month: what the website says about other products, and the pages listed at the end of "When to change this plan" in
-   [STRATEGY.md](../STRATEGY.md). Put anything that changed in an issue
-6. Slow screens, searches and indexing, measured
-7. Risky code without a test
-8. Instructions in `CLAUDE.md` and `factory/` that are wrong, missing or longer than they need to be
+5. Slow screens, searches and indexing, measured
+6. Risky code without a test
+7. Instructions in `CLAUDE.md` and `factory/` that are wrong, missing or longer than they need to be
 
 For improvements, look for what a student meets most often and eru does poorly. [README.md](README.md) says when it's their turn.
 
