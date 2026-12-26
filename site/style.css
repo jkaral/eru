@@ -47,8 +47,10 @@ details::details-content{height:0;opacity:0;overflow:clip;transition:height .45s
 .c4{left:calc(50vw + 270px);right:0;top:84%;bottom:0;background-image:url(img/bone.webp)!important;overflow:hidden;z-index:-1}.c4 span{position:absolute;right:20px;top:-90px;font:italic 400 230px/1 var(--serif);color:#0000000f}
 .ledger{position:relative;height:max(100svh,700px);max-height:1000px;margin:0 var(--edge);display:flex;align-items:center;border-inline:1px dashed #dcdedd}
 .ledger>div{width:50%}.ledger h2{padding:0 40px 56px;margin-left:calc(-1*clamp(0px,1vw,0px))}
-.ledger li{position:relative;display:flex;gap:30px;align-items:center;min-height:120px;padding:14px clamp(16px,3vw,40px);font-size:clamp(18px,1.75vw,22.5px);line-height:1.35}
-.ledger li:before{content:"";position:absolute;left:0;width:200%;top:0;border-top:1px solid #e9eaea}.ledger li:last-child{box-shadow:0 1px #e9eaea}
+.ledger li{position:relative;display:flex;gap:30px;align-items:center;min-height:120px;padding:0 clamp(16px,3vw,40px);font-size:clamp(18px,1.75vw,22.5px);line-height:1.35}
+.ledger li:before{content:"";position:absolute;left:0;width:200%;top:0;border-top:1px solid #e9eaea}.ledger li:last-child:after{content:"";position:absolute;left:0;width:200%;bottom:0;border-top:1px solid #e9eaea}
+/* The words may run past the middle, up to the notes window, so each reason stays two lines */
+.ledger li span{margin-right:-200px}
 .ledger li svg{width:72px;height:72px;flex:none}.ledger li b{font-weight:600}
 .rail{position:absolute;inset:0;pointer-events:none}
 .float{position:sticky;top:calc(min(100svh,1000px)/2 - 320px);margin-left:calc(50vw + 160px);width:440px;height:660px;transform-origin:50% 45%}
@@ -131,12 +133,12 @@ aside h3{font-size:36px;margin-top:64px}aside div>p{margin:12px 0 24px;max-width
 footer{background:var(--blue);color:#fff;overflow:hidden;padding:104px var(--in) 0}footer>div{display:grid;grid-template-columns:1fr auto;gap:34px;align-items:center}footer p{font:400 clamp(34px,4.200vw,58px)/1.03 var(--serif);letter-spacing:-.025em;max-width:640px;text-wrap:balance}footer .pill{background:#fff;color:var(--ink)}footer .pill:hover{background:#e6edff}footer nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 26px;font-size:15px}footer nav span{padding:10px 0}footer nav a{padding:10px 0;text-underline-offset:4px;text-decoration-color:#ffffff80}
 footer>b{display:block;font:600 clamp(190px,56vw,860px)/.7 var(--sans);letter-spacing:-.075em;color:var(--sky);margin:70px 0 -.08em -.05em;opacity:.95}
 
-@media(max-width:1180px){.float{width:380px;margin-left:calc(50vw + 40px)}.phone{right:-20px}.c2,.c3{left:calc(50vw + 10px)}.c1,.c4{left:calc(50vw + 200px)}.nav nav a{padding:9px 9px}}
+@media(max-width:1180px){.ledger li span{margin-right:-70px}.float{width:380px;margin-left:calc(50vw + 40px)}.phone{right:-20px}.c2,.c3{left:calc(50vw + 10px)}.c1,.c4{left:calc(50vw + 200px)}.nav nav a{padding:9px 9px}}
 @media(max-width:900px){
 .nav nav{display:none}.hero{height:auto;max-height:none;display:block;padding:104px 24px 800px}.say{width:auto;max-width:620px}.say p br{display:none}
 .collage{top:auto;height:770px}.c1{left:38%;top:4%}.c2{left:0;width:50%;top:14%}.c3{left:0;width:60%}.c4{left:45%}
 .travel{display:grid;grid-template-columns:100%}.hero,.rail{grid-area:1/1}.rail{position:relative;align-self:end;height:730px}.float{position:absolute;top:0;margin:0;left:50%;width:min(440px,calc(100vw - 56px));translate:-50% 0;height:620px;transform:none!important}.phone{right:-14px;bottom:-34px}
-.ledger{height:auto;max-height:none;margin:0 16px;padding:90px 0}.ledger>div{width:100%}.ledger h2{padding:0 16px 40px}.ledger li{padding:12px 16px}.ledger li:before{width:100%}
+.ledger{height:auto;max-height:none;margin:0 16px;padding:90px 0}.ledger>div{width:100%}.ledger h2{padding:0 16px 40px}.ledger li{padding:12px 16px}.ledger li:before,.ledger li:last-child:after{width:100%}.ledger li span{margin-right:0}
 .how{padding:100px 24px 80px}.how>h2{margin:0}.steps{display:block;margin-top:70px}.steps nav{display:none}.steps article+article{margin-top:80px}
 .see{padding:90px 24px 0}
 .gethead,.guide,.faq{grid-template-columns:1fr}.guide aside{position:static;min-height:0}aside h3{margin-top:44px}.faq{gap:20px;padding:80px 0}.gethead{gap:20px}
