@@ -1,6 +1,6 @@
 # Product Marketing Context
 
-**Document version:** v1
+**Document version:** v2
 **Last updated:** 2026-12-26
 
 Drafted from the code, the README and the website, for the owner to correct. Lines marked (guess) have no evidence from users yet.
@@ -36,6 +36,7 @@ Drafted from the code, the README and the website, for the owner to correct. Lin
 |-----------|----------|
 | Who sees my notes? | The index stays on the computer. The AI app you choose receives the pages it looks up |
 | My computer warns me about it | True: eru isn't code-signed yet. Say so before they meet the warning |
+| Does it work with the ChatGPT or Claude website? | No, it needs their desktop apps. Say so next to the download, not only in the questions |
 | Will it read my writing? | Neat writing works best. The AI app can also see the page |
 
 **Anti-persona:** people who only use AI in the browser, or only have a tablet
@@ -58,8 +59,12 @@ eru collects no usage data, so neither can be measured inside the app. Download 
 - **The dashboard opens with one thing to do now**; figures about the past come below it. New users see the steps left until the first answer, with the notes they added already counted.
 - **First run asks for the notes first.** The name is an optional field on that screen, not a step of its own.
 
+- **Backup comes before opening eru** in every set of steps. Goodnotes has to stay on the screen until its first backup is done, and eru finds nothing before that.
+- **The big button in the first step uses the folders eru found.** Before, people could press Next four times and end up without notes. "Not now" is next to it.
+
 ## Learnings
-None yet. To test first, by asking 5 students: the headline "Your AI has never read your notes" against the earlier "Your handwritten notes, for any AI agent".
+Nothing from users yet. From walking through it (2026-12-26): the biggest losses came after the click on Download, not before it. To test first, by asking 5 students: the headline "Your AI has never read your notes" against the earlier "Your handwritten notes, for any AI agent".
 
 ## Changelog
+- v2 (2026-12-26): review of the website, README and first run
 - v1 (2026-12-26): first draft

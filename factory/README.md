@@ -12,13 +12,31 @@ The owner decides what gets merged. The idea comes from
 ## A scheduled run
 
 Each run first gets the open factory pull requests mergeable again (failed checks, conflicts, review comments). Then it does
-new jobs, each from whichever line has the most valuable problem that can be proved. It doesn't wait for earlier pull requests to be
-approved. When nothing is worth changing, it says so and stops. The owner can pause the schedule at any time.
+**one main job**, from either line. Small bugs fill the time left. It doesn't wait for earlier pull requests to be approved.
+When nothing is worth changing, it says so and stops. The owner can pause the schedule at any time.
 
-The factory works only between 1:00 and 5:00 AM in the owner's time zone, to leave the day's Claude usage to the owner. It does as
-many jobs as fit, one after another. No new job starts after 4:15, and everything stops by 5:00. Don't waste usage: no subagents,
-short command output. Unfinished work stays on its branch, with a note on its issue, for the next night. Check results and comments
-that arrive during the day wait too, unless the owner asks.
+The factory works only between 1:00 and 5:00 AM in the owner's time zone, to leave the day's Claude usage to the owner.
+No new job starts after 4:15, and everything stops by 5:00. Don't waste usage: no subagents, short command output. Check results
+and comments that arrive during the day wait too, unless the owner asks.
+
+## Choosing the main job
+
+Main jobs are a mix of bugs and improvements a student would notice, and bugs have priority:
+
+1. A bug that loses notes or progress, shows them wrong, or lets something else reach them always goes first.
+2. Then finish the main job already started. There is no size limit: a big job can take several nights. It stays on its branch,
+   with a note on its issue saying what is done and what comes next.
+3. Then the bug that hurts students most. After two bugs in a row as main jobs, the next one is the improvement a student would
+   notice most, so that there is always a mix.
+
+Improvements here make something eru already does better, such as reading more words correctly. New features are ideas (below).
+
+## Ideas
+
+Every recommendation gets its own issue: new features, design changes, and better ways to present eru. Label it `idea`. Say what a
+student would notice, why it's worth it, the smallest useful version, and what it costs or risks. Search the issues first.
+
+Don't build an idea until the owner says yes to it. After that it can be a main job, and counts as an improvement.
 
 ## How a job runs
 
@@ -28,8 +46,8 @@ that arrive during the day wait too, unless the owner asks.
 3. **Check.** Reproduce it. If it's already fixed, a duplicate, or doesn't happen again, close the issue
    and say why. That is a finished job.
 4. **Fix.** One problem on one branch, with a test that fails before the fix and passes after it when a test can show it.
-5. **Proof.** Open a pull request with the numbers before and after, from the same test on the same computer,
-   and what wasn't tested. Link the issue with `Closes #N` and add the `factory` label.
+5. **Proof.** Open a pull request that starts with what a student would notice. Then give the numbers before and after, from the
+   same test on the same computer, and what wasn't tested. Link the issue with `Closes #N` and add the `factory` label.
 6. **Review.** The owner reviews and merges.
 7. **Record.** The next job labels the last merged pull request (below) before it starts anything new.
 
@@ -39,7 +57,7 @@ that arrive during the day wait too, unless the owner asks.
 - Several pull requests can be open at once, so keep them independent: one problem each, on its own branch from the latest `main`,
   never stacked on another. Don't change files that another open pull request changes; pick another job, or improve that one.
 - Don't open a pull request just to have one. Reproduce the problem first.
-- New features, design changes, new costs and anything that sends notes off the computer are suggestions for the owner, not jobs.
+- New features, design changes, new costs and anything that sends notes off the computer need the owner's yes: open an idea.
 - This repository is public. Never put the owner's notes, page pictures or text from them in it, in an issue or in a pull request.
   Say "a dense history page" and give the score.
 - Don't ask the owner for long test runs on their laptop. Test in the cloud, and say that the laptop wasn't tested.

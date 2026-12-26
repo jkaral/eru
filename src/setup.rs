@@ -213,7 +213,9 @@ fn setup_drive(p: &Prompt, cfg: &mut Config) -> Result<()> {
     }
     if candidates.is_empty() {
         println!("No folder named like Goodnotes or Notability on your Drive yet.");
-        println!("Turn on Auto-Backup (PDF) in your note app, then run `eru setup` again.");
+        println!(
+            "Turn on automatic backup (PDF) in your note app and keep it open until the first one is done. Then run `eru setup` again."
+        );
     } else {
         for (i, f) in candidates.iter().enumerate() {
             println!("  {}. {}", i + 1, f.name);
