@@ -19,6 +19,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   Then it reads handwriting page by page (pages someone just opened, pages without text, areas that matter most, newest), looking for changed files every 5 minutes.
   Slow readers skip pages whose own text is mostly ordinary words (`readable`) until someone opens them (`read_opened`, which `watch.rs` calls every 3 seconds).
   A file gets the reader's name only when all its pages are read; until then it is tried again. Forgets deleted files, but not when their whole drive is missing
+- `idle.rs`: is the computer free (not used for 3 minutes, plugged in)? Slow readers wait for that, and stop in the middle of a page and free
+  their memory when the user comes back (`Pace` in `ingest.rs`). The owner complained about eru slowing their laptop down, so keep it light.
+  "Read handwriting now" and `eru index` don't wait
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)
@@ -35,11 +38,14 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
 - `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
   A handwritten page counts as revised when its picture changes, not when it is read better.
-  `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save, `asked` the opened pages to read next. The schema is prepared once per process
+  `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save, `asked` the opened pages to read next.
+  Text an AI app saved is in `read_cache` with a reader called `ai:<app>`; it wins over every other reader. `kept` holds small notes between eru
+  processes. The schema is prepared once per process
 - `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
   Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
 - `lessons.rs`: courses (folders), lessons (every notebook until the user splits it up) and weekly study time
-- `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. Every call is
+- `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. `whats_new` tells an app what
+  changed when it connects. `save_reading` needs the id that came with the page's picture. Every call is
   noted in `agent_calls`, which the AI Apps screen shows
 - `connect.rs`: edits each AI app's own settings file. ChatGPT desktop shares `~/.codex/config.toml` with Codex. Claude
   Desktop from the Microsoft Store reads a private copy under `%LOCALAPPDATA%\Packages\Claude_*`, so both are written
@@ -50,6 +56,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   or Ollama: `slow()` checks those in the background. Light grey page, white panels, one blue gradient, black pills, Inter.
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
+  With `--app` it also tells the desktop app whether to stay and how eru is doing (`tell_app`), and `problems` lists what keeps notes from arriving.
   Open lists are drawn by `drop()`, not by the system (`<select>` stays the real control), and close the way they open.
   The dashboard opens with `nowPanel()`: the first steps until an AI app has answered (`plan.settled` ends them), then the notebook to open next.
   Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
@@ -62,7 +69,9 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 ## Desktop app (desktop/)
 
 - Tauri window around the `eru` program: runs `eru ui --app` next to it and shows its page. Its own Cargo workspace.
-  `eru ui` must keep printing its address on the first line; the app reads it.
+  `eru ui` must keep printing its address on the first line; the app reads it, and the `always-on` and `status` lines after it.
+- Always-on (Windows and macOS, not the Store version): `stay.rs` is the icon next to the clock, `login.rs` starts eru with the computer.
+  Off until the user turns it on. See `desktop/README.md`.
 - Installers: `eru-windows-setup.exe`, `eru-macos.dmg` (both Mac types), `eru-linux-x64.deb`. See `desktop/README.md`.
 - No extra runtimes: `.cargo/config.toml` builds Microsoft's C++ runtime in, llama.cpp is built without OpenMP,
   and Linux builds run on Ubuntu 22.04 so they start on older systems. Keep all three.
@@ -99,7 +108,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 ## Roadmap
 
 1. Verify the built-in reader and Windows text recognition on Windows; check speed there with `eru reader test`; try a GPU (Vulkan) build
-2. Desktop app: tray icon, updates from inside the app
+2. Desktop app: updates from inside the app, always-on for the Store version (needs a startup task)
 3. Remove the "unknown publisher" warning when someone installs eru. The owner's goal (Dec 2026): it looks completely
    unprofessional, so it has to be fixed eventually. Options are in `desktop/README.md`.
    - Windows ("Windows protected your PC"): a free Microsoft Store version is the only route that removes it right away. The package is built with

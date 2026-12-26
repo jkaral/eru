@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -16,7 +16,7 @@ use llama_cpp_2::mtmd::{
 };
 use llama_cpp_2::sampling::LlamaSampler;
 
-use crate::{llama, prep};
+use crate::{idle, llama, prep};
 
 /// A model that can read page pictures.
 pub struct Model {
@@ -32,7 +32,8 @@ pub struct Model {
     /// Raise the number at the end when the prompt or the size changes.
     pub id: &'static str,
     pub name: &'static str,
-    loaded: OnceLock<std::result::Result<Loaded, String>>,
+    /// The model while it is in use. It takes over 1 GB, so `rest` lets go of it.
+    loaded: Mutex<Option<Loaded>>,
 }
 
 /// The reader eru uses (Apache-2.0, by LightOn). It takes no question, and describes drawings.
@@ -55,7 +56,7 @@ pub static LIGHTON: Model = Model {
     },
     id: "builtin:lightonocr-3-0.8b:1",
     name: "LightOnOCR-3 0.8B",
-    loaded: OnceLock::new(),
+    loaded: Mutex::new(None),
 };
 
 /// The reader until 0.7 (Apache-2.0, by the Qwen team). Whoever downloaded it keeps using it
@@ -69,7 +70,7 @@ pub static QWEN: Model = Model {
     size: prep::QWEN_SIZE,
     id: "builtin:qwen3-vl-2b:2",
     name: "Qwen3-VL 2B",
-    loaded: OnceLock::new(),
+    loaded: Mutex::new(None),
 };
 
 /// Only for `eru reader test --model glm-ocr`, to compare (MIT, by Z.ai, 1.4 GB). It answers
@@ -83,7 +84,7 @@ pub static GLM_OCR: Model = Model {
     size: prep::QWEN_SIZE,
     id: "builtin:glm-ocr:1",
     name: "GLM-OCR",
-    loaded: OnceLock::new(),
+    loaded: Mutex::new(None),
 };
 
 /// The longest transcription of one page, in tokens. A full page of chemistry takes 2200.
@@ -121,8 +122,19 @@ pub fn download(data_dir: &Path, progress: &dyn Fn(u64, u64)) -> Result<()> {
 }
 
 struct Loaded {
+    // Uses the model, so it has to go first.
+    mtmd: MtmdContext,
     model: LlamaModel,
-    mtmd: Mutex<MtmdContext>,
+}
+
+/// Give the memory back until the next page.
+pub fn rest() {
+    for m in [&LIGHTON, &QWEN, &GLM_OCR] {
+        // Taken means that a page is being read right now.
+        if let Ok(mut loaded) = m.loaded.try_lock() {
+            *loaded = None;
+        }
+    }
 }
 
 /// Half the physical cores. The threads wait for each other all the time without letting go of
@@ -137,38 +149,25 @@ fn threads() -> i32 {
         .max(1)
 }
 
-fn load(which: &'static Model, data_dir: &Path) -> Result<&'static Loaded> {
-    let loaded = which.loaded.get_or_init(|| {
-        (|| -> Result<Loaded> {
-            let (model_path, projector_path) = which.files(data_dir);
-            if !model_path.is_file() || !projector_path.is_file() {
-                bail!("the handwriting model isn't downloaded yet");
-            }
-            let model = LlamaModel::load_from_file(
-                llama::backend()?,
-                &model_path,
-                &LlamaModelParams::default(),
-            )
+fn load(which: &'static Model, data_dir: &Path) -> Result<Loaded> {
+    let (model_path, projector_path) = which.files(data_dir);
+    if !model_path.is_file() || !projector_path.is_file() {
+        bail!("the handwriting model isn't downloaded yet");
+    }
+    let model =
+        LlamaModel::load_from_file(llama::backend()?, &model_path, &LlamaModelParams::default())
             .map_err(|e| anyhow!("could not load the handwriting model: {e}"))?;
-            let params = MtmdContextParams {
-                use_gpu: false,
-                print_timings: false,
-                n_threads: threads(),
-                media_marker: std::ffi::CString::new(mtmd_default_marker())?,
-                image_min_tokens: -1,
-                image_max_tokens: IMAGE_MAX_TOKENS,
-            };
-            let mtmd =
-                MtmdContext::init_from_file(&projector_path.to_string_lossy(), &model, &params)
-                    .map_err(|e| anyhow!("could not load the vision part of the model: {e}"))?;
-            Ok(Loaded {
-                model,
-                mtmd: Mutex::new(mtmd),
-            })
-        })()
-        .map_err(|e| e.to_string())
-    });
-    loaded.as_ref().map_err(|e| anyhow!("{e}"))
+    let params = MtmdContextParams {
+        use_gpu: false,
+        print_timings: false,
+        n_threads: threads(),
+        media_marker: std::ffi::CString::new(mtmd_default_marker())?,
+        image_min_tokens: -1,
+        image_max_tokens: IMAGE_MAX_TOKENS,
+    };
+    let mtmd = MtmdContext::init_from_file(&projector_path.to_string_lossy(), &model, &params)
+        .map_err(|e| anyhow!("could not load the vision part of the model: {e}"))?;
+    Ok(Loaded { mtmd, model })
 }
 
 /// How long one page took, for `eru reader test`.
@@ -193,16 +192,20 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         return Ok((String::new(), stats));
     };
     let started = Instant::now();
-    let l = load(which, data_dir)?;
+    let mut loaded = which.loaded.lock().unwrap_or_else(|e| e.into_inner());
+    if loaded.is_none() {
+        *loaded = Some(load(which, data_dir)?);
+    }
+    let Some(Loaded { mtmd, model }) = loaded.as_mut() else {
+        bail!("the handwriting model isn't loaded");
+    };
     stats.load = started.elapsed();
-    let mut mtmd = l.mtmd.lock().map_err(|_| anyhow!("reader is busy"))?;
     let ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(8192))
         .with_n_batch(2048)
         .with_n_threads(stats.threads)
         .with_n_threads_batch(stats.threads);
-    let mut ctx = l
-        .model
+    let mut ctx = model
         .new_context(llama::backend()?, ctx_params)
         .map_err(|e| anyhow!("{e}"))?;
 
@@ -223,18 +226,19 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     stats.input_tokens = chunks.total_tokens();
     let started = Instant::now();
     let mut n_past = chunks
-        .eval_chunks(&mut mtmd, &mut ctx, 0, 0, 2048, true)
+        .eval_chunks(mtmd, &mut ctx, 0, 0, 2048, true)
         .map_err(|e| anyhow!("{e}"))?;
 
     stats.looking = started.elapsed();
 
     let started = Instant::now();
-    let vocab = l.model.vocab();
+    let vocab = model.vocab();
     let mut sampler = LlamaSampler::greedy();
     let mut batch = LlamaBatch::new(1, 1);
     let mut out = vec![];
     #[allow(clippy::explicit_counter_loop)]
     for _ in 0..MAX_OUTPUT {
+        idle::check()?;
         let token = sampler.sample(&ctx, -1);
         if vocab.is_eog(token) {
             break;

@@ -1,7 +1,7 @@
 # eru's desktop app
 
 A small [Tauri](https://tauri.app) window around the `eru` program. It starts `eru ui --app`, shows that page in its
-own window, and stops it when the window closes. AI apps are connected to `eru` itself (installed next to the app), so
+own window, and stops it when the window closes, unless the user turned on *Keep eru running* (Windows and macOS). AI apps are connected to `eru` itself (installed next to the app), so
 they work whether or not the window is open.
 
 | Download | Installs to | Asks for |
@@ -11,6 +11,19 @@ they work whether or not the window is open.
 | `eru-linux-x64.deb` | `/usr/bin` | Ubuntu 22.04 or newer, Debian 12 or newer |
 
 The install folder stays the same between versions, because AI apps remember the full path of `eru`.
+
+## Keeping eru running
+
+`eru ui --app` prints its address first and then, whenever they change, `always-on true|false` and `status <text>`. The app
+reads those lines:
+
+- **On:** it starts with the computer (`login.rs`: the user's own `Run` key on Windows, a LaunchAgent on a Mac) with `--hidden`,
+  so without a window. Closing the window removes it from memory and leaves an icon next to the clock (`stay.rs`).
+  If `eru` stops by itself, it is started again, after 30 seconds at first and up to an hour when it keeps failing.
+- **Off, or not asked yet:** closing the window stops everything.
+
+Linux has no icon, because many desktops don't show one. The Microsoft Store version isn't offered it either: a Store
+app has to ask Windows for a startup task instead, which isn't built yet.
 
 ## Build it here
 

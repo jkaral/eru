@@ -108,6 +108,9 @@ pub struct PageText {
     /// The handwriting wasn't read properly yet: the text is only what the note app recognized.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rough_text: bool,
+    /// Which picture the page shows, for `save_reading`. Only for pages with rough text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     #[serde(skip)]
     pub image_path: Option<String>,
 }
@@ -144,6 +147,11 @@ pub struct Recall {
     pub confidence: i64,
     pub note: String,
 }
+
+/// Kept while the user wants the handwriting read even though they are using the computer.
+pub const READ_NOW: &str = "read_now";
+/// Kept while Google no longer accepts eru's sign-in.
+pub const SIGNED_OUT: &str = "drive_signed_out";
 
 /// How many of the AI apps' look-ups to remember.
 const KEEP_CALLS: i64 = 20_000;
@@ -210,6 +218,10 @@ CREATE TABLE IF NOT EXISTS asked (
     page     INTEGER NOT NULL,
     PRIMARY KEY (notebook, page)
 );
+CREATE TABLE IF NOT EXISTS kept (
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS recalls (
     id         INTEGER PRIMARY KEY,
     at         TEXT NOT NULL,
@@ -251,6 +263,20 @@ END;
 /// 'image:' in front of a picture's hash is 6 letters long.
 const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
     WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows'))";
+
+/// What an AI app read in a picture is stored in `read_cache` under this and the app's name.
+const BY_AI: &str = "ai:";
+
+/// How many letters of a picture's hash stand for it when an AI app talks about it.
+const SHORT_ID: usize = 12;
+
+/// A page an AI app has read for the user.
+pub struct Picture {
+    pub source_path: String,
+    pub text: String,
+    /// The picture's whole hash.
+    pub hash: String,
+}
 
 pub struct UnreadPage {
     pub source_path: String,
@@ -563,6 +589,139 @@ impl Db {
             .optional()?)
     }
 
+    /// What an AI app read in this picture. It counts for more than any reader on this computer.
+    pub fn read_by_ai(&self, image_hash: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT text FROM read_cache WHERE image_hash = ?1 AND reader GLOB ?2 || '*'
+                 ORDER BY rowid DESC LIMIT 1",
+                params![image_hash, BY_AI],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The handwritten page that shows this picture now. `picture` is the short id AI apps get.
+    pub fn picture(&self, notebook: &str, page: i64, picture: &str) -> Result<Option<Picture>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT source_path, text, substr(hash, 7) FROM pages
+                 WHERE notebook = ?1 AND page = ?2 AND handwritten = 1
+                 AND substr(hash, 1, 6) = 'image:' AND substr(hash, 7, ?4) = ?3",
+                params![notebook, page, picture, SHORT_ID as i64],
+                |r| {
+                    Ok(Picture {
+                        source_path: r.get(0)?,
+                        text: r.get(1)?,
+                        hash: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// The short id of the picture a handwritten page shows now.
+    pub fn picture_id(&self, notebook: &str, page: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT substr(hash, 7, ?3) FROM pages WHERE notebook = ?1 AND page = ?2
+                 AND handwritten = 1 AND substr(hash, 1, 6) = 'image:'",
+                params![notebook, page, SHORT_ID as i64],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Give a page the text an AI app read in its picture.
+    pub fn store_ai_reading(
+        &self,
+        app: &str,
+        notebook: &str,
+        page: i64,
+        p: &Picture,
+        text: &str,
+        flagged: bool,
+    ) -> Result<()> {
+        self.store_read(&p.hash, &format!("{BY_AI}{app}"), text)?;
+        self.store_reading(&p.source_path, page, &p.hash, text, flagged)?;
+        self.conn.execute(
+            "DELETE FROM asked WHERE notebook = ?1 AND page = ?2",
+            params![notebook, page],
+        )?;
+        Ok(())
+    }
+
+    /// How many pages have the text an AI app read.
+    pub fn ai_readings(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM pages WHERE {}", Self::AI_READ),
+            params![BY_AI],
+            |r| r.get(0),
+        )?)
+    }
+
+    const AI_READ: &str = "handwritten = 1 AND EXISTS (SELECT 1 FROM read_cache
+        WHERE image_hash = substr(pages.hash, 7) AND reader GLOB ?1 || '*')";
+
+    /// Drop what AI apps read. The pages get their text from the notes themselves again, the next
+    /// time eru looks through the folders.
+    pub fn forget_ai_readings(&self) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            &format!(
+                "DELETE FROM files WHERE source_path IN (SELECT source_path FROM pages WHERE {})",
+                Self::AI_READ
+            ),
+            params![BY_AI],
+        )?;
+        tx.execute(
+            &format!("UPDATE pages SET text = '' WHERE {}", Self::AI_READ),
+            params![BY_AI],
+        )?;
+        tx.execute(
+            "DELETE FROM read_cache WHERE reader GLOB ?1 || '*'",
+            params![BY_AI],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A small thing every eru process should know, such as `READ_NOW`.
+    pub fn kept(&self, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM kept WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn keep(&self, name: &str, value: Option<&str>) -> Result<()> {
+        match value {
+            Some(v) => self.conn.execute(
+                "INSERT OR REPLACE INTO kept (name, value) VALUES (?1, ?2)",
+                params![name, v],
+            )?,
+            None => self
+                .conn
+                .execute("DELETE FROM kept WHERE name = ?1", params![name])?,
+        };
+        Ok(())
+    }
+
+    /// When a note last changed, as far as eru has seen.
+    pub fn last_note(&self) -> Result<Option<DateTime<Utc>>> {
+        let ms: Option<i64> = self
+            .conn
+            .query_row("SELECT MAX(modified) FROM files", [], |r| r.get(0))?;
+        Ok(ms.and_then(DateTime::from_timestamp_millis))
+    }
+
     pub fn store_read(&self, image_hash: &str, reader: &str, text: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO read_cache (image_hash, reader, text) VALUES (?1, ?2, ?3)",
@@ -840,16 +999,18 @@ impl Db {
     /// The pages of a notebook from `first` to `last`, in full.
     pub fn read_pages(&self, notebook: &str, first: i64, last: i64) -> Result<Vec<PageText>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT page, text, handwritten, image_path, {ROUGH} FROM pages
+            "SELECT page, text, handwritten, image_path, {ROUGH},
+             CASE WHEN {ROUGH} AND hash LIKE 'image:%' THEN substr(hash, 7, ?4) END FROM pages
              WHERE notebook = ?1 AND page BETWEEN ?2 AND ?3 ORDER BY page, source_path"
         ))?;
-        let rows = stmt.query_map(params![notebook, first, last], |r| {
+        let rows = stmt.query_map(params![notebook, first, last, SHORT_ID as i64], |r| {
             Ok(PageText {
                 page: r.get(0)?,
                 text: r.get(1)?,
                 handwritten: r.get(2)?,
                 image_path: r.get(3)?,
                 rough_text: r.get(4)?,
+                picture: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1264,6 +1425,37 @@ mod tests {
         assert_eq!(db.page_infos()?[0].revisions, 1);
         assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), t0)?);
         assert_eq!(db.page_infos()?[0].revisions, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn ai_readings_count_until_they_are_forgotten() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let hand = PageInput {
+            fingerprint: "0123456789abcdef",
+            handwritten: true,
+            image_path: Some("1.png"),
+            ..page("heeps", 1, false)
+        };
+        db.upsert_page(&hand, Utc::now())?;
+        db.mark_file(hand.source_path, 1, 1, "")?;
+        let id = db.read_pages(hand.notebook, 1, 1)?[0].picture.clone();
+        assert_eq!(id.as_deref(), Some("0123456789ab"));
+        assert!(db.picture(hand.notebook, 1, "another")?.is_none());
+
+        db.ask_for(hand.notebook, 1)?;
+        let p = db.picture(hand.notebook, 1, "0123456789ab")?.unwrap();
+        db.store_ai_reading("Claude Desktop", hand.notebook, 1, &p, "Heaps", false)?;
+        let now = &db.read_pages(hand.notebook, 1, 1)?[0];
+        assert_eq!((now.text.as_str(), now.rough_text), ("Heaps", false));
+        assert!(now.picture.is_none() && db.take_asked()?.is_empty());
+        assert_eq!(db.ai_readings()?, 1);
+        assert_eq!(db.page_infos()?[0].revisions, 1, "nothing new was written");
+
+        db.forget_ai_readings()?;
+        assert_eq!(db.ai_readings()?, 0);
+        assert!(db.read_by_ai(&p.hash)?.is_none());
+        assert!(!db.file_unchanged(hand.source_path, 1, 1)?);
         Ok(())
     }
 
