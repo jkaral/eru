@@ -39,12 +39,9 @@ details::details-content{height:0;opacity:0;overflow:clip;transition:height .45s
 .travel{position:relative}
 .hero{position:relative;height:max(100svh,700px);max-height:1000px;overflow:clip;display:flex;align-items:center;padding:60px var(--in) 0}
 .say{position:relative;width:min(47%,590px)}
-.say p{font-size:19px;line-height:1.42;margin:36px 0 32px}.say small{display:block;margin-top:22px;font-size:13.500px;color:var(--soft)}
-.collage{position:absolute;inset:0}.collage i{position:absolute;border-radius:5px;background:center/cover}
-.c1{left:calc(50vw + 260px);right:0;top:10%;height:73%;background-image:url(img/burst.webp)!important}
-.c2{left:calc(50vw + 72px);width:300px;top:20%;height:55%;background-image:url(img/blue.webp)!important}
-.c3{left:calc(50vw + 72px);width:380px;top:75.500%;height:21%;background-image:url(img/ink.webp)!important;overflow:hidden}.c3 svg{width:100%;height:100%;stroke:none}
-.c4{left:calc(50vw + 270px);right:0;top:84%;bottom:0;background-image:url(img/bone.webp)!important;overflow:hidden;z-index:-1}.c4 span{position:absolute;right:20px;top:-90px;font:italic 400 230px/1 var(--serif);color:#0000000f}
+.say p{font-size:19px;line-height:1.42;margin:36px 0 32px}.say small{display:block;margin-top:22px;font-size:13.500px;color:#535a68}
+/* The garden (garden.js) stays at the bottom of the window for these two screens */
+.meadow{position:absolute;inset:0;z-index:-1}.meadow div{position:sticky;top:0;height:100vh;height:100svh;overflow:hidden}
 .ledger{position:relative;height:max(100svh,700px);max-height:1000px;margin:0 var(--edge);display:flex;align-items:center;border-inline:1px dashed #dcdedd}
 .ledger>div{width:50%}.ledger h2{padding:0 40px 56px;margin-left:calc(-1*clamp(0px,1vw,0px))}
 .ledger li{position:relative;display:flex;gap:30px;align-items:center;min-height:120px;padding:0 clamp(16px,3vw,40px);font-size:clamp(18px,1.75vw,22.5px);line-height:1.35}
@@ -133,10 +130,9 @@ aside h3{font-size:36px;margin-top:64px}aside div>p{margin:12px 0 24px;max-width
 footer{background:var(--blue);color:#fff;overflow:hidden;padding:104px var(--in) 0}footer>div{display:grid;grid-template-columns:1fr auto;gap:34px;align-items:center}footer p{font:400 clamp(34px,4.200vw,58px)/1.03 var(--serif);letter-spacing:-.025em;max-width:640px;text-wrap:balance}footer .pill{background:#fff;color:var(--ink)}footer .pill:hover{background:#e6edff}footer nav{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 26px;font-size:15px}footer nav span{padding:10px 0}footer nav a{padding:10px 0;text-underline-offset:4px;text-decoration-color:#ffffff80}
 footer>b{display:block;font:600 clamp(190px,56vw,860px)/.7 var(--sans);letter-spacing:-.075em;color:var(--sky);margin:70px 0 -.08em -.05em;opacity:.95}
 
-@media(max-width:1180px){.ledger li span{margin-right:-70px}.float{width:380px;margin-left:calc(50vw + 40px)}.phone{right:-20px}.c2,.c3{left:calc(50vw + 10px)}.c1,.c4{left:calc(50vw + 200px)}.nav nav a{padding:9px 9px}}
+@media(max-width:1180px){.ledger li span{margin-right:-70px}.float{width:380px;margin-left:calc(50vw + 40px)}.phone{right:-20px}.nav nav a{padding:9px 9px}}
 @media(max-width:900px){
 .nav nav{display:none}.hero{height:auto;max-height:none;display:block;padding:104px 24px 800px}.say{width:auto;max-width:620px}.say p br{display:none}
-.collage{top:auto;height:770px}.c1{left:38%;top:4%}.c2{left:0;width:50%;top:14%}.c3{left:0;width:60%}.c4{left:45%}
 .travel{display:grid;grid-template-columns:100%}.hero,.rail{grid-area:1/1}.rail{position:relative;align-self:end;height:730px}.float{position:absolute;top:0;margin:0;left:50%;width:min(440px,calc(100vw - 56px));translate:-50% 0;height:620px;transform:none!important}.phone{right:-14px;bottom:-34px}
 .ledger{height:auto;max-height:none;margin:0 16px;padding:90px 0}.ledger>div{width:100%}.ledger h2{padding:0 16px 40px}.ledger li{padding:12px 16px}.ledger li:before,.ledger li:last-child:after{width:100%}.ledger li span{margin-right:0}
 .how{padding:100px 24px 80px}.how>h2{margin:0}.steps{display:block;margin-top:70px}.steps nav{display:none}.steps article+article{margin-top:80px}
