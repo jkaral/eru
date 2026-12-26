@@ -804,7 +804,11 @@ fn read_now(body: &str) -> Result<Value> {
 fn set_always_on(body: &str) -> Result<Value> {
     let arg: OnArg = serde_json::from_str(body)?;
     change_config(|cfg| cfg.always_on = Some(arg.on))?;
-    tell_app();
+    // Answer first: without a window, turning it off ends the app and this program with it.
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        tell_app();
+    });
     Ok(json!({ "ok": true }))
 }
 

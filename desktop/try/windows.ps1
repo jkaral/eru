@@ -39,7 +39,7 @@ $image.Save("$PWD\screenshot.png")
 
 # With "Keep eru running" on, closing the window leaves eru and it starts with Windows.
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-function Starts-With-Windows { (Get-ItemProperty $run).eru }
+function Starts-With-Windows { (Get-ItemProperty $run -ErrorAction SilentlyContinue).eru }
 function Set-Always-On($on) {
     $body = @{ on = $on } | ConvertTo-Json
     Invoke-WebRequest "http://127.0.0.1:$port/api/always-on" -Method Post -ContentType 'application/json' -Body $body | Out-Null
