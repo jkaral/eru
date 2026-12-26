@@ -22,7 +22,12 @@ jobs:
       - uses: actions/checkout@v4
       # The buttons must never point at a file the newest release doesn't have.
       - name: Check the download links
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # While a release is being built it counts as a pre-release (release.yml), and the site may already describe it.
+          waiting=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq '.[0].prerelease')
+          [ "$waiting" = false ] || { echo "::error::The newest release is still a pre-release. Wait for its downloads, then run this again."; exit 1; }
           links=$(grep -oE 'https://github.com/jkaral/eru/releases/latest/download/[^"]+' site/index.html | sort -u)
           test -n "$links"
           for url in $links; do

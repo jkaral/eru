@@ -1,16 +1,20 @@
 # eru
 
-**Your notes, available to your AI assistant.**
+**Your AI has never read your notes. eru lets it.**
 
-eru reads the notes you already take (handwritten Goodnotes and Notability notebooks, Obsidian, and anything else that saves PDFs or Markdown to a folder), keeps a searchable index on your own computer, and lets any AI agent that supports MCP (Claude, ChatGPT, Cursor and others) look things up in them through [MCP](https://modelcontextprotocol.io).
+You took the notes by hand, and your AI app answers like a textbook because it has never seen them. eru reads your Goodnotes, Notability and Obsidian notes on your own computer, handwriting included, and lets Claude, ChatGPT, Cursor and other AI apps look things up in them.
+
+[![eru's website: your AI has never read your notes](site/img/share.png)](https://jkaral.github.io/eru/)
 
 Ask things like:
 
-- "Implement Dijkstra the way I wrote it in my algorithms notes."
-- "What did I study this week, and what haven't I reviewed in a while?"
-- "Explain red-black trees, starting from the parts I struggled with."
+- "Explain Dijkstra the way I wrote it in my notes."
+- "Quiz me on the pages I marked with ??."
+- "What did I study this week, and what have I left alone for too long?"
 
-eru itself runs locally: no cloud APIs and no accounts. When you ask your AI app about your notes, the pages it looks up go to that app's AI service, like anything else you type into it.
+It's free, and there is no account. eru never changes your files, and your notes stay on your computer, except for the pages your AI app looks up: those go to that app's AI service, like anything else you type into it.
+
+You need a computer (Windows, macOS or Linux) and an AI app installed on it. chatgpt.com and claude.ai in a browser can't reach programs on your computer.
 
 ## Quick start
 
@@ -36,9 +40,11 @@ Running it without a command opens eru in your browser.
 
 **2. Turn on backups in your note app** (once):
 
-- *Goodnotes:* Settings → Cloud & Backup → **Auto-Backup** → Google Drive (or Dropbox / OneDrive), format **PDF**. This is separate from iCloud Sync and doesn't use iCloud storage.
+- *Goodnotes:* on your iPad, menu in the top right corner → Cloud & Backup → **Automatic Backup** → Google Drive (or Dropbox / OneDrive), format **PDF**. Keep Goodnotes on the screen until the first backup is done. This is separate from iCloud Sync and doesn't use iCloud storage.
 - *Notability:* Settings → Auto-backup → Google Drive, Dropbox or OneDrive, format **PDF**.
 - *Obsidian, Notable, Logseq:* nothing to do, your vault is already a folder.
+
+For Goodnotes and Notability, also install the desktop app of the cloud service you chose, so the files reach your computer. (Or [connect Google Drive directly](#google-drive-sign-in).)
 
 **3. Open eru** from the Start menu or Applications. In its window you can add your notes folders, connect your AI apps, read your notes and see your study stats. Your AI apps can use your notes even when the window is closed.
 
@@ -63,20 +69,6 @@ eru connect claude-desktop      # or cursor, claude-code
 eru index
 ```
 </details>
-
-## Google Drive sign-in
-
-With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDFs and Markdown files, and only when they change (it checks every 2 minutes while eru or your AI app is running).
-
-Google requires every app that reads Drive to have its own sign-in key. Until eru ships with one, make your own once (about 5 minutes, free):
-
-1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project (any name, e.g. "eru").
-2. **APIs & Services → Library**: search **Google Drive API** and click **Enable**.
-3. **APIs & Services → OAuth consent screen** (or "Google Auth Platform"): choose **External**, fill in the app name and your email. Under **Test users** (Audience), add your own Gmail address.
-4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, application type **Desktop app**. Copy the **client ID** and **client secret**.
-5. Run `eru setup`, paste them when asked, and approve in the browser window that opens. Google will warn that the app is unverified: that's expected for your own key; click **Continue**.
-
-To check for changes right away: `eru drive sync`.
 
 ## Handwriting
 
@@ -151,7 +143,23 @@ Every notebook starts out as a lesson in its course (the folder it is in). Mark 
 
 **Progress** shows how much of each course you have learned, your study time per week against your goal, and when you study.
 
+## Google Drive sign-in
+
+With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDFs and Markdown files, and only when they change (it checks every 2 minutes while eru or your AI app is running).
+
+Google requires every app that reads Drive to have its own sign-in key. Until eru ships with one, make your own once (about 5 minutes, free):
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project (any name, e.g. "eru").
+2. **APIs & Services → Library**: search **Google Drive API** and click **Enable**.
+3. **APIs & Services → OAuth consent screen** (or "Google Auth Platform"): choose **External**, fill in the app name and your email. Under **Test users** (Audience), add your own Gmail address.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**, application type **Desktop app**. Copy the **client ID** and **client secret**.
+5. Run `eru setup`, paste them when asked, and approve in the browser window that opens. Google will warn that the app is unverified: that's expected for your own key; click **Continue**.
+
+To check for changes right away: `eru drive sync`.
+
 ## How it works
+
+AI apps talk to eru through [MCP](https://modelcontextprotocol.io), so any app that supports it can use your notes.
 
 ```
 note app → Google Drive (or a synced folder) → eru (watch) → SQLite on your computer → eru (serve) → your AI app
