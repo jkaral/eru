@@ -6,11 +6,19 @@
 
 ## The test
 
-The scoring test is still being put together, so for now:
+Five of the owner's real pages (two history, physics, chemistry, maths), each with its correct text. They are private: they live in
+the owner's Claude project files under `reader-test/`, never in this repository or on an outside service. Read the README there first.
 
-- Use the same pages and the same way of counting for the numbers before and after.
-- Name the computer, the model and the number of threads.
-- `eru reader test <file> --page N` shows the text and the time for one page.
+1. Read every page with the reader eru uses now and with the change, on the same computer. Note the computer, the model,
+   the picture width and the number of threads. `eru reader test <file> --page N` shows the text and time for one page.
+2. Score them: `python3 factory/score.py <correct text> <reading> [<reading> ...]`. It gives the share of the page's words found,
+   and how many extra words the reading has.
+3. Compare each reading with the page yourself. The score ignores word order, so it misses reversed statements and jumbled columns.
+
+Chemistry and maths scores moved by about 10 points between similar runs. Run those pages three times, and treat a smaller gap as no difference.
+
+There are no public pages yet, so GitHub's checks can't score readers. The IAM handwriting database can't be used here: its
+terms allow [non-commercial research only](https://fki.tic.heia-fr.ch/databases/iam-handwriting-database).
 
 Report these for every page:
 
@@ -18,8 +26,8 @@ Report these for every page:
 | --- | --- |
 | Reversed statements ("refused" read as "did not refuse") | The worst mistake: the student learns the opposite |
 | Invented text, such as a diagram that isn't there | It ends up in search and in answers |
-| Missing text | The student can't find it |
-| Wrong words, out of all words | Overall accuracy |
+| Words found, in percent | What is missing or misread can't be searched |
+| Extra words | Misread or invented |
 | Seconds per page, and the most memory used | It has to run on the laptop below |
 
 Always score the text the page already has from Goodnotes as well. A reader that does worse than that text isn't worth running.
@@ -38,7 +46,7 @@ statements on a real page. Include real handwriting before calling a reader bett
 
 ## Ready for review when
 
-- there are fewer mistakes in total,
+- it finds more of the words, or adds fewer extra ones, and gets worse at neither, beyond the margin above,
 - no page has a new reversed statement or new invented text,
 - it is no slower and uses no more memory.
 
