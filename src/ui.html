@@ -640,8 +640,8 @@ function drawDash() {
   const running = state.index.running;
   const read = c.handwritten - c.unread, pct = c.handwritten ? Math.floor(read / c.handwritten * 100) : 0;
   const weak = s.weak.marked + s.weak.revised;
-  // Asked once. Settings has it too.
-  const ask = state.always_on.offered && state.always_on.on == null;
+  // Asked once, after the first steps. Settings has it too.
+  const ask = state.plan.settled && state.always_on.offered && state.always_on.on == null;
   el.innerHTML = nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
     <div class="blue"><h2>Time Studied</h2>
       <div class="tools"><label class="pick"><select class="glass" id="range" aria-label="Time range">${Object.entries(RANGES).map(([d, n]) => `<option value="${d}" ${+d === days ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chev')}</label>
