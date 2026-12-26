@@ -990,7 +990,7 @@ function drawSetup() {
       <div class="line"><input class="field" id="bookFilter" type="search" placeholder="Filter by name" aria-label="Filter notebooks" value="${esc(bookFilter)}"></div><div class="rows" style="display:block" id="bookRows"></div></details>`)
     + step('star', 'Read your notes', `<p class="muted">${idx.running ? loading : ''}${esc(idx.message || `${plural(s.counts.pages, 'page')} indexed so far.`)}</p>${idx.running ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}${idx.usable ? '<p class="muted small">Your notes are ready to use in the meantime.</p>' : ''}${s.last_note ? `<p class="muted small">Last change to your notes: ${when(s.last_note)}</p>` : ''}<div class="line"><button class="btn" id="idxBtn" ${idx.running ? 'disabled' : ''}>${idx.running ? 'Reading…' : 'Look for new notes'}</button>${idx.waiting || s.read_now ? `<button class="btn light" id="paceBtn">${s.read_now ? 'Wait until I take a break' : 'Read handwriting now'}</button>` : ''}</div>
       ${s.ai_readings ? `<div class="line"><span class="muted">${plural(s.ai_readings, 'page')} read by your AI apps</span><button class="btn light sm" id="forgetBtn">Remove these readings</button></div>` : ''}`)
-    + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}. ${s.goal ? `Goal: ${hm(s.goal)} a week` : 'No weekly goal'}.</p><div class="line"><button class="btn light" id="replan">Change</button></div>`)
+    + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}. ${s.goal ? `Goal: ${hm(s.goal)} a week` : 'No weekly goal'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
     + step('plant0', 'Your name <span class="muted">(optional)</span>', `<p class="muted">For the greeting on your dashboard. It stays on this computer.</p><form class="line" id="nameForm"><input class="field" id="name" maxlength="40" value="${esc(s.name)}" placeholder="What should eru call you?" aria-label="Your name"><button class="btn light">Save</button></form>`);
   $$('[data-folder]').forEach((b) => b.onclick = () => {
     if (!b.dataset.add && b.textContent === 'Remove') { b.textContent = 'Forget these notes?'; return; }
@@ -1003,6 +1003,7 @@ function drawSetup() {
   if ($('#paceBtn')) $('#paceBtn').onclick = () => act('/api/index/now', { on: !s.read_now });
   if ($('#forgetBtn')) $('#forgetBtn').onclick = (e) => { if (e.target.textContent !== 'Remove them all?') { e.target.textContent = 'Remove them all?'; return; } act('/api/readings/forget', {}); };
   $('#replan').onclick = () => welcome(1, true);
+  $('#rerun').onclick = () => welcome();
   $('#books').ontoggle = (e) => { booksOpen = e.target.open; };
   $('#bookFilter').oninput = (e) => { bookFilter = e.target.value; bookRows(); };
   bookRows(); if (scrolled) $('#bookRows').scrollTop = scrolled;
@@ -1055,7 +1056,7 @@ const PAGES = [
   ['plug', 'Ask your AI app to quiz you, and eru keeps track of what you know.', 'Which AI app do you use?', 'One click adds eru to the app. Then quit it completely and open it again.'],
 ];
 let wiz;
-// `only`: change the plan later, without the steps about folders and apps.
+// Opened again later, it starts from the saved answers. `only`: just the plan, without the steps about folders and apps.
 function welcome(at = 0, only = false) {
   const known = stats.review.areas;
   wiz = { at, only, from: document.activeElement, name: state.name, style: state.plan.style, hours: state.goal ? state.goal / 60 : '', areas: known.map((a) => ({ name: a.name, emphasis: a.emphasis, on: a.chosen })), said: '' };
@@ -1088,7 +1089,7 @@ function drawWelcome(turned) {
   const steps = w.only ? 2 : PAGES.length, done = w.only ? w.at : w.at + 1;
   $('#welcome').innerHTML = `<div class="art">${px(pic, 320)}<p>${aside}</p></div><form>${pixels(done / steps * 100, steps, '', `Step ${done} of ${steps}`)}<h1 tabindex="-1">${title}</h1>${text ? `<p class="muted">${text}</p>` : ''}
     <div class="body">${body}<div class="${w.bad ? 'err' : 'good'}" role="status">${esc(w.said)}</div></div>
-    <div class="foot">${first ? '' : '<button type="button" class="btn light" id="wback">Back</button>'}<button class="btn">${last ? (w.only ? 'Save' : 'Open eru') : 'Next'}</button><button type="button" class="link" id="wskip">${w.only ? 'Cancel' : 'Skip setup'}</button></div></form>`;
+    <div class="foot">${first ? '' : '<button type="button" class="btn light" id="wback">Back</button>'}<button class="btn">${last ? (state.plan.onboarded ? 'Save' : 'Open eru') : 'Next'}</button><button type="button" class="link" id="wskip">${state.plan.onboarded ? 'Cancel' : 'Skip setup'}</button></div></form>`;
   const f = $('#welcome form'), say = (text, bad) => { w.said = text; w.bad = bad; keep(); drawWelcome(); };
   const keep = () => { if (f.elements.name) w.name = f.elements.name.value; if (f.elements.hours) w.hours = f.elements.hours.value; if (f.elements.path) w.path = f.elements.path.value; if (f.elements.area) w.area = f.elements.area.value; };
   w.keep = keep;
@@ -1103,7 +1104,7 @@ function drawWelcome(turned) {
     try { await finish(false); } catch (err) { say(err.message, true); }
   };
   if ($('#wback')) $('#wback').onclick = () => { keep(); w.said = ''; w.at--; drawWelcome(true); };
-  $('#wskip').onclick = async () => { if (w.only) return closeWelcome(); try { await finish(true); } catch (err) { say(err.message, true); } };
+  $('#wskip').onclick = async () => { if (state.plan.onboarded) return closeWelcome(); try { await finish(true); } catch (err) { say(err.message, true); } };
   $$('[data-wadd]').forEach((b) => b.onclick = () => { b.disabled = true; add(b.dataset.wadd); });
   if ($('#wpath')) $('#wpath').onclick = () => add(f.elements.path.value);
   if ($('#warea')) $('#warea').onclick = () => { if (newArea()) { drawWelcome(); $('#welcome [name=area]').focus(); } };
