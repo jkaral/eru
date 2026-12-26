@@ -74,6 +74,12 @@ fn stamp(path: &Path) -> Option<(i64, i64)> {
     Some((m.len() as i64, modified))
 }
 
+/// Run a PDF library. They panic on some files, and that would stop eru from indexing any others.
+fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("this PDF is damaged or unusual")))
+}
+
 /// The slow, file-only part: parse text, find handwritten pages, render those pages.
 fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let stamp = stamp(path);
@@ -90,26 +96,24 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         });
     }
     let bytes = std::fs::read(path)?;
-    let texts = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap_or_else(|e| {
-        warn!(file = %path.display(), error = %e, "no text layer");
-        vec![]
-    });
-    let amounts = pdfscan::scan(&bytes);
+    let texts = unless_it_panics(|| Ok(pdf_extract::extract_text_from_mem_by_pages(&bytes)?))
+        .map_err(|e| warn!(file = %path.display(), error = %e, "no text layer"));
+    let no_text = texts.is_err();
+    let texts = texts.unwrap_or_default();
+    let amounts = unless_it_panics(|| Ok(pdfscan::scan(&bytes))).unwrap_or_default();
     let count = texts.len().max(amounts.len());
     let to_render: Vec<usize> = (0..count)
-        .filter(|&i| amounts.get(i).is_none_or(|a| a.needs_reading()))
+        .filter(|&i| no_text || amounts.get(i).is_none_or(|a| a.needs_reading()))
         .collect();
 
     // One image folder per file, named by a hash of its path.
     let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
-    let mut images =
-        match render::render_pages(bytes, &cfg.images_dir().join(key), Some(&to_render)) {
-            Ok(r) => r,
-            Err(e) => {
-                warn!(file = %path.display(), error = %e, "could not render pages");
-                vec![]
-            }
-        };
+    let folder = cfg.images_dir().join(key);
+    let mut images = unless_it_panics(|| render::render_pages(bytes, &folder, Some(&to_render)))
+        .unwrap_or_else(|e| {
+            warn!(file = %path.display(), error = %e, "could not render pages");
+            vec![]
+        });
     let count = count.max(images.len());
     images.resize_with(count, || None);
     let raw = images
@@ -842,6 +846,26 @@ mod tests {
         assert_eq!(index(&cfg, &db)?, 1);
         let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
+        Ok(())
+    }
+
+    /// The library that takes text out of PDFs gives up on some that other programs open.
+    #[test]
+    fn one_odd_pdf_does_not_stop_the_others() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let pdf = std::fs::read("tests/fixtures/hello.pdf")?;
+        let (from, to) = (b"/Encoding /WinAnsiEncoding", b"/Encoding/StandardEncoding");
+        let at = pdf.windows(from.len()).position(|w| w == from).unwrap();
+        let odd = [&pdf[..at], to, &pdf[at + from.len()..]].concat();
+        std::fs::write(dir.path().join("odd.pdf"), odd)?;
+        std::fs::write(dir.path().join("fine.md"), "photosynthesis")?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        index(&cfg, &db)?;
+        assert_eq!(db.search("photosynthesis", None, 5)?.len(), 1);
+        // Its text can't be taken out, so the page is read from its picture.
+        let odd = &db.read_pages("odd", 1, 1)?[0];
+        assert!(odd.handwritten && odd.image_path.is_some());
         Ok(())
     }
 
