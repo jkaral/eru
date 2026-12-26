@@ -1,0 +1,26 @@
+# The owner's taste
+
+Read this before changing how eru looks or sounds, on the website or in the app. It records what the owner chose, asked for
+or turned down. When a skill or a "best practice" disagrees with this file, this file wins. Add to it when they decide something new.
+
+## Asked for
+- **Pixel art is eru's signature**, on the website and in the app. One pixel size per picture, whole-pixel moves in held steps,
+  eru's own palette (`INK`), and the potted plants: they grow with progress and wilt with neglect.
+- **Things people can press.** A demo reacts at once to what the visitor does; it doesn't play a film at them.
+- **Animation that feels alive and never repeats itself exactly.** The crossed-out headline changes pen, colour, thickness and direction
+  every time, starts within a second, and speeds up and brakes like a hand. No straight, even, linear movement.
+- **The pixel "e" alone is the logo** at the top of the website. It keeps moving the whole time.
+- **Big serif titles, set to the left.** Not small and centred.
+- **A simple page with one path**: why you need it, what it does, how to get it. Cut a section before adding one.
+
+## Turned down
+- Pause buttons on the logo carousel and the connect scene. People who ask their system for less motion get still versions; keep that.
+- A list of MCP tool names on the website. Visitors don't need it.
+- The grey textured panel with four plain white tiles ("Any app that saves to a folder"). Plain boxes with a word in them say nothing.
+- Anything that sends notes to a cloud service.
+
+## Keep
+- Website: white and warm paper backgrounds, eru blue `#1a4bd0`, sky `#9dbcff`, ink `#22252d`; Besley for titles, Instrument Sans for text,
+  Caveat for handwriting. Pill buttons. Photo-like blue landscapes behind the product windows.
+- App: light grey page, white panels, one blue gradient, black pills, Inter, pixel pictures, the green garden.
+- Words: short and plain, sentence case, no hype. No invented reviews, users or numbers. No small headline above a title.
