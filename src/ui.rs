@@ -20,6 +20,8 @@ use crate::{connect, detect, drive, embed, ingest, reader, review, setup, watch}
 
 const PAGE: &str = include_str!("ui.html");
 /// Inter, kept inside eru so the page never loads anything from the internet.
+/// The garden behind the dashboard, the same one as on the website.
+const GARDEN: &str = include_str!("../site/garden.js");
 const FONT: &[u8] = include_bytes!("../assets/inter-latin.woff2");
 
 #[derive(Default, Clone, serde::Serialize)]
@@ -284,7 +286,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
                 // Nothing from the internet, and no other site may show eru inside itself.
                 .with(
                     "Content-Security-Policy",
-                    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; \
                      img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                 )
                 .with("Cache-Control", "no-cache"));
@@ -293,6 +295,10 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
             return Ok(
                 Response::new(200, "font/woff2", FONT).with("Cache-Control", "max-age=31536000")
             );
+        }
+        ("GET", "/garden.js") => {
+            return Ok(Response::new(200, "text/javascript; charset=utf-8", GARDEN)
+                .with("Cache-Control", "no-cache"));
         }
         ("GET", "/api/image") => {
             // Only serve page images eru made itself.

@@ -17,7 +17,11 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 - **Big, readable lists.** The three reasons and the three steps were made 1.5 and 2.5 times larger at the owner's request.
 - Compatible apps in two rows: note apps on top, AI apps below, the best known first.
 
+- **The garden behind the top of the website and the dashboard** (`site/garden.js`). Chosen by the owner in Dec 2026 over a dotted notebook,
+  a sky and a night scene. It answers the cursor: flowers come up, grass leans away, butterflies follow. It never covers words.
+
 ## Turned down
+- Flat photo tiles behind the notes window at the top of the website. The garden took their place.
 - The zigzag and the coiled cross-out.
 - Explaining text around the connect scene: the title, the scene and the button are enough.
 - The crossed-out line sticking to the screen and sliding under the next section. It scrolls like everything else.

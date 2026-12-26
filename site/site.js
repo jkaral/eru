@@ -9,6 +9,8 @@ const clamp = (n) => Math.max(0, Math.min(1, n));
 document.documentElement.classList.add('js');
 
 // Scroll: navigation pill, window size, step progress
+eruGarden($('#garden'), () => $$('.say > *, .ledger h2, .ledger li svg, .ledger li span'), true);
+
 const tabs = $$('#tabs a'), arts = tabs.map((a) => $(a.hash)), hero = $('.hero');
 let queued = false;
 function onScroll() {
