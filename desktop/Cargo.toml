@@ -17,9 +17,11 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 
-# The icon next to the clock. On Linux it would need a library that many systems don't have.
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+[features]
+# The icon next to the clock. Turned on by `tauri.windows.conf.json` and `tauri.macos.conf.json`.
+# It can't be a dependency of only those systems: Tauri's installer tool doesn't look at which
+# system that is for, and would make the Linux package need a library that many systems don't have.
+tray = ["tauri/tray-icon"]
 
 [profile.release]
 opt-level = "s"

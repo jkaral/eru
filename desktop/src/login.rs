@@ -1,7 +1,7 @@
 //! Starting eru when the user signs in to their computer, only for this user.
 //! Not `tauri-plugin-autostart`: on Windows it leaves out the quotes around a path with spaces,
 //! and it writes for every user when it has the rights to.
-#![cfg(any(windows, target_os = "macos"))]
+#![cfg(feature = "tray")]
 
 use std::path::Path;
 

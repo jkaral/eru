@@ -2,10 +2,10 @@
 //! Windows and macOS only: many Linux desktops don't show such icons, and an app that can't be
 //! seen can't be stopped either.
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(feature = "tray")]
 pub use icon::*;
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(feature = "tray")]
 mod icon {
     use std::sync::atomic::Ordering;
 
@@ -108,10 +108,10 @@ mod icon {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(feature = "tray"))]
 pub use nothing::*;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(feature = "tray"))]
 mod nothing {
     use tauri::AppHandle;
 
