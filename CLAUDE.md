@@ -4,6 +4,9 @@ Local app that turns a student's notes (Goodnotes/Notability PDF backups, Obsidi
 context AI apps can use over MCP, plus a study dashboard. Everything runs on the user's computer:
 no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
+**Before changing how anything looks or reads, read `DESIGN.md`** (the owner's taste; it wins over general advice).
+`.agents/product-marketing.md` says who eru is for and why the website and dashboard are ordered as they are.
+
 ## Commands
 
 - `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (first-run questions, dashboard, lessons, progress, review, AI apps, settings with the notebook list, search)
@@ -48,6 +51,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
   Open lists are drawn by `drop()`, not by the system (`<select>` stays the real control), and close the way they open.
+  The dashboard opens with `nowPanel()`: the first steps until an AI app has answered (`plan.settled` ends them), then the notebook to open next.
   Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
@@ -68,7 +72,8 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
 - Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews or users.
   `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
-- Pixel art: `site/pixels.js` draws the connect scene (canvas, one art pixel = 4px) and the plant that grows with the checklist;
+- One path: why, what, try it, download, questions. Facts about limits and privacy live in the questions.
+- Pixel art: `site/pixels.js` draws the moving e, the connect scene people press (canvas, one art pixel = 4px) and the plant that grows with the checklist;
   still pictures are `px-` symbols in `index.html`. Same colours and plants as `INK` and `PIX` in `src/ui.html`. The `pixelcore` skill
   (github.com/xikhar/pixelcore) is the guide for changing it: one pixel size, whole-pixel moves. Its engine is not on the site.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
@@ -88,7 +93,7 @@ no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 ## Software factory (factory/)
 
 - Jobs that agents repeat, called lines. Read `factory/README.md` and the line's own file before working on one; handwriting reading
-  (accuracy, speed, choice of model) is the first. Keep a line's details there, not here.
+  (accuracy, speed, choice of model) and upkeep (everything else) are the two so far. Keep a line's details there, not here.
 - The repository is public: never put the owner's notes, or pictures or text from them, in code, issues or pull requests.
 
 ## Roadmap

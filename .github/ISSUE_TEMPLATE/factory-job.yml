@@ -6,7 +6,7 @@ body:
     id: line
     attributes:
       label: Line
-      options: [Handwriting reading]
+      options: [Handwriting reading, Upkeep]
     validations:
       required: true
   - type: textarea
