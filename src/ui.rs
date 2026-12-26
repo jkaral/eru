@@ -984,6 +984,32 @@ fn download_reader(_: &std::path::Path, _: &dyn Fn(u64, u64)) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// Merging two changes once dropped the line that makes a button work.
+    #[test]
+    fn every_button_with_an_id_is_used_by_the_script() {
+        let page = PAGE;
+        let ids: Vec<_> = page
+            .split("<button")
+            .skip(1)
+            .filter_map(|b| {
+                b.split('>')
+                    .next()?
+                    .split(" id=\"")
+                    .nth(1)?
+                    .split('"')
+                    .next()
+            })
+            .filter(|id| !id.contains('$'))
+            .collect();
+        assert!(ids.len() > 20, "found only {}", ids.len());
+        for id in ids {
+            assert!(
+                page.contains(&format!("#{id}'")) || page.contains(&format!("'{id}'")),
+                "nothing happens when #{id} is pressed"
+            );
+        }
+    }
+
     #[test]
     fn says_how_long_ago_in_words() {
         assert_eq!(ago(Duration::seconds(-5)), "just now");
