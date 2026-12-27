@@ -93,13 +93,15 @@ asks.forEach((b) => (b.onclick = () => {
 }));
 
 // ---- The blocks ----
+Blocks.logo($('.brand svg'));
 // The cell stands where the page keeps a place for it, so it never gets under the words
 const place = (el, canvas, px) => { const a = el.getBoundingClientRect(), b = canvas.getBoundingClientRect(); return [(a.left - b.left) / px, (a.top - b.top) / px, a.width / px, a.height / px]; };
 const roof = $('canvas', hero), small = () => innerWidth <= 1180;
 const grounds = [
   [hero, Blocks.field(roof, { rise: true, cell: () => (small() ? Math.min(9, (innerWidth - 32) / 63) : 10), paint(c, w, h, px) { const [x, y, a, b] = place($('.cell'), roof, px); Blocks.cell(c, Math.round(x + (small() ? (a - 61) / 2 : 0)), Math.round(y + (b - 39) / 2)); } })],
   [$('.patch .ground'), Blocks.field($('.patch canvas'), { cell: () => 11, paint: (c) => Blocks.stamp(c, 'e', 4, 5) })],
-  [$('.end'), Blocks.field($('.end canvas'), { cell: () => (small() ? 7 : 10), paint(c, w, h) { if (small()) return; for (const x of [Math.round(w * .06), Math.round(w * .94) - 32]) Blocks.stamp(c, 'e', x, Math.round(h / 2) - 15, 2); } })],
+  // One letter on each side of the title, as big as the space beside it allows
+  [$('.end'), Blocks.field($('.end canvas'), { wave: true, cell: () => (small() ? 7 : Math.min(10, (innerWidth / 2 - 265) / 38)), paint(c, w, h, px) { if (small()) return; const side = w / 2 - 265 / px, x = Math.round((side - 34) / 2); for (const left of [x, Math.round(w - side) + x]) Blocks.stamp(c, 'e', left, Math.round(h / 2) - 15, 2); } })],
 ];
 // A press drops a wave where it lands
 grounds.forEach(([part, field]) => field && part.addEventListener('pointerdown', (e) => { const b = $('canvas', part).getBoundingClientRect(); field.drop(e.clientX - b.left, e.clientY - b.top); }));

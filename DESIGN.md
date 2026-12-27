@@ -8,10 +8,12 @@ The owner found the shelf "a little too safe", turned down twelve bold direction
 and chose this one from four whole pages. The other three were a gold mosaic, a building with its lights on, and knitting. Knitting was built first by mistake; the owner said
 "no, I wanted this one" to the picture of the blue blocks. This section wins over the rest of the file, for the website and the app.
 - **Every pixel is a block.** The ground is a field of small blocks with one light and real shadows. Pictures stand up out of it: a cell from a biology notebook, the "e".
-  The blocks ripple under the cursor and a press sends a wave through them. They are still for people who ask for less motion, and cost nothing while nobody touches them.
+  The blocks ripple under the cursor and a press sends a wave through them. They are still for people who ask for less motion, and cost nothing while nobody touches them, except the two letters at the end.
 - **One blue and white, nothing else**: `#1230e0` everywhere, `#0b22b4` for panels, `#061584` for hard shadows, `#edf0ff`, `#cdd6ff` and `#93a6ff` as pale blues, `#0a1c9a` for words on white.
   Notes are shown in grey ink. Red only when something went wrong or was marked. The rainbow in the app's "e" and the logos of other apps are the only other colours.
-- **Square corners and hard shadows.** No round pills, no soft glow. The website's glass bar is the one see-through thing.
+- **Every box with words or pictures has round corners** (the owner asked for it after seeing them square). What belongs to the ground stays square: the blocks, the title letters, the bars.
+  Shadows are hard, without a soft glow.
+- **The website's bar is glossy, see-through liquid glass**, a clear pill like Apple's. The owner asked for it twice: don't tint it until it looks solid.
 - Buttons are white on blue and blue on white, and there is one kind of main button on a screen.
 - **Jersey 25 for titles**, a rounder pixel font, best in steps of 20.48px so its pixels stay square. Schibsted Grotesk for everything people read. Handwriting only on a page of notes.
 - **The website leads to the download**: a claim, a button that names the visitor's computer, the real window right below, three short promises, what it does, try it, the button again.
@@ -20,7 +22,8 @@ and chose this one from four whole pages. The other three were a gold mosaic, a 
 - **In the app, where things are stays** (the owner asked for the old layout): search and menu on top, "Welcome Back!", what to open next, the big notebooks panel, what AI apps
   looked up, three boxes. The student's own notebooks lie on the blocks, each with its name on a strip and when it was last opened under it.
 - **Each subject has its own picture**, the same on every screen: a leaf for biology, a pi for maths, a book for literature, a shape for names eru doesn't know.
-- **The pixel "e" never sits still in the app**: a rainbow runs through it, it shines, hops, waves and falls apart. On the website it stands still.
+- **The pixel "e" at the top never sits still**, in the app and on the website: a rainbow runs through it, it shines, hops, waves and falls apart. It is the same animation in both.
+- **Waves run through the two big "e"s at the end of the website all the time**, for as long as they are on the screen.
 
 ## Asked for
 - **Pixel art is eru's signature**: the logo, and the small pictures in the app's settings and first questions. One pixel size per picture, whole-pixel moves

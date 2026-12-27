@@ -39,8 +39,10 @@ const SCREENS = {
       // A busy computer can be past one before it starts to load, so go back to it.
       await page.waitForFunction(() => { const late = [...document.images].find((i) => !i.complete && i.getClientRects().length); late?.scrollIntoView({ behavior: 'instant', block: 'center' }); return !late; }, null, { polling: 100 });
       await fits(page, name);
-      // The logo is a picture that stands still, on every page.
-      if (await page.evaluate(() => !document.querySelector('.brand svg') || document.querySelector('.brand').getAnimations({ subtree: true }).length)) problem(`${name}: the logo is missing or moves`);
+      // The logo moves on every page, but not for people who ask their computer for less motion.
+      const logo = () => page.evaluate(() => document.querySelector('.brand canvas')?.toDataURL()), first = await logo();
+      if (options.reducedMotion ? first || !await page.locator('.brand svg').isVisible() : !first) problem(`${name}: the logo is missing, or moves when it shouldn't`);
+      else if (first) await page.waitForFunction((f) => document.querySelector('.brand canvas').toDataURL() !== f, first, { timeout: 5000 }).catch(() => problem(`${name}: the logo stands still`));
       if (options.reducedMotion && await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length)) problem(`${name}: something moves although motion is turned off`);
       // The top of the home page: the blocks are there, and the cell stays clear of the words and buttons. Then try the parts people can press.
       if (file === 'index.html') {
@@ -49,6 +51,13 @@ const SCREENS = {
         const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.cell'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
         if (hit) problem(`${name}: the cell covers the words or the window`);
         if (await page.evaluate(() => [...document.querySelectorAll('.bars i')].filter((i) => parseFloat(getComputedStyle(i, '::before').width) >= 60).length) !== 8) problem(`${name}: the bars are missing`);
+        // Waves run through the two big letters at the end, for as long as they are on the screen.
+        await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await page.waitForTimeout(400);
+        const shot = () => page.locator('.end').screenshot(), one = await shot();
+        await page.waitForTimeout(400);
+        const same = one.equals(await shot());
+        if (same === !options.isMobile) problem(`${name}: the big letters ${same ? 'stand still' : 'move although motion is turned off'}`);
         await page.locator('#qs button').nth(1).click();
         await page.waitForFunction(() => document.querySelector('.ai').textContent.endsWith('on this page.') && document.querySelectorAll('.sheet i').length === 2, null, { timeout: 5000 }).catch(() => problem(`${name}: a question gets no answer, or its place isn't marked`));
         const get = await page.locator('.hero [data-get]').getAttribute('href');

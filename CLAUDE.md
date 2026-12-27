@@ -60,7 +60,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `http.rs`: the small local web server. It replaced tiny_http, which could leave a request waiting forever
 - `ui.rs` + `ui.html`: the window's requests (only answers its own page: Host and Origin are checked) and the single-page UI (vanilla JS, no build step).
   Sections draw at once from what is already loaded, then refresh. `ui.rs` must never make a request wait for a cloud drive
-  or Ollama: `slow()` checks those in the background. One strong blue, white panels and buttons, square corners, a ground of small blocks on top, Jersey 25 and Schibsted Grotesk.
+  or Ollama: `slow()` checks those in the background. One strong blue, white panels and buttons with round corners, a ground of small blocks on top, Jersey 25 and Schibsted Grotesk.
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
   With `--app` it also tells the desktop app whether to stay and how eru is doing (`tell_app`), and `problems` lists what keeps notes from arriving.
@@ -88,12 +88,12 @@ commits, issues or pull requests: say what a student would notice and how it was
 
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
 - The look is blue blocks (see `DESIGN.md`). `site/blocks.js` turns a small picture into blocks that stand up, one pixel for each: `Blocks.field` for the big grounds (WebGL, ripples under
-  the cursor, draws only while something moves), `Blocks.piece` for small ones that lie still. eru's window uses the same file. Words, pictures and examples are eru's own.
+  the cursor, draws only while something moves; with `wave` it keeps moving while it is on the screen), `Blocks.piece` for small ones that lie still, `Blocks.logo` for the moving "e" at the top. eru's window uses the same file. Words, pictures and examples are eru's own.
   No invented reviews or users. `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
 - The cell stands where `.cell` keeps a place for it. Without WebGL or JavaScript the ground is plain blue.
 - `img/app.webp` and `img/app-phone.webp` are pictures of the real window with made-up notes. Take them again when the dashboard changes.
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
-  and is frosted elsewhere. It is clear at the very top of the home page. `.dim` turns its letters light over dark sections: add new dark sections there.
+  and is frosted elsewhere. It is clear at the very top of the home page. `.dim` turns its letters light over dark sections: add new dark sections there, and white boxes inside them to `white`.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
 - One path that leads to the download: the claim with a button for the visitor's own computer, the window, three promises, what it does, try asking, the apps, download with
   the checklist, questions, the button again. The big button fetches the file and goes to the steps. Facts about limits and privacy live in the questions.

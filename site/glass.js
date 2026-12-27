@@ -20,11 +20,14 @@
 
   // Dark letters on light glass, light letters where the page behind it is dark
   const dark = document.querySelectorAll('.hero, .pro, #what, .apps, .faq, .end, footer');
+  const white = document.querySelectorAll('.v, .belt'), win = document.querySelector('.win'); // white boxes inside those dark parts
   let queued = false;
   const tone = () => {
     queued = false;
-    const y = bar.getBoundingClientRect(), mid = y.top + y.height / 2;
-    nav.classList.toggle('dim', [...dark].some((d) => { const r = d.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; }));
+    const y = bar.getBoundingClientRect(), mid = y.top + y.height / 2, under = (parts) => [...parts].some((d) => { const r = d.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; });
+    // The picture of the window is white near its lower edge
+    const w = win?.getBoundingClientRect(), low = w && innerWidth > 820 && mid > w.top + w.height * .84 && mid < w.bottom;
+    nav.classList.toggle('dim', under(dark) && !under(white) && !low);
   };
   const ask = () => { if (!queued) { queued = true; requestAnimationFrame(tone); } };
   addEventListener('scroll', ask, { passive: true }); addEventListener('resize', ask); tone();
@@ -70,7 +73,7 @@
     const w = bar.offsetWidth, h = bar.offsetHeight, key = [w, h, innerWidth, innerHeight].join();
     if (w < 2 || h < 2 || key === made) return;
     made = key;
-    const [href, scale] = bake(w, h, 1), room = scale / 2 + 3 * BLUR, id = `glass-${count++}`;
+    const [href, scale] = bake(w, h, Math.min(w, h) / 2), room = scale / 2 + 3 * BLUR, id = `glass-${count++}`;
     defs.replaceChildren(make('filter', { id, x: `${-room / w * 100}%`, y: `${-room / h * 100}%`, width: `${100 + room / w * 200}%`, height: `${100 + room / h * 200}%`, 'color-interpolation-filters': 'sRGB' },
       make('feImage', { href, x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none', result: 'map' }),
       make('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale, xChannelSelector: 'R', yChannelSelector: 'G' }),

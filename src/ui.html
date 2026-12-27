@@ -206,6 +206,12 @@
   dialog textarea { width: 100%; height: 46vh; border: 0; background: var(--soft); padding: 18px; margin: 18px 0 0; resize: vertical; font-size: 14px; line-height: 1.55; }
   #photo { width: fit-content; max-width: 94vw; padding: 14px; } #photo img { display: block; max-width: 88vw; max-height: 80vh; margin-top: 12px; }
 
+  /* Every box with words or pictures has round corners. The blocks of the ground, the title letters and pixel graphics stay square */
+  .panel, .cloth, .tile, .step2, .pop, #welcome .art, #welcome form, #welcome .art .card { border-radius: 20px; } dialog { border-radius: 24px; }
+  .btn, .acts button, .field, .opt, .chips2 button, .glass, .pop button, .pop p, pre, dialog textarea, .hit .thumb, #photo img, #oops, .cover, .grow { border-radius: 14px; } .grow { overflow: hidden; }
+  .find input, nav, .seg, .round { border-radius: 16px; } nav button, .seg button, .glider { border-radius: 13px; } .link, .icon, .bed small, .chip, .tag { border-radius: 9px; }
+  .stack button { border-radius: 18px 18px 0 0; } .spine { border-radius: 9px; } .choose input { border-radius: 13px; } .choose input::before, .round .dot { border-radius: 50%; } .first li i { border-radius: 6px; } mark, .bar, .bar i { border-radius: 4px; }
+
   @media (max-width: 1400px) { .garden:not(.now) .bed:nth-child(n+5) { display: none; } }
   @media (max-width: 1240px) { .now .cover, .garden:not(.now) .cover { width: 128px; height: 172px; } .cover b, .garden:not(.now) .cover b { font-size: 14px; padding: 7px 12px; } .cover.long b, .garden:not(.now) .cover.long b { font-size: 11.5px; } .beds { margin-top: 0; gap: 16px; } .bed:nth-child(n+4) { display: none; } }
   @media (max-width: 1240px) {
@@ -330,32 +336,7 @@ function px(name, size = 32) {
 const pixels = (p, n = 10, color = '', label = '') => `<div class="bits" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'} ${color ? `style="--c:${color}"` : ''}>${Array.from({ length: n }, (_, i) => `<i class="${i < Math.round(p / 100 * n) || (!i && p > 0) ? 'on' : ''}"></i>`).join('')}</div>`;
 const loading = `<span class="load" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 
-// ---- The logo ----
-// The e never sits still: it is written, shines, hops, runs through all colours, waves and falls apart, over and over.
-// Whoever asked for less motion keeps the still one in the page.
-(() => {
-  const still = $('.logo'), c = document.createElement('canvas'), x = c.getContext('2d'), WHITE = '#fff', N = 20;
-  const E = ['.......wwwwww...', '......wwwwwwww..', '....wwwwwwwwwww.', '...wwwwww..wwwww', '..wwwww......www', '..wwww.......www', '.wwww........www', '.wwwwwwwwwwwwwww', '.wwwwwwwwwwwwwww', 'wwwwwwwwwwwwwww.', 'wwww........w...', 'wwww......wwww..', '.wwwwwwwwwwwww..', '.wwwwwwwwwww....', '...wwwwwww......'];
-  c.width = c.height = N; c.className = 'logo'; c.setAttribute('aria-hidden', 'true'); c.style.imageRendering = 'pixelated';
-  // In the order a pen would write it: the bar first, then around to the left
-  const turn = (a, b) => (Math.atan2(7.5 - b, a - 8) + 6.283) % 6.283;
-  const bits = E.flatMap((row, b) => [...row].flatMap((k, a) => (k === '.' ? [] : [{ a, b, at: b > 6 && b < 10 ? a / 15 : 1.2 + turn(a, b) }]))).sort((p, q) => p.at - q.at);
-  const paint = (fn) => { x.clearRect(0, 0, N, N); bits.forEach((p, i) => { const [dx, dy, ink] = fn(p, i) || [0, 99]; x.fillStyle = ink || WHITE; x.fillRect(Math.round(2 + p.a + dx), Math.round(3 + p.b + dy), 1, 1); }); };
-  const RAINBOW = ['#ffd83d', '#ff9a3d', '#ff9ccb', '#ffffff', '#7cc4ff', '#7be0b0'];
-  const ACTS = {
-    *write() { for (let n = 0; n <= bits.length + 6; n += 5) { paint((p, i) => i < n && [0, 0, i > n - 8 && '#ffd83d']); yield; } },
-    *shine() { for (let n = -4; n < 34; n += 2) { paint((p) => { const far = Math.abs(p.a + p.b - n); return [0, 0, far < 2 ? '#ffd83d' : far < 4 && '#ffe99a']; }); yield; } },
-    *hop() { for (const [y, flat] of [[0, 1], [0, 1], [-2, 0], [-3, 0], [-3, 0], [-2, 0], [0, 1], [0, 0], [-1, 0], [0, 0]]) { paint((p) => [0, flat && p.b < 7 ? y + 1 : y]); yield; } },
-    *rainbow() { for (let n = 0; n < 16 + 3 * RAINBOW.length; n++) { paint((p) => [0, 0, RAINBOW[Math.floor((n - p.a) / 3)]]); yield; } },
-    *wave() { for (let n = 0; n < 26; n++) { paint((p) => [0, Math.sin(n / 2 - p.a / 2.5) * 1.4]); yield; } },
-    *burst() { const to = bits.map((p) => [(p.a - 8) * (.3 + Math.random()), (p.b - 7) * (.3 + Math.random())]); for (let n = 0; n <= 20; n++) { const f = Math.sin(n / 20 * Math.PI); paint((p, i) => [to[i][0] * f, to[i][1] * f, f > .5 && i % 3 === 0 && RAINBOW[i % 6]]); yield; } },
-  };
-  const play = (function* () { for (;;) for (const act of ['rainbow', 'shine', 'hop', 'rainbow', 'wave', 'burst', 'write']) { yield* ACTS[act](); paint(() => [0, 0]); yield; yield; yield; } })();
-  let last = 0;
-  const frame = (now) => { if (!c.isConnected) return; if (now - last > 65) { last = now; play.next(); } requestAnimationFrame(frame); };
-  const choose = () => { if (calm.matches) c.replaceWith(still); else { still.replaceWith(c); requestAnimationFrame(frame); } };
-  const calm = matchMedia('(prefers-reduced-motion: reduce)'); calm.addEventListener('change', choose); choose();
-})();
+Blocks.logo($('.logo'));
 
 // ---- Moving around ----
 const TITLES = { review: 'What to look at next', agents: 'AI Apps', setup: 'Settings', search: 'Results' };

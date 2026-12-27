@@ -41,24 +41,27 @@ const Blocks = (() => {
 
   // ---- The ground ----
   // Each pixel looks along a slanted line until it meets a block, then towards the light to see if another block is in the way
-  const FRAGMENT = `precision highp float;uniform vec2 R,M,G,P;uniform float C,S,A,K,W;uniform sampler2D T;
+  const FRAGMENT = `precision highp float;uniform vec2 R,M,G,P;uniform float C,S,A,K,W,F;uniform sampler2D T;
 float n1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float pic(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?0.:texture2D(T,(c+.5)/G).r;}
+// F sends waves through the picture: its blocks go up and down, one column after the other
+float swell(vec2 c){return F*sin(c.x*.24+c.y*.09-W*2.8);}
 float H(vec2 c){float d=length(c+.5-M),q=length(c+.5-P)-A*46.;
-return max(0.,pic(c)*5.2*smoothstep(0.,.45,K*1.45-n1(c+3.)*.45)+n1(c)*.2+.6+S*sin(d*.55-W*2.6)*exp(-d*.085)*1.5+(1.-A)*2.6*exp(-q*q/9.));}
+return max(0.,pic(c)*(5.+swell(c)*2.5)*smoothstep(0.,.45,K*1.45-n1(c+3.)*.45)+n1(c)*.2+.6+S*sin(d*.55-W*2.6)*exp(-d*.085)*1.5+(1.-A)*2.6*exp(-q*q/9.));}
 void main(){vec2 p=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)/C;vec3 rd=normalize(vec3(.34,-.62,-1.05)),o=vec3(p,0.)-rd*10.5;vec2 c=floor(o.xy),st=sign(rd.xy),tm=((c+max(st,0.))-o.xy)/rd.xy,td=abs(1./rd.xy);float t=0.;vec3 n=vec3(0,0,1);
 for(int i=0;i<26;i++){float h=H(c);if(o.z+rd.z*t<=h)break;float u=(h-o.z)/rd.z;if(u<=min(tm.x,tm.y)){t=u;n=vec3(0,0,1);break;}if(tm.x<tm.y){t=tm.x;tm.x+=td.x;c.x+=st.x;n=vec3(-st.x,0,0);}else{t=tm.y;tm.y+=td.y;c.y+=st.y;n=vec3(0,-st.y,0);}}
 vec3 q=o+rd*t,L=normalize(vec3(-.75,-.42,.62)),s=q+n*.02;vec2 e=floor(s.xy),g=sign(L.xy),a=((e+max(g,0.))-s.xy)/L.xy,b=abs(1./L.xy);float lit=1.;
-for(int i=0;i<12;i++){float u;if(a.x<a.y){u=a.x;a.x+=b.x;e.x+=g.x;}else{u=a.y;a.y+=b.y;e.y+=g.y;}if(s.z+L.z*u>7.5)break;if(s.z+L.z*u<H(e)){lit=0.;break;}}
-float l=max(dot(n,L),0.)*lit;vec3 k=mix(vec3(.012,.05,.42),vec3(.07,.19,.88),clamp(l*1.55+.16+.25*n.z,0.,1.));k=mix(k,vec3(.36,.5,1.),smoothstep(.1,.8,pic(c))*n.z*(.35+.65*lit)*.8*min(1.,K*1.2));
+for(int i=0;i<12;i++){float u;if(a.x<a.y){u=a.x;a.x+=b.x;e.x+=g.x;}else{u=a.y;a.y+=b.y;e.y+=g.y;}if(s.z+L.z*u>8.7)break;if(s.z+L.z*u<H(e)){lit=0.;break;}}
+float l=max(dot(n,L),0.)*lit;vec3 k=mix(vec3(.012,.05,.42),vec3(.07,.19,.88),clamp(l*1.55+.16+.25*n.z,0.,1.));k=mix(k,vec3(.36,.5,1.)*(1.+swell(c)*.22),smoothstep(.1,.8,pic(c))*n.z*(.35+.65*lit)*.8*min(1.,K*1.2));
 vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec4(k,1);}`;
   const at = { x: -9999, y: -9999, when: -9999 }, living = new Set();
   addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') { at.x = e.clientX; at.y = e.clientY; at.when = performance.now(); if (!calm.matches) living.forEach((f) => f.wake()); } }, { passive: true });
 
-  // `paint(c, w, h)` draws the picture and `cell()` is the width of a block. `rise` lets the picture stand up the first time.
-  function field(canvas, { cell: size, paint, rise = false }) {
+  // `paint(c, w, h)` draws the picture and `cell()` is the width of a block. `rise` lets the picture stand up the first time, `wave` keeps
+  // waves running through it for as long as it is on the screen.
+  function field(canvas, { cell: size, paint, rise = false, wave = false }) {
     const picture = document.createElement('canvas'), c = picture.getContext('2d', { willReadFrequently: true });
-    let gl, u, run = 0, seen = false, ready = false, born = 0, drop = null, x = -999, y = -999, soft = 0, clock = 0, last = 0, slow = 0, drawn = false, w = 0, h = 0, px = 10;
+    let gl, u, run = 0, seen = false, ready = false, born = 0, drop = null, x = -999, y = -999, soft = 0, clock = 0, last = 0, slow = 0, stuck = 0, drawn = false, w = 0, h = 0, px = 10;
     const start = () => {
       gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
       if (!gl) return false;
@@ -70,20 +73,23 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-      u = Object.fromEntries([...'RMGPCSAKW'].map((n) => [n, gl.getUniformLocation(p, n)]));
+      u = Object.fromEntries([...'RMGPCSAKWF'].map((n) => [n, gl.getUniformLocation(p, n)]));
       return true;
     };
     function draw(now, force) {
       run = 0;
       if (!ready || !seen) return;
-      if (!force && now - last < 30) return wake(); // about 30 pictures a second are enough for blocks
+      const flow = wave && !calm.matches && stuck < 5;
+      if (!force && now - last < (slow < 6 ? 30 : 140)) return wake(); // about 30 pictures a second are enough for blocks
       const box = canvas.getBoundingClientRect(), tx = (at.x - box.x) / px, ty = (at.y - box.y) / px, step = Math.min(.1, (now - last) / 1000);
       // The ripples die down a moment after the cursor stops
       const over = !calm.matches && slow < 6 && now - at.when < 1100 && tx > -4 && ty > -4 && tx < w / px + 4 && ty < h / px + 4;
       // Nothing moves and it is drawn already: nothing to do
-      if (!force && drawn && !over && !soft && !drop && !(rise && !calm.matches && now - born < 1300)) return;
-      // A computer that can't keep up gets blocks that lie still, instead of a slow window
-      if ((soft || drop) && !force) slow = now - last > 90 ? slow + 1 : Math.max(0, slow - 1);
+      if (!force && drawn && !over && !soft && !drop && !flow && !(rise && !calm.matches && now - born < 1300)) return;
+      // Without a graphics card a picture can take half a second. The waves stop there
+      if (flow && !force) stuck = now - last > 450 ? stuck + 1 : Math.max(0, stuck - 1);
+      // A computer that can't keep up gets blocks that lie still, and slower waves, instead of a slow window
+      if ((soft || drop || flow) && !force) slow = now - last > 90 ? slow + 1 : Math.max(0, slow - 1);
       last = now; clock = (clock + step) % 1000;
       if (over && soft < .02) { x = tx; y = ty; }
       if (over) { x += (tx - x) * .3; y += (ty - y) * .3; }
@@ -91,9 +97,9 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
       const age = drop ? (now - drop.t) / 1300 : 1, up = rise && !calm.matches ? Math.min(1, (now - (born ||= now)) / 1100) : 1;
       if (age >= 1) drop = null;
       gl.uniform2f(u.R, canvas.width, canvas.height); gl.uniform2f(u.G, picture.width, picture.height); gl.uniform2f(u.M, x, y);
-      gl.uniform2f(u.P, drop ? drop.x : -999, drop ? drop.y : -999); gl.uniform1f(u.A, Math.min(1, age)); gl.uniform1f(u.S, soft * soft * (3 - 2 * soft)); gl.uniform1f(u.K, 1 - (1 - up) ** 3); gl.uniform1f(u.W, clock); gl.uniform1f(u.C, px);
+      gl.uniform2f(u.P, drop ? drop.x : -999, drop ? drop.y : -999); gl.uniform1f(u.A, Math.min(1, age)); gl.uniform1f(u.S, soft * soft * (3 - 2 * soft)); gl.uniform1f(u.K, 1 - (1 - up) ** 3); gl.uniform1f(u.W, clock); gl.uniform1f(u.C, px); gl.uniform1f(u.F, flow ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3); drawn = true;
-      if (drop || up < 1 || soft) wake();
+      if (drop || up < 1 || soft || flow) wake();
     }
     const wake = () => { if (!run && seen && ready) run = requestAnimationFrame(draw); };
     function redraw() {
@@ -148,5 +154,32 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
     return out;
   }
 
-  return { calm, PICTURES, WHITE, BLUE, DEEP, dot, stamp, cell, field, piece };
+  // ---- The logo ----
+  // The e never sits still: it is written, shines, hops, runs through all colours, waves and falls apart, over and over.
+  // Whoever asked for less motion keeps the still one in the page.
+  function logo(still) {
+    const c = document.createElement('canvas'), x = c.getContext('2d'), N = 20;
+    const E = ['.......wwwwww...', '......wwwwwwww..', '....wwwwwwwwwww.', '...wwwwww..wwwww', '..wwwww......www', '..wwww.......www', '.wwww........www', '.wwwwwwwwwwwwwww', '.wwwwwwwwwwwwwww', 'wwwwwwwwwwwwwww.', 'wwww........w...', 'wwww......wwww..', '.wwwwwwwwwwwww..', '.wwwwwwwwwww....', '...wwwwwww......'];
+    c.width = c.height = N; c.className = still.getAttribute('class'); c.setAttribute('aria-hidden', 'true'); c.style.imageRendering = 'pixelated';
+    // In the order a pen would write it: the bar first, then around to the left
+    const turn = (a, b) => (Math.atan2(7.5 - b, a - 8) + 6.283) % 6.283;
+    const bits = E.flatMap((row, b) => [...row].flatMap((k, a) => (k === '.' ? [] : [{ a, b, at: b > 6 && b < 10 ? a / 15 : 1.2 + turn(a, b) }]))).sort((p, q) => p.at - q.at);
+    const paint = (fn) => { const plain = getComputedStyle(c).color; x.clearRect(0, 0, N, N); bits.forEach((p, i) => { const [dx, dy, ink] = fn(p, i) || [0, 99]; x.fillStyle = ink || plain; x.fillRect(Math.round(2 + p.a + dx), Math.round(3 + p.b + dy), 1, 1); }); };
+    const RAINBOW = ['#ffd83d', '#ff9a3d', '#ff9ccb', '', '#7cc4ff', '#7be0b0'];
+    const ACTS = {
+      *write() { for (let n = 0; n <= bits.length + 6; n += 5) { paint((p, i) => i < n && [0, 0, i > n - 8 && '#ffd83d']); yield; } },
+      *shine() { for (let n = -4; n < 34; n += 2) { paint((p) => { const far = Math.abs(p.a + p.b - n); return [0, 0, far < 2 ? '#ffd83d' : far < 4 && '#ffe99a']; }); yield; } },
+      *hop() { for (const [y, flat] of [[0, 1], [0, 1], [-2, 0], [-3, 0], [-3, 0], [-2, 0], [0, 1], [0, 0], [-1, 0], [0, 0]]) { paint((p) => [0, flat && p.b < 7 ? y + 1 : y]); yield; } },
+      *rainbow() { for (let n = 0; n < 16 + 3 * RAINBOW.length; n++) { paint((p) => [0, 0, RAINBOW[Math.floor((n - p.a) / 3)]]); yield; } },
+      *wave() { for (let n = 0; n < 26; n++) { paint((p) => [0, Math.sin(n / 2 - p.a / 2.5) * 1.4]); yield; } },
+      *burst() { const to = bits.map((p) => [(p.a - 8) * (.3 + Math.random()), (p.b - 7) * (.3 + Math.random())]); for (let n = 0; n <= 20; n++) { const f = Math.sin(n / 20 * Math.PI); paint((p, i) => [to[i][0] * f, to[i][1] * f, f > .5 && i % 3 === 0 && RAINBOW[i % 6]]); yield; } },
+    };
+    const play = (function* () { for (;;) for (const act of ['rainbow', 'shine', 'hop', 'rainbow', 'wave', 'burst', 'write']) { yield* ACTS[act](); paint(() => [0, 0]); yield; yield; yield; } })();
+    let last = 0;
+    const frame = (now) => { if (!c.isConnected) return; if (now - last > 65) { last = now; play.next(); } requestAnimationFrame(frame); };
+    const choose = () => { if (calm.matches) c.replaceWith(still); else { still.replaceWith(c); requestAnimationFrame(frame); } };
+    calm.addEventListener('change', choose); choose();
+  }
+
+  return { calm, logo, PICTURES, WHITE, BLUE, DEEP, dot, stamp, cell, field, piece };
 })();
