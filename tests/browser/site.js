@@ -21,6 +21,7 @@ const server = http.createServer((req, res) => {
 const PAGES = { ...Object.fromEntries(fs.readdirSync(root).filter((f) => f.endsWith('.html') && f !== '404.html').map((f) => [f, f === 'index.html' ? '' : f])), '404.html': 'no/such/page' };
 const SCREENS = {
   computer: { viewport: { width: 1280, height: 800 } },
+  wide: { viewport: { width: 1920, height: 1000 } },
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' },
 };
 
@@ -46,9 +47,17 @@ const SCREENS = {
         await page.waitForTimeout(300);
         const over = await page.evaluate(() => { const img = document.querySelector('.hero img').getBoundingClientRect(), title = document.querySelector('h1').getBoundingClientRect(); return innerWidth > 820 ? title.bottom > img.bottom - img.width * .285 : title.top < img.bottom; });
         if (over) problem(`${name}: the title runs into the books`);
-        const link = page.locator('#link button').first();
-        await link.click();
-        if (await link.getAttribute('aria-pressed') !== 'true' || !(await page.textContent('#said')).includes('Claude Desktop')) problem(`${name}: Connect doesn't answer`);
+        // The word "eru" moves and the notebook gets read, but only for people who don't mind motion.
+        const moving = () => page.evaluate(() => document.querySelector('.eru canvas')?.toDataURL());
+        const word = await moving();
+        if (options.reducedMotion) {
+          if (word || await page.locator('.reading').count()) problem(`${name}: the word or the notebook moves although motion is turned off`);
+          if (!await page.getByText('the thylakoids sit in stacks').isVisible()) problem(`${name}: the notebook has no answer`);
+        } else {
+          await page.waitForFunction((w) => document.querySelector('.eru canvas').toDataURL() !== w, word, { timeout: 5000 }).catch(() => problem(`${name}: the word eru stands still`));
+          await page.locator('.book').scrollIntoViewIfNeeded();
+          await page.waitForFunction(() => document.querySelector('.said') && document.querySelector('.marker path'), null, { timeout: 20000 }).catch(() => problem(`${name}: the notebook doesn't answer`));
+        }
         await page.locator('#seg [data-os=mac]').click();
         if (!await page.locator('a[href$="eru-macos.dmg"]').isVisible() || await page.locator('a[href$="eru-windows-setup.exe"]').isVisible()) problem(`${name}: choosing Mac doesn't show the Mac download`);
         await page.locator('#s1').click();

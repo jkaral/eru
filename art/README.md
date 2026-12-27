@@ -12,6 +12,7 @@ You need Python 3.11, `pip install bpy==5.0.1`, and Playwright with the Reenie B
 | `covers.webp` | `python shelf.py 1400 1000 40 out.png covers` |
 | handwritten pages | `node pages.js`, which writes `tex/left.png` and `tex/right.png` |
 | `desk.webp` | `python desk.py 1760 1100 40 out.png` |
+| `notebook-blank.webp` | like `notebook.webp`, with only the lines on the two pages in `tex/` |
 | `notebook.webp` | `python desk.py 1760 1100 40 out.png close` |
 
 The numbers are width, height and quality. Try a new view at 640 by 400 with quality 10 first: that takes seconds, the big one takes minutes.

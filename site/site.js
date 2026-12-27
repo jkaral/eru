@@ -1,5 +1,5 @@
 // eru's website. Everything on the page reads fine without this file; it adds
-// the steps, the apps to try and the setup checklist.
+// the steps and the setup checklist.
 // Loader, segmented control and checklist follow affectUI's free
 // components (MIT, see affectui-LICENSE.txt), rewritten without React.
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -22,14 +22,6 @@ function onScroll() {
 const soon = () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } };
 addEventListener('scroll', soon, { passive: true });
 addEventListener('resize', soon);
-
-// Connect an AI app, the way it goes in eru
-$$('#link button').forEach((b) => (b.onclick = () => {
-  const on = b.getAttribute('aria-pressed') !== 'true', app = b.previousElementSibling.textContent;
-  b.setAttribute('aria-pressed', on);
-  b.lastElementChild.textContent = on ? 'Connected' : 'Connect';
-  $('#said').textContent = on ? `${app} can now look things up in your notes. Ask it: “What should I study today? Use eru.”` : `${app} is disconnected.`;
-}));
 
 // The two rows of logos: repeat each until it is wider than the screen, then let it run
 if (!still.matches) $$('.belt').forEach((b) => {

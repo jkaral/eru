@@ -10,9 +10,12 @@ asked for **warm and calm** with everything allowed to change, and chose the she
   (`art/`), never stock. Every new picture belongs to the same room: same light, wood, cloth and wall.
 - **Colours come from that picture**: clay `#e6a480`, cream `#fff3e6`, peach `#f7d6bd`, brown `#40190c` for text and buttons, brick red `#a8321a`, forest green
   `#24493b`. Each subject keeps the colour of its notebook wherever it shows up.
-- **The pixel "e" is the logo, in brick red, and it stands still.** It is the only pixel art on the website.
+- **The pixel "e" is the logo, in brick red, and it stands still.** The word "eru" in the title is the only other pixel art, and it does move:
+  a rainbow runs through it, it waves, hops and shines, and always stays readable (the owner asked for it).
+- **The notebook is an animation**: the page gets written, a question comes in, and eru marks the exact place its answer comes from.
+  The owner removed "One click to connect your AI app" and "You took the notes. Get something back for it." Don't bring them back.
 - One typeface, Hanken Grotesk, bold and tight for titles. Handwriting appears only on a notebook page, never as decoration.
-- Nothing follows the cursor and nothing runs behind the words. What people can press shows what eru does: connecting an app, the checklist.
+- Nothing follows the cursor and nothing runs behind the words. What people can press helps them on: the steps, the checklist.
 - The dashboard still has the look described below until it gets its own step.
 
 ## Asked for

@@ -92,7 +92,9 @@ commits, issues or pull requests: say what a student would notice and how it was
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
   and is frosted elsewhere. It is clear at the very top of the home page. `.dim` turns its letters light over dark sections: add new dark sections there.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
-- One path: why, what, try it, download, questions. Facts about limits and privacy live in the questions.
+- What moves by itself is in `site/alive.js`: the word "eru" in the title, and the notebook that is written, asked and marked. Its numbers belong to `notebook.webp`;
+  `notebook-blank.webp` is the same picture with empty pages.
+- One path: why, what, download, questions. Facts about limits and privacy live in the questions.
 - `site/tiles.js` is the pattern behind the app's dashboard (`ui.rs` serves it). The website itself doesn't use it any more, nor `pixels.js` or the Besley,
   Instrument Sans and Caveat fonts.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
