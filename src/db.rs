@@ -377,7 +377,7 @@ impl Db {
                  COMMIT;",
             )?;
         }
-        // Until 0.8, every save counted as a revision, so a page became a weak spot while it was
+        // Until 0.9, every save counted as a revision, so a page became a weak spot while it was
         // being written. The times of the changes tell how often someone really came back to it.
         if version < 2 {
             conn.execute_batch(&format!(
