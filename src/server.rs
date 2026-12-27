@@ -236,8 +236,8 @@ impl Eru {
 
     #[tool(
         description = "Start here for questions about the user's studies, such as what to work on \
-        next. One overview: which notebooks changed lately, courses, lessons with dates, notebooks \
-        due for review and weak spots.",
+        next. One overview: which notebooks changed lately, courses, lessons and \
+        exams with dates, notebooks due for review and weak spots.",
         annotations(
             title = "Study overview",
             read_only_hint = true,
@@ -814,6 +814,8 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
             "course": l.course, "title": l.title, "due": l.due, "late": l.late,
             "status": l.status, "notebook": l.notebook,
         })).collect::<Vec<_>>(),
+        "exams": review.exams.exams,
+        "days_before_the_exams": review.exams.days.iter().take(14).collect::<Vec<_>>(),
         "due_for_review": review.due().iter().take(15).collect::<Vec<_>>(),
         "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).collect::<Vec<_>>(),
         "confidence_in_shaky_topics": review.confidence,

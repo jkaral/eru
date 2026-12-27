@@ -175,6 +175,7 @@
   .choose .seg { background: var(--soft); padding: 2px; } .choose .seg button { height: 34px; padding: 0 13px; font-size: 13.5px; }
 
   .choose input { appearance: none; width: 42px !important; height: 26px !important; margin: 0; border-radius: 13px; background: #a5806c; position: relative; cursor: pointer; transition: background-color .25s; } .choose input:checked { background: var(--green); }
+  .choose .exam { grid-column: 1 / -1; padding-left: 54px; flex-wrap: wrap; min-height: 0; font-size: 14px; } .choose .exam input, .choose .exam input:checked { appearance: auto; width: auto !important; height: 38px !important; border-radius: 19px; padding: 0 14px; background: #fff; border: 1px solid #e6c9b3; font-size: 14px; cursor: auto; } .choose .exam input::before { content: none; }
   .choose input::before { content: ""; position: absolute; left: 4px; top: 4px; width: 18px; height: 18px; border-radius: 9px; background: #fff; transition: translate .4s var(--spring); } .choose input:checked::before { translate: 16px 0; }
   .field:hover { border-color: #c99c80; } .field:hover, .find input:hover { box-shadow: 0 0 0 4px rgba(168, 50, 26, .07); }
   details::details-content { height: 0; opacity: 0; overflow: clip; transition: height .45s var(--glide), opacity .3s, content-visibility .45s allow-discrete; } details[open]::details-content { height: auto; opacity: 1; }
@@ -624,10 +625,10 @@ function nowPanel() {
     return `<div class="garden now">${WALL}<div class="say"><h2>${next[0]}</h2><p>${esc(next[1])}</p><div class="btns" style="flex-wrap:wrap">${next[3]}<button class="btn light" id="settle">Hide these steps</button></div></div>
       <div class="first"><ol>${all.map((s) => `<li class="${s[2] ? 'did' : s === next ? 'cur' : ''}">${s[2] ? icon('check') : '<i></i>'}${s[0]}<span class="vh">${s[2] ? ', done' : ''}</span></li>`).join('')}</ol><div class="bed"><div class="grow">${all.map((a, k) => spine([3, 2, 11, 9][k], a[2] ? '' : 'no')).join('')}</div><small>${done} of ${all.length} done</small></div></div></div>`;
   }
-  const { items } = stats.review, due = items.filter((i) => i.overdue >= 0), first = due[0] || items[0];
+  const { items } = stats.review, due = items.filter((i) => i.overdue >= 0), first = upNext(), exam = stats.review.exams.exams[0];
   if (!first) return '';
   const beds = (due.length ? due : items).slice(0, 3), n = esc(short(first.notebook));
-  return `<div class="garden now">${WALL}<div class="say"><h2>${due.length ? `Start with ${n}` : 'You’re all caught up'}</h2><p>${due.length ? `Last opened ${ago(first.days_ago)}.${due.length > 1 ? ` ${due.length - 1} more ${due.length === 2 ? 'is' : 'are'} waiting.` : ''}` : `Want to get ahead? Take ${n}.`}</p>
+  return `<div class="garden now">${WALL}<div class="say"><h2>${due.length ? `Start with ${n}` : 'You’re all caught up'}</h2><p>${due.length ? `Last opened ${ago(first.days_ago)}.${due.length > 1 ? ` ${due.length - 1} more ${due.length === 2 ? 'is' : 'are'} waiting.` : ''}` : `Want to get ahead? Take ${n}.`}${exam ? ` Your ${esc(exam.area)} exam is ${inDays(exam.days_left)}.` : ''}</p>
       <div class="btns" style="flex-wrap:wrap"><button class="btn" data-copy="${esc(QUIZ(`my ${first.notebook} notes`))}">${icon('copy')}Copy a quiz prompt</button><button class="btn light" data-seen="${esc(first.notebook)}">${icon('check')}Reviewed</button></div></div>
     <div class="beds">${beds.map((i) => `<div class="bed">${cover(short(i.notebook), inkOf(i))}<small>${Ago(i.days_ago)}</small></div>`).join('')}</div></div>`;
 }
@@ -686,19 +687,39 @@ const Ago = (d) => ago(d)[0].toUpperCase() + ago(d).slice(1);
 const sure = (c) => c >= 80 ? '#3f7a3a' : c >= 50 ? '#a86a00' : '#b0341a';
 const QUIZ = (what) => `Quiz me on ${what}, using my own notes in eru. Ask one question at a time, then save how well I knew each topic in eru.`;
 let since = 0;
+// ---- Exams ----
+const isoDay = () => new Date().toLocaleDateString('sv');
+const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+// What the exams ask for today, then what is due, then whatever was left alone the longest.
+function upNext() {
+  const { items, exams } = stats.review, today = exams.days.find((d) => d.date === isoDay());
+  return items.find((i) => i.notebook === today?.notebooks[0]) || items.find((i) => i.overdue >= 0) || items[0];
+}
+function examPanel() {
+  const { exams, days } = stats.review.exams;
+  if (!exams.length) return '';
+  const at = (iso) => new Date(iso + 'T12:00'), until = new Date(); until.setHours(0, 0, 0); until.setDate(until.getDate() + 7);
+  const week = days.filter((d) => at(d.date) < until), left = exams.filter((e) => e.too_many);
+  const name = (iso) => (iso === isoDay() ? 'Today' : date(at(iso), { weekday: 'long' }));
+  return `<div class="panel" style="margin-bottom:var(--gap)"><div class="head"><h2>Before your exams</h2>${days.length ? '<button class="link" id="toCal">Save to calendar</button>' : ''}</div>
+    <p>${exams.map((e) => `<b>${esc(e.area)}</b> ${inDays(e.days_left)}, ${date(at(e.date), { month: 'long', day: 'numeric' })}`).join('<br>')}</p>
+    ${left.map((e) => `<p class="small" style="color:var(--red)">${plural(e.too_many, `${esc(e.area)} notebook`)} won’t fit before the exam. Start with the ones below.</p>`).join('')}
+    ${week.length ? `<div class="rows" style="display:block">${week.map((d) => `<div class="item"><b style="width:100px">${name(d.date)}</b><div style="flex:1">${d.notebooks.map((n) => esc(short(n))).join(', ')}</div></div>`).join('')}</div>` : `<p class="muted">${exams.some((e) => e.days_left > 0) ? 'Nothing to go over this week.' : 'Good luck!'}</p>`}
+    <p class="small muted" id="calSaid" role="status"></p></div>`;
+}
 function drawReview() {
   const el = $('#review'), { areas, items } = stats.review;
   if (!state.counts.pages) { el.innerHTML = nothing(); return; }
   const picked = areas.filter((a) => a.chosen), beds = (picked.length ? picked : areas).slice().sort((a, b) => (b.days_ago ?? -1) - (a.days_ago ?? -1)).slice(0, 5);
   // Due ones first; when nothing is due, whatever was left alone the longest.
-  const next = items.find((i) => i.overdue >= 0) || items[0];
+  const next = upNext();
   const shown = items.filter((i) => i.days_ago >= since), left = (n) => items.filter((i) => i.days_ago >= n).length;
   const facts = (i) => [i.area !== short(i.notebook) && i.area, i.weak_pages && plural(i.weak_pages, 'weak page'), i.confidence != null && `${i.confidence}% sure`, i.overdue > 0 ? `${plural(i.overdue, 'day')} late` : i.overdue === 0 && 'due today'].filter(Boolean).join(' · ');
   el.innerHTML = `<div class="garden">${WALL}
       <div class="say">${next ? `<h2>${next.overdue >= 0 ? 'Start with' : 'Get ahead on'} ${esc(short(next.notebook))}</h2><p>Last opened ${ago(next.days_ago)}${facts(next) ? '. ' + esc(facts(next)) : ''}</p>
         <div class="btns" style="flex-wrap:wrap"><button class="btn" data-practise="${esc(next.notebook)}">Practise</button><button class="btn light" data-copy="${esc(QUIZ(`my ${next.notebook} notes`))}">${icon('copy')}Copy a quiz prompt</button><button class="btn light" data-seen="${esc(next.notebook)}">${icon('check')}Reviewed</button></div>` : '<h2>No notes in these areas yet</h2><p>Pick another area below, or add notes for this one.</p>'}</div>
       <div class="beds">${beds.map((a) => `<div class="bed">${cover(a.name, inkOf({ name: a.name, area: a.name }))}<small>${a.days_ago == null ? 'No notes yet' : Ago(a.days_ago)}</small></div>`).join('')}</div></div>
-    <div class="panel" style="margin-bottom:var(--gap)"><div class="head"><h2>What are you studying?</h2><button class="link" id="editPlan">Change emphasis</button></div>
+    ${examPanel()}<div class="panel" style="margin-bottom:var(--gap)"><div class="head"><h2>What are you studying?</h2><button class="link" id="editPlan">Plan and exams</button></div>
       <div class="chips2" role="group" aria-label="Areas to study"><button data-area="" class="${picked.length ? '' : 'on'}" aria-pressed="${!picked.length}">Everything</button>${areas.map((a, i) => `<button data-area="${i}" class="${a.chosen ? 'on' : ''}" aria-pressed="${a.chosen}">${a.chosen && a.emphasis === 'most' ? px('star', 16) : ''}<span class="cut">${esc(a.name)}</span></button>`).join('')}</div><div class="err" id="areaErr" role="alert"></div></div>
     <div class="bars" style="margin-top:14px"><div class="seg" role="group" aria-label="Not opened for at least">${[[0, 'Any time'], [3, '3 days'], [7, '1 week'], [14, '2 weeks'], [30, '1 month'], [60, '2 months']].map(([d, n]) => `<button data-since="${d}" class="${d === since ? 'on' : ''}" aria-pressed="${d === since}">${n}${d ? '+' : ''} <span style="opacity:.6">${left(d)}</span></button>`).join('')}</div></div>
     ${STEPS.map(([from, name, tint], k) => { const mine = shown.filter((i) => stepOf(i.days_ago) === k); return mine.length ? `<section class="step2" style="--tint:${tint}"><header>${from ? 'Not opened for ' + name.toLowerCase() : 'Opened in the last 3 days'}<span>${plural(mine.length, 'notebook')}</span></header><div class="in">${mine.map((i) => `<div class="rank">${spine(inkOf(i))}<div><div class="cut" title="${esc(i.notebook)}"><b>${esc(short(i.notebook))}</b></div><div class="muted small cut">${esc(facts(i))}</div></div><div class="amt">${Ago(i.days_ago)}</div><div class="btns"><button class="btn sm" data-practise="${esc(i.notebook)}" aria-label="Practise ${esc(short(i.notebook))}">Practise</button><button class="btn light sm" data-seen="${esc(i.notebook)}" aria-label="Mark ${esc(short(i.notebook))} as reviewed">${icon('check')}Reviewed</button></div></div>`).join('')}</div></section>` : ''; }).join('') || `<div class="panel empty" style="margin-bottom:var(--gap)"><p class="muted">${items.length ? 'You opened everything more recently than that.' : 'Nothing here yet.'}</p></div>`}
@@ -706,6 +727,7 @@ function drawReview() {
       ${stats.weak_spots.map((w) => { const name = `${short(w.notebook)}, page ${w.page}`; return `<div class="item"><div><div class="cut" title="${esc(w.notebook)}">${esc(name)}</div><div class="muted small cut">${esc(w.snippet.trim().replace(/\s+/g, ' '))}</div></div>${w.confidence != null ? `<span class="small" style="color:${sure(w.confidence)}">${w.confidence}% sure</span>` : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}${w.image ? `<button class="btn light sm" data-img="${esc(w.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('') || '<p class="muted">None yet.</p>'}</div></div>${surePanel()}</div>`;
   air();
   $$('[data-since]').forEach((b) => b.onclick = () => { since = +b.dataset.since; drawReview(); flow(); $(`[data-since="${since}"]`).focus(); });
+  if ($('#toCal')) $('#toCal').onclick = async () => { try { save('eru-study-plan.ics', (await api('/api/calendar')).ics, 'text/calendar'); $('#calSaid').textContent = 'Saved. Open the file to add it to your calendar.'; } catch (e) { $('#calSaid').textContent = e.message; } };
   $('#editPlan').onclick = () => welcome(1, true);
   $$('[data-area]').forEach((b) => b.onclick = async () => {
     const i = b.dataset.area;
@@ -714,7 +736,7 @@ function drawReview() {
     try { await savePlan(areas.filter((a) => a.chosen)); await refresh(); } catch (e) { $('#areaErr').textContent = e.message; }
   });
 }
-const savePlan = (areas, more = {}) => api('/api/plan', { style: state.plan.style, areas: areas.map((a) => ({ name: a.name, emphasis: a.emphasis })), ...more });
+const savePlan = (areas, more = {}) => api('/api/plan', { style: state.plan.style, areas: areas.map((a) => ({ name: a.name, emphasis: a.emphasis, exam: a.exam || null })), ...more });
 
 // ---- AI apps ----
 const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what changed in your notes', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew', save_reading: 'Saved what a page says' };
@@ -903,7 +925,7 @@ const hunting = () => wiz.at === 0 && !wiz.only && !state.folders.length && !sta
 // Opened again later, it starts from the saved answers. `only`: just the plan, without the steps about folders and apps.
 function welcome(at = 0, only = false) {
   const known = stats.review.areas;
-  wiz = { at, only, from: document.activeElement, name: state.name, style: state.plan.style, areas: known.map((a) => ({ name: a.name, emphasis: a.emphasis, on: a.chosen })), said: '' };
+  wiz = { at, only, from: document.activeElement, name: state.name, style: state.plan.style, areas: known.map((a) => ({ name: a.name, emphasis: a.emphasis, exam: a.exam, on: a.chosen })), said: '' };
   $('#welcome').hidden = false; $('main').inert = true;
   drawWelcome(true);
 }
@@ -924,7 +946,7 @@ function drawWelcome(turned) {
       ${state.looked ? (state.detected.length || state.folders.length ? '' : BACKUP) : `<p class="muted">${loading}Looking for your notes…</p>`}
       <div class="line"><input class="field" name="path" value="${esc(w.path)}" placeholder="Or paste a folder path" aria-label="Folder path"><button type="button" class="btn light" id="wpath">Add folder</button></div>
       <label style="display:block;margin-top:26px">What should eru call you?<input class="field" name="name" maxlength="40" value="${esc(w.name)}" placeholder="Your first name, if you like" autocomplete="given-name" style="margin-top:8px;max-width:320px;display:block"></label>`,
-    () => `${idx.running ? `<p class="muted" style="margin-bottom:12px">${loading}${idx.usable ? 'Reading your handwriting. Your notes are ready to use in the meantime.' : 'Reading your notes. More areas may show up.'}</p>` : ''}<div>${w.areas.map((a, i) => `<div class="choose"><label><input type="checkbox" data-pick="${i}" ${a.on ? 'checked' : ''}><span class="cut">${esc(a.name)}</span></label>${a.on ? `<div class="seg" role="group" aria-label="How much ${esc(a.name)} matters">${Object.entries(WEIGHT).map(([k, n]) => `<button type="button" data-weight="${i}.${k}" class="${a.emphasis === k ? 'on' : ''}" aria-pressed="${a.emphasis === k}">${n}</button>`).join('')}</div>` : ''}</div>`).join('')}</div>
+    () => `${idx.running ? `<p class="muted" style="margin-bottom:12px">${loading}${idx.usable ? 'Reading your handwriting. Your notes are ready to use in the meantime.' : 'Reading your notes. More areas may show up.'}</p>` : ''}<div>${w.areas.map((a, i) => `<div class="choose"><label><input type="checkbox" data-pick="${i}" ${a.on ? 'checked' : ''}><span class="cut">${esc(a.name)}</span></label>${a.on ? `<div class="seg" role="group" aria-label="How much ${esc(a.name)} matters">${Object.entries(WEIGHT).map(([k, n]) => `<button type="button" data-weight="${i}.${k}" class="${a.emphasis === k ? 'on' : ''}" aria-pressed="${a.emphasis === k}">${n}</button>`).join('')}</div>${w.only ? `<label class="exam">Exam date, if you have one <input type="date" class="field" data-exam="${i}" value="${esc(a.exam)}" min="${isoDay()}"></label>` : ''}` : ''}</div>`).join('')}</div>
       <div class="line"><input class="field" name="area" maxlength="120" value="${esc(w.area)}" placeholder="Add another, for example Organic chemistry" aria-label="Another area"><button type="button" class="btn light" id="warea">Add</button></div>`,
     () => `<div role="radiogroup" aria-label="How do you want to learn?">${Object.entries(STYLES).map(([k, [n, t, p]]) => `<button type="button" class="opt" role="radio" data-style="${k}" aria-checked="${w.style === k}">${px(p, 48)}<span>${n}<span class="muted small" style="display:block">${t}</span></span></button>`).join('')}</div>`,
     () => `<div class="rows">${state.apps.slice().sort((a, b) => b.installed - a.installed).map((a) => `<div class="item"><div>${esc(a.name)}<div class="muted small">${a.installed ? 'On this computer' : `Not found on this computer${DOWNLOADS[a.id] ? `. <a href="${DOWNLOADS[a.id]}" target="_blank" rel="noopener">Get it</a>` : ''}`}</div></div>${a.status === 'connected' ? '<span class="tag ok">Connected</span>' : `<button type="button" class="btn sm ${a.installed ? '' : 'light'}" data-won="${a.id}">Connect</button>`}</div>`).join('')}</div>${state.looked && !state.apps.some((a) => a.installed) ? '<p class="muted" style="margin-top:18px">Do you use ChatGPT or Claude in a browser? Websites can\'t reach eru, so get the desktop app first. You can connect it later, under AI Apps.</p>' : ''}`,
@@ -957,6 +979,7 @@ function drawWelcome(turned) {
   if ($('#wpath')) $('#wpath').onclick = () => add(f.elements.path.value);
   if ($('#warea')) $('#warea').onclick = () => { if (newArea()) { drawWelcome(); $('#welcome [name=area]').focus(); } };
   $$('[data-pick]').forEach((b) => b.onchange = () => { w.areas[b.dataset.pick].on = b.checked; keep(); drawWelcome(); $(`[data-pick="${b.dataset.pick}"]`).focus(); });
+  $$('[data-exam]').forEach((b) => b.onchange = () => { w.areas[b.dataset.exam].exam = b.value || null; });
   $$('[data-weight]').forEach((b) => b.onclick = () => { const [i, k] = b.dataset.weight.split('.'); w.areas[i].emphasis = k; keep(); drawWelcome(); $(`[data-weight="${i}.${k}"]`).focus(); });
   $$('[data-style]').forEach((b) => b.onclick = () => { keep(); w.style = b.dataset.style; drawWelcome(); $(`[data-style=${w.style}]`).focus(); });
   $$('[data-won]').forEach((b) => b.onclick = () => { b.disabled = true; b.innerHTML = loading + 'Wait'; run('/api/connect', { app: b.dataset.won }, (r) => r.next); });

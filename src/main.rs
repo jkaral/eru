@@ -7,6 +7,7 @@ mod db;
 mod detect;
 mod drive;
 mod embed;
+mod exams;
 mod history;
 mod http;
 mod idle;

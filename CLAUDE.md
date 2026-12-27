@@ -52,6 +52,8 @@ commits, issues or pull requests: say what a student would notice and how it was
   reader or AI app (`settled`). When the page changes, eru reads it again and offers the old correction
 - `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
   Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
+- `exams.rs`: exam dates (`Area.exam`): spreads a course's notebooks over the days that are left, at most 5 a day, and writes the `.ics` file.
+  `review::fitted_wait` keeps every wait within a third of the time until the exam
 - `practise.rs`: practising in eru's own window: up to 5 pages, shaky ones first, covered until the student looks. How it went is saved
   in `recalls`, like the scores AI apps give
 - `lessons.rs`: courses (folders) and lessons (every notebook until someone splits it up). The window has no screen for them: AI apps read and save them

@@ -178,10 +178,42 @@ async function practising(browser) {
   await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: 5000 }).catch(() => problem("practising: the review screen doesn't show how it went"));
 }
 
+// An exam date: the days before it are filled, and they can go to a calendar.
+async function exam(browser) {
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'CS 201/Trees.md': '# Trees\n\nRed-black trees stay balanced.\n' }, true);
+  const page = await open(browser, home, 'exam', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#editPlan').click();
+  await page.locator('.choose', { hasText: 'BIO 110' }).locator('label').first().click();
+  const date = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 6); return d.toLocaleDateString('sv'); });
+  await page.locator('[data-exam]').fill(date);
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits(page, `exam date at ${width}`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const next = page.locator('#welcome .foot .btn:not(.light)');
+  await next.click();
+  await next.click();
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#toCal').click()]);
+  const text = fs.readFileSync(await file.path(), 'utf8');
+  if (!text.includes(`DTSTART;VALUE=DATE:${date.replaceAll('-', '')}`) || !text.includes('SUMMARY:Go over Cells')) problem('exam: the calendar file misses the exam or the notebook');
+  // Choosing another area as well keeps the date.
+  await page.locator('[data-area]', { hasText: 'CS 201' }).click();
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).plan.areas.length === 2);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after choosing another area'));
+}
+
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser)]);
+    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

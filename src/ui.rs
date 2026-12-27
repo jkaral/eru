@@ -15,7 +15,7 @@ use crate::config::{Area, Config, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
 use crate::{
-    connect, detect, drive, embed, ingest, lessons, practise, reader, review, setup, watch,
+    connect, detect, drive, embed, exams, ingest, lessons, practise, reader, review, setup, watch,
 };
 
 const PAGE: &str = include_str!("ui.html");
@@ -355,6 +355,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/page/correct") => correct(body),
         ("POST", "/api/page/undo") => undo_correction(body),
         ("POST", "/api/reviewed") => mark_reviewed(body),
+        ("GET", "/api/calendar") => calendar(),
         ("GET", "/api/practise") => practise_round(&param(query, "notebook")),
         ("POST", "/api/practise") => practised(body),
         ("POST", "/api/name") => set_name(body),
@@ -523,7 +524,7 @@ fn stats() -> Result<Value> {
         "due": review.due(),
         "weak": { "marked": marked, "revised": revised },
         "weak_spots": weak_spots,
-        "review": { "areas": review.areas, "items": review.items },
+        "review": { "areas": review.areas, "items": review.items, "exams": review.exams },
         "confidence": all.confidence,
         "topics": all.topics.iter().take(50).collect::<Vec<_>>(),
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
@@ -551,6 +552,16 @@ fn mark_reviewed(body: &str) -> Result<Value> {
     let arg: NotebookArg = serde_json::from_str(body)?;
     Db::open(&config()?.db_path())?.mark_reviewed(&arg.notebook, Utc::now())?;
     Ok(json!({ "ok": true }))
+}
+
+/// The days before the exams, as a file for a calendar app.
+fn calendar() -> Result<Value> {
+    let cfg = config()?;
+    let db = Db::open(&cfg.db_path())?;
+    let now = Utc::now();
+    let courses = lessons::courses(&db, Local::now().date_naive())?;
+    let review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
+    Ok(json!({ "ics": exams::calendar(&review.exams, now) }))
 }
 
 /// Pages to practise now.

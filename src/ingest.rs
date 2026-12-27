@@ -1278,6 +1278,7 @@ mod tests {
         cfg.plan.areas = vec![Area {
             name: "Bio".into(),
             emphasis: Emphasis::Most,
+            exam: None,
         }];
         let file = |name: &str| dir.path().join(name);
         write_drawing(&file("art/old.pdf"), &[10])?;
