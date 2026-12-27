@@ -25,6 +25,31 @@ const SCREENS = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
 };
 
+// Waves run through the two big letters at the end. The test turns the clock itself, so it doesn't matter how fast this computer draws.
+async function waves(browser, home) {
+  const page = await open(browser, home, 'the big letters', SCREENS.computer);
+  await page.addInitScript(() => {
+    let waiting = [], now = 0, last = 0;
+    window.requestAnimationFrame = (f) => { waiting.push([++last, f]); return last; };
+    window.cancelAnimationFrame = (id) => { waiting = waiting.filter((w) => w[0] !== id); };
+    window.turn = (ms, times = 1) => { while (times--) { now += ms; const due = waiting; waiting = []; due.forEach((w) => w[1](now)); } };
+  });
+  await page.goto(`${home}/eru/`);
+  await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.evaluate(() => new Promise((done) => new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); setTimeout(done, 100); } }).observe(document.querySelector('.end canvas'))));
+  const moves = async () => { const one = await page.locator('.end').screenshot(); await page.evaluate(() => turn(100, 6)); return !one.equals(await page.locator('.end').screenshot()); };
+  await page.evaluate(() => turn(100, 3));
+  if (!await moves()) problem('the big letters stand still');
+  await page.evaluate(() => turn(600, 8));
+  if (await moves()) problem('the big letters keep moving on a computer that is too slow for them');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => turn(100, 3)); // draws them the first time
+  if (await moves()) problem('the big letters move although motion is turned off');
+}
+
 (async () => {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const home = `http://127.0.0.1:${server.address().port}`, browser = await start(), links = new Map();
@@ -51,13 +76,6 @@ const SCREENS = {
         const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.cell'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
         if (hit) problem(`${name}: the cell covers the words or the window`);
         if (await page.evaluate(() => [...document.querySelectorAll('.bars i')].filter((i) => parseFloat(getComputedStyle(i, '::before').width) >= 60).length) !== 8) problem(`${name}: the bars are missing`);
-        // Waves run through the two big letters at the end, for as long as they are on the screen.
-        await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-        await page.waitForTimeout(400);
-        const shot = () => page.locator('.end').screenshot(), one = await shot();
-        await page.waitForTimeout(400);
-        const same = one.equals(await shot());
-        if (same === !options.isMobile) problem(`${name}: the big letters ${same ? 'stand still' : 'move although motion is turned off'}`);
         await page.locator('#qs button').nth(1).click();
         await page.waitForFunction(() => document.querySelector('.ai').textContent.endsWith('on this page.') && document.querySelectorAll('.sheet i').length === 2, null, { timeout: 5000 }).catch(() => problem(`${name}: a question gets no answer, or its place isn't marked`));
         const get = await page.locator('.hero [data-get]').getAttribute('href');
@@ -71,6 +89,7 @@ const SCREENS = {
       for (const link of await page.evaluate(() => [...document.querySelectorAll('a[href]:not([href^="#"])')].map((a) => a.href))) links.set(link, file);
       for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].map((a) => a.hash.slice(1)).filter((id) => id && !document.getElementById(id)))) problem(`${name}: the link #${id} goes nowhere`);
     })));
+    await waves(browser, home);
   } finally {
     await browser.close();
     server.close();
