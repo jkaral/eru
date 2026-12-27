@@ -23,7 +23,7 @@
   :root { --spring: cubic-bezier(.34, 1.7, .5, 1); --glide: cubic-bezier(.22, 1, .36, 1); interpolate-size: allow-keywords; }
   button, summary, select, .field, .find input { transition: background-color .25s, color .25s, border-color .25s, box-shadow .3s, opacity .25s, scale .5s var(--spring), translate .4s var(--glide), transform .4s var(--glide); }
   button:active:not(:disabled) { scale: .94; transition-duration: .25s, .25s, .25s, .3s, .25s, .09s, .4s, .4s; }
-  .opt:active:not(:disabled), .tile:active:not(:disabled), .stack button:active:not(:disabled), .ask:active:not(:disabled), .pop button:active:not(:disabled) { scale: .98; } .cols .area button:active:not(:disabled) { scale: none; }
+  .opt:active:not(:disabled), .tile:active:not(:disabled), .stack button:active:not(:disabled), .ask:active:not(:disabled), .pop button:active:not(:disabled) { scale: .98; }
   summary:active { scale: .995; }
   .btn svg, .acts svg, .round svg, .icon svg, .glass svg { transition: translate .4s var(--spring), rotate .5s var(--spring), scale .4s var(--spring); }
   :focus-visible { outline: 2px solid #1650d2; outline-offset: 2px; }
@@ -77,32 +77,12 @@
   .glass { height: 44px; border-radius: 22px; background: rgba(255, 255, 255, .17); border: 0; color: #fff; padding: 0 20px; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
   .glass:hover { background: rgba(255, 255, 255, .27); }
   .glass.c { width: 44px; padding: 0; justify-content: center; }
-  .pick { position: relative; } .pick select { appearance: none; padding-right: 40px; cursor: pointer; } .pick option { color: var(--text); }
-  .pick svg, .sel svg { transition: translate .4s var(--spring); } .pick select:hover + svg, .sel select:hover + svg { translate: 0 2px; } select + svg { transition: translate .4s var(--spring), rotate .4s var(--glide); } select[aria-expanded=true] + svg { rotate: 180deg; }
-  .pick svg { position: absolute; right: 15px; top: 14px; width: 16px; height: 16px; pointer-events: none; }
   .big { font-size: 52px; line-height: 1.15; letter-spacing: -.045em; white-space: nowrap; font-variant-numeric: tabular-nums; margin-top: 4px; }
   .big span { opacity: .55; } .blue .big span { opacity: 1; color: #9db8ff; }
   .under { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; margin-top: 4px; min-height: 26px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; border-radius: 13px; background: rgba(255, 255, 255, .13); color: #dbe5ff; white-space: nowrap; }
   .chip svg, .trend svg { width: 14px; height: 14px; }
   .under svg { width: 14px; height: 14px; } .under > span:last-child:not(.chip) { color: #dbe5ff; display: inline-flex; align-items: center; gap: 7px; }
-
-  /* Study graph */
-  .graph { position: relative; flex: 1; margin: 26px 0 0 46px; }
-  .graph .rule { position: absolute; left: 0; right: 0; height: 1px; background: rgba(255, 255, 255, .13); }
-  .graph .rule span { position: absolute; right: calc(100% + 12px); top: -9px; font-size: 12.5px; color: #c9d8ff; white-space: nowrap; }
-  .plot { position: absolute; inset: 0 0 28px; display: flex; align-items: flex-end; gap: 2px; touch-action: pan-y; }
-  .plot i { flex: 1; align-self: stretch; display: flex; align-items: flex-end; justify-content: center; }
-  .plot i::before { content: ""; width: 100%; max-width: 3.5px; height: var(--h); min-height: 3px; background: #c3d4ff; transition: background .12s; transform-origin: bottom; animation: grow .7s cubic-bezier(.2, .8, .2, 1) backwards; }
-  .plot i.zero::before { background: rgba(195, 212, 255, .35); }
-  .plot i.on::before { background: #fff; }
-  @keyframes grow { from { transform: scaleY(0); } }
-  .pin { position: absolute; width: 11px; height: 11px; background: #fff; transform: translate(-50%, 50%); pointer-events: none; box-shadow: 0 0 0 5px rgba(255, 255, 255, .2); transition: left .3s var(--glide), bottom .3s var(--glide); }
-  .tip { position: absolute; transform: translateX(-50%); background: #fff; color: var(--text); border-radius: 14px; padding: 9px 15px 10px; white-space: nowrap; pointer-events: none; box-shadow: 0 10px 30px -8px rgba(0, 10, 60, .5); transition: left .3s var(--glide), bottom .3s var(--glide); }
-  .tip b { font-weight: 500; font-size: 19px; letter-spacing: -.03em; } .tip b span { color: var(--muted); } .tip small { display: block; color: var(--muted); font-size: 12.5px; }
-  .tip em { font-style: normal; font-size: 11.5px; background: var(--text); color: #fff; border-radius: 10px; padding: 3px 8px; margin-left: 10px; vertical-align: 2px; }
-  .xs { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; }
-  .xs span { position: absolute; transform: translateX(-50%); font-size: 12.5px; color: #c9d8ff; white-space: nowrap; }
 
   /* Notebook stack */
   .acts { display: flex; gap: 6px; margin-top: 12px; }
@@ -121,19 +101,14 @@
   .stack .top, .stack .bot { width: 100%; } .stack .bot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; font-size: 14px; color: var(--muted); }
   .stack .kind { font-weight: 600; color: #0a2a8c; }
 
-  /* Recent study */
   .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .link { font-size: 14px; color: #2c2e38; padding: 6px 10px; margin-right: -10px; border-radius: 10px; white-space: nowrap; flex: none; } .link:hover { background: var(--soft); }
   .rows { margin-top: 10px; }
   .dash > .panel { display: flex; flex-direction: column; } .dash .rows { flex: 1; display: grid; grid-auto-rows: 1fr; }
-  .row { display: grid; grid-template-columns: 44px minmax(0, 1.7fr) minmax(104px, .8fr) minmax(70px, .6fr) minmax(64px, auto); gap: 16px; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
-  .row:first-child { border-top: 0; }
-  .ic { width: 44px; height: 44px; border-radius: 12px; background: var(--soft); display: grid; place-items: center; }
-  .row .n { font-size: 16px; } .row .amt { text-align: right; font-size: 17px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tag { display: inline-block; font-size: 13px; padding: 4px 11px; border-radius: 12px; white-space: nowrap; }
   .tag.ok { background: var(--green-bg); color: var(--green); } .tag.wait { background: var(--amber-bg); color: var(--amber); } .tag.bad { background: var(--red-bg); color: var(--red); }
 
-  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); margin-top: var(--gap); }
   .tile { container-type: inline-size; text-align: left; background: var(--panel); border-radius: var(--r); padding: 28px; min-height: 212px; display: flex; flex-direction: column; }
   .tile:hover { background: #fff; }
   .tile .t { display: flex; justify-content: space-between; font-size: 16px; } .tile .t svg { color: var(--muted); }
@@ -144,48 +119,20 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); align-items: start; }
   .panel > p.muted { margin-top: 5px; }
   .item { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); } .item:first-child { border: 0; } .item > div:first-child { flex: 1; }
-  .share { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 11px 0; } .share .bits { grid-column: 1 / -1; }
-  .heat { display: grid; grid-template-columns: 38px repeat(24, minmax(0, 1fr)); gap: 4px; margin-top: 22px; }
-  .heat span { height: 24px; } .heat em { font-style: normal; font-size: 12.5px; color: var(--muted); align-self: center; }
-  .heat div { grid-column: 2 / -1; display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
   .hit { margin-bottom: var(--gap); display: flex; gap: 20px; align-items: flex-start; } .hit > div { flex: 1; } .hit p { overflow-wrap: anywhere; margin-top: 7px; color: #30323d; }
   .hit .thumb { width: 92px; height: 116px; flex: none; border-radius: 10px; overflow: hidden; background: var(--soft); } .hit .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
   mark { background: #cfdcff; color: inherit; border-radius: 4px; padding: 0 2px; }
   .empty { text-align: center; padding: 60px 20px; } .empty h2 { font-size: 28px; font-weight: 400; margin-bottom: 8px; } .empty .btn { margin-top: 22px; }
 
-  /* Lessons and progress */
   .bars { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
   .seg { display: flex; background: var(--panel); border-radius: 23px; padding: 3px; overflow-x: auto; scrollbar-width: none; }
   .seg button { flex: none; height: 40px; padding: 0 18px; border-radius: 20px; white-space: nowrap; } .seg button:hover { background: var(--soft); } .seg button.on { background: var(--text); color: #fff; }
-  .course { background: var(--panel); border-radius: var(--r); margin-bottom: var(--gap); }
-  .course summary { list-style: none; cursor: pointer; padding: 24px 28px; border-radius: var(--r); display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) 58px 20px; gap: 22px; align-items: center; }
-  .course summary::-webkit-details-marker { display: none; } .course summary > svg { color: var(--muted); transition: transform .45s var(--spring); } .course[open] summary > svg { transform: rotate(180deg); }
-  .course .in { padding: 0 28px 18px; }
-    .pct { text-align: right; font-size: 17px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-  .les { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
-  .les select { appearance: none; border: 0; height: 32px; border-radius: 16px; padding: 0 30px 0 13px; font-size: 13px; cursor: pointer; width: 100%; background: var(--soft) } .les .sel { position: relative; } .les .sel svg { position: absolute; right: 10px; top: 9px; width: 14px; height: 14px; pointer-events: none; }
-  .les select.learned { background: var(--green-bg); color: var(--green); } .les select.learning { background: #e3ebff; color: #0a2a8c; }
   .icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); } .icon:hover { background: var(--soft); color: var(--text); } .icon svg { width: 16px; height: 16px; }
-  .form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 20px; } .form label { font-size: 13px; color: var(--muted); display: block; } .form .wide { grid-column: 1 / -1; } .form .field { margin-top: 6px; font-size: 15px; color: var(--text); }
-  .form .pick { display: block; } .form .pick svg { top: 22px; }
-  .cols { position: relative; flex: 1; margin: 26px 0 0 46px; display: flex; flex-direction: column; } .cols .rule { position: absolute; left: 0; right: 0; height: 1px; background: rgba(255, 255, 255, .13); } .cols .rule span { position: absolute; right: calc(100% + 12px); top: -9px; font-size: 12.5px; color: #c9d8ff; white-space: nowrap; }
-  .cols .rule.goal { background: none; border-top: 2px dashed #fff; z-index: 1; } .cols .rule.goal span { right: 0; top: -26px; color: #fff; background: #0a2a8c; padding: 1px 8px; }
-  .cols .area { position: absolute; inset: 0 0 28px; display: flex; gap: 2px; } .cols .area button { flex: 1; display: flex; align-items: flex-end; justify-content: center; position: relative; cursor: default; }
-  .cols .area i { width: 62%; max-width: 40px; height: var(--h); min-height: 3px; background: #c3d4ff; } .cols .area button:hover i, .cols .area button:focus i { background: #fff; }
-  .cols .area button::after { content: attr(data-x); position: absolute; top: calc(100% + 8px); font-size: 12.5px; color: #c9d8ff; white-space: nowrap; }
-  .cols .tip { display: none; bottom: calc(var(--h) + 10px); left: 50%; z-index: 2; text-align: left; } .cols button:hover .tip, .cols button:focus-visible .tip { display: block; }
-  .cols button:first-child .tip { left: 0; transform: none; } .cols button:last-child .tip { left: auto; right: 0; transform: none; }
-
-  #progress .blue { height: auto; min-height: 446px; }
-
   /* AI apps */
   pre { margin: 14px 0 0; padding: 16px 18px; border-radius: 14px; background: var(--soft); font: 13px/1.5 ui-monospace, Consolas, monospace; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
   .ask { width: 100%; text-align: left; padding: 13px 0; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 14px; align-items: center; } .ask:first-child { border: 0; } .ask svg { width: 16px; height: 16px; color: var(--muted); } .ask:hover { color: #1650d2; }
   .btns { display: flex; gap: 6px; flex: none; } .good { color: var(--green); font-size: 14px; margin-top: 8px; }
 
-  .chart { display: flex; gap: 5px; align-items: flex-end; flex: 1; margin-top: 26px; min-height: 170px; } .chart > div { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; height: 100%; text-align: center; font-size: 12.5px; color: #c9d8ff; white-space: nowrap; }
-  .chart i { display: block; height: 11px; background: var(--c); } .chart i.none { background: rgba(255, 255, 255, .16); height: 3px; } .chart span { margin-top: 7px; }
-  .who { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 16px; font-size: 13.5px; } .who span { display: inline-flex; gap: 8px; align-items: center; } .who span { overflow-wrap: anywhere; } .who i { flex: none; width: 11px; height: 11px; background: var(--c); } .who b { flex: none; font-weight: 500; }
   .stairs { display: flex; align-items: flex-end; gap: 3px; height: 92px; margin: 20px 0 6px; } .stairs i { flex: 1; max-width: 34px; height: calc(var(--v) * 1%); background: var(--c); }
   .topic { display: grid; grid-template-columns: minmax(0, 1fr) 118px 88px; gap: 16px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); } .topic:first-child { border: 0; } .topic > b { font-weight: 400; text-align: right; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; } .topic s { text-decoration: none; color: var(--muted); }
 
@@ -242,37 +189,29 @@
   dialog::backdrop { background: rgba(8, 12, 40, .45); }
   dialog { transition: opacity .3s, translate .4s var(--glide), scale .4s var(--glide), display .4s allow-discrete, overlay .4s allow-discrete; } dialog::backdrop { transition: opacity .3s, display .4s allow-discrete, overlay .4s allow-discrete; }
   dialog:not([open]) { opacity: 0; translate: 0 10px; scale: .97; } dialog:not([open])::backdrop { opacity: 0; }
-  /* Lists that drop down. They leave the way they came: the hidden look is also where they start from. */
-  .drop { position: fixed; inset: auto; margin: 0; border: 0; padding: 6px; border-radius: 22px; overflow: hidden; background: var(--panel); color: var(--text); font-size: 14.5px; box-shadow: 0 0 0 1px rgba(10, 20, 70, .06), 0 18px 50px -12px rgba(10, 20, 70, .34); transform-origin: 50% 0; --away: -10px; }
-  .drop.up { transform-origin: 50% 100%; --away: 10px; } .pop { transform-origin: 85% 0; --away: -10px; }
-  .drop > div { max-height: 300px; overflow-y: auto; scrollbar-width: thin; border-radius: 16px; outline: 0; }
-  .drop [role=option] { display: grid; grid-template-columns: minmax(0, 1fr) 16px; gap: 12px; align-items: center; min-height: 40px; padding: 8px 14px; border-radius: 16px; cursor: pointer; transition: background-color .15s; } .drop [role=option].at { background: var(--soft); }
-  .drop [role=option] svg { width: 16px; height: 16px; color: #1650d2; }
-  .drop, .pop { transition: opacity .3s, translate .4s var(--glide), scale .4s var(--glide), display .4s allow-discrete; }
-  .drop.shut, .pop[hidden] { opacity: 0; translate: 0 var(--away); scale: .95; pointer-events: none; }
-  @starting-style { .drop, .pop { opacity: 0; translate: 0 var(--away); scale: .95; } dialog[open] { opacity: 0; translate: 0 10px; scale: .97; } dialog[open]::backdrop { opacity: 0; } }
+  /* The list under the bell leaves the way it came: the hidden look is also where it starts from. */
+  .pop { transform-origin: 85% 0; --away: -10px; transition: opacity .3s, translate .4s var(--glide), scale .4s var(--glide), display .4s allow-discrete; }
+  .pop[hidden] { opacity: 0; translate: 0 var(--away); scale: .95; pointer-events: none; }
+  @starting-style { .pop { opacity: 0; translate: 0 var(--away); scale: .95; } dialog[open] { opacity: 0; translate: 0 10px; scale: .97; } dialog[open]::backdrop { opacity: 0; } }
   dialog textarea { width: 100%; height: 46vh; border: 0; border-radius: 14px; background: var(--soft); padding: 18px; margin: 18px 0 0; resize: vertical; font-size: 14px; line-height: 1.55; }
   #photo { width: fit-content; max-width: 94vw; padding: 14px; } #photo img { display: block; max-width: 88vw; max-height: 80vh; border-radius: 12px; margin-top: 12px; }
 
   @media (max-width: 1240px) {
     header { flex-wrap: wrap; gap: 12px; } nav { order: 5; margin: 0; width: 100%; } nav button { flex: 1 0 auto; } .find { flex: 1; width: auto; }
-    .row { grid-template-columns: 44px minmax(0, 1fr) auto auto; } .row .pg { display: none; }
   }
   @media (max-width: 1000px) { .dash, .two, .garden { grid-template-columns: minmax(0, 1fr); } .garden { gap: 0; } .garden .say { padding-bottom: 14px; } .beds { justify-content: flex-start; } #welcome { grid-template-columns: minmax(0, 1fr); } .garden .cloud:first-child { display: none; } #welcome { grid-template-rows: auto 1fr; } #welcome .art { position: static; height: auto; padding: 22px; flex-direction: row; justify-content: flex-start; align-items: center; gap: 18px; } #welcome .art .px { width: 72px; margin: 0; } #welcome form { min-height: calc(100vh - 170px); } }
   @media (max-width: 860px) {
     main { padding: 18px 14px 40px; }
     .title { flex-direction: column; align-items: stretch; margin: 26px 0 20px; }
-    .blue { padding: 24px; height: 420px; } .tools { right: 20px; top: 20px; } .stack { left: 24px; right: 24px; top: 238px; } .graph { margin-left: 38px; }
+    .blue { padding: 24px; height: 420px; } .tools { right: 20px; top: 20px; } .stack { left: 24px; right: 24px; top: 238px; }
   }
   @media (max-width: 560px) { .garden .cloud { display: none; } }
   @media (max-width: 560px) {
-    .big { font-size: 42px; } .tile { padding: 20px; min-height: 172px; } .panel { padding: 20px; }
-    .row { grid-template-columns: 44px minmax(0, 1fr) auto; } .row .st { display: none; } .acts button { gap: 6px; font-size: 14px; }
-    .course summary { grid-template-columns: minmax(0, 1fr) 50px 20px; gap: 12px; padding: 20px; } .course summary .bits { display: none; } .course .in { padding: 0 20px 14px; }
-    .les { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; } .les .what { grid-row: 1; } .les .due { grid-row: 2; grid-column: 1; justify-self: end; } .les .sel { grid-row: 2; grid-column: 1; width: 130px; } .form { grid-template-columns: 1fr; } .cols .area button:nth-child(even)::after { display: none; }
+    .big { font-size: 42px; } .tiles { grid-template-columns: minmax(0, 1fr); } .tile { padding: 20px; min-height: 132px; } .weak .item > div:first-child { flex-basis: 100%; } .panel { padding: 20px; }
+    .acts button { gap: 6px; font-size: 14px; }
     .rank { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; } .rank .btn { grid-column: 2 / -1; justify-self: start; } .garden { padding: 24px 20px 0; } .garden h2 { font-size: 27px; } .step2 > header, .step2 .in { padding-left: 20px; padding-right: 20px; } .topic { grid-template-columns: minmax(0, 1fr) auto; } .topic .bits { display: none; } .choose { grid-template-columns: minmax(0, 1fr); gap: 0; } .pick .seg { margin-bottom: 8px; justify-self: start; }
-    .item { flex-wrap: wrap; } .heat { gap: 2px; } .heat span { height: 16px; border-radius: 3px; } .step { grid-template-columns: minmax(0, 1fr); } .hit .thumb { width: 64px; height: 84px; }
-    .plot { gap: 1px; } .tip em { display: none; } .xs span:nth-child(even) { display: none; } nav button { padding: 0 11px; font-size: 14px; }
+    .item { flex-wrap: wrap; } .step { grid-template-columns: minmax(0, 1fr); } .hit .thumb { width: 64px; height: 84px; }
+    nav button { padding: 0 11px; font-size: 14px; }
     header { gap: 10px; } .right { gap: 6px; } .find svg { left: 14px; } .find input { padding: 0 8px 0 38px; } #goalForm .field { padding: 0 14px; } #goalForm input { width: 48px !important; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -285,7 +224,7 @@
     <button id="home" aria-label="eru, go to the dashboard"><svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><path d="M7.5 21.5h22.2c1.6-7.200-2.300-12.500-9-12.500-7.200 0-13.200 5.600-13.200 13 0 6 4.200 9.500 10.200 9.500 4 0 7.300-1.300 10-3.800" fill="none" stroke="currentColor" stroke-width="6.500" stroke-linejoin="round" transform="skewX(-10) translate(4 0)"/></svg></button>
     <label class="find"><svg class="i"><use href="#search-i"/></svg><input id="q" type="search" placeholder="Search your notes" aria-label="Search your notes" autocomplete="off"></label>
     <nav aria-label="Main">
-      <button data-view="dash">Dashboard</button><button data-view="lessons">Lessons</button><button data-view="progress">Progress</button><button data-view="review">Review</button><button data-view="agents">AI Apps</button><button data-view="setup">Settings</button>
+      <button data-view="dash">Dashboard</button><button data-view="review">Review</button><button data-view="agents">AI Apps</button><button data-view="setup">Settings</button>
     </nav>
     <div class="right">
       <button class="round" id="bell" aria-label="Notices" aria-expanded="false"><svg class="i"><use href="#bell-i"/></svg><span class="dot" hidden></span></button>
@@ -297,8 +236,6 @@
   <p class="err" id="oops" role="alert"></p>
   <section class="view" id="dash"></section>
   <section class="view" id="review"></section>
-  <section class="view" id="lessons"></section>
-  <section class="view" id="progress"></section>
   <section class="view" id="agents"></section>
   <section class="view" id="setup"></section>
   <section class="view" id="search" aria-live="polite"></section>
@@ -307,15 +244,6 @@
 <dialog id="paper" aria-labelledby="paperT"><div class="head"><h2 id="paperT">Your study report</h2><form method="dialog"><button class="round" aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></form></div>
   <p class="muted">Keep it, or paste it into your AI assistant to plan what to study next.</p><textarea id="text" readonly aria-label="Report"></textarea>
   <div class="line"><button class="btn" id="copy"><svg class="i"><use href="#copy-i"/></svg><span>Copy</span></button><button class="btn light" id="save"><svg class="i"><use href="#down-i"/></svg>Save as a file</button></div></dialog>
-<dialog id="edit" aria-labelledby="editT"><div class="head"><h2 id="editT"></h2><button class="round" data-shut aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></div>
-  <form class="form" id="lessonForm">
-    <label class="wide">Lesson<input class="field" name="title" maxlength="200" required placeholder="For example: Red-black trees"></label>
-    <label class="wide">Course<input class="field" name="course" maxlength="120" required autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="For example: CS 101"></label>
-    <label class="wide">Notes<span class="pick"><select class="field" name="notebook"></select><svg class="i" aria-hidden="true"><use href="#chev-i"/></svg></span></label>
-    <label>From page<input class="field" name="first_page" type="number" min="1" placeholder="First"></label><label>To page<input class="field" name="last_page" type="number" min="1" placeholder="Last"></label>
-    <label>Status<span class="pick"><select class="field" name="status"><option value="planned">To learn</option><option value="learning">Learning</option><option value="learned">Learned</option></select><svg class="i" aria-hidden="true"><use href="#chev-i"/></svg></span></label><label>Learn it by<input class="field" name="due" type="date"></label>
-    <div class="wide err" id="editErr" role="alert"></div>
-    <div class="wide line" style="margin:0"><button class="btn">Save lesson</button><button class="btn light" type="button" id="dropLesson">Delete lesson</button></div></form></dialog>
 <dialog id="photo" aria-labelledby="photoT"><div class="head"><b id="photoT"></b><form method="dialog"><button class="round" aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></form></div><img alt=""></dialog>
 <!-- Icons: Lucide (ISC license) -->
 <svg hidden>
@@ -326,8 +254,6 @@
 <symbol id="down-i" viewBox="0 0 24 24"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></symbol>
 <symbol id="sync-i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></symbol>
 <symbol id="chev-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
-<symbol id="share-i" viewBox="0 0 24 24"><path d="M12 2v13" /><path d="m16 6-4-4-4 4" /><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" /></symbol>
-<symbol id="flame-i" viewBox="0 0 24 24"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" /></symbol>
 <symbol id="cal-i" viewBox="0 0 24 24"><path d="M16 2v3" /><path d="M17 15.5v1.7l1 .625" /><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935" /><path d="M3 9h9.873" /><path d="M8 2v3" /><circle cx="17" cy="17" r="5" /></symbol>
 <symbol id="alert-i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></symbol>
 <symbol id="pen-i" viewBox="0 0 24 24"><path d="M13 21h8" /><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /></symbol>
@@ -337,7 +263,6 @@
 <symbol id="copy-i" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
 <symbol id="check-i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
 <symbol id="spark-i" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" /></symbol>
-<symbol id="fall-i" viewBox="0 0 24 24"><path d="m7 7 10 10" /><path d="M17 7v10H7" /></symbol>
 </svg>
 <script src="/tiles.js"></script>
 <script>
@@ -348,9 +273,6 @@ const icon = (n) => `<svg class="i" aria-hidden="true"><use href="#${n}-i"/></sv
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const short = (nb) => String(nb).split('/').pop();
 const parent = (nb) => String(nb).split('/').slice(0, -1).pop() || '';
-const hm = (m) => m >= 60 ? `${Math.floor(m / 60).toLocaleString()}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`;
-// The large figures: the main part dark, the detail after it lighter.
-const figure = (m) => m >= 60 ? `${Math.floor(m / 60).toLocaleString()}h<span> ${String(m % 60).padStart(2, '0')}m</span>` : `${m}<span> min</span>`;
 const date = (d, o) => new Date(d).toLocaleDateString(undefined, o);
 function when(iso, time = true) {
   const d = new Date(iso), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
@@ -381,7 +303,6 @@ const PIX = {
   plant3: '................|................|................|................|.....yyyy.......|...yyyooyy.yy...|..yoy..dd.yyoy..|..oy....dd..yo..|.oo.....dd...oo.|.o......dd....o.|.......dd.......|' + POT,
   plant4: '................|................|................|................|......eee.......|....ooe.ee......|...oe....e..o...|...o.....eee.o..|..oo.....ee..oo.|..t.....ee......|.......ee....t..|' + POT,
   plant5: '................|................|h..............h|.h.h........h.h.|..h..h.e..h..h..|.h.h...e...h.h..|hhhhhhhehhhhhhhh|.h.h...e...h.h..|..h....ee...h...|.......e........|.......e........|' + POT,
-  flame: '.......o........|......oo........|......ooo.......|.....oooo.......|..o..ooooo......|..oo.ooyoo..o...|..ooooyyoo.oo...|..oooyyyyoooo...|.oooyyyyyyooo...|.ooyyywwyyyoo...|.ooyywwwwyyoo...|.ooyywwwwyyoo...|..ooywwwwyoo....|...oooyyooo.....|.....oooo.......|................',
   cal: '................|...n......n.....|..nnn....nnn....|.bbbbbbbbbbbbb..|.bbbbbbbbbbbbb..|.bwwwwwwwwwwwb..|.bwsswsswsswwb..|.bwsswsswsswwb..|.bwwwwwwwwwwwb..|.bwsswrrwsswwb..|.bwsswrrwsswwb..|.bwwwwwwwwwwwb..|.bbbbbbbbbbbbb..|................|................|................',
   weak: '................|.......yy.......|......yyyy......|......yyyy......|.....yykkyy.....|.....yykkyy.....|....yyykkyyy....|....yyykkyyy....|...yyyykkyyyy...|...yyyyyyyyyy...|..yyyyykkyyyyy..|..yyyyykkyyyyy..|.yyyyyyyyyyyyyy.|.oooooooooooooo.|................|................',
   pen: '................|............rr..|...........rrrr.|..........hrrrr.|.........yyhrr..|........yyyyh...|.......yyyyo....|......yyyyo.....|.....yyyyo......|....yyyyo.......|...eyyyo........|...eeyo.........|..keee..........|..kk............|................|.bbbbbbbbbb.....',
@@ -407,20 +328,18 @@ const pixels = (p, n = 10, color = '', label = '') => `<div class="bits" ${label
 const loading = `<span class="load" aria-hidden="true">${'<i></i>'.repeat(9)}</span>`;
 
 // ---- Moving around ----
-const RANGES = { 7: 'Week', 30: 'Month', 120: 'Term', 365: 'Year' };
-const LAST = { 7: 'week', 30: 'month', 120: 'term', 365: 'year' };
-const TITLES = { review: 'What to look at next', lessons: 'Lessons', progress: 'Progress', agents: 'AI Apps', setup: 'Settings', search: 'Results' };
-let view = 'dash', days = 365, state, stats, prog, ai, books = [], front = 0;
+const TITLES = { review: 'What to look at next', agents: 'AI Apps', setup: 'Settings', search: 'Results' };
+let view = 'dash', state, stats, ai, books = [], front = 0;
 let asked = 0, got = '', stale = false;
 // Everything the screens show. Says whether anything is different from last time.
 async function load() {
   const turn = ++asked;
-  const all = await Promise.all([api('/api/state'), api('/api/stats?days=' + days), api('/api/notebooks'), api('/api/progress'), api('/api/calls')]);
+  const all = await Promise.all([api('/api/state'), api('/api/stats'), api('/api/notebooks'), api('/api/calls')]);
   // A slower, older answer must not replace a newer one.
   if (turn !== asked) return false;
   const now = JSON.stringify(all), fresh = now !== got;
   got = now; stale ||= fresh;
-  [state, stats, { notebooks: books }, prog, ai] = all;
+  [state, stats, { notebooks: books }, ai] = all;
   if (fresh) notices();
   return fresh;
 }
@@ -462,79 +381,6 @@ const settle = () => { places.clear(); flow(); };
 addEventListener('resize', settle);
 document.fonts.ready.then(settle);
 
-// ---- Lists that drop down ----
-// The system draws its own list for a <select>: square on Windows, and gone at once. The <select> stays the real control
-// (its value, label and change event) and only the open list is drawn here.
-let list;
-function drop(by, items, at, pick) {
-  const again = list?.by === by; // typing changes what is in the list, without closing it
-  if (again) { list.box.remove(); list = null; } else shut();
-  const r = by.getBoundingClientRect(), tall = Math.min(300, items.length * 40) + 12, below = innerHeight - r.bottom - 14, up = below < tall && r.top - 14 > below;
-  const box = document.createElement('div'), typing = by.matches('input'), key = focusKey(by);
-  box.className = 'drop' + (up ? ' up' : ''); box.popover = 'manual';
-  box.innerHTML = `<div id="options" role="listbox" tabindex="-1" aria-label="${esc(by.getAttribute('aria-label') || by.labels[0]?.firstChild.textContent.trim() || '')}">${items.map((x, i) => `<div role="option" id="option${i}" aria-selected="${i === at}"><span class="cut" title="${esc(x)}">${esc(x)}</span>${i === at ? icon('check') : ''}</div>`).join('')}</div>`;
-  Object.assign(box.style, { minWidth: Math.max(r.width, 160) + 'px', maxWidth: `min(${Math.max(r.width, 340)}px, 94vw)`, [up ? 'bottom' : 'top']: (up ? innerHeight - r.top : r.bottom) + 6 + 'px', left: r.left + 'px' });
-  // Inside an open dialog only the dialog's own children can be used.
-  if (again) box.style.transition = 'none';
-  (by.closest('dialog') || document.body).append(box); box.showPopover();
-  box.style.left = Math.max(8, Math.min(r.left, innerWidth - box.offsetWidth - 8)) + 'px';
-  if (again) requestAnimationFrame(() => { box.style.transition = ''; });
-  const rows = [...box.querySelectorAll('[role=option]')], inner = box.firstChild;
-  // A screen can be drawn again while the list is open, which replaces the control.
-  const control = () => by.isConnected ? by : key && $(key), focus = typing ? by : inner;
-  const move = (i, look = true) => { rows[me.at]?.classList.remove('at'); me.at = i; const row = rows[i]; if (!row) { focus.removeAttribute('aria-activedescendant'); return; } row.classList.add('at'); focus.setAttribute('aria-activedescendant', row.id); if (look) row.scrollIntoView({ block: 'nearest' }); };
-  const choose = (i) => { const c = control(); shut(true); if (c && i >= 0) pick(c, i); };
-  const me = list = { box, by, control, rows, at: -1, move, choose, typing };
-  rows.forEach((row, i) => { row.onmousemove = () => { if (me.at !== i) move(i, false); }; row.onclick = (e) => { e.stopPropagation(); choose(i); }; });
-  box.onmousedown = (e) => e.preventDefault();
-  by.setAttribute('aria-expanded', 'true'); if (typing) by.setAttribute('aria-controls', 'options');
-  move(at); if (!typing) inner.focus({ preventScroll: true });
-}
-function shut(back) {
-  if (!list) return;
-  const { box, control, typing } = list, c = control(); list = null;
-  // The next list may open before this one is gone, and names must stay unique.
-  box.querySelectorAll('[id]').forEach((x) => x.removeAttribute('id'));
-  c?.setAttribute('aria-expanded', 'false'); if (typing) c?.removeAttribute('aria-activedescendant');
-  if (back) c?.focus({ preventScroll: true });
-  box.classList.add('shut'); setTimeout(() => box.remove(), calm.matches ? 0 : 400);
-}
-function dropSelect(sel) {
-  drop(sel, [...sel.options].map((o) => o.text), sel.selectedIndex, (c, i) => {
-    if (c.selectedIndex === i) return;
-    c.selectedIndex = i; c.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-}
-// Names to choose from while typing in a text field.
-function suggest(input, names) {
-  const open = () => { const q = input.value.trim().toLowerCase(), found = names().filter((n) => n.toLowerCase().includes(q) && n !== input.value); found.length ? drop(input, found, -1, (c, i) => { c.value = found[i]; }) : shut(); };
-  input.oninput = open; input.onclick = () => { if (list?.by !== input) open(); }; input.onblur = () => { if (list?.by === input) shut(); };
-  input.onkeydown = (e) => { if (e.key === 'ArrowDown' && list?.by !== input) { e.preventDefault(); e.stopPropagation(); open(); } };
-}
-if (HTMLElement.prototype.showPopover) document.addEventListener('mousedown', (e) => {
-  if (list?.box.contains(e.target) || (list?.typing && e.target === list.by)) return;
-  const sel = e.target.closest('select'), was = list?.control(); shut(sel && sel === was);
-  if (!sel || e.button) return;
-  e.preventDefault(); if (sel !== was) dropSelect(sel);
-}, true);
-let typed = '', typedAt = 0;
-document.addEventListener('keydown', (e) => {
-  if (e.target.matches?.('select') && HTMLElement.prototype.showPopover && !e.ctrlKey && !e.metaKey && [' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); dropSelect(e.target); return; }
-  if (!list || e.ctrlKey || e.metaKey) return;
-  const n = list.rows.length, at = list.at, to = { ArrowDown: Math.min(n - 1, at + 1), ArrowUp: Math.max(0, at - 1), ...(list.typing ? {} : { Home: 0, End: n - 1, PageDown: Math.min(n - 1, at + 7), PageUp: Math.max(0, at - 7) }) }[e.key];
-  const done = () => { e.preventDefault(); e.stopPropagation(); };
-  if (e.key === 'Tab') shut(true);
-  else if (e.key === 'Escape') { done(); shut(true); }
-  else if (to != null) { done(); list.move(to); }
-  else if (e.key === 'Enter' || (e.key === ' ' && !list.typing)) { if (list.typing && at < 0) shut(); else { done(); list.choose(at); } }
-  else if (!list.typing && e.key.length === 1) {
-    done(); typed = e.timeStamp - typedAt > 800 ? e.key : typed + e.key; typedAt = e.timeStamp;
-    const i = list.rows.findIndex((x) => x.textContent.toLowerCase().startsWith(typed.toLowerCase())); if (i >= 0) list.move(i);
-  }
-}, true);
-addEventListener('resize', () => shut()); addEventListener('blur', () => shut());
-addEventListener('scroll', (e) => { if (list && !list.box.contains(e.target)) shut(true); }, true);
-
 async function show(v) {
   const moved = v !== view;
   view = v;
@@ -550,7 +396,6 @@ async function changed() { await load(); draw(); }
 function focusKey(a) {
   if (!a?.closest('.view')) return '';
   if (a.id) return '#' + CSS.escape(a.id);
-  if (a.matches('summary')) return `[data-course="${CSS.escape(a.parentNode.dataset.course || '')}"] summary`;
   const d = [...a.attributes].filter((x) => x.name.startsWith('data-') && x.name !== 'data-name').map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
   return d && `#${view} ${d}`;
 }
@@ -563,8 +408,8 @@ function draw() {
   $$('.view').forEach((s) => s.classList.toggle('on', s.id === view));
   $('#h1').textContent = TITLES[view] || (state.name ? `Welcome Back, ${state.name}!` : 'Welcome Back!');
   $('#me').textContent = [...(state.name || 'e')][0].toUpperCase();
-  $('#report').hidden = !state.counts.pages || ['setup', 'search', 'lessons', 'agents'].includes(view);
-  ({ dash: drawDash, review: drawReview, lessons: drawLessons, progress: drawProgress, agents: drawAgents, setup: drawSetup, search: () => {} })[view]();
+  $('#report').hidden = !state.counts.pages || ['setup', 'search', 'agents'].includes(view);
+  ({ dash: drawDash, review: drawReview, agents: drawAgents, setup: drawSetup, search: () => {} })[view]();
   flow(); floor();
   if (back && document.activeElement === document.body) $(back)?.focus({ preventScroll: true });
 }
@@ -594,8 +439,6 @@ function notices() {
   if (state.index.running) list.push(['Reading your notes', state.index.message, 'setup']);
   if (due) list.push([`${plural(due, 'notebook')} due for review`, `Start with ${short(stats.due[0].notebook)}.`, 'review']);
   if (state.counts.unread) list.push([`${plural(state.counts.unread, 'handwritten page')} not read yet`, state.reader.ready ? (state.index.running ? 'eru is reading your handwriting now.' : state.index.waiting ? 'eru reads them while you take a break.' : 'Read your notes again to pick them up.') : 'Turn on the handwriting reader to search them.', 'setup']);
-  const late = prog.courses.flatMap((c) => c.lessons).filter((l) => l.late);
-  if (late.length) list.push([`${plural(late.length, 'lesson')} past the date`, `Start with ${late[0].title}.`, 'lessons']);
   state.apps.filter((a) => a.status === 'moved').forEach((a) => list.push([`${a.name} can't find eru`, 'eru was moved. Connect the app again.', 'agents']));
   if (!state.apps.some((a) => a.status !== 'off')) list.push(['No AI app connected', 'Connect one so it can use your notes.', 'agents']);
   $('#bell .dot').hidden = !list.length;
@@ -605,11 +448,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pop
 $('#bell').onclick = () => { const p = $('#pop'); p.hidden = !p.hidden; $('#bell').setAttribute('aria-expanded', String(!p.hidden)); };
 
 // ---- Dashboard ----
-function change(c, against) {
-  if (c == null) return '';
-  const up = c >= 0;
-  return `<span class="chip">${icon(up ? 'up' : 'fall')}${Math.abs(c) >= 1000 ? 'Over 10x' : Math.abs(c).toFixed(1) + '%'} ${up ? 'more' : 'less'} than the ${against} before</span>`;
-}
 // The one thing to do now, above everything that looks back. A new user sees the steps left until an AI app has
 // answered from their notes, which is when eru starts to be worth it. After that: the notebook to open next.
 const FIRST = 'What should I study today? Use eru.';
@@ -651,90 +489,26 @@ function drawDash() {
   // Asked once, after the first steps. Settings has it too.
   const ask = state.plan.settled && state.always_on.offered && state.always_on.on == null;
   el.innerHTML = nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
-    <div class="blue"><h2>Time Studied</h2>
-      <div class="tools"><label class="pick"><select class="glass" id="range" aria-label="Time range">${Object.entries(RANGES).map(([d, n]) => `<option value="${d}" ${+d === days ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chev')}</label>
-        <button class="glass c" id="csv" aria-label="Save this graph as a spreadsheet" title="Save as a spreadsheet">${icon('share')}</button></div>
-      <div class="big">${figure(s.minutes)}</div>
-      <div class="under">${change(s.change, LAST[days]) || `<span class="chip">${plural(s.session_count, 'study session')}</span>`}</div>
-      <div class="graph" id="graph"></div></div>
     <div class="blue"><h2>Notebooks</h2>
       <div class="tools"><button class="glass" id="allBooks">All Notebooks</button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
       <div class="big">${c.pages.toLocaleString()}<span> page${c.pages === 1 ? '' : 's'}</span></div>
       <div class="under"><span class="chip">${icon('up')}${s.pages_added.toLocaleString()} this month</span><span>${icon('pen')}${c.handwritten.toLocaleString()} handwritten</span></div>
       <div class="acts"><button data-go="setup">${icon('up')}Add Notes</button><button class="mid ${running ? 'spin' : ''}" id="sync" ${running ? 'disabled' : ''} aria-label="Read my notes now" title="Read my notes now">${icon('sync')}</button><button data-go="agents">${icon('spark')}Connect AI</button></div>
       <div class="stack" id="stack"></div></div>
-    <div class="panel"><div class="head"><h2>Recent Study</h2><button class="link" data-go="progress">View All</button></div>
-      <div class="rows">${sessions(4)}</div></div>
+    <div class="panel"><div class="head"><h2>What your AI apps looked up</h2><button class="link" data-go="agents">View All</button></div>${feed(5)}</div></div>
     <div class="tiles">
-      ${tile('progress', 'Study Streak', 'flame', s.streak.days, s.streak.days === 1 ? 'day' : 'days', s.streak.days && s.streak.days === s.streak.best ? 'good' : 'flat', s.streak.days && s.streak.days === s.streak.best ? 'Your longest yet' : `Longest: ${plural(s.streak.best, 'day')}`)}
+      ${c.handwritten ? tile('setup', 'Handwriting Read', 'pen', pct, '%', c.unread ? 'poor' : 'good', c.unread ? `${plural(c.unread, 'page')} left` : 'Every page searchable', true) : tile('setup', 'Handwriting', 'pen', 0, 'pages', 'flat', 'Only typed notes so far')}
       ${tile('review', 'Due for Review', 'cal', s.due.length, 'due', s.due.length ? 'poor' : 'good', s.due.length ? (s.due[0].overdue ? `Up to ${plural(s.due[0].overdue, 'day')} late` : 'Due today') : 'All caught up')}
       ${tile('review', 'Weak Spots', 'weak', weak, weak === 1 ? 'page' : 'pages', s.weak.marked ? 'poor' : 'flat', weak ? `${s.weak.marked} marked, ${s.weak.revised} rewritten` : 'None yet')}
-      ${c.handwritten ? tile('setup', 'Handwriting Read', 'pen', pct, '%', c.unread ? 'poor' : 'good', c.unread ? `${plural(c.unread, 'page')} left` : 'Every page searchable', true) : tile('setup', 'Handwriting', 'pen', 0, 'pages', 'flat', 'Only typed notes so far')}
-    </div>
-    <div class="panel"><div class="head"><h2>Courses</h2><button class="link" data-go="lessons">All Lessons</button></div><div class="rows">${prog.courses.slice(0, 4).map(courseRow).join('')}</div></div>
-    <div class="panel"><div class="head"><h2>AI Apps</h2><button class="link" data-go="agents">View All</button></div>${feed(4)}</div></div>`;
-  graph(); stack();
+    </div>`;
+  stack();
   if ($('#settle')) $('#settle').onclick = () => { settled(); drawDash(); $('#dash .btn')?.focus(); };
-  $('#range').onchange = async (e) => { days = +e.target.value; await changed(); $('#range').focus(); };
   $('#allBooks').onclick = showBooks;
   $('#plus').onclick = async () => { await show('setup'); $('#newpath').focus(); };
   $('#sync').onclick = async () => { await api('/api/index', {}); changed(); };
-  $('#csv').onclick = () => save(`eru-study-${LAST[days]}.csv`, 'From,Minutes\n' + s.bars.map((b) => `${b.from.replace('T', ' ')},${b.minutes}`).join('\n'), 'text/csv');
   if (running) later(2500);
 }
 const tile = (go, name, ic, n, unit, mood, note, tight) => `<button class="tile" data-go="${go}"><span class="t">${name}${px(ic)}</span><span class="big">${n.toLocaleString()}<span>${tight ? '' : ' '}${unit}</span></span><span class="trend ${mood}">${esc(note)}</span></button>`;
-function sessions(limit) {
-  const due = new Set(stats.due.map((d) => d.notebook)), hand = new Set(books.filter((b) => b.handwritten).map((b) => b.notebook));
-  return stats.sessions.slice(0, limit).map((s) => `<div class="row"><span class="ic">${px(hand.has(s.notebook) ? 'pen' : 'book', 28)}</span>
-    <div><div class="n cut" title="${esc(s.notebook)}">${esc(short(s.notebook))}</div><div class="muted small">${when(s.started)}</div></div>
-    <div class="st">${due.has(s.notebook) ? '<span class="tag wait">Review due</span>' : '<span class="tag ok">Up to date</span>'}</div>
-    <div class="pg muted small">${plural(s.pages_touched, 'page')}</div><div class="amt">${hm(s.minutes)}</div></div>`).join('')
-    || `<p class="muted">Nothing in the last ${LAST[days]}. Pick a longer range, or open your notes.</p>`;
-}
-
-function graph() {
-  const el = $('#graph'), { bars, bar_hours: hours } = stats, n = bars.length;
-  const max = Math.max(...bars.map((b) => b.minutes));
-  // Three round steps that fit the tallest bar.
-  const step = [10, 20, 30, 60, 120, 180, 240, 300, 480, 600, 900, 1200, 1800, 3000, 6000].find((x) => x * 3 >= max) || Math.ceil(max / 180) * 60;
-  const top = step * 3, H = `(100% - 28px)`;
-  const marks = [], every = Math.max(1, Math.round(n / (days > 30 ? 13 : 8)));
-  let last = '';
-  bars.forEach((b, i) => {
-    const d = new Date(b.from);
-    if (days > 30) { const m = date(d, { month: 'short' }); if (m !== last && i > 0 && i < n - 2) marks.push([i, m]); last = m; }
-    else if (days === 7 ? d.getHours() === 12 : i % every === 0) marks.push([i, date(d, days === 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' })]);
-  });
-  el.innerHTML = [0, 1, 2, 3].map((k) => `<div class="rule" style="bottom:calc(28px + ${H} * ${k / 3})"><span>${hm(step * k)}</span></div>`).join('')
-    + `<div class="plot" tabindex="0" role="slider" aria-label="Time studied" aria-valuemin="0" aria-valuemax="${n - 1}">${bars.map((b, i) => `<i class="${b.minutes ? '' : 'zero'}" style="--h:${b.minutes / top * 100}%"></i>`).join('')}</div>
-    <div class="pin"></div><div class="tip"></div><div class="xs">${marks.map(([i, t]) => `<span style="left:${(i + .5) / n * 100}%">${esc(t)}</span>`).join('')}</div>`;
-  const plot = el.querySelector('.plot'), tip = el.querySelector('.tip'), pin = el.querySelector('.pin');
-  const peak = bars.findIndex((b) => b.minutes === max), studied = bars.filter((b) => b.minutes);
-  const usual = studied.reduce((a, b) => a + b.minutes, 0) / (studied.length || 1);
-  let at = -1;
-  const pick = (i) => {
-    if (i === at) return;
-    at = i;
-    plot.querySelector('.on')?.classList.remove('on'); plot.children[i].classList.add('on');
-    const b = bars[i], from = new Date(b.from), to = new Date(+from + hours * 36e5 - 1);
-    const label = hours < 24 ? `${date(from, { weekday: 'long' })}, ${from.toLocaleTimeString(undefined, { hour: 'numeric' })} to ${new Date(+to + 1).toLocaleTimeString(undefined, { hour: 'numeric' })}`
-      : hours === 24 ? date(from, { weekday: 'short', month: 'long', day: 'numeric' }) : `${date(from, { month: 'short', day: 'numeric' })} to ${date(to, { month: 'short', day: 'numeric' })}`;
-    const off = Math.round((b.minutes / usual - 1) * 100);
-    tip.innerHTML = `<b>${figure(b.minutes)}</b>${b.minutes && studied.length > 1 && off ? `<em>${off > 0 ? '+' : '−'}${Math.abs(off)}% vs usual</em>` : ''}<small>${esc(label)}</small>`;
-    const x = (i + .5) / n * el.clientWidth, half = tip.offsetWidth / 2, y = b.minutes / top;
-    pin.style.left = x + 'px'; pin.style.bottom = `calc(28px + ${H} * ${y})`;
-    // A tall bar has no room above it: put the label beside it, so it never covers the figures on top.
-    const high = el.clientHeight + 14 - tip.offsetHeight, above = 44 + (el.clientHeight - 28) * y, beside = above > high ? (x > el.clientWidth / 2 ? -half - 14 : half + 14) : 0;
-    tip.style.left = Math.min(Math.max(x + beside, half), el.clientWidth - half + 16) + 'px'; tip.style.bottom = Math.min(above, high) + 'px';
-    plot.setAttribute('aria-valuenow', i); plot.setAttribute('aria-valuetext', `${label}: ${hm(b.minutes)}`);
-  };
-  if (!max) { pin.hidden = tip.hidden = true; return; }
-  pick(peak);
-  plot.onpointermove = plot.onpointerdown = (e) => { const r = plot.getBoundingClientRect(); pick(Math.min(n - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * n)))); };
-  plot.onpointerleave = () => pick(peak);
-  plot.onkeydown = (e) => { const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1 }[e.key]; if (to != null) { e.preventDefault(); pick(Math.min(n - 1, Math.max(0, to))); } };
-}
-
 // The three latest notebooks as a stack of cards. Clicking a card behind brings it forward.
 function stack() {
   const top = books.slice(0, 3), n = top.length;
@@ -776,8 +550,8 @@ function drawReview() {
       <div class="chips2" role="group" aria-label="Areas to study"><button data-area="" class="${picked.length ? '' : 'on'}" aria-pressed="${!picked.length}">Everything</button>${areas.map((a, i) => `<button data-area="${i}" class="${a.chosen ? 'on' : ''}" aria-pressed="${a.chosen}">${a.chosen && a.emphasis === 'most' ? px('star', 16) : ''}<span class="cut">${esc(a.name)}</span></button>`).join('')}</div><div class="err" id="areaErr" role="alert"></div></div>
     <div class="bars" style="margin-top:14px"><div class="seg" role="group" aria-label="Not opened for at least">${[[0, 'Any time'], [3, '3 days'], [7, '1 week'], [14, '2 weeks'], [30, '1 month'], [60, '2 months']].map(([d, n]) => `<button data-since="${d}" class="${d === since ? 'on' : ''}" aria-pressed="${d === since}">${n}${d ? '+' : ''} <span style="opacity:.6">${left(d)}</span></button>`).join('')}</div></div>
     ${STEPS.map(([from, name, tint], k) => { const mine = shown.filter((i) => stepOf(i.days_ago) === k); return mine.length ? `<section class="step2" style="--tint:${tint}"><header>${from ? 'Not opened for ' + name.toLowerCase() : 'Opened in the last 3 days'}<span>${plural(mine.length, 'notebook')}</span></header><div class="in">${mine.map((i) => `<div class="rank">${plant(i.days_ago, 48)}<div><div class="cut" title="${esc(i.notebook)}">${esc(short(i.notebook))}</div><div class="muted small cut">${esc(facts(i))}</div></div><div class="amt">${Ago(i.days_ago)}</div><button class="btn light sm" data-seen="${esc(i.notebook)}" aria-label="Mark ${esc(short(i.notebook))} as reviewed">${icon('check')}Reviewed</button></div>`).join('')}</div></section>` : ''; }).join('') || `<div class="panel empty" style="margin-bottom:var(--gap)"><p class="muted">${items.length ? 'You opened everything more recently than that.' : 'Nothing here yet.'}</p></div>`}
-    <div class="panel"><h2>Weak spots</h2><p class="muted">Pages you marked with ?? or #review, or rewrote at least 3 times. When an AI app quizzes you on one, its score shows up here.</p><div class="rows" style="display:block">
-      ${stats.weak_spots.map((w) => `<div class="topic"><div><div class="cut" title="${esc(w.notebook)}">${esc(short(w.notebook))}, page ${w.page}</div><div class="muted small cut">${esc(w.snippet.trim().replace(/\s+/g, ' '))}</div></div>${w.confidence == null ? '<span></span>' : pixels(w.confidence, 10, sure(w.confidence))}<b>${w.confidence != null ? w.confidence + '% sure' : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}</b></div>`).join('') || '<p class="muted">None yet.</p>'}</div></div>`;
+    <div class="two"><div class="panel"><h2>Weak spots</h2><p class="muted">Pages you marked with ?? or #review, or rewrote at least 3 times.</p><div class="rows weak">
+      ${stats.weak_spots.map((w) => { const name = `${short(w.notebook)}, page ${w.page}`; return `<div class="item"><div><div class="cut" title="${esc(w.notebook)}">${esc(name)}</div><div class="muted small cut">${esc(w.snippet.trim().replace(/\s+/g, ' '))}</div></div>${w.confidence != null ? `<span class="small" style="color:${sure(w.confidence)}">${w.confidence}% sure</span>` : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}${w.image ? `<button class="btn light sm" data-img="${esc(w.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('') || '<p class="muted">None yet.</p>'}</div></div>${surePanel()}</div>`;
   $$('[data-since]').forEach((b) => b.onclick = () => { since = +b.dataset.since; drawReview(); flow(); $(`[data-since="${since}"]`).focus(); });
   $('#editPlan').onclick = () => welcome(1, true);
   $$('[data-area]').forEach((b) => b.onclick = async () => {
@@ -789,92 +563,9 @@ function drawReview() {
 }
 const savePlan = (areas, more = {}) => api('/api/plan', { style: state.plan.style, areas: areas.map((a) => ({ name: a.name, emphasis: a.emphasis })), ...more });
 
-// ---- Lessons ----
-const STATUS = { planned: 'To learn', learning: 'Learning', learned: 'Learned' };
-let filter = 'all', opened = null;
-const courseNote = (c) => [`${c.learned} of ${plural(c.lessons.length, 'lesson')} learned`, c.recent_minutes && `${hm(c.recent_minutes)} this month`, c.weak_pages && plural(c.weak_pages, 'weak page')].filter(Boolean).join(' · ');
-const meter = (p, label) => pixels(p, 20, '', label);
-const courseRow = (c) => `<div class="share"><span class="cut" title="${esc(c.course)}">${esc(c.course)}</span><span class="pct">${c.percent}%</span><div style="grid-column:1/-1">${meter(c.percent, `${c.percent}% learned`)}</div><span class="muted small cut">${esc(courseNote(c))}</span></div>`;
-// A date without a time is a day here, not midnight in London.
-const dayOf = (d) => date(d + 'T12:00', { month: 'short', day: 'numeric' });
-function drawLessons() {
-  const all = prog.courses, el = $('#lessons');
-  if (!all.length) { el.innerHTML = `<div class="panel empty"><h2>No lessons yet</h2><p class="muted">Every notebook becomes a lesson once eru has read it. You can also plan lessons before you take notes.</p><button class="btn" id="addLesson">${icon('plus')}Add lesson</button></div>`; $('#addLesson').onclick = () => editLesson(); return; }
-  opened ??= new Set(all.slice(0, 2).map((c) => c.course));
-  const count = (s) => all.reduce((n, c) => n + (s === 'all' ? c.lessons.length : c[s]), 0);
-  const shown = all.map((c) => [c, c.lessons.filter((l) => filter === 'all' || l.status === filter)]).filter(([, ls]) => ls.length);
-  const where = (l) => [l.notebook ? (l.first_page || l.last_page ? `${short(l.notebook)}, ${l.first_page === l.last_page ? `page ${l.first_page}` : `pages ${l.first_page || 1} to ${l.last_page || 'the end'}`}` : plural(l.pages, 'page')) : 'No notes yet', l.weak_pages && plural(l.weak_pages, 'weak page'), l.last_studied && `studied ${when(l.last_studied, false).replace(/^(To|Yes)/, (m) => m.toLowerCase())}`].filter(Boolean).join(' · ');
-  el.innerHTML = `<div class="bars"><div class="seg" role="group" aria-label="Show">${[['all', 'All'], ...Object.entries(STATUS)].map(([k, n]) => `<button data-filter="${k}" class="${k === filter ? 'on' : ''}" aria-pressed="${k === filter}">${n} ${count(k)}</button>`).join('')}</div><button class="btn" id="addLesson">${icon('plus')}Add lesson</button></div><div class="err" id="lesErr" role="alert"></div>`
-    + (shown.map(([c, ls]) => `<details class="course" data-course="${esc(c.course)}" ${opened.has(c.course) || filter !== 'all' ? 'open' : ''}><summary><div><h2 class="cut">${esc(c.course)}</h2><p class="muted small cut">${esc(courseNote(c))}</p></div>${meter(c.percent, `${c.percent}% learned`)}<span class="pct">${c.percent}%</span>${icon('chev')}</summary><div class="in">
-      ${ls.map((l) => { const at = `${all.indexOf(c)}.${c.lessons.indexOf(l)}`; return `<div class="les"><div class="sel"><select data-status="${at}" class="${l.status}" aria-label="Status of ${esc(l.title)}">${Object.entries(STATUS).map(([k, n]) => `<option value="${k}" ${k === l.status ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chev')}</div>
-        <div class="what"><div class="cut" title="${esc(l.title)}">${esc(l.title)}</div><div class="muted small cut">${esc(where(l))}</div></div><div class="due">${l.due ? `<span class="tag ${l.late ? 'bad' : l.status === 'learned' ? 'ok' : 'wait'}">${l.late ? 'Late, ' : ''}${dayOf(l.due)}</span>` : ''}</div><button class="icon" data-edit="${at}" aria-label="Edit ${esc(l.title)}">${icon('pen')}</button></div>`; }).join('')}</div></details>`).join('') || '<div class="panel empty"><p class="muted">No lessons here.</p></div>');
-  const at = (s) => { const [c, l] = s.split('.'); return all[c].lessons[l]; };
-  $('#addLesson').onclick = () => editLesson();
-  $$('[data-filter]').forEach((b) => b.onclick = () => { filter = b.dataset.filter; drawLessons(); flow(); $(`[data-filter=${filter}]`).focus(); });
-  $$('.course').forEach((d) => d.ontoggle = () => { if (filter === 'all') opened[d.open ? 'add' : 'delete'](d.dataset.course); });
-  $$('[data-edit]').forEach((b) => b.onclick = () => editLesson(at(b.dataset.edit)));
-  $$('[data-status]').forEach((b) => b.onchange = async () => {
-    const l = at(b.dataset.status);
-    try { await api('/api/lessons/save', { course: l.course, title: l.title, notebook: l.notebook, status: b.value }); await changed(); } catch (e) { $('#lesErr').textContent = e.message; }
-  });
-}
-let editing;
-function editLesson(l) {
-  editing = l;
-  const f = $('#lessonForm');
-  $('#editT').textContent = l ? 'Edit lesson' : 'Add a lesson'; $('#editErr').textContent = '';
-  f.notebook.innerHTML = '<option value="">No notes yet</option>' + books.map((b) => `<option value="${esc(b.notebook)}">${esc(b.notebook)}</option>`).join('');
-  for (const k of ['title', 'course', 'notebook', 'first_page', 'last_page', 'due']) f[k].value = l?.[k] ?? '';
-  f.status.value = l?.status || 'planned';
-  $('#dropLesson').hidden = !l?.id; $('#dropLesson').textContent = 'Delete lesson';
-  $('#edit').showModal();
-}
-suggest($('#lessonForm').course, () => prog.courses.map((c) => c.course));
-$('#edit [data-shut]').onclick = () => $('#edit').close();
-$('#lessonForm').onsubmit = async (e) => {
-  e.preventDefault();
-  const f = e.target, num = (v) => v ? +v : null;
-  try {
-    await api('/api/lessons/put', { id: editing?.id ?? null, title: f.title.value, course: f.course.value, notebook: f.notebook.value || null, first_page: num(f.first_page.value), last_page: num(f.last_page.value), status: f.status.value, due: f.due.value || null });
-    opened?.add(f.course.value.trim()); $('#edit').close(); changed();
-  } catch (err) { $('#editErr').textContent = err.message; }
-};
-$('#dropLesson').onclick = async (e) => {
-  if (e.target.textContent !== 'Really delete?') { e.target.textContent = 'Really delete?'; return; }
-  await api('/api/lessons/delete', { id: editing.id }); $('#edit').close(); changed();
-};
-
-// ---- Progress ----
-let allSessions = false;
-function weekChart() {
-  const w = prog.weeks, goal = prog.goal, max = Math.max(goal, ...w.map((x) => x.minutes), 1);
-  const step = [10, 20, 30, 60, 120, 180, 240, 300, 360, 480, 600, 720, 900, 1200, 1800, 3000].find((x) => x * 3 >= max * 1.05) || Math.ceil(max / 180) * 60, top = step * 3;
-  const y = (m) => `calc(28px + (100% - 28px) * ${m / top})`;
-  return `<div class="cols">${[0, 1, 2, 3].map((k) => `<div class="rule" style="bottom:${y(step * k)}"><span>${hm(step * k)}</span></div>`).join('')}${goal ? `<div class="rule goal" style="bottom:${y(goal)}"><span>Goal ${hm(goal)}</span></div>` : ''}
-    <div class="area">${w.map((x, i) => { const label = i === w.length - 1 ? 'This week' : `Week of ${dayOf(x.from)}`; return `<button data-x="${i === w.length - 1 ? 'Now' : dayOf(x.from)}" style="--h:${x.minutes / top * 100}%" aria-label="${label}: ${hm(x.minutes)}"><i></i><span class="tip"><b>${figure(x.minutes)}</b><small>${label}</small></span></button>`; }).join('')}</div></div>`;
-}
-function drawProgress() {
-  if (!state.counts.pages) { $('#progress').innerHTML = nothing(); return; }
-  const now = prog.weeks.at(-1).minutes, goal = prog.goal, left = goal - now;
-  const total = prog.courses.reduce((n, c) => n + c.lessons.length, 0), learned = prog.courses.reduce((n, c) => n + c.learned, 0);
-  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], max = Math.max(1, ...stats.heat.flat());
-  const shade = (m) => m ? ['#c9d8ff', '#92b1fb', '#4f80f0', '#1650d2', '#0a2a8c'][Math.min(4, Math.floor(m / max * 5))] : 'var(--soft)';
-  $('#progress').innerHTML = `<div class="dash" style="margin-bottom:var(--gap)"><div class="blue"><h2>This Week</h2><div class="big">${figure(now)}</div>
-      <div class="under"><span class="chip">${goal ? (left > 0 ? `${hm(left)} to go` : icon('check') + 'Goal reached') : 'No weekly goal yet'}</span></div>${weekChart()}</div>
-    <div class="panel"><h2>Courses</h2><p class="muted">${learned} of ${plural(total, 'lesson')} learned</p><div class="rows" style="display:block">${prog.courses.slice(0, 5).map(courseRow).join('')}</div>
-      <form class="line" id="goalForm"><label class="field" style="display:flex;align-items:center;gap:10px"><span class="muted" style="flex:none">Weekly goal</span><input name="h" type="number" min="0" max="168" step="0.5" value="${goal ? goal / 60 : ''}" placeholder="5" style="border:0;background:none;width:70px;outline-offset:4px"><span class="muted" style="flex:none">hours</span></label><button class="btn light">Save</button></form></div></div>
-    <div class="panel" style="margin-bottom:var(--gap)"><h2>When you study</h2><p class="muted">Each square is an hour of the week over the last ${LAST[days]}. Darker means more time.</p>
-      <div class="heat" role="img" aria-label="${stats.heat.map((r, d) => `${names[d]} ${hm(r.reduce((a, b) => a + b, 0))}`).join(', ')}">${stats.heat.map((r, d) => `<em>${names[d]}</em>` + r.map((m, h) => `<span title="${names[d]} ${h}:00, ${hm(m)}" style="background:${shade(m)}"></span>`).join('')).join('')}<div><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div></div></div>
-    <div class="two"><div class="panel"><h2>Study sessions</h2><div class="rows">${sessions(allSessions ? 100 : 10)}</div>${!allSessions && stats.sessions.length > 10 ? '<div class="line"><button class="btn light sm" id="moreSessions">Show more</button></div>' : ''}</div>
-      <div><div class="panel" style="margin-bottom:var(--gap)"><h2>Where your time went</h2><div class="rows">${stats.top_notebooks.map((n) => `<div class="share"><span class="cut" title="${esc(n.notebook)}">${esc(short(n.notebook))}</span><span class="muted">${hm(n.minutes)}</span>${pixels(n.minutes / stats.top_notebooks[0].minutes * 100, 30)}</div>`).join('') || '<p class="muted">Nothing yet.</p>'}</div></div>
-      <div class="panel"><h2>Not opened in a while</h2><div class="rows">${stats.neglected.map((n) => `<div class="item"><div class="cut" title="${esc(n.notebook)}">${esc(short(n.notebook))}</div><span class="muted small">${plural(n.days_ago, 'day')} ago</span></div>`).join('') || '<p class="muted">You\'ve opened everything in the last two weeks.</p>'}</div></div></div></div>`;
-  if ($('#moreSessions')) $('#moreSessions').onclick = () => { allSessions = true; drawProgress(); };
-  $('#goalForm').onsubmit = async (e) => { e.preventDefault(); await api('/api/goal', { minutes: Math.round(+e.target.h.value * 60) }); changed(); };
-}
-
 // ---- AI apps ----
-const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what you studied', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew', save_reading: 'Saved what a page says' };
-const ASKS = ['What should I study today? Use eru.', 'Quiz me on my weak spots, using my own notes, and save how well I knew each topic in eru.', 'Explain this topic the way I wrote it in my notes: ', 'Split my notes for this course into lessons and save them in eru: ', 'Plan my week around what is due for review.'];
+const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what changed in your notes', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew', save_reading: 'Saved what a page says' };
+const ASKS = ['What should I study today? Use eru.', 'Quiz me on my weak spots, using my own notes, and save how well I knew each topic in eru.', 'Explain this topic the way I wrote it in my notes: ', 'Plan my week around what is due for review.'];
 const DOWNLOADS = { 'claude-desktop': 'https://claude.ai/download', chatgpt: 'https://chatgpt.com/download', cursor: 'https://cursor.com' };
 function feed(limit) {
   const { calls } = ai;
@@ -885,21 +576,10 @@ function feed(limit) {
   return `<div class="rows" style="display:block">${calls.slice(0, limit).map((c) => `<div class="item"><div><div class="cut">${esc(DID[c.tool] || c.tool)}${c.detail ? `: ${esc(c.detail)}` : ''}</div><div class="muted small">${esc(c.app)}, ${when(c.at)}</div></div></div>`).join('')}</div>`;
 }
 const asks = (n) => ASKS.slice(0, n).map((a) => `<button class="ask" data-copy="${esc(a)}"><span>${esc(a.replace(/: $/, '…'))}</span>${icon('copy')}</button>`).join('');
-// Chats per week, one block a chat, and how sure the user is of what they were shaky on.
-const HUES = { 'Claude Desktop': '#ff9f7a', 'ChatGPT or Codex': '#6fe0b8', ChatGPT: '#6fe0b8', Cursor: '#ffffff', 'Claude Code': '#ffd257', 'VS Code': '#7cc4ff' };
-function chatPanel() {
-  const { chats } = ai, WEEK = 6048e5, total = chats.reduce((n, c) => n + c.chats, 0), hue = (c) => HUES[c.app] || '#c3d4ff';
-  const weeks = Array.from({ length: 8 }, (_, w) => chats.flatMap((c) => c.started.filter((t) => Math.floor((Date.now() - new Date(t)) / WEEK) === 7 - w).map(() => [hue(c), c.app])));
-  const most = Math.max(1, ...weeks.map((w) => w.length)), per = Math.ceil(most / 12), now = weeks[7].length;
-  return `<div class="blue" style="height:auto;min-height:446px"><h2>Chats About Your Notes</h2><div class="big">${total.toLocaleString()}<span> chat${total === 1 ? '' : 's'}</span></div>
-    <div class="under"><span class="chip">${total ? `${now} in the last 7 days` : 'Ask an AI app about your notes to start'}</span></div>
-    <div class="chart" role="img" aria-label="Chats per week, oldest first: ${weeks.map((w) => w.length).join(', ')}">${weeks.map((w, i) => `<div>${w.length ? w.filter((_, k) => k % per === 0).map(([c]) => `<i style="--c:${c}"></i>`).reverse().join('') : '<i class="none"></i>'}<span>${i === 7 ? 'Now' : i % 2 ? `${7 - i}w ago` : '&nbsp;'}</span></div>`).join('')}</div>
-    <div class="who">${chats.map((c) => `<span><i style="--c:${hue(c)}"></i>${esc(c.app)} <b>${c.chats}</b></span>`).join('')}</div>
-    <p class="small" style="color:#c9d8ff;margin-top:14px">Look-ups less than 30 minutes apart count as one chat.${per > 1 ? ` One block is ${per} chats.` : ''}</p></div>`;
-}
+// How sure the user is of what they were shaky on, from the quizzes AI apps gave them.
 function surePanel() {
-  const { confidence: c, topics } = ai, up = c.now - c.start;
-  return `<div class="panel"><h2>How Sure You Are</h2>${c.now == null ? `<p class="muted">When an AI app quizzes you, it judges from your answers how well you know each topic. The ones you were shaky on are tracked here, so you can see them improve.</p><div style="margin:26px 0">${px('target', 96)}</div><div class="rows" style="display:block"><button class="ask" data-copy="${esc(QUIZ('my weak spots'))}"><span>${esc(QUIZ('my weak spots'))}</span>${icon('copy')}</button></div>`
+  const { confidence: c, topics } = stats, up = c.now - c.start;
+  return `<div class="panel"><h2>How sure you are</h2>${c.now == null ? `<p class="muted">When an AI app quizzes you, it judges from your answers how well you know each topic. The ones you were shaky on are tracked here, so you can see them improve.</p><div style="margin:26px 0">${px('target', 96)}</div><div class="rows" style="display:block"><button class="ask" data-copy="${esc(QUIZ('my weak spots'))}"><span>${esc(QUIZ('my weak spots'))}</span>${icon('copy')}</button></div>`
     : `<div class="big">${c.now}<span>%</span></div><div class="trend ${up > 0 ? 'good' : up < 0 ? 'poor' : 'flat'}">${up ? `${up > 0 ? 'Up' : 'Down'} from ${c.start}% when these topics were first reviewed` : 'On the topics you were shaky on'}</div>
       <div class="stairs" role="img" aria-label="Average after each review: ${c.history.join(', ')} percent">${c.history.map((v) => `<i style="--v:${Math.max(v, 3)};--c:${sure(v)}"></i>`).join('')}</div><p class="muted small">Average after each review. ${c.solid} of ${plural(c.shaky, 'shaky topic')} ${c.solid === 1 ? 'is' : 'are'} solid now.</p>`}
     ${topics.length ? `<div class="rows" style="display:block">${topics.slice(0, 5).map((t) => `<div class="topic"><div><div class="cut" title="${esc(t.topic)}">${esc(t.topic)}</div><div class="muted small cut" title="${esc(t.note)}">${esc(t.note || short(t.notebook))} · ${esc(t.app)}</div></div>${pixels(t.confidence, 10, sure(t.confidence))}<b>${t.times > 1 ? `<s>${t.first}% to</s> ` : ''}${t.confidence}%</b></div>`).join('')}</div>` : ''}</div>`;
@@ -913,11 +593,11 @@ function drawAgents() {
     return `<div class="item"><div>${esc(a.name)}<div class="muted small">${note}${!a.installed && !on && DOWNLOADS[a.id] ? `. <a href="${DOWNLOADS[a.id]}" target="_blank" rel="noopener">Get it</a>` : ''}</div>${m ? `<div class="${m.ok ? 'good' : 'err'}" role="status">${esc(m.text)}</div>` : ''}</div>
       <div class="btns">${a.status === 'connected' ? `<button class="btn light sm" data-check="${a.id}">Test</button><button class="btn light sm" data-off="${a.id}">Disconnect</button>` : `<button class="btn sm ${a.installed || on ? '' : 'light'}" data-on="${a.id}">${on ? 'Reconnect' : a.installed ? 'Connect' : 'Connect anyway'}</button>`}</div></div>`;
   };
-  $('#agents').innerHTML = `<div class="dash" style="margin-bottom:var(--gap)">${chatPanel()}${surePanel()}</div><div class="two"><div><div class="panel" style="margin-bottom:var(--gap)"><h2>Your AI apps</h2><p class="muted">One click adds eru to the app. Then quit the app completely and open it again.</p><div class="rows">${state.apps.map(row).join('')}</div></div>
+  $('#agents').innerHTML = `<div class="two"><div><div class="panel" style="margin-bottom:var(--gap)"><h2>Your AI apps</h2><p class="muted">One click adds eru to the app. Then quit the app completely and open it again.</p><div class="rows">${state.apps.map(row).join('')}</div></div>
       <div class="panel" style="margin-bottom:var(--gap)"><h2>Using ChatGPT or Claude in a browser?</h2><p class="muted">Websites can't reach eru, because your notes stay on this computer. Use the desktop apps above, or copy your study report and paste it into the chat.</p><div class="line"><button class="btn light" id="toReport" ${state.counts.pages ? '' : 'disabled'}>${icon('file')}Create Report</button></div></div>
       <div class="panel"><h2>Another app</h2><p class="muted">Any app that supports MCP works. Paste this into its MCP settings.</p><pre>${esc(state.snippet)}</pre><div class="line"><button class="btn light sm" data-copy="${esc(state.snippet)}">${icon('copy')}<span>Copy</span></button></div></div></div>
-    <div><div class="panel" style="margin-bottom:var(--gap)"><h2>Things to ask</h2><p class="muted">Click one to copy it, then paste it into your AI app.</p><div class="rows">${asks(5)}</div></div>
-      <div class="panel"><div class="head"><h2>What they looked up</h2>${calls.length ? `<button class="link" id="clearCalls">${wiping ? 'Also resets the chat count. Clear?' : 'Clear'}</button>` : ''}</div><p class="muted">This list stays on this computer. What an app reads, it sends to its own AI service.</p>${calls.length ? feed(8) : '<p class="muted" style="margin-top:14px">Nothing yet.</p>'}</div></div></div>`;
+    <div><div class="panel" style="margin-bottom:var(--gap)"><h2>Things to ask</h2><p class="muted">Click one to copy it, then paste it into your AI app.</p><div class="rows">${asks(ASKS.length)}</div></div>
+      <div class="panel"><div class="head"><h2>What they looked up</h2>${calls.length ? `<button class="link" id="clearCalls">${wiping ? 'Clear the list?' : 'Clear'}</button>` : ''}</div><p class="muted">This list stays on this computer. What an app reads, it sends to its own AI service.</p>${calls.length ? feed(8) : '<p class="muted" style="margin-top:14px">Nothing yet.</p>'}</div></div></div>`;
   const run = (path, id, text) => async (e) => {
     e.target.disabled = true; e.target.innerHTML = loading + 'Wait'; said = {};
     try { const r = await api(path, { app: id }); said[id] = { ok: true, text: text(r) }; } catch (err) { said[id] = { ok: false, text: err.message }; }
@@ -939,12 +619,10 @@ $('#report').onclick = async () => {
   await load();
   const s = stats;
   const list = (title, items) => items.length ? `\n## ${title}\n\n${items.map((x) => '- ' + x).join('\n')}\n` : '';
-  $('#text').value = `# Study report, ${date(new Date(), { month: 'long', day: 'numeric', year: 'numeric' })}\n\nPast ${LAST[days]}: ${hm(s.minutes)} studied in ${plural(s.session_count, 'session')}. Streak: ${plural(s.streak.days, 'day')} (longest ${s.streak.best}).\n`
-    + list('Time by notebook', s.top_notebooks.map((n) => `${n.notebook}: ${hm(n.minutes)}`))
-    + list('Courses', prog.courses.map((c) => `${c.course}: ${courseNote(c)}`))
-    + list('Lessons with dates', prog.courses.flatMap((c) => c.lessons).filter((l) => l.due && l.status !== 'learned').map((l) => `${l.title} (${l.course}): ${l.due}${l.late ? ', late' : ''}`))
-    + list('Due for review', s.due.map((d) => `${d.notebook}: last studied ${plural(d.days_ago, 'day')} ago`))
-    + list('Weak spots', s.weak_spots.map((w) => `${w.notebook}, page ${w.page} (${w.flagged ? 'marked for review' : w.revisions + ' versions'})`))
+  $('#text').value = `# Study report, ${date(new Date(), { month: 'long', day: 'numeric', year: 'numeric' })}\n`
+    + list('Due for review', s.due.map((d) => `${d.notebook}: last opened ${plural(d.days_ago, 'day')} ago`))
+    + list('Weak spots', s.weak_spots.map((w) => `${w.notebook}, page ${w.page} (${w.flagged ? 'marked for review' : w.revisions + ' versions'})${w.snippet ? ': ' + w.snippet.trim().replace(/\s+/g, ' ') : ''}`))
+    + list('How well you knew it', s.topics.map((t) => `${t.topic} (${t.notebook}): ${t.confidence}%${t.note ? '. ' + t.note : ''}`))
     + list('Not opened in a while', s.neglected.map((n) => `${n.notebook}: ${plural(n.days_ago, 'day')} ago`));
   $('#copy span').textContent = 'Copy';
   $('#paper').showModal();
@@ -998,7 +676,7 @@ function drawSetup() {
       <div class="line"><input class="field" id="bookFilter" type="search" placeholder="Filter by name" aria-label="Filter notebooks" value="${esc(bookFilter)}"></div><div class="rows" style="display:block" id="bookRows"></div></details>`)
     + step('star', 'Read your notes', `<p class="muted">${idx.running ? loading : ''}${esc(idx.message || `${plural(s.counts.pages, 'page')} indexed so far.`)}</p>${idx.running ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}${idx.usable ? '<p class="muted small">Your notes are ready to use in the meantime.</p>' : ''}${s.last_note ? `<p class="muted small">Last change to your notes: ${when(s.last_note)}</p>` : ''}<div class="line"><button class="btn" id="idxBtn" ${idx.running ? 'disabled' : ''}>${idx.running ? 'Reading…' : 'Look for new notes'}</button>${idx.waiting || s.read_now ? `<button class="btn light" id="paceBtn">${s.read_now ? 'Wait until I take a break' : 'Read handwriting now'}</button>` : ''}</div>
       ${s.ai_readings ? `<div class="line"><span class="muted">${plural(s.ai_readings, 'page')} read by your AI apps</span><button class="btn light sm" id="forgetBtn">Remove these readings</button></div>` : ''}`)
-    + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}. ${s.goal ? `Goal: ${hm(s.goal)} a week` : 'No weekly goal'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
+    + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
     + step('plant0', 'Your name <span class="muted">(optional)</span>', `<p class="muted">For the greeting on your dashboard. It stays on this computer.</p><form class="line" id="nameForm"><input class="field" id="name" maxlength="40" value="${esc(s.name)}" placeholder="What should eru call you?" aria-label="Your name"><button class="btn light">Save</button></form>`);
   $$('[data-folder]').forEach((b) => b.onclick = () => {
     if (!b.dataset.add && b.textContent === 'Remove') { b.textContent = 'Forget these notes?'; return; }
@@ -1072,13 +750,13 @@ const hunting = () => wiz.at === 0 && !wiz.only && !state.folders.length && !sta
 // Opened again later, it starts from the saved answers. `only`: just the plan, without the steps about folders and apps.
 function welcome(at = 0, only = false) {
   const known = stats.review.areas;
-  wiz = { at, only, from: document.activeElement, name: state.name, style: state.plan.style, hours: state.goal ? state.goal / 60 : '', areas: known.map((a) => ({ name: a.name, emphasis: a.emphasis, on: a.chosen })), said: '' };
+  wiz = { at, only, from: document.activeElement, name: state.name, style: state.plan.style, areas: known.map((a) => ({ name: a.name, emphasis: a.emphasis, on: a.chosen })), said: '' };
   $('#welcome').hidden = false; $('main').inert = true;
   drawWelcome(true);
 }
 function closeWelcome() { $('#welcome').hidden = true; $('main').inert = false; draw(); if (wiz.from?.id) $('#' + wiz.from.id)?.focus(); }
 async function finish(skip) {
-  const body = skip ? {} : { minutes: Math.round((+wiz.hours || 0) * 60), name: wiz.name };
+  const body = skip ? {} : { name: wiz.name };
   if (!skip) state.plan.style = wiz.style;
   await savePlan(skip ? state.plan.areas : wiz.areas.filter((a) => a.on), body);
   await load(); closeWelcome();
@@ -1095,8 +773,7 @@ function drawWelcome(turned) {
       <label style="display:block;margin-top:26px">What should eru call you?<input class="field" name="name" maxlength="40" value="${esc(w.name)}" placeholder="Your first name, if you like" autocomplete="given-name" style="margin-top:8px;max-width:320px;display:block"></label>`,
     () => `${idx.running ? `<p class="muted" style="margin-bottom:12px">${loading}${idx.usable ? 'Reading your handwriting. Your notes are ready to use in the meantime.' : 'Reading your notes. More areas may show up.'}</p>` : ''}<div>${w.areas.map((a, i) => `<div class="choose"><label><input type="checkbox" data-pick="${i}" ${a.on ? 'checked' : ''}><span class="cut">${esc(a.name)}</span></label>${a.on ? `<div class="seg" role="group" aria-label="How much ${esc(a.name)} matters">${Object.entries(WEIGHT).map(([k, n]) => `<button type="button" data-weight="${i}.${k}" class="${a.emphasis === k ? 'on' : ''}" aria-pressed="${a.emphasis === k}">${n}</button>`).join('')}</div>` : ''}</div>`).join('')}</div>
       <div class="line"><input class="field" name="area" maxlength="120" value="${esc(w.area)}" placeholder="Add another, for example Organic chemistry" aria-label="Another area"><button type="button" class="btn light" id="warea">Add</button></div>`,
-    () => `<div role="radiogroup" aria-label="How do you want to learn?">${Object.entries(STYLES).map(([k, [n, t, p]]) => `<button type="button" class="opt" role="radio" data-style="${k}" aria-checked="${w.style === k}">${px(p, 48)}<span>${n}<span class="muted small" style="display:block">${t}</span></span></button>`).join('')}</div>
-      <label style="display:block;margin-top:26px">Hours you want to study each week<input class="field" name="hours" type="number" min="0" max="168" step="0.5" value="${w.hours}" placeholder="No goal" style="margin-top:8px;max-width:220px;display:block"></label>`,
+    () => `<div role="radiogroup" aria-label="How do you want to learn?">${Object.entries(STYLES).map(([k, [n, t, p]]) => `<button type="button" class="opt" role="radio" data-style="${k}" aria-checked="${w.style === k}">${px(p, 48)}<span>${n}<span class="muted small" style="display:block">${t}</span></span></button>`).join('')}</div>`,
     () => `<div class="rows">${state.apps.slice().sort((a, b) => b.installed - a.installed).map((a) => `<div class="item"><div>${esc(a.name)}<div class="muted small">${a.installed ? 'On this computer' : `Not found on this computer${DOWNLOADS[a.id] ? `. <a href="${DOWNLOADS[a.id]}" target="_blank" rel="noopener">Get it</a>` : ''}`}</div></div>${a.status === 'connected' ? '<span class="tag ok">Connected</span>' : `<button type="button" class="btn sm ${a.installed ? '' : 'light'}" data-won="${a.id}">Connect</button>`}</div>`).join('')}</div>${state.looked && !state.apps.some((a) => a.installed) ? '<p class="muted" style="margin-top:18px">Do you use ChatGPT or Claude in a browser? Websites can\'t reach eru, so get the desktop app first. You can connect it later, under AI Apps.</p>' : ''}`,
   ][w.at]();
   const offer = offered(), next = offer.length ? (offer.length === 1 ? 'Use this folder' : `Use these ${offer.length} folders`) : last ? (state.plan.onboarded ? 'Save' : 'Open eru') : 'Next';
@@ -1105,7 +782,7 @@ function drawWelcome(turned) {
     <div class="body">${body}<div class="${w.bad ? 'err' : 'good'}" role="status">${esc(w.said)}</div></div>
     <div class="foot">${first ? '' : '<button type="button" class="btn light" id="wback">Back</button>'}<button class="btn">${next}</button>${offer.length ? '<button type="button" class="btn light" id="wnone">Not now</button>' : ''}<button type="button" class="link" id="wskip">${state.plan.onboarded ? 'Cancel' : 'Skip setup'}</button></div></form>`;
   const f = $('#welcome form'), say = (text, bad) => { w.said = text; w.bad = bad; keep(); drawWelcome(); };
-  const keep = () => { if (f.elements.name) w.name = f.elements.name.value; if (f.elements.hours) w.hours = f.elements.hours.value; if (f.elements.path) w.path = f.elements.path.value; if (f.elements.area) w.area = f.elements.area.value; };
+  const keep = () => { if (f.elements.name) w.name = f.elements.name.value; if (f.elements.path) w.path = f.elements.path.value; if (f.elements.area) w.area = f.elements.area.value; };
   w.keep = keep;
   const run = async (path, arg, good) => { try { const r = await api(path, arg); await load(); if (f.elements.path) f.elements.path.value = ''; say(good(r), false); } catch (e) { say(e.message, true); } };
   const add = async (path) => { await run('/api/folders/add', { path }, () => ''); if (!w.bad) { await api('/api/index', {}); watch(); } };

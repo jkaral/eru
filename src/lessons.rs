@@ -1,20 +1,18 @@
-//! The lesson and progress trackers: courses, the lessons in them, and how far along they are.
+//! Courses and the lessons in them. Areas to study are courses, and AI apps can plan lessons.
 //!
 //! A course is a folder of notebooks, or a PDF notebook that isn't in a folder. Every notebook is
-//! a lesson until the user (or their AI app) splits it up or plans more.
+//! a lesson until the user's AI app splits it up or plans more.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Result, bail};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{Db, PageInfo, SavedLesson, StudySession};
+use crate::db::{Db, PageInfo, SavedLesson};
 
 /// Pages revised at least this many times count as weak spots.
 pub const WEAK_REVISIONS: i64 = 3;
-/// How many weeks the progress graph shows.
-const WEEKS: i64 = 12;
 /// Where loose notes that aren't in a folder go.
 const LOOSE: &str = "Other notes";
 
@@ -47,8 +45,6 @@ pub struct Course {
     /// Learned lessons out of all lessons.
     pub percent: usize,
     pub weak_pages: usize,
-    /// Minutes studied in the last 30 days.
-    pub recent_minutes: i64,
     pub last_studied: Option<DateTime<Utc>>,
     pub lessons: Vec<Lesson>,
 }
@@ -101,7 +97,7 @@ fn name_key(course: &str, title: &str) -> (String, String) {
 }
 
 /// Every course with its lessons, most recently studied first.
-pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<Vec<Course>> {
+pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
     let infos = db.page_infos()?;
     let mut notebooks: BTreeMap<&str, Vec<&PageInfo>> = BTreeMap::new();
     for p in &infos {
@@ -181,24 +177,6 @@ pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<V
         lessons.push(lesson);
     }
 
-    // Time belongs to the course its notebook's lessons are filed under.
-    let mut filed: HashMap<&str, String> = HashMap::new();
-    for l in &lessons {
-        if let Some((&n, _)) = l
-            .notebook
-            .as_deref()
-            .and_then(|n| notebooks.get_key_value(n))
-        {
-            filed.entry(n).or_insert_with(|| l.course.to_lowercase());
-        }
-    }
-    let mut minutes: HashMap<&str, i64> = HashMap::new();
-    for s in sessions {
-        if let Some(course) = filed.get(s.notebook.as_str()) {
-            *minutes.entry(course).or_default() += s.minutes;
-        }
-    }
-
     let mut grouped: BTreeMap<String, Vec<Lesson>> = BTreeMap::new();
     for mut l in lessons {
         l.late = l.status != "learned"
@@ -209,8 +187,8 @@ pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<V
         grouped.entry(l.course.to_lowercase()).or_default().push(l);
     }
     let mut out: Vec<Course> = grouped
-        .into_iter()
-        .map(|(key, mut lessons)| {
+        .into_values()
+        .map(|mut lessons| {
             // Dated lessons in order, then by where they are in the notes.
             lessons.sort_by(|a, b| {
                 let order = |l: &Lesson| {
@@ -234,7 +212,6 @@ pub fn courses(db: &Db, sessions: &[StudySession], today: NaiveDate) -> Result<V
                 learned,
                 percent: learned * 100 / lessons.len(),
                 weak_pages: lessons.iter().map(|l| l.weak_pages).sum(),
-                recent_minutes: minutes.get(key.as_str()).copied().unwrap_or(0),
                 last_studied: lessons.iter().filter_map(|l| l.last_studied).max(),
                 lessons,
             }
@@ -259,27 +236,6 @@ fn measure(lesson: &mut Lesson, pages: &[&PageInfo]) {
     }
 }
 
-/// Save a lesson exactly as given. With an `id` this replaces that lesson, else it is a new one.
-pub fn put(db: &Db, id: Option<i64>, input: &LessonInput) -> Result<()> {
-    let (course, title) = names(input)?;
-    let taken = db
-        .saved_lessons()?
-        .iter()
-        .any(|l| same(&l.course, &course) && same(&l.title, &title) && Some(l.id) != id);
-    if taken {
-        bail!("{course} already has a lesson called \"{title}\".");
-    }
-    let mut l = SavedLesson {
-        course,
-        title,
-        status: "planned".into(),
-        ..Default::default()
-    };
-    fill(db, &mut l, input)?;
-    // Under its old name it would stay behind as a second lesson.
-    db.replace_lesson(id, &l)
-}
-
 fn names(input: &LessonInput) -> Result<(String, String)> {
     let clean = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let (course, title) = (clean(&input.course), clean(&input.title));
@@ -296,7 +252,7 @@ fn names(input: &LessonInput) -> Result<(String, String)> {
 pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
     let (course, title) = names(input)?;
     let today = Utc::now().date_naive();
-    let now = courses(db, &[], today)?
+    let now = courses(db, today)?
         .into_iter()
         .flat_map(|c| c.lessons)
         .find(|l| same(&l.course, &course) && same(&l.title, &title));
@@ -387,37 +343,6 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     bail!("There is no notebook called \"{name}\". list_notebooks shows them all.")
 }
 
-#[derive(Debug, Serialize)]
-pub struct Week {
-    /// The Monday it starts on.
-    pub from: NaiveDate,
-    pub minutes: i64,
-}
-
-/// Minutes studied in each of the last weeks, oldest first. The last one is this week.
-pub fn weeks<Tz: TimeZone>(sessions: &[StudySession], today: NaiveDate, tz: &Tz) -> Vec<Week> {
-    let monday = |d: NaiveDate| d - Duration::days(d.weekday().num_days_from_monday() as i64);
-    let mut out: Vec<Week> = (0..WEEKS)
-        .rev()
-        .map(|w| Week {
-            from: monday(today) - Duration::weeks(w),
-            minutes: 0,
-        })
-        .collect();
-    for s in sessions {
-        let week = monday(s.started.with_timezone(tz).date_naive());
-        if let Some(w) = out.iter_mut().find(|w| w.from == week) {
-            w.minutes += s.minutes;
-        }
-    }
-    out
-}
-
-/// The first day `weeks` needs sessions for.
-pub fn weeks_since(now: DateTime<Utc>) -> DateTime<Utc> {
-    now - Duration::weeks(WEEKS + 1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,7 +384,7 @@ mod tests {
         add(&db, "CS 101/Heaps", 1, "a")?;
         add(&db, "Algebra", 1, "groups")?;
         add(&db, "Algebra", 2, "rings??")?;
-        let c = courses(&db, &[], day())?;
+        let c = courses(&db, day())?;
         assert_eq!(c.len(), 2);
         assert!(c.iter().all(|c| c.learning == 1 && c.percent == 0));
 
@@ -475,7 +400,7 @@ mod tests {
                 },
             )?;
         }
-        let c = courses(&db, &[], day())?;
+        let c = courses(&db, day())?;
         let algebra = c.iter().find(|c| c.course == "Algebra").unwrap();
         assert_eq!((algebra.lessons.len(), algebra.percent), (2, 50));
         assert_eq!(algebra.lessons[0].weak_pages, 0);
@@ -491,7 +416,7 @@ mod tests {
         add(&db, "S2/math/notes", 1, "b")?;
         // What the lesson screen sends when a status is clicked.
         let mark = |notebook: &str, status: &str| -> Result<()> {
-            let courses = courses(&db, &[], day())?;
+            let courses = courses(&db, day())?;
             let l = courses[0]
                 .lessons
                 .iter()
@@ -508,7 +433,7 @@ mod tests {
         };
         mark("S1/Math/Notes", "learned")?;
         mark("S2/math/notes", "planned")?;
-        let c = courses(&db, &[], day())?;
+        let c = courses(&db, day())?;
         let status: Vec<_> = c[0]
             .lessons
             .iter()
@@ -531,11 +456,11 @@ mod tests {
                 ..input("CS 101", "Tries")
             },
         )?;
-        let c = courses(&db, &[], day())?;
+        let c = courses(&db, day())?;
         assert_eq!(c[0].lessons[0].status, "planned");
         assert!(c[0].lessons[0].late);
         add(&db, "CS 101/tries", 1, "prefix tree")?;
-        let c = courses(&db, &[], day())?;
+        let c = courses(&db, day())?;
         assert_eq!(c[0].lessons.len(), 1);
         assert_eq!(c[0].lessons[0].status, "learning");
         // Changing one thing keeps the rest.
@@ -546,22 +471,10 @@ mod tests {
                 ..input("cs 101", "tries")
             },
         )?;
-        let l = &courses(&db, &[], day())?[0].lessons[0];
+        let l = &courses(&db, day())?[0].lessons[0];
         assert_eq!(l.due.as_deref(), Some("2026-03-10"));
         assert_eq!(l.notebook.as_deref(), Some("CS 101/tries"));
         assert!(!l.late);
-        Ok(())
-    }
-
-    #[test]
-    fn editing_a_lesson_replaces_it() -> Result<()> {
-        let db = Db::open_in_memory()?;
-        put(&db, None, &input("CS 101", "Tries"))?;
-        assert!(put(&db, None, &input("cs 101", "tries")).is_err(), "taken");
-        let id = db.saved_lessons()?[0].id;
-        put(&db, Some(id), &input("CS 101", "Prefix trees"))?;
-        let saved = db.saved_lessons()?;
-        assert_eq!((saved.len(), saved[0].title.as_str()), (1, "Prefix trees"));
         Ok(())
     }
 
@@ -583,25 +496,5 @@ mod tests {
         assert!(bad(&|i| i.notebook = Some("heaps".into())), "two match");
         assert!(!bad(&|i| i.notebook = Some("b/heaps".into())));
         Ok(())
-    }
-
-    #[test]
-    fn adds_up_weeks() {
-        let at = |d| Utc.with_ymd_and_hms(2026, 3, d, 12, 0, 0).unwrap();
-        let session = |d, minutes| StudySession {
-            notebook: "n".into(),
-            started: at(d),
-            ended: at(d),
-            minutes,
-            pages_touched: 1,
-        };
-        // March 9 2026 is a Monday.
-        let w = weeks(
-            &[session(8, 5), session(9, 20), session(11, 10)],
-            day(),
-            &Utc,
-        );
-        assert_eq!(w.len(), 12);
-        assert_eq!((w[10].minutes, w[11].minutes), (5, 30));
     }
 }

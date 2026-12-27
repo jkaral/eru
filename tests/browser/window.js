@@ -5,7 +5,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { start, open, fits, problem, report } = require('./watch');
 
 const eru = path.resolve(process.argv[2]);
-const SCREENS = ['dash', 'lessons', 'progress', 'review', 'agents', 'setup'];
+const SCREENS = ['dash', 'review', 'agents', 'setup'];
 const running = [], folders = [];
 
 // Start eru with its own settings and notes. Never touches the ones of whoever runs this.

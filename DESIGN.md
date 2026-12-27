@@ -20,9 +20,13 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
   Faint curved lines cover the page; tiles the cursor crosses turn a quarter and light up. It never covers words.
 - A background is one piece: it runs through every section without starting over.
 
+- **Three things, done exceptionally well** (Dec 2026): reading handwriting right, finding the right page, and reviewing what you're shaky on.
+  A new tool in the app has to make one of them better.
+
 ## Turned down
 - The garden behind the website and the dashboard (flowers, grass, butterflies): it started over in every section. Flowers, pots and grass
   stay where they were before it, such as the plants and the connect scene, and don't spread further.
+- The Lessons and Progress screens, study time, weekly goals, streaks and chat counts. eru sees when notes change, not how long someone studied.
 - Flat photo tiles behind the notes window at the top of the website.
 - Explaining text around the connect scene: the title, the scene and the button are enough.
 - The big "For homework", "For exam week" line that crossed itself out between two sections: it interrupted the page and added nothing.

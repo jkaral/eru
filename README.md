@@ -115,7 +115,7 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 
 | Tool | What your assistant gets |
 |---|---|
-| `get_study_overview` | One answer with recent study, courses and progress, dated lessons, reviews due and weak spots |
+| `get_study_overview` | One answer with what changed lately, your courses, dated lessons, reviews due and weak spots |
 | `search_notes` | Matching pages with highlighted excerpts, plus the page image for handwritten pages |
 | `read_notes` | The full text of a notebook or some of its pages, with page images when asked, or while their handwriting is still being read |
 | `list_notebooks` | Every notebook, its size and when it last changed |
@@ -124,24 +124,20 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 | `mark_reviewed` | Notes that you went over a notebook |
 | `save_reading` | Saves what a handwritten page says, after it read the page's picture |
 | `save_confidence` | Saves how well you knew a topic, from 0 to 100, after it quizzed you |
-| `get_recent_study_activity` | Study sessions per notebook (when, how long, pages touched) and notebooks you haven't reviewed lately |
+| `get_recent_study_activity` | Which notebooks changed and when, the pages touched, and notebooks you haven't reviewed lately |
 | `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:`, and topics you aren't sure of yet |
 
-When an app connects, eru also tells it which notebooks you worked on in the last week and which are due for review. Many apps connect once, when you open them.
+When an app connects, eru also tells it which notebooks that changed in the last week and which are due for review. Many apps connect once, when you open them.
 
-Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes`, `plan-my-week` and `set-up-my-lessons`.
+Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes` and `plan-my-week`.
 
-**AI Apps** counts your chats about your notes (look-ups less than 30 minutes apart are one chat), shows how sure you are of each shaky topic and how that changed since the first quiz, and lists what each app looked up. All of it stays on your computer. The scores are your AI app's own judgement of your answers.
+**AI Apps** lists what each app looked up in your notes. That list stays on your computer.
 
 ## What to look at next
 
 The first time eru opens, it asks what you are studying, which areas matter most and how you like to work: a little often, one catch-up a week, or exams coming up. **Review** uses that to rank your notebooks by how long you haven't opened them: 3 days, a week, 2 weeks, a month or 2 months. Areas that matter most and topics you were shaky on come back sooner. Change your answers any time in **Settings → How you learn**.
 
-## Lessons and progress
-
-Every notebook starts out as a lesson in its course (the folder it is in). Mark lessons as learned, give them dates, plan ones you have no notes for yet, or split a long notebook into lessons by page. You can also ask your AI app to do it: "Split my Algorithms notebook into lessons and save them in eru." A planned lesson starts by itself when a notebook with its name turns up in that course.
-
-**Progress** shows how much of each course you have learned, your study time per week against your goal, and when you study.
+It also shows your weak spots, with a button that opens the page you wrote. After an AI app has quizzed you, it shows how sure you were of each topic and how that changed since the first quiz. Those scores are the AI app's own judgement of your answers.
 
 ## Google Drive sign-in
 
@@ -166,7 +162,7 @@ note app → Google Drive (or a synced folder) → eru (watch) → SQLite on you
 ```
 
 - PDF pages are rendered to images (pure Rust, no extra software). Pages with little or no typed text are treated as handwritten and read by the reader above.
-- Each page's text and image are fingerprinted. A changed fingerprint counts as a revision, and every change is logged with a time. Study sessions and weak spots come from that history.
+- Each page's text and image are fingerprinted. A changed fingerprint counts as a revision, and every change is logged with a time. The review list and weak spots come from that history.
 - Several AI apps can run eru at once: only one of them indexes, the others just answer.
 
 ## Build from source
@@ -178,10 +174,10 @@ cargo install --git https://github.com/jkaral/eru
 ## Roadmap
 
 - [x] Markdown and typed PDFs, keyword search, revision tracking
-- [x] Study sessions, neglected notebooks, weak spots
+- [x] Recent changes, neglected notebooks, weak spots
 - [x] Handwriting via Apple Vision or Ollama, page images returned to the assistant
 - [x] `eru connect` for Claude Desktop, ChatGPT desktop, Cursor, Claude Code and VS Code; prebuilt downloads
-- [x] Lesson and progress trackers, and a list of what AI apps looked up
+- [x] A list of what AI apps looked up
 - [x] `eru setup`: finds note folders, connects apps, first index
 - [x] Google Drive direct download (no Drive app needed)
 - [ ] Ship eru with its own Google sign-in key

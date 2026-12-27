@@ -1,22 +1,20 @@
 //! eru's window: a small local web page (setup, study stats, search) served on this computer
 //! only. Later the same page becomes the desktop app's window.
 
-use std::collections::{BTreeSet, HashMap};
 use std::net::TcpListener;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
-use chrono::{Datelike, Duration, Local, Timelike, Utc};
+use chrono::{Duration, Local, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::config::{Area, Config, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
-use crate::lessons::{self, LessonInput};
-use crate::{connect, detect, drive, embed, ingest, reader, review, setup, watch};
+use crate::{connect, detect, drive, embed, ingest, lessons, reader, review, setup, watch};
 
 const PAGE: &str = include_str!("ui.html");
 /// Inter, kept inside eru so the page never loads anything from the internet.
@@ -311,20 +309,15 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         }
         ("GET", "/api/state") => state(),
         ("GET", "/api/notebooks") => notebooks(),
-        ("GET", "/api/stats") => stats(param(query, "days").parse().unwrap_or(7)),
+        ("GET", "/api/stats") => stats(),
         ("GET", "/api/search") => search(&param(query, "q")),
         ("GET", "/api/calls") => calls(),
-        ("GET", "/api/progress") => progress(),
         ("POST", "/api/folders/add") => edit_folders(body, true),
         ("POST", "/api/folders/remove") => edit_folders(body, false),
         ("POST", "/api/connect") => connect_app(body),
         ("POST", "/api/disconnect") => disconnect_app(body),
         ("POST", "/api/check") => check_app(body),
         ("POST", "/api/calls/clear") => clear_calls(),
-        ("POST", "/api/lessons/save") => save_lesson(body),
-        ("POST", "/api/lessons/put") => put_lesson(body),
-        ("POST", "/api/lessons/delete") => delete_lesson(body),
-        ("POST", "/api/goal") => set_goal(body),
         ("POST", "/api/index") => start_index(),
         ("POST", "/api/index/now") => read_now(body),
         ("POST", "/api/always-on") => set_always_on(body),
@@ -428,7 +421,6 @@ fn state() -> Result<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "name": cfg.name,
         "plan": cfg.plan,
-        "goal": cfg.weekly_goal_minutes,
         // False for the first moment, until the note folders and apps have been looked for.
         "looked": slow.is_some(),
         "folders": cfg.folders,
@@ -473,94 +465,34 @@ fn progress_of(d: &Mutex<Download>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// About how many bars the study graph has. Many thin bars show the rhythm of a whole year.
-const BARS: i64 = 120;
-
-fn stats(days: i64) -> Result<Value> {
-    let days = days.clamp(1, 3650);
+/// What is due, what is shaky, and what was left alone.
+fn stats() -> Result<Value> {
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
     let now = Utc::now();
-    let today = Local::now().date_naive();
-    // The range covers whole days, ending today. The same length before it is for comparison.
-    let first_day = today - Duration::days(days - 1);
-    let (mut sessions, mut before) = (vec![], 0);
-    for s in db.sessions(now - Duration::days(days * 2 + 1), cfg.session_gap_minutes)? {
-        let day = s.started.with_timezone(&Local).date_naive();
-        if day >= first_day {
-            sessions.push(s);
-        } else if day >= first_day - Duration::days(days) {
-            before += s.minutes;
-        }
-    }
-
-    // A week gets a bar for every 2 hours, longer ranges one for every day or few days.
-    let hours = if days <= 7 {
-        2
-    } else {
-        24 * (days as u64).div_ceil(BARS as u64) as i64
-    };
-    let count = (days * 24 + hours - 1) / hours;
-    let mut bars = vec![0i64; count as usize];
-    // Study heat: weekday (Mon = 0) by hour of day.
-    let mut heat = vec![vec![0i64; 24]; 7];
-    let mut by_notebook: HashMap<&str, i64> = HashMap::new();
-    for s in &sessions {
-        *by_notebook.entry(&s.notebook).or_default() += s.minutes;
-        let local = s.started.with_timezone(&Local);
-        let hour = (local.date_naive() - first_day).num_days() * 24 + local.hour() as i64;
-        bars[((hour / hours).max(0) as usize).min(count as usize - 1)] += s.minutes;
-        heat[local.weekday().num_days_from_monday() as usize][local.hour() as usize] += s.minutes;
-    }
-    let bars: Vec<Value> = bars
-        .into_iter()
-        .enumerate()
-        .map(|(i, minutes)| {
-            let from = first_day.and_time(Default::default()) + Duration::hours(i as i64 * hours);
-            json!({ "from": from.format("%Y-%m-%dT%H:%M").to_string(), "minutes": minutes })
+    let courses = lessons::courses(&db, Local::now().date_naive())?;
+    let review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
+    // Scores count here also when their notebook is outside the areas studied now.
+    let all = review::overview(&db, &Plan::default(), &courses, now, &Local)?;
+    let (marked, revised) = review.weak_counts();
+    let weak_spots: Vec<Value> = review
+        .weak_spots
+        .iter()
+        .take(30)
+        .map(|w| {
+            let mut spot = json!(w);
+            spot["image"] = json!(image_url(w.spot.image_path.clone()));
+            spot
         })
         .collect();
-
-    let mut top: Vec<_> = by_notebook.into_iter().collect();
-    top.sort_by_key(|&(name, minutes)| (-minutes, name));
-    let top: Vec<Value> = top
-        .iter()
-        .take(10)
-        .map(|(name, minutes)| json!({ "notebook": name, "minutes": minutes }))
-        .collect();
-
-    let times = db.study_times()?;
-    let studied: BTreeSet<_> = times
-        .iter()
-        .map(|(_, at)| at.with_timezone(&Local).date_naive())
-        .collect();
-    let (streak, best) = db::streak(&studied, today);
-    let review = review::overview(
-        &db,
-        &cfg.plan,
-        &lessons::courses(&db, &[], today)?,
-        now,
-        &Local,
-    )?;
-    let (marked, revised) = review.weak_counts();
-    let minutes = sessions.iter().map(|s| s.minutes).sum::<i64>();
     Ok(json!({
-        "days": days,
-        "minutes": minutes,
-        // Percent change against the period before; null when there is nothing to compare with.
-        "change": (before > 0).then(|| (minutes - before) as f64 * 100.0 / before as f64),
-        "bar_hours": hours,
-        "bars": bars,
-        "heat": heat,
-        "top_notebooks": top,
-        "session_count": sessions.len(),
-        "sessions": sessions.iter().take(100).collect::<Vec<_>>(),
         "pages_added": db.pages_added(now - Duration::days(30))?,
-        "streak": { "days": streak, "best": best },
         "due": review.due(),
         "weak": { "marked": marked, "revised": revised },
-        "weak_spots": review.weak_spots.iter().take(30).collect::<Vec<_>>(),
+        "weak_spots": weak_spots,
         "review": { "areas": review.areas, "items": review.items },
+        "confidence": all.confidence,
+        "topics": all.topics.iter().take(50).collect::<Vec<_>>(),
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
     }))
 }
@@ -677,75 +609,14 @@ fn check_app(body: &str) -> Result<Value> {
 
 fn calls() -> Result<Value> {
     let db = Db::open(&config()?.db_path())?;
-    let courses = lessons::courses(&db, &[], Local::now().date_naive())?;
-    // Everything an AI app went over counts here, also outside the areas studied now.
-    let o = review::overview(&db, &Plan::default(), &courses, Utc::now(), &Local)?;
     Ok(json!({
         "calls": db.agent_calls(100)?,
         "chats": db.chats()?,
-        "confidence": o.confidence,
-        "topics": o.topics.iter().take(50).collect::<Vec<_>>(),
     }))
 }
 
 fn clear_calls() -> Result<Value> {
     Db::open(&config()?.db_path())?.clear_agent_calls()?;
-    Ok(json!({ "ok": true }))
-}
-
-/// Courses, lessons and weekly study time.
-fn progress() -> Result<Value> {
-    let cfg = config()?;
-    let db = Db::open(&cfg.db_path())?;
-    let (now, today) = (Utc::now(), Local::now().date_naive());
-    let sessions = db.sessions(lessons::weeks_since(now), cfg.session_gap_minutes)?;
-    let month = db.sessions(now - Duration::days(30), cfg.session_gap_minutes)?;
-    Ok(json!({
-        "goal": cfg.weekly_goal_minutes,
-        "weeks": lessons::weeks(&sessions, today, &Local),
-        "courses": lessons::courses(&db, &month, today)?,
-    }))
-}
-
-fn save_lesson(body: &str) -> Result<Value> {
-    let arg: LessonInput = serde_json::from_str(body)?;
-    lessons::save(&Db::open(&config()?.db_path())?, &arg)?;
-    Ok(json!({ "ok": true }))
-}
-
-#[derive(Deserialize)]
-struct PutArg {
-    id: Option<i64>,
-    #[serde(flatten)]
-    lesson: LessonInput,
-}
-
-fn put_lesson(body: &str) -> Result<Value> {
-    let arg: PutArg = serde_json::from_str(body)?;
-    lessons::put(&Db::open(&config()?.db_path())?, arg.id, &arg.lesson)?;
-    Ok(json!({ "ok": true }))
-}
-
-#[derive(Deserialize)]
-struct IdArg {
-    id: i64,
-}
-
-fn delete_lesson(body: &str) -> Result<Value> {
-    let arg: IdArg = serde_json::from_str(body)?;
-    Db::open(&config()?.db_path())?.delete_lesson(arg.id)?;
-    Ok(json!({ "ok": true }))
-}
-
-#[derive(Deserialize)]
-struct GoalArg {
-    minutes: i64,
-}
-
-fn set_goal(body: &str) -> Result<Value> {
-    let arg: GoalArg = serde_json::from_str(body)?;
-    // A week has 168 hours.
-    change_config(|cfg| cfg.weekly_goal_minutes = arg.minutes.clamp(0, 168 * 60))?;
     Ok(json!({ "ok": true }))
 }
 
@@ -756,8 +627,6 @@ const LONGEST_NAME: usize = 255;
 struct PlanArg {
     style: Style,
     areas: Vec<Area>,
-    #[serde(default)]
-    minutes: Option<i64>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -785,9 +654,6 @@ fn set_plan(body: &str) -> Result<Value> {
             style: arg.style,
             areas,
         };
-        if let Some(m) = arg.minutes {
-            cfg.weekly_goal_minutes = m.clamp(0, 168 * 60);
-        }
         if let Some(n) = arg.name {
             cfg.name = n.trim().chars().take(40).collect();
         }

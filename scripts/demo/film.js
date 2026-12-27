@@ -1,4 +1,4 @@
-// Films eru's window with the demo notes and the made-up term from seed-history.js and seed-lessons.js. Every frame is stepped, so it is smooth on any computer.
+// Films eru's window with the demo notes and the made-up term from seed-history.js and seed-plan.js. Every frame is stepped, so it is smooth on any computer.
 // Usage: node scripts/demo/film.js <address of a running `eru ui`> <output folder> [width height]
 // Then turn the frames into videos with compose.js.
 const { chromium } = require('playwright');
@@ -43,16 +43,15 @@ const FPS = 24, W = +w || 1200, H = +h || 900;
   const scene = (caption) => scenes.push({ caption, from: n });
 
   await page.goto(url);
-  await page.waitForSelector('#graph .plot');
-  await page.selectOption('#range', '120'); // the made-up history covers one term
+  await page.waitForSelector('#dash .tiles');
   await page.waitForTimeout(400);
   await page.evaluate(() => document.activeElement.blur());
 
-  scene('See what you studied, and when');
+  scene('All your notebooks in one place');
   await hold(1);
-  const g = await page.locator('#graph .plot').boundingBox();
-  await move(g.x + g.width * 0.8, g.y + g.height * 0.9, 0.8);
-  await move(g.x + g.width * 0.956, g.y + g.height * 0.86, 1.6);
+  const g = await page.locator('#stack').boundingBox();
+  await move(g.x + g.width * 0.5, g.y + g.height * 0.3, 0.8);
+  await move(g.x + g.width * 0.7, g.y + g.height * 0.7, 1.6);
   await hold(0.5);
 
   scene('Search your own handwriting');

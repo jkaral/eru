@@ -281,7 +281,7 @@ fn an_ai_app_is_offered_every_tool_and_prompt() {
             "search_notes",
         ]
     );
-    assert_eq!(names("prompts/list", "prompts").len(), 4);
+    assert_eq!(names("prompts/list", "prompts").len(), 3);
 }
 
 #[test]

@@ -5,13 +5,15 @@ context AI apps can use over MCP, plus a study dashboard. Everything runs on the
 no cloud APIs (the owner's requirement). Rust, one binary, Windows/macOS/Linux.
 
 **Before changing how anything looks or reads, read `DESIGN.md`** (the owner's taste; it wins over general advice).
-The owner's plans are private and not in this repository. Never put plans, prices, rivals or the reasons for an order of work in code,
+The owner's plans are private and not in this repository. **Before planning or building anything, read the owner's plan** and build toward it. It is in the project's shared files, at `strategy/STRATEGY.md`, with one file per job in
+`strategy/issues/`. If a job doesn't fit the plan, say so before starting. If you can't open the plan, ask the owner; don't guess.
+Never put plans, prices, rivals or the reasons for an order of work in code,
 commits, issues or pull requests: say what a student would notice and how it was tested.
 `.agents/product-marketing.md` says who eru is for and why the website and dashboard are ordered as they are.
 
 ## Commands
 
-- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (first-run questions, dashboard, lessons, progress, review, AI apps, settings with the notebook list, search)
+- `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (first-run questions, dashboard, review, AI apps, settings with the notebook list, search)
 - `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
 - `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
 
@@ -39,14 +41,14 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `prep.rs`: makes the built-in reader fast: crops blank paper, sizes the image, stops the model when it loops.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
   Words the model gave less than an even chance get "[?]" behind them (`mark_unsure`), and AI apps are told what that means
-- `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Study sessions come from edit events.
+- `db.rs`: SQLite (pages, events, files, read_cache, FTS5). Sessions come from edit events and say when notes changed, never how long someone studied (a backup can bring in weeks of pages at once).
   A handwritten page counts as revised when its picture changes, not when it is read better.
   `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save, `asked` the opened pages to read next.
   Text an AI app saved is in `read_cache` with a reader called `ai:<app>`; it wins over every other reader. `kept` holds small notes between eru
   processes. The schema is prepared once per process
 - `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
   Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
-- `lessons.rs`: courses (folders), lessons (every notebook until the user splits it up) and weekly study time
+- `lessons.rs`: courses (folders) and lessons (every notebook until someone splits it up). The window has no screen for them: AI apps read and save them
 - `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. `whats_new` tells an app what
   changed when it connects. `save_reading` needs the id that came with the page's picture. Every call is
   noted in `agent_calls`, which the AI Apps screen shows
@@ -60,7 +62,6 @@ commits, issues or pull requests: say what a student would notice and how it was
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
   With `--app` it also tells the desktop app whether to stay and how eru is doing (`tell_app`), and `problems` lists what keeps notes from arriving.
-  Open lists are drawn by `drop()`, not by the system (`<select>` stays the real control), and close the way they open.
   The dashboard opens with `nowPanel()`: the first steps until an AI app has answered (`plan.settled` ends them), then the notebook to open next.
   Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
   the font is in `assets/`, icons are Lucide symbols at the bottom of the page
