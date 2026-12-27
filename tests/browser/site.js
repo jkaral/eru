@@ -22,7 +22,7 @@ const PAGES = { ...Object.fromEntries(fs.readdirSync(root).filter((f) => f.endsW
 const SCREENS = {
   computer: { viewport: { width: 1280, height: 800 } },
   wide: { viewport: { width: 1920, height: 1000 } },
-  phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' },
+  phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
 };
 
 (async () => {
@@ -41,23 +41,17 @@ const SCREENS = {
       // The logo is a picture that stands still, on every page.
       if (await page.evaluate(() => !document.querySelector('.brand svg') || document.querySelector('.brand').getAnimations({ subtree: true }).length)) problem(`${name}: the logo is missing or moves`);
       if (options.reducedMotion && await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length)) problem(`${name}: something moves although motion is turned off`);
-      // The top of the home page: the words stand on the wall, never over the books. Then try the parts people can press.
+      // The top of the home page: the title and the buttons stand above the knitted bands. Then try the parts people can press.
       if (file === 'index.html') {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-        await page.waitForTimeout(300);
-        const over = await page.evaluate(() => { const img = document.querySelector('.hero img').getBoundingClientRect(), title = document.querySelector('h1').getBoundingClientRect(); return innerWidth > 820 ? title.bottom > img.bottom - img.width * .285 : title.top < img.bottom; });
-        if (over) problem(`${name}: the title runs into the books`);
-        // The word "eru" moves and the notebook gets read, but only for people who don't mind motion.
-        const moving = () => page.evaluate(() => document.querySelector('.eru canvas')?.toDataURL());
-        const word = await moving();
-        if (options.reducedMotion) {
-          if (word || await page.locator('.reading').count()) problem(`${name}: the word or the notebook moves although motion is turned off`);
-          if (!await page.getByText('the thylakoids sit in stacks').isVisible()) problem(`${name}: the notebook has no answer`);
-        } else {
-          await page.waitForFunction((w) => document.querySelector('.eru canvas').toDataURL() !== w, word, { timeout: 5000 }).catch(() => problem(`${name}: the word eru stands still`));
-          await page.locator('.book').scrollIntoViewIfNeeded();
-          await page.waitForFunction(() => document.querySelector('.said') && document.querySelector('.marker path'), null, { timeout: 20000 }).catch(() => problem(`${name}: the notebook doesn't answer`));
-        }
+        await page.waitForFunction(() => document.querySelectorAll('.knitted').length === 2).catch(() => problem(`${name}: the titles aren't knitted`));
+        const gap = await page.evaluate(() => document.querySelector('.win').getBoundingClientRect().top - document.querySelector('.cta').getBoundingClientRect().bottom);
+        if (gap < 120) problem(`${name}: the buttons run into the knitted bands (${gap})`);
+        if (await page.locator('.bars canvas').count() !== 8) problem(`${name}: the bars aren't knitted`);
+        await page.locator('#qs button').nth(1).click();
+        await page.waitForFunction(() => document.querySelector('.ai').textContent.endsWith('on this page.') && document.querySelectorAll('.sheet i').length === 2, null, { timeout: 5000 }).catch(() => problem(`${name}: a question gets no answer, or its place isn't marked`));
+        const get = await page.locator('.hero [data-get]').getAttribute('href');
+        if (options.isMobile ? get !== '#download' : !get.includes('/releases/latest/download/')) problem(`${name}: the first button leads to ${get}`);
         await page.locator('#seg [data-os=mac]').click();
         if (!await page.locator('a[href$="eru-macos.dmg"]').isVisible() || await page.locator('a[href$="eru-windows-setup.exe"]').isVisible()) problem(`${name}: choosing Mac doesn't show the Mac download`);
         await page.locator('#s1').click();

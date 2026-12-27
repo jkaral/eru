@@ -17,10 +17,28 @@ use crate::http::{self, Request, Response};
 use crate::{connect, detect, drive, embed, ingest, lessons, reader, review, setup, watch};
 
 const PAGE: &str = include_str!("ui.html");
-/// Inter, kept inside eru so the page never loads anything from the internet.
-/// The turning tiles behind the dashboard, the same ones as on the website.
-const TILES: &str = include_str!("../site/tiles.js");
-const FONT: &[u8] = include_bytes!("../assets/inter-latin.woff2");
+/// Draws the knitted fabric. The website uses the same file.
+const KNIT: &str = include_str!("../site/knit.js");
+/// The type, kept inside eru so the page never loads anything from the internet. The two `-ext` files have the letters
+/// of languages such as Czech, Polish and Turkish.
+const TYPE: [(&str, &[u8]); 4] = [
+    (
+        "/text.woff2",
+        include_bytes!("../site/fonts/schibsted-grotesk.woff2"),
+    ),
+    (
+        "/text-ext.woff2",
+        include_bytes!("../assets/schibsted-grotesk-ext.woff2"),
+    ),
+    (
+        "/pixel.woff2",
+        include_bytes!("../site/fonts/jersey-10.woff2"),
+    ),
+    (
+        "/pixel-ext.woff2",
+        include_bytes!("../assets/jersey-10-ext.woff2"),
+    ),
+];
 
 #[derive(Default, Clone, serde::Serialize)]
 struct IndexState {
@@ -289,14 +307,15 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
                 )
                 .with("Cache-Control", "no-cache"));
         }
-        ("GET", "/inter.woff2") => {
-            return Ok(
-                Response::new(200, "font/woff2", FONT).with("Cache-Control", "max-age=31536000")
-            );
-        }
-        ("GET", "/tiles.js") => {
-            return Ok(Response::new(200, "text/javascript; charset=utf-8", TILES)
+        ("GET", "/knit.js") => {
+            return Ok(Response::new(200, "text/javascript; charset=utf-8", KNIT)
                 .with("Cache-Control", "no-cache"));
+        }
+        ("GET", path) if TYPE.iter().any(|(name, _)| *name == path) => {
+            let (_, bytes) = TYPE.iter().find(|(name, _)| *name == path).unwrap();
+            return Ok(
+                Response::new(200, "font/woff2", *bytes).with("Cache-Control", "max-age=86400")
+            );
         }
         ("GET", "/api/image") => {
             // Only serve page images eru made itself.
