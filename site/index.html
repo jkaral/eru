@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>eru</title>
 <meta name="description" content="eru reads your Goodnotes, Notability and Obsidian notes on your own computer, so the AI agents you use can look things up in them. Free for Windows, macOS and Linux.">
-<meta name="theme-color" content="#ffffff">
-<meta property="og:title" content="Your AI has never read your notes">
+<meta name="theme-color" content="#e0a07a">
+<meta property="og:title" content="Everything you wrote, ready when you ask">
 <meta property="og:description" content="eru reads your class notes on your own computer, so the AI agents you use can look things up in them.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jkaral.github.io/eru/">
@@ -14,85 +14,57 @@
 <meta property="og:image" content="https://jkaral.github.io/eru/img/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A page of handwritten notes about Dijkstra’s algorithm being read by eru">
+<meta property="og:image:alt" content="A shelf of cloth-bound notebooks, one for each subject, in evening light">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://jkaral.github.io/eru/">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/besley.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="down" viewBox="0 0 16 16"><path d="M8 2.500v10.500M3.800 9 8 13.200 12.200 9"/></symbol>
-  <symbol id="cal" viewBox="0 0 16 16"><path d="M2.500 4.500a1.500 1.500 0 0 1 1.500-1.500h8a1.500 1.500 0 0 1 1.500 1.500v7.500a1.500 1.500 0 0 1-1.500 1.500H4A1.500 1.500 0 0 1 2.500 12zM2.500 6.500h11M5.500 1.500v2.500M10.500 1.500v2.500"/></symbol>
   <symbol id="page" viewBox="0 0 16 16"><path d="M4 1.800h5l3.500 3.500v8.900H4zM9 1.800v3.500h3.500"/></symbol>
   <symbol id="find" viewBox="0 0 16 16"><path d="M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM10.300 10.300l3.400 3.400"/></symbol>
   <symbol id="tick" viewBox="0 0 16 16"><path d="M3 8.500l3.300 3.200L13 4.800"/></symbol>
-  <symbol id="plant4" viewBox="0 0 16 16"><path fill="#8b7355" d="M6 4h3v1h-3zM6 5h1v1h-1zM8 5h2v1h-2zM4 6h1v1h-1zM9 6h1v1h-1zM9 7h3v1h-3zM9 8h2v1h-2zM8 9h2v1h-2zM7 10h2v1h-2z"/><path fill="#f0782b" d="M4 5h2v1h-2zM3 6h1v1h-1zM12 6h1v1h-1zM3 7h1v1h-1zM13 7h1v1h-1zM2 8h2v1h-2zM13 8h2v1h-2z"/><path fill="#a4552e" d="M2 9h1v1h-1zM13 10h1v1h-1zM3 11h10v1h-10zM5 15h6v1h-6z"/><path fill="#c9713f" d="M3 12h10v1h-10zM4 13h8v1h-8zM4 14h8v1h-8z"/></symbol>
-  <symbol id="plant2" viewBox="0 0 16 16"><path fill="#9fd06a" d="M6 2h2v1h-2zM2 3h2v1h-2zM5 3h1v1h-1zM8 3h1v1h-1zM11 3h2v1h-2zM1 4h1v1h-1zM4 4h1v1h-1zM6 4h2v1h-2zM10 4h1v1h-1zM13 4h1v1h-1zM1 5h2v1h-2zM5 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM12 5h1v1h-1zM2 6h4v1h-4zM7 6h1v1h-1zM9 6h2v1h-2zM4 7h2v1h-2zM8 7h1v1h-1z"/><path fill="#f5c02e" d="M6 3h2v1h-2zM2 4h2v1h-2zM11 4h2v1h-2zM3 5h2v1h-2zM10 5h2v1h-2z"/><path fill="#11694a" d="M6 6h1v1h-1zM8 6h1v1h-1zM6 7h2v1h-2zM6 8h2v1h-2zM7 9h2v1h-2zM7 10h2v1h-2z"/><path fill="#a4552e" d="M3 11h10v1h-10zM5 15h6v1h-6z"/><path fill="#c9713f" d="M3 12h10v1h-10zM4 13h8v1h-8zM4 14h8v1h-8z"/></symbol>
-  <symbol id="plant1" viewBox="0 0 16 16"><path fill="#2f9e6b" d="M6 1h2v1h-2zM5 2h4v1h-4zM11 2h2v1h-2zM2 3h2v1h-2zM5 3h4v1h-4zM10 3h4v1h-4zM1 4h4v1h-4zM6 4h2v1h-2zM10 4h4v1h-4zM1 5h5v1h-5zM7 5h1v1h-1zM9 5h4v1h-4zM2 6h4v1h-4zM7 6h1v1h-1zM9 6h2v1h-2zM4 7h2v1h-2zM8 7h1v1h-1z"/><path fill="#11694a" d="M6 6h1v1h-1zM8 6h1v1h-1zM6 7h2v1h-2zM6 8h2v1h-2zM7 9h2v1h-2zM7 10h2v1h-2z"/><path fill="#a4552e" d="M3 11h10v1h-10zM5 15h6v1h-6z"/><path fill="#c9713f" d="M3 12h10v1h-10zM4 13h8v1h-8zM4 14h8v1h-8z"/></symbol>
-  <symbol id="plant0" viewBox="0 0 16 16"><path fill="#f7a8bd" d="M6 0h3v1h-3zM5 1h1v1h-1zM9 1h1v1h-1zM12 1h2v1h-2zM5 2h1v1h-1zM9 2h1v1h-1zM11 2h1v1h-1zM14 2h1v1h-1zM5 3h1v1h-1zM9 3h1v1h-1zM11 3h1v1h-1zM14 3h1v1h-1zM6 4h3v1h-3zM12 4h2v1h-2z"/><path fill="#d6315b" d="M6 1h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM6 3h3v1h-3z"/><path fill="#f5c02e" d="M7 2h1v1h-1zM12 2h2v1h-2zM12 3h2v1h-2z"/><path fill="#2f9e6b" d="M2 4h2v1h-2zM1 5h4v1h-4zM7 5h1v1h-1zM11 5h2v1h-2zM2 6h4v1h-4zM7 6h1v1h-1zM10 6h4v1h-4zM4 7h4v1h-4zM9 7h3v1h-3zM7 8h3v1h-3z"/><path fill="#11694a" d="M6 8h1v1h-1zM7 9h2v1h-2zM7 10h2v1h-2z"/><path fill="#a4552e" d="M3 11h10v1h-10zM5 15h6v1h-6z"/><path fill="#c9713f" d="M3 12h10v1h-10zM4 13h8v1h-8zM4 14h8v1h-8z"/></symbol>
-  <symbol id="px-pen" viewBox="0 0 16 16"><path fill="#d6315b" d="M12 1h2v1h-2zM11 2h4v1h-4zM11 3h4v1h-4zM12 4h2v1h-2z"/><path fill="#d5d6e0" d="M10 3h1v1h-1zM11 4h1v1h-1zM12 5h1v1h-1z"/><path fill="#f5c02e" d="M9 4h2v1h-2zM8 5h4v1h-4zM7 6h4v1h-4zM6 7h4v1h-4zM5 8h4v1h-4zM4 9h4v1h-4zM4 10h3v1h-3zM5 11h1v1h-1z"/><path fill="#f0782b" d="M11 6h1v1h-1zM10 7h1v1h-1zM9 8h1v1h-1zM8 9h1v1h-1zM7 10h1v1h-1zM6 11h1v1h-1z"/><path fill="#8b7355" d="M3 10h1v1h-1zM3 11h2v1h-2zM3 12h3v1h-3z"/><path fill="#0a0b10" d="M2 12h1v1h-1zM2 13h2v1h-2z"/><path fill="#1650d2" d="M1 15h10v1h-10z"/></symbol>
-  <symbol id="px-laptop" viewBox="0 0 16 16"><path fill="#0a2a8c" d="M2 2h12v1h-12zM2 3h1v1h-1zM13 3h1v1h-1zM2 4h1v1h-1zM13 4h1v1h-1zM2 5h1v1h-1zM13 5h1v1h-1zM2 6h1v1h-1zM13 6h1v1h-1zM2 7h1v1h-1zM13 7h1v1h-1zM2 8h1v1h-1zM13 8h1v1h-1zM2 9h1v1h-1zM13 9h1v1h-1zM2 10h12v1h-12z"/><path fill="#1650d2" d="M3 3h10v1h-10zM3 4h1v1h-1zM6 4h7v1h-7zM3 5h10v1h-10zM3 6h1v1h-1zM9 6h4v1h-4zM3 7h10v1h-10zM3 8h1v1h-1zM11 8h2v1h-2zM3 9h10v1h-10z"/><path fill="#8fb0fa" d="M4 4h2v1h-2z"/><path fill="#ffffff" d="M4 6h5v1h-5zM4 8h7v1h-7z"/><path fill="#d5d6e0" d="M1 11h14v1h-14z"/><path fill="#8b8e9b" d="M0 12h16v1h-16z"/></symbol>
   <symbol id="px-pe" viewBox="0 0 16 16"><path fill="currentColor" d="M7 1h6v1h-6zM6 2h8v1h-8zM4 3h11v1h-11zM3 4h6v1h-6zM11 4h5v1h-5zM2 5h5v1h-5zM13 5h3v1h-3zM2 6h4v1h-4zM13 6h3v1h-3zM1 7h4v1h-4zM13 7h3v1h-3zM1 8h15v1h-15zM1 9h15v1h-15zM0 10h15v1h-15zM0 11h4v1h-4zM12 11h1v1h-1zM0 12h4v1h-4zM10 12h4v1h-4zM1 13h13v1h-13zM1 14h11v1h-11zM3 15h7v1h-7z"/></symbol>
 </svg>
 
-<header class="nav" id="nav"><div>
+<header class="nav clear" id="nav"><div>
   <a class="brand" href="#top" aria-label="eru, back to top"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg></a>
   <nav aria-label="Main"><a href="#why">Why eru</a><a href="#how">What it does</a><a href="#connect">Try it</a><a href="#questions">Questions</a></nav>
-  <span class="ends"><a class="pill quiet" href="#download">Download</a></span>
+  <span class="ends"><a class="pill" href="#download">Download</a></span>
 </div></header>
 
-<div id="tiles" aria-hidden="true"></div>
 <main id="main">
-<div class="travel" id="top">
-  <section class="hero">
-    <div class="say">
-      <h1>Your AI has never read your notes</h1>
-      <p>So it answers like a textbook. eru reads your handwriting <br>on your own computer, and lets your AI apps answer <br>from what you wrote in class.</p>
+<section class="hero" id="top">
+  <img src="img/shelf.webp" srcset="img/shelf-small.webp 1280w, img/shelf.webp 2560w" sizes="(max-width: 820px) 170vw, max(100vw, 160vh)" width="2560" height="1600" alt="" fetchpriority="high">
+  <div class="say">
+    <h1>Everything you wrote, ready when you ask</h1>
+    <div>
+      <p>eru reads your handwriting on your own computer, so your AI apps can answer from what you wrote in class.</p>
       <a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
       <small>Windows, macOS and Linux. No account. Open source.</small>
     </div>
-  </section>
+  </div>
+</section>
 
-  <section class="ledger" id="why">
+<section class="why" id="why">
+  <div class="two">
     <div>
-      <h2>You took the notes. Get something back for it.</h2>
-      <ul>
-        <li><svg class="px"><use href="#px-pen"/></svg><span><b>Answers in your words.</b> Your handwriting, sketches and diagrams, not a generic explanation</span></li>
-        <li><svg class="px"><use href="#plant1"/></svg><span><b>Nothing left to wilt.</b> eru tells you which notebook you haven’t opened for too long</span></li>
-        <li><svg class="px"><use href="#px-laptop"/></svg><span><b>Your notes stay yours.</b> eru runs on your computer and never changes your files</span></li>
-      </ul>
+      <h2>It read your notebook. Even the drawings</h2>
+      <div class="talk"><p class="me">Why did I write that grana are stacks?</p><div class="it"><p>In your drawing the thylakoids sit in stacks, and you wrote “stacks = grana” next to them. The light reactions happen there.</p><cite>From Biology, Photosynthesis, page 3</cite></div></div>
     </div>
-  </section>
-
-  <div class="rail" aria-hidden="true"><div class="float" id="float">
-    <div class="win">
-      <span class="dots"><i></i><i></i><i></i></span>
-      <h3>Graph algorithms</h3>
-      <span class="chips"><span><svg><use href="#cal"/></svg>Today</span><span><svg><use href="#page"/></svg>Page 3</span></span>
-      <div class="sheet">
-        <div class="hand">
-          <p>Dijkstra: shortest path</p>
-          <p>start = 0, all the others = ∞</p>
-          <p>always take the closest node</p>
-          <svg viewBox="0 0 330 120"><g fill="none" stroke="#1b2f75" stroke-width="2" stroke-linecap="round"><path d="M40 62c-9-14 8-27 22-19 15 8 9 30-7 30-9 0-13-5-15-11zM151 26c-8-13 8-25 21-18 15 8 8 28-7 28-8 0-12-4-14-10zM154 102c-8-13 8-25 21-18 15 8 8 28-7 28-8 0-12-4-14-10zM268 63c-8-13 8-25 21-18 15 8 8 28-7 28-8 0-12-4-14-10zM70 47c25-9 50-18 78-24M70 68c27 10 52 20 80 26M178 26c30 8 58 18 88 30M181 95c30-6 58-15 86-26M163 38c1 14 2 28 2 43"/></g><g fill="#c23b3b"><text x="99" y="26">4</text><text x="99" y="98">1</text><text x="225" y="33">2</text><text x="225" y="99">7</text><text x="171" y="65">2</text></g><g fill="#1b2f75"><text x="47" y="65">A</text><text x="158" y="29">B</text><text x="161" y="105">C</text><text x="275" y="66">D</text></g></svg>
-          <p class="red">?? why no negatives</p>
-        </div>
-        <div class="typed">
-          <p><b>Dijkstra: shortest path</b></p>
-          <p>start = 0, all the others = ∞</p>
-          <p>Always take the closest node</p>
-          <p class="fig"><b>Diagram</b><br>A→B 4, A→C 1, B→C 2<br>B→D 2, C→D 7</p>
-          <p><mark>Weak spot</mark> ?? why no negatives</p>
-        </div>
-        <div class="reading"><span class="load"><svg class="ray" viewBox="0 0 16 16"><path d="M8 1.500v2.700M12.600 3.400l-1.900 1.900M14.500 8h-2.700M12.600 12.600l-1.900-1.900M8 14.500v-2.700M3.400 12.600l1.900-1.900M1.500 8h2.700M3.400 3.400l1.900 1.900"/></svg><b>Reading handwriting</b></span></div>
-      </div>
-    </div>
-    <div class="phone"><span>Explain Dijkstra the way I wrote it</span><div><small><svg><use href="#find"/></svg>Found in your notes</small><p>You start at A with 0 and always take the closest node next. From A, that’s C.</p><em>Graph algorithms, p. 3</em></div></div>
-  </div></div>
-</div>
+    <img class="pic" src="img/notebook.webp" width="1600" height="1000" loading="lazy" alt="An open notebook with handwritten notes on photosynthesis and a labelled drawing of a chloroplast">
+  </div>
+  <h2>You took the notes. Get something back for it.</h2>
+  <ul class="three">
+    <li><h3>In your own words</h3><p>Your handwriting, sketches and diagrams, not a generic explanation.</p></li>
+    <li><h3>Nothing left behind</h3><p>eru tells you which notebook you haven’t opened for too long.</p></li>
+    <li><h3>Yours alone</h3><p>eru runs on your computer and never changes your files.</p></li>
+  </ul>
+</section>
 
 <section class="apps">
   <h2>Fits the apps you already use</h2>
@@ -110,39 +82,40 @@
       <article id="write">
         <h3>Take notes the way you do now</h3>
         <p>Keep your iPad, your note app and your handwriting. Your app backs up to a folder, and eru picks up new and changed pages from there.</p>
-        <div class="scene alps"><div class="win crop"><span class="dots"><i></i><i></i><i></i></span><h3>Cell respiration</h3><span class="chips"><span><svg><use href="#cal"/></svg>Today</span><span><svg><use href="#page"/></svg>4 pages</span></span><div class="hand"><p>glucose + O₂ → CO₂ + H₂O + ATP</p><p>1. glycolysis (cytoplasm)</p><p>2. Krebs cycle</p><p>3. electron transport ← most ATP!</p></div></div>
-        <div class="toast"><i><svg><use href="#page"/></svg></i><span><b>New page read</b>Biology, Cell respiration, page 4</span><svg class="ok"><use href="#tick"/></svg></div></div>
+        <div class="scene desk"><div class="toast"><i><svg><use href="#page"/></svg></i><span><b>New page read</b>Biology, Photosynthesis, page 3</span><svg class="ok"><use href="#tick"/></svg></div></div>
       </article>
       <article id="ask">
         <h3>Ask, and get your own notes back</h3>
         <p>Your assistant searches your notes before it answers. When the best match is handwritten it gets the picture too, so it sees your drawing as you drew it.</p>
-        <div class="scene lake"><div class="win crop chat"><p class="me">What did I write about why WW1 started?</p>
-          <details class="call" open><summary><svg><use href="#find"/></svg><code>search_notes</code><span>2 pages found</span><svg class="ok"><use href="#tick"/></svg></summary><div><span class="thumb"><u>M.A.I.N.</u><u>militarism</u><u>alliances</u></span><p><b>World War One, page 2</b>“M.A.I.N. = <mark>militarism, alliances</mark>, imperialism, nationalism”</p></div></details>
+        <div class="scene plain"><div class="card chat"><p class="me">What did I write about why WW1 started?</p>
+          <details class="call" open><summary><svg><use href="#find"/></svg><code>search_notes</code><span>2 pages found</span><svg class="ok"><use href="#tick"/></svg></summary><div><p><b>World War One, page 2</b>“M.A.I.N. = <mark>militarism, alliances</mark>, imperialism, nationalism”</p></div></details>
           <p class="ai">Your notes use M.A.I.N.: militarism, alliances, imperialism and nationalism. You marked alliances with ??, so let’s start there.</p></div></div>
       </article>
       <article id="review">
         <h3>See what you haven’t looked at</h3>
-        <p>Tell eru what you’re studying, and whether you like a little often, one catch-up a week, or have exams coming. It ranks your notebooks by how long you’ve left them. Each has a plant that wilts until you come back.</p>
-        <div class="scene dusk"><div class="win crop due"><span class="dots"><i></i><i></i><i></i></span><h3>What to look at next</h3><ul><li><svg class="plant"><use href="#plant4"/></svg><span><b>Hamlet essay</b>34 days ago</span><em>4 days late</em></li><li><svg class="plant"><use href="#plant2"/></svg><span><b>Calculus II</b>9 days ago</span><em>2 days late</em></li><li><svg class="plant"><use href="#plant1"/></svg><span><b>Supply and demand</b>3 days ago</span><em class="blue">Due today</em></li><li><svg class="plant"><use href="#plant0"/></svg><span><b>Red-black trees</b>Yesterday</span><em class="gray">64% sure</em></li></ul></div></div>
+        <p>Tell eru what you’re studying, and whether you like a little often, one catch-up a week, or have exams coming. It ranks your notebooks by how long you’ve left them.</p>
+        <div class="scene covers"><div class="card due"><h4>What to look at next</h4><ul><li><i style="--c:#d98f86"></i><span><b>Literature</b>34 days ago</span><em>4 days late</em></li><li><i style="--c:#e0a234"></i><span><b>Maths</b>9 days ago</span><em>2 days late</em></li><li><i style="--c:#6b7a43"></i><span><b>Economics</b>3 days ago</span><em class="now">Due today</em></li><li><i style="--c:#2f4a6d"></i><span><b>Chemistry</b>Yesterday</span><em class="fine">64% sure</em></li></ul></div></div>
       </article>
     </div>
   </div>
 </section>
 
-<section class="paper" id="connect"><div>
-  <h2>One click to connect your AI app</h2>
-  <div class="beam" id="beam"><canvas aria-hidden="true"></canvas>
-    <ul aria-label="Note apps"><li><button type="button"><img src="img/logos/goodnotes.webp" alt="" width="24" height="24">Goodnotes</button></li><li><button type="button"><img src="img/logos/notability.svg" alt="" width="24" height="24">Notability</button></li><li><button type="button"><img src="img/logos/obsidian.svg" alt="" width="24" height="24">Obsidian</button></li></ul>
-    <b class="mark"><svg class="px"><use href="#px-pe"/></svg><span class="vh">eru</span></b>
-    <ul aria-label="AI apps"><li><button type="button" aria-pressed="false"><img src="img/logos/claude.svg" alt="" width="24" height="24">Claude Desktop</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/openai.svg" alt="" width="24" height="24">ChatGPT desktop</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/cursor.svg" alt="" width="24" height="24">Cursor</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/claude.svg" alt="" width="24" height="24">Claude Code</button></li><li><button type="button" aria-pressed="false"><img src="img/logos/visualstudiocode.svg" alt="" width="24" height="24">VS Code</button></li></ul>
-    <svg class="px hand-px" viewBox="0 0 12 14" aria-hidden="true"><path fill="#0a2a8c" d="M4 0h2v1h-2zM3 1h1v1h-1zM6 1h1v1h-1zM3 2h1v1h-1zM6 2h1v1h-1zM3 3h1v1h-1zM6 3h1v1h-1zM3 4h1v1h-1zM6 4h3v1h-3zM3 5h1v1h-1zM6 5h1v1h-1zM9 5h2v1h-2zM1 6h3v1h-3zM6 6h1v1h-1zM9 6h1v1h-1zM11 6h1v1h-1zM0 7h1v1h-1zM3 7h1v1h-1zM11 7h1v1h-1zM0 8h1v1h-1zM3 8h1v1h-1zM11 8h1v1h-1zM1 9h1v1h-1zM11 9h1v1h-1zM1 10h1v1h-1zM11 10h1v1h-1zM2 11h1v1h-1zM10 11h1v1h-1zM2 12h1v1h-1zM10 12h1v1h-1zM3 13h7v1h-7z"/><path fill="#ffffff" d="M4 1h2v1h-2zM4 2h2v1h-2zM4 3h2v1h-2zM4 4h2v1h-2zM4 5h2v1h-2zM7 5h2v1h-2zM4 6h2v1h-2zM7 6h2v1h-2zM10 6h1v1h-1zM1 7h2v1h-2zM4 7h7v1h-7zM1 8h2v1h-2zM4 8h7v1h-7zM2 9h9v1h-9zM2 10h9v1h-9zM3 11h7v1h-7zM3 12h7v1h-7z"/></svg></div>
-  <p class="vh" id="said" role="status">Press an AI app to plug it in. Press a note app to send a page.</p>
-  <div class="next"><a class="pill big" href="#download">Get eru for free <svg><use href="#down"/></svg></a></div>
-</div></section>
+<section class="connect" id="connect">
+  <div class="two">
+    <div><h2>One click to connect your AI app</h2><p class="lead">It works like this in eru. Try one.</p><a class="pill big" href="#download">Get eru for free <svg><use href="#down"/></svg></a></div>
+    <div class="card"><ul id="link">
+      <li><img src="img/logos/claude.svg" alt="" width="28" height="28"><b>Claude Desktop</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect Claude Desktop"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
+      <li><img src="img/logos/openai.svg" alt="" width="28" height="28"><b>ChatGPT desktop</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect ChatGPT desktop"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
+      <li><img src="img/logos/cursor.svg" alt="" width="28" height="28"><b>Cursor</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect Cursor"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
+      <li><img src="img/logos/claude.svg" alt="" width="28" height="28"><b>Claude Code</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect Claude Code"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
+      <li><img src="img/logos/visualstudiocode.svg" alt="" width="28" height="28"><b>VS Code</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect VS Code"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
+    </ul><p id="said" role="status">Press Connect next to the app you use.</p></div>
+  </div>
+</section>
 
 <section class="see">
   <h2>See eru at work</h2>
-  <div class="scene dusk film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search, the handwritten page it finds, the Review page with its plants, and the AI Apps page"></video></div>
+  <div class="film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search, the handwritten page it finds, the Review page with its plants, and the AI Apps page"></video></div>
   <p>The film shows eru with made-up notes.</p>
 </section>
 
@@ -158,7 +131,7 @@
       <a class="more" href="https://github.com/jkaral/eru/releases">All versions and release notes</a>
     </aside>
     <div class="track" id="track">
-      <div class="head"><svg class="px" id="grow" viewBox="0 0 16 16" aria-hidden="true"><use href="#plant1"/></svg><h3>Setup checklist</h3><span><b id="n">0</b> of 5 done</span></div><div class="bar"><i></i></div>
+      <div class="head"><h3>Setup checklist</h3><span><b id="n">0</b> of 5 done</span></div><div class="bar"><i></i></div>
       <ol>
         <li><button role="checkbox" aria-checked="false" aria-label="Done: download and install" id="s1"><svg><use href="#tick"/></svg></button><div><h4>Download and install it</h4>
           <p data-for="win">Open <code>eru-windows-setup.exe</code> from Downloads and follow the steps. Windows may say it protected your PC, because eru isn’t code-signed yet. Choose More info, then Run anyway.</p>
@@ -197,13 +170,11 @@
 </main>
 
 <footer>
-  <div><p>Let your AI read what you wrote.</p><a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
-  <nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav></div>
-  <b aria-hidden="true">eru</b>
+  <div><p>Put your notebooks to work.</p><a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a></div>
+  <img src="img/spines.webp" width="2000" height="875" loading="lazy" alt="">
+  <nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav>
 </footer>
 <script src="glass.js"></script>
-<script src="pixels.js"></script>
-<script src="tiles.js"></script>
 <script src="site.js"></script>
 </body>
 </html>

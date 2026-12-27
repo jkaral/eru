@@ -362,11 +362,13 @@ fn the_button_reads_notes_when_google_drive_does_not_work() {
 
     let window = Window::open(&pc);
     window.press("/api/index");
-    let message = || window.json("/api/state")["index"]["message"].to_string();
+    // Keep the answer that was waited for: eru looks for changed notes by itself too, and may
+    // have started on that by the time someone asks again.
+    let mut message = String::new();
     eventually("the button is done", || {
-        message().contains("Google Drive could")
+        message = window.json("/api/state")["index"]["message"].to_string();
+        message.contains("Google Drive could")
     });
-    let message = message();
     assert!(
         message.contains("up to date") || message.contains("Done"),
         "{message}"

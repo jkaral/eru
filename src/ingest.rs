@@ -28,14 +28,23 @@ pub fn is_supported(path: &Path) -> bool {
     )
 }
 
-/// Pages marked "??", "#review" or "review:" are treated as weak spots.
+/// Pages marked "??", "#review" or "review:" are treated as weak spots. "Literature review:" and
+/// "#reviewers" are about something else.
 pub fn is_flagged(text: &str) -> bool {
     let lower = text.to_lowercase();
-    lower.contains("#review")
-        || lower.contains("review:")
-        || lower
-            .lines()
-            .any(|l| l.trim_end().ends_with("??") || l.trim() == "?")
+    let tagged = lower.split("#review").skip(1).any(|after| {
+        let in_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+        !after.starts_with(in_word)
+    });
+    tagged
+        || lower.lines().any(|l| {
+            // After a bullet, a number or a box to tick, or as "to review:".
+            let start = l.trim_start_matches(|c: char| !c.is_alphabetic());
+            start.starts_with("review:")
+                || start.starts_with("to review:")
+                || l.trim_end().ends_with("??")
+                || l.trim() == "?"
+        })
 }
 
 /// The notebook name: the file's path inside its notes folder, without extension.
@@ -1037,6 +1046,12 @@ mod tests {
         assert!(is_flagged("Heaps\n#review this"));
         assert!(is_flagged("why does this work??"));
         assert!(!is_flagged("What is a heap? A tree."));
+        assert!(is_flagged("Heaps\n- [ ] Review: sifting down"));
+        assert!(is_flagged("**To review:** heaps"));
+        assert!(is_flagged("heaps #review, trees"));
+        assert!(!is_flagged("Literature review: three studies"));
+        assert!(!is_flagged("Preview: next week"));
+        assert!(!is_flagged("Thanks to our #reviewers"));
     }
 
     #[test]
