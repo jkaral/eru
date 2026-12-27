@@ -15,6 +15,8 @@ use crate::review::{SHAKY, SOLID};
 
 /// How many pages one round has. Short enough to finish.
 const ROUND: usize = 5;
+/// And in a practice test.
+const TEST: usize = 10;
 /// Pages with fewer letters than this say too little to ask about.
 const ALMOST_EMPTY: usize = 25;
 const LONGEST_HEADING: usize = 80;
@@ -33,6 +35,7 @@ CREATE TABLE IF NOT EXISTS questions (
 
 #[derive(Debug, Serialize)]
 pub struct Card {
+    pub notebook: String,
     pub page: i64,
     /// What is shown before the page is uncovered: a question, or the page's first line.
     pub heading: String,
@@ -74,10 +77,28 @@ impl Answer {
     }
 }
 
-/// What to practise in a notebook now: first what the student marked or was shaky on, then what they
+/// What to practise in a notebook now.
+pub fn round(db: &Db, notebook: &str) -> Result<Vec<Card>> {
+    let cards = deck(db, notebook)?.into_iter().take(ROUND);
+    Ok(cards.map(|(.., card)| card).collect())
+}
+
+/// A practice test over several notebooks. Each one gives a page before any gives its second, so
+/// that the subjects are mixed and none is left out while there is room.
+pub fn test(db: &Db, notebooks: &[String]) -> Result<Vec<Card>> {
+    let mut cards = vec![];
+    for notebook in notebooks {
+        cards.extend(deck(db, notebook)?.into_iter().take(TEST).enumerate());
+    }
+    cards.sort_by_key(|(turn, (order, when, _))| (*turn, *order, *when));
+    let cards = cards.into_iter().take(TEST);
+    Ok(cards.map(|(_, (.., card))| card).collect())
+}
+
+/// Every page of a notebook that can be practised, with how soon it should be: first what the student marked or was shaky on, then what they
 /// never practised, then what they practised longest ago. A page with questions is asked about with
 /// one of them.
-pub fn round(db: &Db, notebook: &str) -> Result<Vec<Card>> {
+fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut by_topic: HashMap<(i64, String), (DateTime<Utc>, i64)> = HashMap::new();
     for r in db.recalls()? {
         if let (true, Some(page)) = (r.notebook == notebook, r.page) {
@@ -129,6 +150,7 @@ pub fn round(db: &Db, notebook: &str) -> Result<Vec<Card>> {
             order(seen, marked),
             seen.map(|s| s.0),
             Card {
+                notebook: notebook.into(),
                 page: p.page,
                 heading: question
                     .as_ref()
@@ -145,8 +167,11 @@ pub fn round(db: &Db, notebook: &str) -> Result<Vec<Card>> {
         ));
     }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
-    Ok(cards.into_iter().take(ROUND).map(|(.., c)| c).collect())
+    Ok(cards)
 }
+
+/// How soon a page should be practised, when it last was, and the page.
+type Turn = (u8, Option<DateTime<Utc>>, Card);
 
 /// What a score is saved under is never longer than this.
 fn short(topic: &str) -> String {
@@ -210,23 +235,27 @@ impl Db {
     }
 }
 
-/// Save how it went. It also counts as a review of the notebook.
+/// Save how a round went. It also counts as a review of the notebook.
 pub fn save(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) -> Result<()> {
+    score(db, notebook, page, topic, answer)?;
+    db.mark_reviewed(notebook, Utc::now())
+}
+
+/// Save how one page went. A test asks too little about a notebook to count as reviewing it.
+pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) -> Result<()> {
     let topic = topic.trim();
     if topic.is_empty() || db.read_pages(notebook, page, page)?.is_empty() {
         bail!("This page isn't in your notes any more.");
     }
-    let now = Utc::now();
     db.save_recall(&Recall {
-        at: now,
+        at: Utc::now(),
         app: "eru".into(),
         notebook: notebook.into(),
         page: Some(page),
         topic: short(topic),
         confidence: answer.confidence(),
         note: String::new(),
-    })?;
-    db.mark_reviewed(notebook, now)
+    })
 }
 
 /// The first line that says something, without Markdown and LaTeX around it.
@@ -359,6 +388,46 @@ mod tests {
         assert_eq!(round(&db, "Bio")?[0].heading, "What is osmosis?");
         db.delete_question(next.question.as_ref().unwrap().id)?;
         assert_eq!(round(&db, "Bio")?[1].heading, "Where does water go?");
+        Ok(())
+    }
+
+    #[test]
+    fn a_test_mixes_the_notebooks_and_reviews_none() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (notebook, pages) in [("Bio", 12), ("Maths", 2), ("Law", 1)] {
+            for page in 1..=pages {
+                let input = PageInput {
+                    notebook,
+                    source_path: notebook,
+                    page,
+                    text: &format!("# {notebook} {page}\nSomething to remember here"),
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                };
+                db.upsert_page(&input, Utc::now() - Duration::days(9))?;
+            }
+        }
+        let books = ["Law", "Bio", "Maths", "Empty"].map(String::from);
+        let asked = |db: &Db| -> Vec<String> {
+            let cards = test(db, &books).unwrap().into_iter();
+            cards.map(|c| c.topic).collect()
+        };
+        let first = asked(&db);
+        assert_eq!(
+            first[..5],
+            ["Law 1", "Bio 1", "Maths 1", "Bio 2", "Maths 2"]
+        );
+        assert_eq!(first.len(), TEST);
+        let studied = db.study_times()?.len();
+        score(&db, "Bio", 1, "Bio 1", Answer::Knew)?;
+        score(&db, "Bio", 9, "Bio 9", Answer::Not)?;
+        assert_eq!(db.study_times()?.len(), studied);
+        // What went wrong comes back, what went well makes room.
+        let next = asked(&db);
+        assert_eq!(next[..2], ["Bio 9", "Law 1"]);
+        assert!(!next.contains(&"Bio 1".to_string()));
         Ok(())
     }
 

@@ -199,6 +199,13 @@ async function exam(browser) {
   await next.click();
   await next.click();
   await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  await page.locator('[data-test="BIO 110"]').click();
+  await page.locator('#look').click();
+  await page.locator('[data-answer=partly]').click();
+  await page.locator('#round', { hasText: 'Go over these pages' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the practice test has no end'));
+  if (!(await page.locator('#round .item').innerText()).includes('page 1')) problem('exam: the test does not say which page to go over');
+  await fits(page, 'the end of a test');
+  await page.locator('#enough').click();
   const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#toCal').click()]);
   const text = fs.readFileSync(await file.path(), 'utf8');
   if (!text.includes(`DTSTART;VALUE=DATE:${date.replaceAll('-', '')}`) || !text.includes('SUMMARY:Go over Cells')) problem('exam: the calendar file misses the exam or the notebook');

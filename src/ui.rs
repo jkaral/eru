@@ -357,6 +357,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/reviewed") => mark_reviewed(body),
         ("GET", "/api/calendar") => calendar(),
         ("GET", "/api/practise") => practise_round(&param(query, "notebook")),
+        ("GET", "/api/test") => practice_test(&param(query, "area")),
         ("POST", "/api/practise") => practised(body),
         ("POST", "/api/questions/delete") => delete_question(body),
         ("POST", "/api/name") => set_name(body),
@@ -567,7 +568,26 @@ fn calendar() -> Result<Value> {
 
 /// Pages to practise now.
 fn practise_round(notebook: &str) -> Result<Value> {
-    let mut cards = practise::round(&Db::open(&config()?.db_path())?, notebook)?;
+    cards(practise::round(&Db::open(&config()?.db_path())?, notebook)?)
+}
+
+/// A test over one area, or over everything that is studied now.
+fn practice_test(area: &str) -> Result<Value> {
+    let cfg = config()?;
+    let db = Db::open(&cfg.db_path())?;
+    let courses = lessons::courses(&db, Local::now().date_naive())?;
+    let review = review::overview(&db, &cfg.plan, &courses, Utc::now(), &Local)?;
+    let area = area.to_lowercase();
+    let notebooks: Vec<String> = review
+        .items
+        .into_iter()
+        .filter(|i| area.is_empty() || i.area.to_lowercase() == area)
+        .map(|i| i.notebook)
+        .collect();
+    cards(practise::test(&db, &notebooks)?)
+}
+
+fn cards(mut cards: Vec<practise::Card>) -> Result<Value> {
     for c in &mut cards {
         c.image = image_url(c.image.take());
     }
@@ -580,12 +600,19 @@ struct Practised {
     page: i64,
     topic: String,
     answer: practise::Answer,
+    #[serde(default)]
+    test: bool,
 }
 
 fn practised(body: &str) -> Result<Value> {
     let p: Practised = serde_json::from_str(body)?;
     let db = Db::open(&config()?.db_path())?;
-    practise::save(&db, &p.notebook, p.page, &p.topic, p.answer)?;
+    let save = if p.test {
+        practise::score
+    } else {
+        practise::save
+    };
+    save(&db, &p.notebook, p.page, &p.topic, p.answer)?;
     Ok(json!({ "ok": true }))
 }
 
