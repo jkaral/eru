@@ -1633,10 +1633,30 @@ mod tests {
         read_all("a")?;
         assert_eq!(texts(&db, "cells"), ["living cells were read here 5"]);
 
+        // What the student corrected isn't lost when they write on.
+        write(&[90, 70])?;
+        read_all("a")?;
+        let picture = db.image_paths()?.swap_remove(0);
+        let page = db.reading(&picture)?.unwrap();
+        db.correct(
+            &picture,
+            &page.picture,
+            "cells are living things here",
+            false,
+        )?;
+        write(&[90, 70, 40])?;
+        read_all("a")?;
+        assert_eq!(
+            texts(&db, "cells"),
+            ["cells are living things here\n\nliving cells were read here 7"]
+        );
+        let picture = db.image_paths()?.swap_remove(0);
+        assert_eq!(db.reading(&picture)?.unwrap().earlier, None);
+
         // A better reader doesn't build on what another one read.
-        write(&[90, 60, 40, 10, 2])?;
+        write(&[90, 70, 40, 10])?;
         read_all("b")?;
-        assert_eq!(texts(&db, "cells"), ["living cells were read here 6"]);
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 8"]);
         Ok(())
     }
 

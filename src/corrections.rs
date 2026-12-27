@@ -26,6 +26,9 @@ CREATE INDEX IF NOT EXISTS corrections_now_on ON corrections(now_on);
 /// For `pages`: did the student correct this page, as it is now?
 pub const CORRECTED: &str = "EXISTS (SELECT 1 FROM corrections c WHERE c.hash = pages.hash)";
 
+/// Who "read" a corrected page. Like an AI app's reading, any reader can add to it.
+const STUDENT: &str = "ai:student";
+
 /// The longest text one page can have.
 const LONGEST: usize = 40_000;
 
@@ -66,7 +69,10 @@ impl Db {
             )
             .optional()?;
         Ok(found.map(|r| Reading {
-            earlier: r.earlier.filter(|_| !r.corrected),
+            // Nothing to offer when the page only grew: then it is in the text already.
+            earlier: r
+                .earlier
+                .filter(|e| !r.corrected && !r.text.starts_with(e.as_str())),
             ..r
         }))
     }
@@ -107,7 +113,12 @@ impl Db {
             "UPDATE pages SET text = ?1, flagged = ?2 WHERE hash = ?3",
             params![text, flagged, picture],
         )?;
-        Ok(tx.commit()?)
+        tx.commit()?;
+        // Lines that are added below later go behind this text, not behind the misread one.
+        if let (Some(hash), Ok(png)) = (picture.strip_prefix("image:"), std::fs::read(image_path)) {
+            self.remember_read(hash, STUDENT, text, &png)?;
+        }
+        Ok(())
     }
 
     /// Go back to what eru read. Returns that text.
@@ -138,6 +149,7 @@ impl Db {
             params![before, flagged(&before), picture],
         )?;
         tx.execute("DELETE FROM corrections WHERE hash = ?1", params![picture])?;
+        tx.execute("DELETE FROM last_read WHERE shown = ?1", params![picture])?;
         tx.commit()?;
         Ok(Some(before))
     }
