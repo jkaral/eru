@@ -173,7 +173,7 @@ async function practising(browser) {
   }
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.locator('[data-answer=not]').click();
-  await says('You knew 0 of 1 page');
+  await says('You knew 0 of 1');
   await page.locator('#enough').click();
   await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: 5000 }).catch(() => problem("practising: the review screen doesn't show how it went"));
 }

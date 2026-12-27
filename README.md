@@ -126,6 +126,7 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 | `save_lessons` | Adds or updates lessons, when you ask for it |
 | `mark_reviewed` | Notes that you went over a notebook |
 | `save_reading` | Saves what a handwritten page says, after it read the page's picture |
+| `save_questions` | Saves questions about your notes, which eru asks you again later under Review |
 | `save_confidence` | Saves how well you knew a topic, from 0 to 100, after it quizzed you |
 | `get_recent_study_activity` | Which notebooks changed and when, the pages touched, and notebooks you haven't reviewed lately |
 | `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:`, and topics you aren't sure of yet |

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::config::{Config, Plan};
 use crate::db::{self, Db, Recall};
 use crate::lessons::{self, LessonInput};
-use crate::{connect, embed, ingest, prep, review};
+use crate::{connect, embed, ingest, practise, prep, review};
 
 /// The most text one answer carries. Longer notebooks are read in parts.
 const MAX_TEXT: usize = 40_000;
@@ -120,6 +120,23 @@ pub struct ConfidenceArgs {
     pub confidence: i64,
     /// One sentence on what they still get wrong, if anything.
     pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QuestionArgs {
+    /// The notebook, as named by read_notes or search_notes.
+    pub notebook: String,
+    pub questions: Vec<NewQuestion>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct NewQuestion {
+    /// The page the answer is on.
+    pub page: i64,
+    /// One question that makes the user remember something. It must make sense on its own.
+    pub question: String,
+    /// The answer, short, as the user's notes say it.
+    pub answer: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -630,6 +647,49 @@ impl Eru {
             }
             Err(e) => Ok(problem(e)),
         }
+    }
+
+    #[tool(
+        description = "Save questions about the user's notes, with their answers. eru asks them \
+        again later in its own window, without you, and shows the page with the answer. Use it \
+        when the user asks for questions to practise, or to keep the good ones from a quiz. Ask \
+        only about what is on that page of the notes, and read the page first.",
+        annotations(
+            title = "Save questions",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn save_questions(
+        &self,
+        Parameters(a): Parameters<QuestionArgs>,
+        ctx: Context,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = format!("{}, {} questions", a.notebook, a.questions.len());
+        let db = self.open(&ctx, "save_questions", &detail)?;
+        let notebook = match lessons::find_notebook(&db, &a.notebook) {
+            Ok(n) => n,
+            Err(e) => return Ok(problem(e)),
+        };
+        if a.questions.is_empty() || a.questions.len() > practise::MOST_QUESTIONS {
+            let most = practise::MOST_QUESTIONS;
+            return Ok(problem(format!("Give 1 to {most} questions at a time.")));
+        }
+        let (mut saved, mut not_saved) = (0, vec![]);
+        for q in &a.questions {
+            match db
+                .save_question(&notebook, q.page, &q.question, &q.answer)
+                .map_err(internal)?
+            {
+                Ok(()) => saved += 1,
+                Err(why) => not_saved.push(json!({ "question": q.question, "why": why })),
+            }
+        }
+        answer(json!({
+            "saved": saved, "not_saved": not_saved, "notebook": notebook,
+            "tell_the_user": "They can practise these in eru, under Review.",
+        }))
     }
 
     #[tool(

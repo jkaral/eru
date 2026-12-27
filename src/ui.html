@@ -208,7 +208,7 @@
   /* Practising: a page that stays covered until you said what you remember */
   #practise h3 { font-size: 27px; line-height: 1.2; letter-spacing: -.03em; margin: 0; overflow-wrap: anywhere; outline: 0; } #practise .said { margin-top: 10px; }
   #practise img { display: block; max-width: 100%; max-height: 50vh; margin: 18px auto 0; border-radius: 12px; } #practise .typed { margin-top: 18px; padding: 18px; max-height: 46vh; overflow: auto; border-radius: 14px; background: var(--soft); font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-  #round { margin-top: 18px; }
+  #practise .ans { font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; } #round { margin-top: 18px; }
   @media (max-width: 960px) { #photo .sheet { flex-direction: column; } #photo .sheet:has(#says:not([hidden])) img { max-width: 100%; max-height: 42vh; align-self: center; } #says { width: auto; padding: 0 4px 4px; } }
 
   @media (max-width: 1380px) { .garden:not(.now) .bed:nth-child(n+5) { display: none; } }
@@ -490,14 +490,15 @@ function drawCard(open) {
   $('#practiseErr').textContent = '';
   if (!card) {
     const knew = answers.filter((a) => a === 'knew').length;
-    el.innerHTML = cards.length ? `<h3 tabindex="-1">You knew ${knew} of ${plural(cards.length, 'page')}</h3><p class="muted said">${knew === cards.length ? 'Nicely done.' : 'The others come first next time.'} ${esc(short(notebook))} counts as reviewed today.</p><div class="line"><button class="btn" id="again">Practise more</button><button class="btn light" id="enough">Done</button></div>`
+    el.innerHTML = cards.length ? `<h3 tabindex="-1">You knew ${knew} of ${cards.length}</h3><p class="muted said">${knew === cards.length ? 'Nicely done.' : 'The others come first next time.'} ${esc(short(notebook))} counts as reviewed today.</p><div class="line"><button class="btn" id="again">Practise more</button><button class="btn light" id="enough">Done</button></div>`
       : '<h3 tabindex="-1">Nothing to practise yet</h3><p class="muted said">eru needs to know what these pages say first. Handwritten pages can be practised once they are read.</p><div class="line"><button class="btn" id="enough">Close</button></div>';
     if (cards.length) $('#again').onclick = () => practise(notebook);
     $('#enough').onclick = () => $('#practise').close();
   } else {
     el.innerHTML = `<p class="muted small">Page ${card.page} · ${at + 1} of ${cards.length}</p><h3 tabindex="-1">${esc(card.heading || `Page ${card.page}`)}</h3>${open
-      ? `${card.image ? `<img src="${esc(card.image)}" alt="Page ${card.page} of ${esc(short(notebook))}">` : `<div class="typed" tabindex="0">${esc(card.text)}</div>`}<p class="said">How much of it did you remember?</p><div class="line">${[['knew', 'I knew it'], ['partly', 'Some of it'], ['not', 'Not yet']].map(([a, name]) => `<button class="btn light" data-answer="${a}">${name}</button>`).join('')}</div>`
-      : '<p class="muted said">What do you remember about this? Say it out loud or write it down, then look.</p><div class="line"><button class="btn" id="look">Show the page</button></div>'}`;
+      ? `${card.question ? `<p class="said ans">${esc(card.question.answer)}</p>` : ''}${card.image ? `<img src="${esc(card.image)}" alt="Page ${card.page} of ${esc(short(notebook))}">` : `<div class="typed" tabindex="0">${esc(card.text)}</div>`}<p class="said">How much of it did you remember?</p><div class="line">${[['knew', 'I knew it'], ['partly', 'Some of it'], ['not', 'Not yet']].map(([a, name]) => `<button class="btn light" data-answer="${a}">${name}</button>`).join('')}${card.question ? '<button class="link" id="badQ">Delete this question</button>' : ''}</div>`
+      : `<p class="muted said">${card.question ? 'Answer it out loud or write it down, then look.' : 'What do you remember about this? Say it out loud or write it down, then look.'}</p><div class="line"><button class="btn" id="look">Show the page</button></div>`}`;
+    if (open && card.question) $('#badQ').onclick = async () => { try { await api('/api/questions/delete', { id: card.question.id }); cards.splice(at, 1); drawCard(false); } catch (e) { $('#practiseErr').textContent = e.message; } };
     if (!open) $('#look').onclick = () => drawCard(true);
     $$('#round [data-answer]').forEach((b) => b.onclick = () => answered(b.dataset.answer));
   }
@@ -739,7 +740,7 @@ function drawReview() {
 const savePlan = (areas, more = {}) => api('/api/plan', { style: state.plan.style, areas: areas.map((a) => ({ name: a.name, emphasis: a.emphasis, exam: a.exam || null })), ...more });
 
 // ---- AI apps ----
-const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what changed in your notes', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew', save_reading: 'Saved what a page says' };
+const DID = { connected: 'Connected', get_study_overview: 'Looked at your study overview', search_notes: 'Searched your notes', read_notes: 'Read your notes', list_notebooks: 'Listed your notebooks', get_recent_study_activity: 'Checked what changed in your notes', get_weak_spots: 'Checked your weak spots', get_lessons: 'Looked at your lessons', save_lessons: 'Saved lessons', mark_reviewed: 'Marked as reviewed', save_confidence: 'Scored how well you knew', save_questions: 'Saved questions to practise', save_reading: 'Saved what a page says' };
 const ASKS = ['What should I study today? Use eru.', 'Quiz me on my weak spots, using my own notes, and save how well I knew each topic in eru.', 'Explain this topic the way I wrote it in my notes: ', 'Plan my week around what is due for review.'];
 const DOWNLOADS = { 'claude-desktop': 'https://claude.ai/download', chatgpt: 'https://chatgpt.com/download', cursor: 'https://cursor.com' };
 function feed(limit) {

@@ -358,6 +358,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("GET", "/api/calendar") => calendar(),
         ("GET", "/api/practise") => practise_round(&param(query, "notebook")),
         ("POST", "/api/practise") => practised(body),
+        ("POST", "/api/questions/delete") => delete_question(body),
         ("POST", "/api/name") => set_name(body),
         ("POST", "/api/plan") => set_plan(body),
         ("POST", "/api/meaning/download") => start_meaning(),
@@ -585,6 +586,17 @@ fn practised(body: &str) -> Result<Value> {
     let p: Practised = serde_json::from_str(body)?;
     let db = Db::open(&config()?.db_path())?;
     practise::save(&db, &p.notebook, p.page, &p.topic, p.answer)?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct QuestionArg {
+    id: i64,
+}
+
+fn delete_question(body: &str) -> Result<Value> {
+    let q: QuestionArg = serde_json::from_str(body)?;
+    Db::open(&config()?.db_path())?.delete_question(q.id)?;
     Ok(json!({ "ok": true }))
 }
 

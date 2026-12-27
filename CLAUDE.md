@@ -55,7 +55,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `exams.rs`: exam dates (`Area.exam`): spreads a course's notebooks over the days that are left, at most 5 a day, and writes the `.ics` file.
   `review::fitted_wait` keeps every wait within a third of the time until the exam
 - `practise.rs`: practising in eru's own window: up to 5 pages, shaky ones first, covered until the student looks. How it went is saved
-  in `recalls`, like the scores AI apps give
+  in `recalls`, like the scores AI apps give. `questions` holds the ones AI apps leave with `save_questions`, asked instead of the page's first line
 - `lessons.rs`: courses (folders) and lessons (every notebook until someone splits it up). The window has no screen for them: AI apps read and save them
 - `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. `whats_new` tells an app what
   changed when it connects. `save_reading` needs the id that came with the page's picture. Every call is

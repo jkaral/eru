@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::corrections::{self, CORRECTED};
-use crate::history;
+use crate::{history, practise};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -379,6 +379,7 @@ impl Db {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(history::SCHEMA)?;
         conn.execute_batch(corrections::SCHEMA)?;
+        conn.execute_batch(practise::SCHEMA)?;
         // Which reader read a file's handwriting. Added in 0.6.
         let has_reader: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = 'reader')",

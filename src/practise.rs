@@ -1,6 +1,7 @@
 //! Practising in eru's own window: a page from the student's notes with its writing covered. They
 //! say what they remember, uncover it, and say how it went. That is saved like the scores AI apps
-//! give, so it decides what comes back sooner.
+//! give, so it decides what comes back sooner. AI apps can leave questions here, which are asked
+//! without them later.
 
 use std::collections::HashMap;
 
@@ -18,16 +19,41 @@ const ROUND: usize = 5;
 const ALMOST_EMPTY: usize = 25;
 const LONGEST_HEADING: usize = 80;
 
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS questions (
+    id       INTEGER PRIMARY KEY,
+    notebook TEXT NOT NULL,
+    page     INTEGER NOT NULL,
+    question TEXT NOT NULL,
+    answer   TEXT NOT NULL,
+    at       TEXT NOT NULL,
+    UNIQUE (notebook, page, question)
+);
+"#;
+
 #[derive(Debug, Serialize)]
 pub struct Card {
     pub page: i64,
-    /// What is shown before the page is uncovered.
+    /// What is shown before the page is uncovered: a question, or the page's first line.
     pub heading: String,
-    /// What the score is saved under. No two pages have the same.
+    /// What the score is saved under. No two pages or questions have the same.
     pub topic: String,
     /// The rest of a typed page. A handwritten one has its picture.
     pub text: String,
     pub image: Option<String>,
+    /// A question an AI app wrote, with its answer.
+    pub question: Option<Question>,
+}
+
+/// A question about one page, kept to be asked again.
+#[derive(Debug, Clone, Serialize)]
+pub struct Question {
+    pub id: i64,
+    #[serde(skip)]
+    pub page: i64,
+    #[serde(skip)]
+    pub question: String,
+    pub answer: String,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -48,54 +74,140 @@ impl Answer {
     }
 }
 
-/// The pages of a notebook to practise now: first what the student marked or was shaky on, then what
-/// they never practised, then what they practised longest ago.
+/// What to practise in a notebook now: first what the student marked or was shaky on, then what they
+/// never practised, then what they practised longest ago. A page with questions is asked about with
+/// one of them.
 pub fn round(db: &Db, notebook: &str) -> Result<Vec<Card>> {
-    let mut last: HashMap<i64, (DateTime<Utc>, i64)> = HashMap::new();
+    let mut by_topic: HashMap<(i64, String), (DateTime<Utc>, i64)> = HashMap::new();
     for r in db.recalls()? {
         if let (true, Some(page)) = (r.notebook == notebook, r.page) {
-            last.insert(page, (r.at, r.confidence));
+            by_topic.insert((page, r.topic.to_lowercase()), (r.at, r.confidence));
         }
     }
+    // The last score of a page, whatever it was about.
+    let mut by_page: HashMap<i64, (DateTime<Utc>, i64)> = HashMap::new();
+    for ((page, _), seen) in &by_topic {
+        let last = by_page.entry(*page).or_insert(*seen);
+        *last = (*last).max(*seen);
+    }
+    let order = |seen: Option<&(DateTime<Utc>, i64)>, marked: bool| match seen {
+        Some((_, sure)) if *sure < SHAKY || (*sure < SOLID && marked) => 0,
+        None if marked => 0,
+        None => 1,
+        Some(_) => 2,
+    };
+    let mut questions: HashMap<i64, Vec<Question>> = HashMap::new();
+    for q in db.questions(notebook)? {
+        questions.entry(q.page).or_default().push(q);
+    }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
-    pages.retain(|p| p.text.chars().filter(|c| c.is_alphanumeric()).count() >= ALMOST_EMPTY);
+    pages.retain(|p| {
+        questions.contains_key(&p.page)
+            || p.text.chars().filter(|c| c.is_alphanumeric()).count() >= ALMOST_EMPTY
+    });
     pages.dedup_by_key(|p| p.page);
     let headings: Vec<String> = pages.iter().map(|p| heading(&p.text)).collect();
-    let mut cards: Vec<_> = pages
-        .into_iter()
-        .zip(&headings)
-        .map(|(p, name)| {
-            let seen = last.get(&p.page);
-            let order = match seen {
-                Some((_, sure)) if *sure < SHAKY => 0,
-                Some((_, sure)) if *sure < SOLID && is_flagged(&p.text) => 0,
-                None if is_flagged(&p.text) => 0,
-                None => 1,
-                Some(_) => 2,
-            };
-            let same = headings.iter().filter(|h| *h == name).count() > 1;
-            let topic = match name.as_str() {
-                "" => format!("Page {}", p.page),
-                name if same => format!("{name}, page {}", p.page),
-                name => name.to_string(),
-            };
-            let when = seen.map(|(at, _)| *at);
-            let card = Card {
+    let mut cards = vec![];
+    for (p, name) in pages.into_iter().zip(&headings) {
+        let marked = is_flagged(&p.text);
+        let same = headings.iter().filter(|h| *h == name).count() > 1;
+        let topic = match name.as_str() {
+            "" => format!("Page {}", p.page),
+            name if same => format!("{name}, page {}", p.page),
+            name => name.to_string(),
+        };
+        let seen_of = |q: &Question| by_topic.get(&(p.page, short(&q.question).to_lowercase()));
+        // The question whose turn it is.
+        let question = questions.remove(&p.page).and_then(|all| {
+            all.into_iter().min_by_key(|q| {
+                let seen = seen_of(q);
+                (order(seen, false), seen.map(|s| s.0), q.id)
+            })
+        });
+        let seen = question.as_ref().map_or(by_page.get(&p.page), seen_of);
+        cards.push((
+            order(seen, marked),
+            seen.map(|s| s.0),
+            Card {
                 page: p.page,
-                heading: name.clone(),
-                topic,
+                heading: question
+                    .as_ref()
+                    .map_or(name.clone(), |q| q.question.clone()),
+                topic: question.as_ref().map_or(topic, |q| short(&q.question)),
                 text: if p.image_path.is_some() {
                     String::new()
                 } else {
                     p.text
                 },
                 image: p.image_path,
-            };
-            (order, when, card)
-        })
-        .collect();
+                question,
+            },
+        ));
+    }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
     Ok(cards.into_iter().take(ROUND).map(|(.., c)| c).collect())
+}
+
+/// What a score is saved under is never longer than this.
+fn short(topic: &str) -> String {
+    topic.chars().take(120).collect()
+}
+
+/// The most questions an AI app can save in one go, and the longest question and answer.
+pub const MOST_QUESTIONS: usize = 20;
+const LONGEST_QUESTION: usize = 300;
+const LONGEST_ANSWER: usize = 1_500;
+
+impl Db {
+    fn questions(&self, notebook: &str) -> Result<Vec<Question>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, page, question, answer FROM questions WHERE notebook = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map([notebook], |r| {
+            Ok(Question {
+                id: r.get(0)?,
+                page: r.get(1)?,
+                question: r.get(2)?,
+                answer: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Keep a question about a page. The same question again gets the new answer. `Err` says what
+    /// is wrong with it.
+    pub fn save_question(
+        &self,
+        notebook: &str,
+        page: i64,
+        question: &str,
+        answer: &str,
+    ) -> Result<Result<(), String>> {
+        let (question, answer) = (question.trim(), answer.trim());
+        if question.is_empty() || answer.is_empty() {
+            return Ok(Err("A question needs its text and an answer.".into()));
+        }
+        if question.chars().count() > LONGEST_QUESTION || answer.chars().count() > LONGEST_ANSWER {
+            return Ok(Err(format!(
+                "Keep questions under {LONGEST_QUESTION} letters and answers under {LONGEST_ANSWER}."
+            )));
+        }
+        if self.read_pages(notebook, page, page)?.is_empty() {
+            return Ok(Err(format!("{notebook} has no page {page}.")));
+        }
+        self.conn.execute(
+            "INSERT INTO questions (notebook, page, question, answer, at) VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT (notebook, page, question) DO UPDATE SET answer = excluded.answer",
+            rusqlite::params![notebook, page, question, answer, Utc::now().to_rfc3339()],
+        )?;
+        Ok(Ok(()))
+    }
+
+    pub fn delete_question(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM questions WHERE id = ?1", [id])?;
+        Ok(())
+    }
 }
 
 /// Save how it went. It also counts as a review of the notebook.
@@ -110,7 +222,7 @@ pub fn save(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) -> 
         app: "eru".into(),
         notebook: notebook.into(),
         page: Some(page),
-        topic: topic.chars().take(120).collect(),
+        topic: short(topic),
         confidence: answer.confidence(),
         note: String::new(),
     })?;
@@ -214,6 +326,39 @@ mod tests {
             waits.push(due_in(&db));
         }
         assert!(waits[0] < waits[1] && waits[0] > 0, "{waits:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn asks_the_questions_an_app_saved_and_takes_turns() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(
+            &db,
+            1,
+            "# Osmosis\nWater moves to where there is more salt",
+            9,
+        )?;
+        add(&db, 2, "# Cells\nMitochondria make most of the ATP", 9)?;
+        let ask = |page, q: &str, a: &str| db.save_question("Bio", page, q, a);
+        assert!(ask(9, "Why?", "Because")?.is_err());
+        assert!(ask(1, " ", "Because")?.is_err());
+        ask(1, "Where does water go?", "To the salt")?.unwrap();
+        ask(1, "What is osmosis?", "Old")?.unwrap();
+        ask(1, "What is osmosis?", "Water moving")?.unwrap();
+        let cards = round(&db, "Bio")?;
+        assert_eq!(cards[0].heading, "Where does water go?");
+        assert_eq!(cards[0].question.as_ref().unwrap().answer, "To the salt");
+        assert!(cards[1].question.is_none() && cards.len() == 2);
+
+        // One that went well makes room for the other. One that didn't comes back.
+        save(&db, "Bio", 1, &cards[0].topic, Answer::Knew)?;
+        let next = &round(&db, "Bio")?[0];
+        assert_eq!(next.heading, "What is osmosis?");
+        assert_eq!(next.question.as_ref().unwrap().answer, "Water moving");
+        save(&db, "Bio", 1, &next.topic, Answer::Not)?;
+        assert_eq!(round(&db, "Bio")?[0].heading, "What is osmosis?");
+        db.delete_question(next.question.as_ref().unwrap().id)?;
+        assert_eq!(round(&db, "Bio")?[1].heading, "Where does water go?");
         Ok(())
     }
 

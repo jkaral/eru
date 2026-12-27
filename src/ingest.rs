@@ -1601,6 +1601,13 @@ mod tests {
         set_age(&path, 60 * 24 * 10)?;
         assert_eq!(index(&cfg, &db)?, 4);
         quiz(&db, "Maths", 2)?;
+        for (page, question) in [(1, "One?"), (2, "Two?")] {
+            db.save_question("Maths", page, question, "Yes")?.unwrap();
+        }
+        let asked = |db: &Db| -> Vec<(i64, String)> {
+            let cards = crate::practise::round(db, "Maths").unwrap().into_iter();
+            cards.map(|c| (c.page, c.heading)).collect()
+        };
         db.save_lesson(&db::SavedLesson {
             course: "Maths".into(),
             title: "Waves".into(),
@@ -1620,12 +1627,14 @@ mod tests {
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 1), (4, 2), (5, 1)]);
         assert_eq!(db.recalls()?[0].page, Some(3));
         assert_eq!(lesson(&db), (Some(2), Some(4)));
+        assert_eq!(asked(&db), [(2, "One?".into()), (3, "Two?".into())]);
         // The page that shows 20 is taken out.
         write_drawing(&path, &[10, 30, 45, 50])?;
         assert_eq!(index(&cfg, &db)?, 0);
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2), (4, 1)]);
         assert_eq!(db.recalls()?[0].page, Some(2));
         assert_eq!(lesson(&db), (Some(2), Some(3)));
+        assert_eq!(asked(&db), [(2, "Two?".into())]);
         Ok(())
     }
 
