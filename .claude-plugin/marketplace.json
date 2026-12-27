@@ -1,0 +1,12 @@
+{
+  "name": "eru",
+  "owner": { "name": "eru" },
+  "description": "The eru plugin: Claude quizzes you on your own study notes.",
+  "plugins": [
+    {
+      "name": "eru",
+      "source": "./plugin",
+      "description": "Get quizzed on your own study notes, handwritten ones included. Needs the free eru app on your computer."
+    }
+  ]
+}
