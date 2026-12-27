@@ -49,6 +49,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Workflow files
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+        env:
+          SHELLCHECK_OPTS: --severity=warning # mistakes in the scripts, not matters of style
       - name: Every action is pinned to a commit
         run: |
           if grep -rnE '^\s*-?\s*uses:' .github/workflows | grep -vE '@[0-9a-f]{40}( |$)|uses: \./'; then
