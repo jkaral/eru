@@ -61,6 +61,8 @@ struct Extracted {
     raw: Vec<RawPage>,
     /// From before it was read, so that a change during the reading is noticed.
     stamp: Option<(i64, i64)>,
+    /// A PDF that can't be opened properly, perhaps because it is only half there.
+    damaged: bool,
 }
 
 /// Size and modification time, used to skip files that haven't changed.
@@ -85,7 +87,7 @@ fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
 fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let stamp = stamp(path);
     if !is_pdf(path) {
-        let text = std::fs::read_to_string(path)?;
+        let text = decode(&std::fs::read(path)?);
         return Ok(Extracted {
             path: path.to_path_buf(),
             raw: vec![RawPage {
@@ -94,6 +96,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
                 image: None,
             }],
             stamp,
+            damaged: false,
         });
     }
     let bytes = std::fs::read(path)?;
@@ -133,7 +136,19 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         path: path.to_path_buf(),
         raw,
         stamp,
+        damaged: no_text && amounts.is_empty(),
     })
+}
+
+/// The text of a file. Older Windows programs don't write UTF-8.
+fn decode(bytes: &[u8]) -> String {
+    let encoding = if std::str::from_utf8(bytes).is_ok() {
+        encoding_rs::UTF_8
+    } else {
+        encoding_rs::WINDOWS_1252
+    };
+    // A mark at the start says which encoding it is, and goes before the guess.
+    encoding.decode(bytes).0.into_owned()
 }
 
 /// A page whose handwriting still has to be read. The picture stays on disk to save memory.
@@ -202,6 +217,7 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
         path,
         raw,
         stamp: stamped,
+        damaged,
     } = ex;
     let source = path.to_string_lossy().to_string();
     let notebook = notebook_name(cfg, &path);
@@ -283,7 +299,9 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
             changed += 1;
         }
     }
-    db.trim_pages(&source, count)?;
+    if !damaged {
+        db.trim_pages(&source, count)?;
+    }
     if let Some((size, modified)) = stamped {
         // Without a reader's name, the file is looked at again when eru starts next time.
         let read_by = if reader.is_none() || !pages.is_empty() {
@@ -1025,7 +1043,17 @@ mod tests {
             }];
             let path = dir.path().join("a.pdf");
             let stamp = None;
-            let (_, unread) = save(&cfg, &db, &reader, Extracted { path, raw, stamp })?;
+            let (_, unread) = save(
+                &cfg,
+                &db,
+                &reader,
+                Extracted {
+                    path,
+                    raw,
+                    stamp,
+                    damaged: false,
+                },
+            )?;
             assert!(unread.is_none());
             assert_eq!(db.read_pages("a", 1, 1)?[0].text, "Dijkstra");
         }
@@ -1300,6 +1328,7 @@ mod tests {
                 raw(3, PROSE),
             ],
             path,
+            damaged: false,
         };
         let read = |_: &[u8]| Ok("a good reading".to_string());
         let (_, unread) = save(&cfg, &db, &reader, ex)?;
@@ -1420,5 +1449,49 @@ mod tests {
         assert!(p(660, Some(1)).ends_with("about a minute left"));
         assert!(p(600, Some(89)).ends_with("about an hour left"));
         assert!(p(600, Some(90)).ends_with("about 2 hours left"));
+    }
+
+    /// Notepad and other Windows programs used to save text this way, and some still do.
+    #[test]
+    fn reads_text_files_from_older_windows_programs() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let files: [(&str, &[u8], &str); 3] = [
+            ("ansi", b"Caf\xe9 \x96 25 \xb0C", "Café – 25 °C"),
+            ("utf16", b"\xff\xfeC\0a\0f\0\xe9\0", "Café"),
+            ("utf8", b"\xef\xbb\xbf# Caf\xc3\xa9", "# Café"),
+        ];
+        for (name, bytes, _) in files {
+            std::fs::write(dir.path().join(name).with_extension("txt"), bytes)?;
+        }
+        let db = Db::open_in_memory()?;
+        index(&test_cfg(dir.path()), &db)?;
+        for (name, _, text) in files {
+            assert_eq!(texts(&db, name), [text]);
+        }
+        Ok(())
+    }
+
+    /// A backup that is only half there for a moment must not take the pages with it.
+    #[test]
+    fn a_damaged_pdf_keeps_the_pages_it_had() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Maths.pdf");
+        write_drawing(&path, &[10, 20, 30])?;
+        set_age(&path, 60 * 24 * 10)?;
+        let whole = std::fs::read(&path)?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        assert_eq!(index(&cfg, &db)?, 3);
+        std::fs::write(&path, &whole[..whole.len() / 2])?;
+        assert_eq!(index(&cfg, &db)?, 0);
+        assert_eq!(texts(&db, "Maths").len(), 3);
+        // Whole again: nothing was studied in between, so nothing counts as changed.
+        std::fs::write(&path, &whole)?;
+        assert_eq!(index(&cfg, &db)?, 0);
+        // Pages that were really taken out do go.
+        write_drawing(&path, &[10, 20])?;
+        index(&cfg, &db)?;
+        assert_eq!(texts(&db, "Maths").len(), 2);
+        Ok(())
     }
 }
