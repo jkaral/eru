@@ -28,6 +28,8 @@ const INK: u8 = 64;
 /// Blank pixels kept around the writing. A page is never cut narrower than this many of them.
 const MARGIN: usize = 30;
 const MIN_WIDTH: usize = 400;
+/// Blank rows there must be between old lines and new ones to read the new ones by themselves.
+const GAP: usize = 6;
 /// The widest a printed margin line can be, in pixels.
 const MARGIN_LINE: usize = 8;
 
@@ -129,8 +131,82 @@ fn decode(bytes: &[u8]) -> Result<Rgb> {
     })
 }
 
+/// The written part of a page: everything from the top to its last ink.
+#[derive(Debug, PartialEq)]
+pub struct Written {
+    pub width: usize,
+    /// How high the whole picture is.
+    pub height: usize,
+    /// How far down the writing goes.
+    pub rows: usize,
+    /// A fingerprint of those rows.
+    pub pixels: String,
+}
+
+/// Where the writing on a page ends. `None` means the page is blank.
+pub fn written(png: &[u8]) -> Result<Option<Written>> {
+    let page = decode(png)?;
+    Ok(last_ink(&page).map(|last| Written {
+        width: page.width,
+        height: page.height,
+        rows: last + 1,
+        pixels: fingerprint(&page, last + 1),
+    }))
+}
+
+fn fingerprint(page: &Rgb, rows: usize) -> String {
+    let data = &page.data[..rows * page.width * 3];
+    blake3::hash(data).to_hex().to_string()
+}
+
+/// If this is the same page with more writing below, the page with only that writing on it. It keeps
+/// its size, because that decides how big the writing is for the reader.
+pub fn below(png: &[u8], before: &Written) -> Result<Option<Vec<u8>>> {
+    let mut page = decode(png)?;
+    let rows = before.rows;
+    if (page.width, page.height) != (before.width, before.height)
+        || rows + GAP >= page.height
+        || fingerprint(&page, rows) != before.pixels
+        || last_ink(&page).is_none_or(|last| last < rows)
+    {
+        return Ok(None);
+    }
+    let row = page.width * 3;
+    // Writing that touches the old lines, or stands beside them, only makes sense together with them.
+    let gap = Rgb {
+        width: page.width,
+        height: GAP,
+        data: page.data[rows * row..(rows + GAP) * row].to_vec(),
+    };
+    if last_ink(&gap).is_some() {
+        return Ok(None);
+    }
+    let paper = gap.data[..row].to_vec();
+    for old in page.data[..rows * row].chunks_exact_mut(row) {
+        old.copy_from_slice(&paper);
+    }
+    Ok(Some(encode(&page)?))
+}
+
+/// The last row with writing on it.
+fn last_ink(page: &Rgb) -> Option<usize> {
+    let (rows, _) = ink(page)?;
+    Some(rows.end - 1)
+}
+
 /// The rows and columns from the first to the last ink on the page, with a margin.
 fn ink_box(img: &Rgb) -> Option<(Range<usize>, Range<usize>)> {
+    let (rows, columns) = ink(img)?;
+    let left = columns.start.saturating_sub(MARGIN);
+    let right = (columns.end + MARGIN).max(left + MIN_WIDTH).min(img.width);
+    Some((
+        rows.start.saturating_sub(MARGIN)..(rows.end + MARGIN).min(img.height),
+        left.min(right.saturating_sub(MIN_WIDTH))..right,
+    ))
+}
+
+/// The same without a margin.
+fn ink(img: &Rgb) -> Option<(Range<usize>, Range<usize>)> {
     let mut row_ink = vec![vec![]; img.height];
     let mut column_ink = vec![0usize; img.width];
     for (y, row) in img.data.chunks_exact(img.width * 3).enumerate() {
@@ -162,13 +238,9 @@ fn ink_box(img: &Rgb) -> Option<(Range<usize>, Range<usize>)> {
     let first = row_ink.iter().position(written)?;
     let last = row_ink.iter().rposition(written)?;
     let column = |x: &usize| column_ink[*x] > 0 && !margin_line[*x];
-    let left = (0..img.width).find(column)?.saturating_sub(MARGIN);
-    let right = (0..img.width).rev().find(column)? + 1 + MARGIN;
-    let right = right.max(left + MIN_WIDTH).min(img.width);
-    Some((
-        first.saturating_sub(MARGIN)..(last + 1 + MARGIN).min(img.height),
-        left.min(right.saturating_sub(MIN_WIDTH))..right,
-    ))
+    let left = (0..img.width).find(column)?;
+    let right = (0..img.width).rev().find(column)?;
+    Some((first..last + 1, left..right + 1))
 }
 
 fn median<'a>(values: impl Iterator<Item = &'a u8>) -> u8 {
@@ -462,6 +534,37 @@ mod tests {
         assert!(img.width * img.height <= 201 * 1024, "{}", img.height);
         let img = prepare(&page(0..1980), QWEN_SIZE).unwrap().unwrap();
         assert_eq!((img.width, img.height), (247, 1222));
+    }
+
+    #[test]
+    fn finds_the_lines_that_were_added_below() -> Result<()> {
+        // White paper with lines of ink on these rows.
+        let page = |lines: &[usize]| {
+            let (width, height) = (60, 200);
+            let mut data = vec![255; width * height * 3];
+            for &y in lines {
+                data[(y * width + 5) * 3..(y * width + 50) * 3].fill(0);
+            }
+            encode(&Rgb {
+                width,
+                height,
+                data,
+            })
+        };
+        let before = written(&page(&[20, 40])?)?.unwrap();
+        assert_eq!(before.rows, 41);
+        assert_eq!(below(&page(&[20, 40, 90])?, &before)?, Some(page(&[90])?));
+        for other in [
+            &[20, 40][..],     // nothing new
+            &[20, 30, 40, 90], // also something in between
+            &[40, 90],         // something is gone
+            &[20, 40, 43],     // too close to tell apart
+            &[],
+        ] {
+            assert_eq!(below(&page(other)?, &before)?, None, "{other:?}");
+        }
+        assert_eq!(written(&page(&[])?)?, None);
+        Ok(())
     }
 
     #[test]

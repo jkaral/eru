@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::added;
 use crate::corrections::{self, CORRECTED};
 use crate::{history, practise};
 use anyhow::Result;
@@ -294,7 +295,7 @@ const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
     AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.hash = pages.hash))";
 
 /// What an AI app read in a picture is stored in `read_cache` under this and the app's name.
-const BY_AI: &str = "ai:";
+pub const BY_AI: &str = "ai:";
 
 /// How many letters of a picture's hash stand for it when an AI app talks about it.
 const SHORT_ID: usize = 12;
@@ -380,6 +381,7 @@ impl Db {
         conn.execute_batch(history::SCHEMA)?;
         conn.execute_batch(corrections::SCHEMA)?;
         conn.execute_batch(practise::SCHEMA)?;
+        conn.execute_batch(added::SCHEMA)?;
         // Which reader read a file's handwriting. Added in 0.6.
         let has_reader: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = 'reader')",
@@ -482,6 +484,7 @@ impl Db {
             }
             Some((id, old, _, last)) => {
                 self.corrected_page_changed(&old, &hash)?;
+                self.read_page_changed(&old, &hash)?;
                 let last = DateTime::parse_from_rfc3339(&last)?;
                 let came_back = at.signed_duration_since(last).num_hours() >= SAME_SITTING_HOURS;
                 self.conn.execute(
@@ -720,7 +723,12 @@ impl Db {
         text: &str,
         flagged: bool,
     ) -> Result<()> {
-        self.store_read(&p.hash, &format!("{BY_AI}{app}"), text)?;
+        let reader = format!("{BY_AI}{app}");
+        self.store_read(&p.hash, &reader, text)?;
+        self.conn.execute(
+            "UPDATE last_read SET reader = ?2, text = ?3 WHERE shown = 'image:' || ?1",
+            params![p.hash, reader, text],
+        )?;
         self.store_reading(&p.source_path, page, &p.hash, text, flagged)?;
         self.conn.execute(
             "DELETE FROM asked WHERE notebook = ?1 AND page = ?2",
@@ -761,6 +769,10 @@ impl Db {
         )?;
         tx.execute(
             "DELETE FROM read_cache WHERE reader GLOB ?1 || '*'",
+            params![BY_AI],
+        )?;
+        tx.execute(
+            "DELETE FROM last_read WHERE reader GLOB ?1 || '*'",
             params![BY_AI],
         )?;
         tx.commit()?;
