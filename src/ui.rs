@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use crate::config::{Area, Config, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
-use crate::{connect, detect, drive, embed, ingest, lessons, reader, review, setup, watch};
+use crate::{
+    connect, detect, drive, embed, ingest, lessons, practise, reader, review, setup, watch,
+};
 
 const PAGE: &str = include_str!("ui.html");
 /// The wind that moves the twigs on the dashboard's shelf.
@@ -353,6 +355,8 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/page/correct") => correct(body),
         ("POST", "/api/page/undo") => undo_correction(body),
         ("POST", "/api/reviewed") => mark_reviewed(body),
+        ("GET", "/api/practise") => practise_round(&param(query, "notebook")),
+        ("POST", "/api/practise") => practised(body),
         ("POST", "/api/name") => set_name(body),
         ("POST", "/api/plan") => set_plan(body),
         ("POST", "/api/meaning/download") => start_meaning(),
@@ -546,6 +550,30 @@ struct NotebookArg {
 fn mark_reviewed(body: &str) -> Result<Value> {
     let arg: NotebookArg = serde_json::from_str(body)?;
     Db::open(&config()?.db_path())?.mark_reviewed(&arg.notebook, Utc::now())?;
+    Ok(json!({ "ok": true }))
+}
+
+/// Pages to practise now.
+fn practise_round(notebook: &str) -> Result<Value> {
+    let mut cards = practise::round(&Db::open(&config()?.db_path())?, notebook)?;
+    for c in &mut cards {
+        c.image = image_url(c.image.take());
+    }
+    Ok(json!({ "cards": cards }))
+}
+
+#[derive(Deserialize)]
+struct Practised {
+    notebook: String,
+    page: i64,
+    topic: String,
+    answer: practise::Answer,
+}
+
+fn practised(body: &str) -> Result<Value> {
+    let p: Practised = serde_json::from_str(body)?;
+    let db = Db::open(&config()?.db_path())?;
+    practise::save(&db, &p.notebook, p.page, &p.topic, p.answer)?;
     Ok(json!({ "ok": true }))
 }
 

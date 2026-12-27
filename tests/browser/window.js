@@ -149,10 +149,39 @@ async function correcting(browser) {
   if (await text.inputValue() !== '') problem('correcting: going back to eru’s reading kept the correction');
 }
 
+// Practising: the page stays covered until it is asked for, and how it went is saved.
+async function practising(browser) {
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n' }, true);
+  const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`practising: it never said “${words}”`));
+  const begin = (name) => page.locator(`.rank [data-practise="${name}"]`).click();
+  await begin('BIO 110/Empty');
+  await says('Nothing to practise yet');
+  await page.locator('#enough').click();
+  await begin('BIO 110/Cells');
+  await says('What do you remember');
+  if ((await page.locator('#round').innerText()).includes('ATP')) problem('practising: the answer shows before it is asked for');
+  await page.locator('#look').click();
+  await says('most of the ATP');
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits(page, `practising at ${width}`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.locator('[data-answer=not]').click();
+  await says('You knew 0 of 1 page');
+  await page.locator('#enough').click();
+  await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: 5000 }).catch(() => problem("practising: the review screen doesn't show how it went"));
+}
+
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser)]);
+    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

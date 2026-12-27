@@ -52,6 +52,8 @@ commits, issues or pull requests: say what a student would notice and how it was
   reader or AI app (`settled`). When the page changes, eru reads it again and offers the old correction
 - `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
   Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
+- `practise.rs`: practising in eru's own window: up to 5 pages, shaky ones first, covered until the student looks. How it went is saved
+  in `recalls`, like the scores AI apps give
 - `lessons.rs`: courses (folders) and lessons (every notebook until someone splits it up). The window has no screen for them: AI apps read and save them
 - `server.rs`: the MCP tools and prompts (rmcp). Answers stay under about 1 MB, the most AI apps accept. `whats_new` tells an app what
   changed when it connects. `save_reading` needs the id that came with the page's picture. Every call is

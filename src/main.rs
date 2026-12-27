@@ -15,6 +15,7 @@ mod lessons;
 #[cfg(feature = "builtin-reader")]
 mod llama;
 mod pdfscan;
+mod practise;
 #[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
 mod prep;
 mod reader;
