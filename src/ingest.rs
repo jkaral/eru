@@ -278,6 +278,14 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
                     .text_of_picture(&source, page, &hash)?
                     .filter(|t| !t.trim().is_empty() && *t != text),
             };
+            // A page with more writing below keeps the text of what was there, until that is read.
+            let before = match before {
+                None if !reader.is_rough() => db
+                    .last_read_on(&source, page)?
+                    .filter(|last| last.added(&img.png).is_some())
+                    .map(|last| combine(reader, &text, &last.text)),
+                before => before,
+            };
             // The rough reader never replaces text.
             let done = reader.is_none()
                 || known
@@ -931,9 +939,26 @@ fn read_page(
                 "reading handwriting"
             );
             let start = Instant::now();
-            let t = read(&png)?;
+            // Maths and chemistry are read less well in parts, so those pages are always read whole.
+            let last = db
+                .last_read(&page.hash)?
+                .filter(|l| l.goes_with(&id) && readable(&l.text));
+            let added = last.and_then(|last| Some((last.added(&png)?, last.text)));
+            let t = match added {
+                Some((lines, before)) => {
+                    let new = read(&lines)?;
+                    format!("{}\n\n{}", before.trim_end(), new.trim())
+                        .trim_end()
+                        .to_string()
+                }
+                None => read(&png)?,
+            };
             took = Some(start.elapsed());
             db.store_read(&page.hash, &id, &t)?;
+            // Only makes the next time quicker.
+            if let Err(e) = db.remember_read(&page.hash, &id, &t, &png) {
+                warn!(error = %e, "could not remember the page");
+            }
             t
         }
     };
@@ -961,6 +986,7 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
             db.remove_file(&source)?;
         }
     }
+    db.forget_old_last_reads()?;
     db.forget_long_gone()
 }
 
@@ -1021,6 +1047,7 @@ pub fn is_hidden(path: &Path, root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prep;
     use std::cell::{Cell, RefCell};
 
     fn test_cfg(dir: &Path) -> Config {
@@ -1153,14 +1180,22 @@ mod tests {
 
     /// A PDF with only drawn lines: one page per height, each a different picture.
     fn write_drawing(path: &Path, heights: &[i64]) -> Result<()> {
+        let line = |h: &i64| format!("5 w 10 10 m 90 {h} l S");
+        write_pages(path, heights.iter().map(line).collect())
+    }
+
+    fn write_page(path: &Path, strokes: &str) -> Result<()> {
+        write_pages(path, vec![format!("1 w {strokes}")])
+    }
+
+    fn write_pages(path: &Path, drawings: Vec<String>) -> Result<()> {
         use lopdf::{Document, Object, Stream, dictionary};
         let mut doc = Document::with_version("1.5");
         let pages = doc.new_object_id();
-        let kids: Vec<Object> = heights
-            .iter()
-            .map(|h| {
-                let line = format!("5 w 10 10 m 90 {h} l S");
-                let content = doc.add_object(Stream::new(dictionary! {}, line.into_bytes()));
+        let kids: Vec<Object> = drawings
+            .into_iter()
+            .map(|drawing| {
+                let content = doc.add_object(Stream::new(dictionary! {}, drawing.into_bytes()));
                 doc.add_object(dictionary! {
                     "Type" => "Page", "Parent" => pages, "Contents" => content,
                     "Resources" => dictionary! {},
@@ -1490,6 +1525,72 @@ mod tests {
         db.forget_ai_readings()?;
         Job::new(&cfg, &db, &model("b"), &better).all()?;
         assert_eq!(texts(&db, "cells"), ["a better guess"; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn reads_only_what_was_added_below() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let file = dir.path().join("cells.pdf");
+        // Lines of writing on one page, each this far from the bottom.
+        let write = |lines: &[i64]| {
+            let strokes: Vec<String> = lines
+                .iter()
+                .map(|y| format!("10 {y} m 90 {y} l S"))
+                .collect();
+            write_page(&file, &strokes.join(" "))
+        };
+        let seen = Mutex::new(vec![]);
+        let read = |png: &[u8]| {
+            let writing = prep::prepare(png, prep::QWEN_SIZE)?;
+            seen.lock().unwrap().push(writing.map_or(0, |w| w.height));
+            Ok(format!(
+                "living cells were read here {}",
+                seen.lock().unwrap().len()
+            ))
+        };
+        let read_all = |name: &str| Job::new(&cfg, &db, &model(name), &read).all();
+        write(&[90, 70])?;
+        read_all("a")?;
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 1"]);
+
+        // Until the new line is read, the page can still be found.
+        write(&[90, 70, 40])?;
+        index(&cfg, &db)?;
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 1"]);
+        read_all("a")?;
+        assert_eq!(
+            texts(&db, "cells"),
+            ["living cells were read here 1\n\nliving cells were read here 2"]
+        );
+        write(&[90, 70, 40, 10])?;
+        read_all("a")?;
+        assert_eq!(
+            texts(&db, "cells"),
+            [
+                "living cells were read here 1\n\nliving cells were read here 2\n\nliving cells were read here 3"
+            ]
+        );
+        let heights = seen.lock().unwrap().clone();
+        assert!(
+            heights[1] < heights[0] && heights[2] < heights[0],
+            "{heights:?}"
+        );
+
+        // Something was erased, and something was written in between: read it all again.
+        write(&[90, 40, 10])?;
+        read_all("a")?;
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 4"]);
+        write(&[90, 60, 40, 10])?;
+        read_all("a")?;
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 5"]);
+
+        // A better reader doesn't build on what another one read.
+        write(&[90, 60, 40, 10, 2])?;
+        read_all("b")?;
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 6"]);
         Ok(())
     }
 
