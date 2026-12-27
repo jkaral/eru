@@ -769,6 +769,7 @@ dependencies = [
  "chrono",
  "clap",
  "directories",
+ "encoding_rs",
  "getrandom 0.4.4",
  "hayro",
  "llama-cpp-2",
