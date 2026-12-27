@@ -52,6 +52,24 @@ pub const APPS: &[App] = &[
         next: "Reload VS Code, then allow eru when Copilot asks.",
         first: "In VS Code, press Ctrl+Shift+P and run \"MCP: Open User Configuration\". Then connect again.",
     },
+    App {
+        id: "gemini-cli",
+        name: "Gemini CLI",
+        next: "Start a new Gemini CLI session. If it asks whether you trust the folder, say yes: it only uses eru in folders you trust.",
+        first: "Open it once, then connect again.",
+    },
+    App {
+        id: "grok",
+        name: "Grok Build",
+        next: "Start a new Grok Build session to use it.",
+        first: "Open it once, then connect again.",
+    },
+    App {
+        id: "openclaw",
+        name: "OpenClaw",
+        next: "Start a new OpenClaw chat to use it. Everyone you let message your OpenClaw can then ask about your notes.",
+        first: "Set it up first, then connect again.",
+    },
 ];
 
 /// Set when eru starts a copy of itself only to see whether it answers.
@@ -59,11 +77,16 @@ pub const CHECK_ENV: &str = "ERU_CHECK";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Format {
-    /// JSON with the servers under this key.
+    /// JSON with the servers under this key. A dot means a key inside a key.
     Json(&'static str),
     /// Codex's config.toml, shared by the ChatGPT desktop app.
     Toml,
+    /// Grok Build's config.toml: Codex's layout, plus a list of servers that are turned off.
+    Grok,
 }
+
+/// Grok Build also uses the servers of Claude Code and Cursor, unless they are in this list.
+const GROK_OFF: &str = "disabled_mcp_servers";
 
 struct Dirs {
     home: PathBuf,
@@ -108,9 +131,7 @@ impl Dirs {
                 (files, json)
             }
             "chatgpt" => {
-                let dir = std::env::var_os("CODEX_HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| self.home.join(".codex"));
+                let dir = env_dir("CODEX_HOME").unwrap_or_else(|| self.home.join(".codex"));
                 (vec![dir.join("config.toml")], Format::Toml)
             }
             "cursor" => (vec![self.home.join(".cursor").join("mcp.json")], json),
@@ -119,6 +140,22 @@ impl Dirs {
                 vec![self.config.join("Code").join("User").join("mcp.json")],
                 Format::Json("servers"),
             ),
+            "gemini-cli" => {
+                let home = env_dir("GEMINI_CLI_HOME").unwrap_or_else(|| self.home.clone());
+                (vec![home.join(".gemini").join("settings.json")], json)
+            }
+            "grok" => {
+                let dir = env_dir("GROK_HOME").unwrap_or_else(|| self.home.join(".grok"));
+                (vec![dir.join("config.toml")], Format::Grok)
+            }
+            "openclaw" => {
+                let file = env_dir("OPENCLAW_CONFIG_PATH").unwrap_or_else(|| {
+                    env_dir("OPENCLAW_STATE_DIR")
+                        .unwrap_or_else(|| self.home.join(".openclaw"))
+                        .join("openclaw.json")
+                });
+                (vec![file], Format::Json("mcp.servers"))
+            }
             other => bail!(
                 "unknown app `{other}`: use {}",
                 APPS.iter().map(|a| a.id).collect::<Vec<_>>().join(", ")
@@ -156,9 +193,58 @@ impl Dirs {
                 self.home.join(".claude.json").is_file() || crate::setup::which("claude")
             }
             "vscode" => self.config.join("Code").join("User").is_dir(),
+            // Other Google apps use ~/.gemini too, so the folder alone says nothing.
+            "gemini-cli" => {
+                let dir = self.home.join(".gemini");
+                dir.join("settings.json").is_file()
+                    || dir.join("projects.json").is_file()
+                    || crate::setup::which("gemini")
+            }
+            "grok" => self.home.join(".grok").is_dir() || crate::setup::which("grok"),
+            "openclaw" => self.home.join(".openclaw").is_dir() || crate::setup::which("openclaw"),
             _ => false,
         }
     }
+
+    /// How each settings file of an app starts eru. None where it doesn't.
+    fn commands(&self, app: &str) -> Result<Vec<Option<Start>>> {
+        let (files, format) = self.files(app)?;
+        let mut found: Vec<_> = files.iter().map(|f| command_in(f, format)).collect();
+        if format == Format::Grok && found[0].is_none() {
+            found[0] = self.borrowed_by_grok(&files[0]);
+        }
+        Ok(found)
+    }
+
+    /// The eru that Grok Build takes from Claude Code or Cursor when it has none of its own.
+    fn borrowed_by_grok(&self, config: &Path) -> Option<Start> {
+        let text = std::fs::read_to_string(config).unwrap_or_default();
+        let config: Value = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        if grok_turned_off(&config) || !config["mcp_servers"]["eru"].is_null() {
+            return None;
+        }
+        [("claude", "claude-code"), ("cursor", "cursor")]
+            .iter()
+            .filter(|(vendor, _)| config["compat"][vendor]["mcps"] != json!(false))
+            .find_map(|(_, app)| {
+                let (files, format) = self.files(app).ok()?;
+                command_in(&files[0], format)
+            })
+    }
+}
+
+/// A command and its arguments.
+type Start = (String, Vec<String>);
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn grok_turned_off(config: &Value) -> bool {
+    let off = config[GROK_OFF].as_array();
+    off.is_some_and(|names| names.contains(&json!("eru")))
 }
 
 /// Where this copy of eru is.
@@ -192,11 +278,13 @@ pub fn run(app: &str) -> Result<String> {
 }
 
 pub fn disconnect(app: &str) -> Result<()> {
-    let (files, format) = Dirs::new()?.files(app)?;
+    let dirs = Dirs::new()?;
+    let (files, format) = dirs.files(app)?;
     if app == "claude-code" {
         claude_code_remove();
     }
-    for file in files.iter().filter(|f| command_in(f, format).is_some()) {
+    let commands = dirs.commands(app)?;
+    for (file, _) in files.iter().zip(commands).filter(|(_, c)| c.is_some()) {
         edit(file, format, None).with_context(|| format!("Couldn't change {}", file.display()))?;
     }
     Ok(())
@@ -223,10 +311,9 @@ pub enum Status {
 }
 
 pub fn status(app: &str) -> Status {
-    let Ok((files, format)) = Dirs::new().and_then(|d| d.files(app)) else {
+    let Ok(commands) = Dirs::new().and_then(|d| d.commands(app)) else {
         return Status::Off;
     };
-    let commands: Vec<_> = files.iter().map(|f| command_in(f, format)).collect();
     if commands.iter().any(|c| c.is_none()) {
         Status::Off
     } else if commands
@@ -251,15 +338,16 @@ fn current(command: &str) -> bool {
 }
 
 /// The command an app's settings file starts eru with.
-fn command_in(file: &Path, format: Format) -> Option<(String, Vec<String>)> {
+fn command_in(file: &Path, format: Format) -> Option<Start> {
     let text = std::fs::read_to_string(file).ok()?;
     let text = text.trim_start_matches('\u{feff}');
-    let (servers, key) = match format {
+    let (settings, key) = match format {
         Format::Json(key) => (serde_json::from_str::<Value>(text).ok()?, key),
-        Format::Toml => (toml::from_str::<Value>(text).ok()?, "mcp_servers"),
+        Format::Toml | Format::Grok => (toml::from_str::<Value>(text).ok()?, "mcp_servers"),
     };
-    let entry = &servers[key]["eru"];
-    if entry["enabled"] == json!(false) {
+    let servers = key.split('.').fold(&settings, |v, name| &v[name]);
+    let entry = &servers["eru"];
+    if entry["enabled"] == json!(false) || (format == Format::Grok && grok_turned_off(&settings)) {
         return None;
     }
     let args = entry["args"].as_array().map(|a| {
@@ -286,6 +374,7 @@ fn edit(path: &Path, format: Format, exe: Option<&str>) -> Result<()> {
     let new = match format {
         Format::Json(key) => edit_json(text, key, exe)?,
         Format::Toml => edit_toml(text, exe)?,
+        Format::Grok => grok_turn_off(&edit_toml(text, exe)?, exe.is_none())?,
     };
     if new == text {
         return Ok(());
@@ -310,13 +399,16 @@ fn edit_json(text: &str, key: &str, exe: Option<&str>) -> Result<String> {
             "its settings file isn't plain JSON, so eru left it alone. Add eru by hand instead",
         )?
     };
-    let servers = root
+    let mut servers = root
         .as_object_mut()
-        .context("the settings are not a JSON object")?
-        .entry(key)
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .with_context(|| format!("{key} is not a JSON object"))?;
+        .context("the settings are not a JSON object")?;
+    for name in key.split('.') {
+        servers = servers
+            .entry(name)
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .with_context(|| format!("{name} is not a JSON object"))?;
+    }
     match exe {
         Some(exe) => {
             let entry = servers.entry("eru").or_insert_with(|| json!({}));
@@ -378,6 +470,28 @@ fn edit_toml(text: &str, exe: Option<&str>) -> Result<String> {
     Ok(doc.to_string())
 }
 
+/// Put eru in Grok Build's list of servers that are turned off, or take it out. Without this, Grok
+/// would go on using the eru of Claude Code or Cursor after the user disconnected it.
+fn grok_turn_off(text: &str, off: bool) -> Result<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    if off {
+        let names = doc
+            .entry(GROK_OFF)
+            .or_insert(toml_edit::value(toml_edit::Array::new()))
+            .as_array_mut()
+            .with_context(|| format!("{GROK_OFF} is not a list"))?;
+        if !names.iter().any(|n| n.as_str() == Some("eru")) {
+            names.push("eru");
+        }
+    } else if let Some(names) = doc.get_mut(GROK_OFF).and_then(|n| n.as_array_mut()) {
+        names.retain(|n| n.as_str() != Some("eru"));
+        if names.is_empty() {
+            doc.remove(GROK_OFF);
+        }
+    }
+    Ok(doc.to_string())
+}
+
 /// Claude Code changes its settings file while it runs, so its own command is the safer way in.
 /// False when the command isn't there or didn't work.
 fn claude_code(args: &[&str]) -> bool {
@@ -416,10 +530,11 @@ pub fn snippet() -> Result<String> {
 
 /// Start eru exactly the way this app does and ask what it offers. Returns the tool names.
 pub fn check(app: &str) -> Result<Vec<String>> {
-    let (files, format) = Dirs::new()?.files(app)?;
-    let (command, args) = files
-        .iter()
-        .find_map(|f| command_in(f, format))
+    let commands = Dirs::new()?.commands(app)?;
+    let (command, args) = commands
+        .into_iter()
+        .flatten()
+        .next()
         .context("eru isn't connected to this app yet.")?;
     let mut child = Command::new(&command)
         .args(args)
@@ -569,6 +684,56 @@ mod tests {
         assert!(files[1].ends_with(
             "Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/claude_desktop_config.json"
         ));
+        Ok(())
+    }
+
+    /// Grok Build also uses what Claude Code and Cursor have. Disconnecting must stop that too.
+    #[test]
+    fn grok_shows_and_stops_using_the_eru_of_other_apps() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dirs = Dirs {
+            home: dir.path().into(),
+            config: dir.path().join("Roaming"),
+            local: dir.path().join("Local"),
+        };
+        let start = |app| Some(dirs.commands(app).unwrap()[0].clone()?.0);
+        let grok = dir.path().join(".grok").join("config.toml");
+        assert_eq!(start("grok"), None);
+
+        let claude = dir.path().join(".claude.json");
+        edit(&claude, Format::Json("mcpServers"), Some("/claudes"))?;
+        assert_eq!(start("grok").as_deref(), Some("/claudes"));
+        edit(&grok, Format::Grok, None)?;
+        assert_eq!(start("grok"), None);
+        assert_eq!(start("claude-code").as_deref(), Some("/claudes"));
+
+        edit(&grok, Format::Grok, Some("/own"))?;
+        assert_eq!(start("grok").as_deref(), Some("/own"));
+        assert!(!std::fs::read_to_string(&grok)?.contains(GROK_OFF));
+
+        std::fs::write(&grok, "[compat.claude]\nmcps = false\n")?;
+        assert_eq!(start("grok"), None);
+        // Turned off by the user in Grok itself, next to another server.
+        std::fs::write(&grok, "disabled_mcp_servers = [\"x\", \"eru\"]\n")?;
+        assert_eq!(start("grok"), None);
+        edit(&grok, Format::Grok, Some("/own"))?;
+        let text = std::fs::read_to_string(&grok)?;
+        assert!(
+            text.starts_with("disabled_mcp_servers = [\"x\"]\n"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adds_to_openclaw_settings_inside_mcp() -> Result<()> {
+        let json = r#"{"agents":{"a":1},"mcp":{"servers":{"docs":{"command":"x"}},"apps":true}}"#;
+        let v: Value = serde_json::from_str(&edit_json(json, "mcp.servers", Some("/eru"))?)?;
+        assert_eq!(
+            v,
+            json!({ "agents": { "a": 1 }, "mcp": { "apps": true, "servers": {
+                "docs": { "command": "x" }, "eru": { "command": "/eru", "args": ["serve"] } } } })
+        );
         Ok(())
     }
 }

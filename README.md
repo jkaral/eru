@@ -109,6 +109,9 @@ Open **AI Apps** in eru's window and click **Connect**, or run `eru connect <app
 | Cursor | `eru connect cursor` | |
 | Claude Code | `eru connect claude-code` | |
 | VS Code (Copilot) | `eru connect vscode` | |
+| Gemini CLI | `eru connect gemini-cli` | Only uses eru in folders you trust; it asks when you open one |
+| Grok Build | `eru connect grok` | Also uses the eru you connected to Claude Code or Cursor. Disconnecting it stops that too |
+| OpenClaw | `eru connect openclaw` | Everyone you let message your OpenClaw can ask about your notes |
 | Anything else with MCP | | Copy the settings from **AI Apps** |
 
 chatgpt.com and claude.ai in a browser can't reach programs on your computer. Use their desktop apps, or click **Create Report** and paste the report into the chat.
@@ -162,7 +165,7 @@ note app → Google Drive (or a synced folder) → eru (watch) → SQLite on you
 ```
 
 - PDF pages are rendered to images (pure Rust, no extra software). Pages with little or no typed text are treated as handwritten and read by the reader above.
-- Each page's text and image are fingerprinted. A changed fingerprint counts as a revision, and every change is logged with a time. The review list and weak spots come from that history.
+- Each page's text and image are fingerprinted. When it changes, that is logged with the time, and coming back to a page hours or days later counts as a revision. Pages are recognized by their fingerprint, so they keep their history when you move them or rename a notebook. The review list and weak spots come from that history.
 - Several AI apps can run eru at once: only one of them indexes, the others just answer.
 
 ## Build from source

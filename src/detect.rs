@@ -44,6 +44,11 @@ pub fn cloud_roots(home: &Path) -> Vec<(PathBuf, String)> {
         home.join("Library/Mobile Documents/com~apple~CloudDocs"),
         "iCloud Drive",
     );
+    // Vaults made on an iPhone or iPad. On Windows they are inside iCloudDrive.
+    add(
+        home.join("Library/Mobile Documents/iCloud~md~obsidian"),
+        "iCloud Drive",
+    );
     // Windows and older setups
     add(home.join("Google Drive"), "Google Drive");
     add(home.join("My Drive"), "Google Drive");
@@ -110,7 +115,39 @@ pub fn find(home: &Path) -> Vec<Found> {
             }
         }
     }
+    for path in known_vaults(home) {
+        push(Found {
+            path,
+            label: "Obsidian vault".into(),
+        });
+    }
     found
+}
+
+/// The vaults in Obsidian's own list, wherever they are.
+fn known_vaults(home: &Path) -> Vec<PathBuf> {
+    let settings = [
+        "AppData/Roaming/obsidian",
+        "Library/Application Support/obsidian",
+        ".config/obsidian",
+        // Linux app stores
+        ".var/app/md.obsidian.Obsidian/config/obsidian",
+        "snap/obsidian/current/.config/obsidian",
+    ]
+    .map(|s| home.join(s));
+    let mut vaults: Vec<PathBuf> = vec![];
+    for dir in &settings {
+        let list: serde_json::Value = std::fs::read_to_string(dir.join("obsidian.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let paths = list["vaults"].as_object().into_iter().flatten();
+        vaults.extend(paths.filter_map(|(_, v)| Some(v["path"].as_str()?.into())));
+    }
+    // Its example notes are next to its settings, and deleted vaults can still be in the list.
+    vaults.retain(|v| !settings.iter().any(|s| v.starts_with(s)) && v.join(".obsidian").is_dir());
+    vaults.sort();
+    vaults
 }
 
 /// Folders up to `depth` levels below `root` (root included), skipping hidden and system folders.
@@ -158,5 +195,50 @@ mod tests {
         assert!(labels.contains(&"Obsidian vault"), "{labels:?}");
         // The School subfolder is inside the Goodnotes folder, so it isn't listed separately.
         assert_eq!(found.len(), 3, "{found:?}");
+    }
+
+    /// Where the iPhone and iPad app puts them, as a Mac sees it.
+    #[test]
+    fn finds_vaults_in_icloud() {
+        let home = tempfile::tempdir().unwrap();
+        let vault = home
+            .path()
+            .join("Library/Mobile Documents/iCloud~md~obsidian/Documents/School");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        let found = find(home.path());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path, vault);
+        assert_eq!(found[0].label, "Obsidian vault (iCloud Drive)");
+    }
+
+    #[test]
+    fn finds_the_vaults_obsidian_knows() {
+        let home = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let vault = elsewhere.path().join("Uni");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        let near = home.path().join("Documents/Brain");
+        std::fs::create_dir_all(near.join(".obsidian")).unwrap();
+        for settings in [
+            "AppData/Roaming/obsidian",
+            "Library/Application Support/obsidian",
+            ".config/obsidian",
+        ] {
+            let settings = home.path().join(settings);
+            // Obsidian's own example notes.
+            let sandbox = settings.join("Obsidian Sandbox");
+            std::fs::create_dir_all(sandbox.join(".obsidian")).unwrap();
+            let list = serde_json::json!({ "vaults": {
+                "a1": { "path": vault, "ts": 1, "open": true },
+                "b2": { "path": near, "ts": 2 },
+                "c3": { "path": elsewhere.path().join("Deleted"), "ts": 3 },
+                "d4": { "path": sandbox, "ts": 4 },
+            } });
+            std::fs::write(settings.join("obsidian.json"), list.to_string()).unwrap();
+            let paths: Vec<_> = find(home.path()).into_iter().map(|f| f.path).collect();
+            assert_eq!(paths, [near.clone(), vault.clone()]);
+            std::fs::write(settings.join("obsidian.json"), "{ broken").unwrap();
+            assert_eq!(find(home.path()).len(), 1);
+        }
     }
 }

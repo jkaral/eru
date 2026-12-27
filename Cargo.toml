@@ -16,6 +16,7 @@ blake3 = "1.8.9"
 chrono = { version = "0.4.46", features = ["serde"] }
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"
+encoding_rs = "0.8.44"
 getrandom = "0.4.4"
 hayro = "0.10.0"
 lopdf = "0.42"
