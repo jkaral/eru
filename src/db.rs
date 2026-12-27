@@ -914,11 +914,15 @@ impl Db {
         Ok(out)
     }
 
-    /// Notebooks not touched for at least `days` days, oldest first.
+    /// Notebooks not changed or reviewed for at least `days` days, oldest first.
     pub fn neglected(&self, days: i64, now: DateTime<Utc>) -> Result<Vec<Neglected>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT notebook, MAX(last_changed) FROM pages GROUP BY notebook")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT notebook, MAX(at) FROM
+                 (SELECT notebook, last_changed AS at FROM pages
+                  UNION ALL SELECT notebook, at FROM reviews
+                  WHERE notebook IN (SELECT notebook FROM pages))
+             GROUP BY notebook",
+        )?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1392,6 +1396,32 @@ mod tests {
         let weak = db.weak_spots(3, 10)?;
         assert_eq!(weak[0].page, 2, "flagged pages come first");
         assert_eq!(weak[1].revisions, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reviewed_notebook_is_not_left_alone() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let now = Utc::now();
+        for name in ["Maths", "Art"] {
+            let path = format!("/n/{name}.pdf");
+            let input = PageInput {
+                notebook: name,
+                source_path: &path,
+                ..page("Waves", 1, false)
+            };
+            db.upsert_page(&input, now - Duration::days(30))?;
+        }
+        db.mark_reviewed("Maths", now - Duration::days(2))?;
+        // Its notes are gone, so it isn't mentioned.
+        db.mark_reviewed("Physics", now - Duration::days(20))?;
+        let left: Vec<_> = db
+            .neglected(1, now)?
+            .into_iter()
+            .map(|n| (n.notebook, n.days_ago))
+            .collect();
+        assert_eq!(left, [("Art".into(), 30), ("Maths".into(), 2)]);
+        assert_eq!(db.neglected(14, now)?.len(), 1);
         Ok(())
     }
 
