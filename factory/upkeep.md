@@ -10,9 +10,10 @@
 2. Reported issues, and checks that fail on `main`
 3. Crashes, freezes and steps that wait for a slow drive
 4. After a release: every download link, and the version and facts on the website against what the release does
-5. Slow screens, searches and indexing, measured
-6. Risky code without a test
-7. Instructions in `CLAUDE.md` and `factory/` that are wrong, missing or longer than they need to be
+5. Once a month: what `site/goodnotes-chatgpt-claude.html` and `site/notability-chatgpt-claude.html` say about other apps, against the pages they link to. Then change their date
+6. Slow screens, searches and indexing, measured
+7. Risky code without a test
+8. Instructions in `CLAUDE.md` and `factory/` that are wrong, missing or longer than they need to be
 
 For improvements, look for what a student meets most often and eru does poorly. [README.md](README.md) says when it's their turn.
 

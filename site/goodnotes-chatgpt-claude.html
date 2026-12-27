@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="canonical" href="https://jkaral.github.io/eru/goodnotes-chatgpt-claude.html">
+<title>Can ChatGPT or Claude read my Goodnotes notes?</title>
+<meta name="description" content="Not by themselves. Three ways to do it, for one notebook or for all of them, and when you don’t need eru. Checked December 2026.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="px-pe" viewBox="0 0 16 16"><path fill="currentColor" d="M7 1h6v1h-6zM6 2h8v1h-8zM4 3h11v1h-11zM3 4h6v1h-6zM11 4h5v1h-5zM2 5h5v1h-5zM13 5h3v1h-3zM2 6h4v1h-4zM13 6h3v1h-3zM1 7h4v1h-4zM13 7h3v1h-3zM1 8h15v1h-15zM1 9h15v1h-15zM0 10h15v1h-15zM0 11h4v1h-4zM12 11h1v1h-1zM0 12h4v1h-4zM10 12h4v1h-4zM1 13h13v1h-13zM1 14h11v1h-11zM3 15h7v1h-7z"/></symbol>
+</svg>
+<header class="nav"><div class="on">
+  <a class="brand" href="./" aria-label="eru, home"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg><b>eru</b></a>
+  <span class="ends"><a class="pill line" href="https://github.com/jkaral/eru">GitHub</a><a class="pill" href="./#download">Download</a></span>
+</div></header>
+<main id="main" class="doc">
+<h1>Can ChatGPT or Claude read my Goodnotes notes?</h1>
+  <p class="lead">Not by themselves. Goodnotes has an app inside ChatGPT and Claude, but it only makes new documents. To ask about notes you already have, attach a PDF, or let a program on your computer look them up.</p>
+  <p><small>Checked December 27, 2026</small></p>
+
+  <h2>What the Goodnotes app in ChatGPT and Claude does</h2>
+  <p>It turns a chat into a new document, a whiteboard or a diagram that you open in Goodnotes. Goodnotes says it “cannot edit or analyze documents already in your Goodnotes library”. <a href="https://support.goodnotes.com/hc/en-us/articles/15790373823887">Read it at Goodnotes</a></p>
+
+  <h2>For one notebook, attach it</h2>
+  <p>Export the notebook as a PDF and drop it into the chat. You don’t need eru for that. In Claude, keep the file at 100 pages or fewer: above that, Claude <a href="https://support.claude.com/en/articles/8241126-upload-files-to-claude">reads only the text</a> and not the pictures of your pages. In ChatGPT, try one handwritten page first and compare the answer with what you wrote.</p>
+  <p>The catch is that the PDF is a copy. When you write more, you export it again.</p>
+
+  <h2>For all your notebooks, use a backup and eru</h2>
+  <ol>
+    <li>On your iPad, <a href="https://support.goodnotes.com/hc/en-us/articles/7352786555279-Use-auto-backup-to-automatically-create-a-copy-of-your-documents-in-a-supported-cloud-storage">turn on Automatic Backup</a> in Goodnotes, to Google Drive, Dropbox or OneDrive, with PDF as the format. The Mac app doesn’t have this setting.</li>
+    <li>Install the desktop app of that cloud service, so that the PDFs reach your computer.</li>
+    <li><a href="./#download">Install eru</a>. It’s free. It reads the pages on your computer, handwriting included, and connects to Claude Desktop, ChatGPT’s desktop app and others.</li>
+  </ol>
+  <p>From then on, your AI app looks up the page that fits your question, and gets its picture when it’s handwritten.</p>
+
+  <h2>What to know before you start</h2>
+  <ul>
+    <li>eru needs a computer. It can’t help ChatGPT or Claude in a browser or on a phone.</li>
+    <li>New pages take a while. Goodnotes says its backups in the background usually wait about 12 hours.</li>
+    <li>Reading handwriting gets some words wrong, most of all in messy writing and maths.</li>
+    <li>The pages your AI app looks up go to its maker, like anything else in the chat. <a href="privacy.html">How eru treats your notes</a></li>
+  </ul>
+</main>
+<script src="glass.js"></script>
+<script src="blocks.js"></script>
+<script>Blocks.logo(document.querySelector(".brand svg"))</script>
+</body>
+</html>
