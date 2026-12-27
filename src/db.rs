@@ -402,6 +402,21 @@ impl Db {
                  COMMIT;"
             ))?;
         }
+        // Until 0.9, "Literature review:" also marked a page.
+        if version < 3 {
+            let tx = conn.unchecked_transaction()?;
+            let marked: Vec<(i64, String)> = tx
+                .prepare("SELECT id, text FROM pages WHERE flagged = 1")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (id, text) in marked {
+                if !crate::ingest::is_flagged(&text) {
+                    tx.execute("UPDATE pages SET flagged = 0 WHERE id = ?1", params![id])?;
+                }
+            }
+            tx.execute_batch("PRAGMA user_version = 3;")?;
+            tx.commit()?;
+        }
         // Until 0.6, Windows paths were stored in their long form (\\?\C:\...).
         if cfg!(windows) {
             conn.execute_batch(
@@ -908,11 +923,15 @@ impl Db {
         Ok(out)
     }
 
-    /// Notebooks not touched for at least `days` days, oldest first.
+    /// Notebooks not changed or reviewed for at least `days` days, oldest first.
     pub fn neglected(&self, days: i64, now: DateTime<Utc>) -> Result<Vec<Neglected>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT notebook, MAX(last_changed) FROM pages GROUP BY notebook")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT notebook, MAX(at) FROM
+                 (SELECT notebook, last_changed AS at FROM pages
+                  UNION ALL SELECT notebook, at FROM reviews
+                  WHERE notebook IN (SELECT notebook FROM pages))
+             GROUP BY notebook",
+        )?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1390,6 +1409,32 @@ mod tests {
     }
 
     #[test]
+    fn a_reviewed_notebook_is_not_left_alone() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let now = Utc::now();
+        for name in ["Maths", "Art"] {
+            let path = format!("/n/{name}.pdf");
+            let input = PageInput {
+                notebook: name,
+                source_path: &path,
+                ..page("Waves", 1, false)
+            };
+            db.upsert_page(&input, now - Duration::days(30))?;
+        }
+        db.mark_reviewed("Maths", now - Duration::days(2))?;
+        // Its notes are gone, so it isn't mentioned.
+        db.mark_reviewed("Physics", now - Duration::days(20))?;
+        let left: Vec<_> = db
+            .neglected(1, now)?
+            .into_iter()
+            .map(|n| (n.notebook, n.days_ago))
+            .collect();
+        assert_eq!(left, [("Art".into(), 30), ("Maths".into(), 2)]);
+        assert_eq!(db.neglected(14, now)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn a_page_is_not_weak_because_it_was_saved_while_writing() -> Result<()> {
         let db = Db::open_in_memory()?;
         let t0 = Utc::now() - Duration::days(9);
@@ -1457,6 +1502,18 @@ mod tests {
         let later = t0 + Duration::days(1);
         assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), later)?);
         assert_eq!(db.page_infos()?[0].revisions, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_from_older_versions_are_checked_again() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("Literature review: sleep", 1, true), Utc::now())?;
+        db.upsert_page(&page("Review: sleep", 2, true), Utc::now())?;
+        db.conn.execute_batch("PRAGMA user_version = 2;")?;
+        let db = Db::prepare(db.conn)?;
+        let marked = |db: &Db| db.weak_spots(3, 10).unwrap().len();
+        assert_eq!(marked(&db), 1);
         Ok(())
     }
 
