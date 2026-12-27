@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::history;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 pub struct Db {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 /// One page of a notebook as eru understands it.
@@ -303,6 +304,16 @@ fn text_hash(text: &str, fingerprint: &str) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+/// What identifies a page. A handwritten page changed when its picture did. Reading the same
+/// picture better (say, after downloading the handwriting reader) is not the student rewriting it.
+pub fn page_hash(text: &str, fingerprint: &str, handwritten: bool) -> String {
+    if handwritten && !fingerprint.is_empty() {
+        picture_hash(fingerprint)
+    } else {
+        text_hash(text, fingerprint)
+    }
+}
+
 /// What identifies a handwritten page: only its picture.
 fn picture_hash(fingerprint: &str) -> String {
     format!("image:{fingerprint}")
@@ -345,6 +356,7 @@ impl Db {
     /// Create what's missing, and bring databases from older versions up to date.
     fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(history::SCHEMA)?;
         // Which reader read a file's handwriting. Added in 0.6.
         let has_reader: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = 'reader')",
@@ -405,13 +417,7 @@ impl Db {
     /// writes, so it only counts as revised when they come back to it later.
     pub fn upsert_page(&self, p: &PageInput, at: DateTime<Utc>) -> Result<bool> {
         let with_text = text_hash(p.text, p.fingerprint);
-        // A handwritten page changed when its picture did. Reading the same picture better
-        // (say, after downloading the handwriting reader) is not the student rewriting it.
-        let hash = if p.handwritten && !p.fingerprint.is_empty() {
-            picture_hash(p.fingerprint)
-        } else {
-            with_text.clone()
-        };
+        let hash = page_hash(p.text, p.fingerprint, p.handwritten);
         let now = at.to_rfc3339();
         // Versions before 0.5 made pictures of typed pages too, which is part of their hash.
         let existing: Option<(i64, String, bool, String)> = self
@@ -528,18 +534,6 @@ impl Db {
         self.conn.execute(
             "DELETE FROM pages WHERE source_path = ?1 AND page > ?2",
             params![source_path, page_count],
-        )?;
-        Ok(())
-    }
-
-    pub fn remove_file(&self, source_path: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM pages WHERE source_path = ?1",
-            params![source_path],
-        )?;
-        self.conn.execute(
-            "DELETE FROM files WHERE source_path = ?1",
-            params![source_path],
         )?;
         Ok(())
     }

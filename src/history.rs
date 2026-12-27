@@ -1,0 +1,377 @@
+//! Study history belongs to a page, wherever it goes. When a page is put in the middle of a
+//! notebook, the ones after it move; when a notebook is renamed, eru sees one file disappear and
+//! another one appear. Pages are recognized by what is on them (their hash), so that moving them
+//! never counts as rewriting them, and their history, scores and reviews come along.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::Result;
+use chrono::{Duration, Utc};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::db::Db;
+
+/// How long to remember the history of notes that are gone, in case they come back.
+const REMEMBER_DAYS: i64 = 90;
+
+pub const SCHEMA: &str = r#"
+CREATE INDEX IF NOT EXISTS pages_hash ON pages(hash);
+-- Pages of files that are gone: no text, only what is needed when they come back.
+CREATE TABLE IF NOT EXISTS gone (
+    source_path  TEXT NOT NULL,
+    notebook     TEXT NOT NULL,
+    page         INTEGER NOT NULL,
+    hash         TEXT NOT NULL,
+    revisions    INTEGER NOT NULL,
+    first_seen   TEXT NOT NULL,
+    last_changed TEXT NOT NULL,
+    -- When it was changed, with spaces in between.
+    events       TEXT NOT NULL,
+    since        TEXT NOT NULL,
+    PRIMARY KEY (source_path, page)
+);
+CREATE INDEX IF NOT EXISTS gone_hash ON gone(hash);
+"#;
+
+/// Where each old page is in the new version of a file: (old page, new page), counted from 1.
+/// Pages that aren't in the result were taken out.
+fn moves(old: &[(i64, String)], new: &[String]) -> Vec<(i64, i64)> {
+    let mut places: HashMap<&str, Vec<i64>> = HashMap::new();
+    for (page, hash) in (1..).zip(new) {
+        places.entry(hash).or_default().push(page);
+    }
+    let mut out = vec![];
+    let mut changed = vec![];
+    // Pages that stayed where they are go first, or an equal one could take their place.
+    let (same, others): (Vec<_>, Vec<_>) = old
+        .iter()
+        .partition(|(page, hash)| places.get(hash.as_str()).is_some_and(|p| p.contains(page)));
+    for (page, hash) in same.into_iter().chain(others) {
+        let free = places.get_mut(hash.as_str());
+        let nearest = free.and_then(|p| {
+            let i = (0..p.len()).min_by_key(|&i| (p[i] - page).abs())?;
+            Some(p.remove(i))
+        });
+        match nearest {
+            Some(to) => out.push((*page, to)),
+            None => changed.push(*page),
+        }
+    }
+    // What is on the others was changed. They moved as far as the page before them, or after them.
+    out.sort_unstable();
+    let known = out.clone();
+    let mut taken: HashSet<i64> = out.iter().map(|(_, to)| *to).collect();
+    for page in changed {
+        let next = known.partition_point(|(p, _)| *p < page);
+        let neighbor = known[..next].last().or(known.get(next));
+        let to = page + neighbor.map_or(0, |(from, to)| to - from);
+        if (1..=new.len() as i64).contains(&to) && taken.insert(to) {
+            out.push((page, to));
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+impl Db {
+    /// Get a file's stored pages ready for a new version of it, which has pages with these
+    /// hashes: put each one where it is now, and bring back the history of a file that is gone
+    /// if this one is the same under another name.
+    pub fn follow_pages(&self, source: &str, notebook: &str, new: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut old = pages_of(&tx, "pages", source)?;
+        if old.is_empty()
+            && let Some(before) = same_notebook_gone(&tx, new)?
+        {
+            bring_back(&tx, &before, source, notebook)?;
+            old = pages_of(&tx, "pages", source)?;
+        }
+        if (1..).zip(new).eq(old.iter().map(|(p, h)| (*p, h))) {
+            return Ok(tx.commit()?);
+        }
+        let to: HashMap<i64, i64> = moves(&old, new).into_iter().collect();
+        if to.len() == old.len() && to.iter().all(|(from, to)| from == to) {
+            return Ok(tx.commit()?);
+        }
+        // Out of each other's way first: a file can't have two pages with one number.
+        tx.execute(
+            "UPDATE pages SET page = -page WHERE source_path = ?1",
+            params![source],
+        )?;
+        for (from, to) in &to {
+            tx.execute(
+                "UPDATE pages SET page = ?3 WHERE source_path = ?1 AND page = -?2",
+                params![source, from, to],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM pages WHERE source_path = ?1 AND page < 0",
+            params![source],
+        )?;
+        if !others_named(&tx, notebook, source)? {
+            let scores: Vec<(i64, i64)> = tx
+                .prepare("SELECT id, page FROM recalls WHERE notebook = ?1 AND page IS NOT NULL")?
+                .query_map(params![notebook], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (id, page) in scores {
+                // The score of a page that was taken out stays with the notebook.
+                tx.execute(
+                    "UPDATE recalls SET page = ?2 WHERE id = ?1",
+                    params![id, to.get(&page)],
+                )?;
+            }
+            let lessons: Vec<(i64, i64, i64)> = tx
+                .prepare(
+                    "SELECT id, first_page, last_page FROM lessons
+                     WHERE notebook = ?1 AND first_page IS NOT NULL AND last_page IS NOT NULL",
+                )?
+                .query_map(params![notebook], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            for (id, first, last) in lessons {
+                // From its first page that is still there to its last one.
+                let mut still = old
+                    .iter()
+                    .filter(|(page, _)| (first..=last).contains(page))
+                    .filter_map(|(page, _)| to.get(page));
+                let Some(first) = still.next() else { continue };
+                let last = still.next_back().unwrap_or(first);
+                tx.execute(
+                    "UPDATE lessons SET first_page = ?2, last_page = ?3 WHERE id = ?1",
+                    params![id, first.min(last), first.max(last)],
+                )?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Forget the history of notes that have been gone for long.
+    pub fn forget_long_gone(&self) -> Result<()> {
+        let before = Utc::now() - Duration::days(REMEMBER_DAYS);
+        self.conn.execute(
+            "DELETE FROM gone WHERE since < ?1",
+            params![before.to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// Forget a file, except when its pages were studied: that is kept for a while. If another file has the same pages, it
+    /// is the new name of this one, and gets the history right away.
+    pub fn remove_file(&self, source: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM gone WHERE source_path = ?1
+             AND EXISTS (SELECT 1 FROM pages WHERE source_path = ?1)",
+            params![source],
+        )?;
+        tx.execute(
+            "INSERT INTO gone SELECT source_path, notebook, page, hash, revisions,
+                first_seen, last_changed,
+                (SELECT COALESCE(group_concat(at, ' '), '') FROM events WHERE page_id = pages.id), ?2
+             FROM pages WHERE source_path = ?1",
+            params![source, Utc::now().to_rfc3339()],
+        )?;
+        tx.execute("DELETE FROM pages WHERE source_path = ?1", params![source])?;
+        tx.execute("DELETE FROM files WHERE source_path = ?1", params![source])?;
+        if let Some(copy) = same_notebook_here(&tx, source)? {
+            hand_over(&tx, source, &copy)?;
+        }
+        Ok(tx.commit()?)
+    }
+}
+
+/// The page numbers and hashes of a file, in `pages` or in `gone`.
+fn pages_of(conn: &Connection, table: &str, source: &str) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT page, hash FROM {table} WHERE source_path = ?1 ORDER BY page"
+    ))?;
+    let rows = stmt.query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Which files in `table` have a page with this hash.
+fn with_hash(conn: &Connection, table: &str, hash: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT DISTINCT source_path FROM {table} WHERE hash = ?1 LIMIT 20"
+    ))?;
+    let rows = stmt.query_map(params![hash], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The most frequent file, with how many times it is there.
+fn most(files: Vec<String>) -> Option<(String, usize)> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for f in files {
+        *counts.entry(f).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| (a.1, &b.0).cmp(&(b.1, &a.0)))
+}
+
+fn different(pages: Vec<(i64, String)>) -> HashSet<String> {
+    pages.into_iter().map(|(_, hash)| hash).collect()
+}
+
+/// The file that is gone and had these pages. Pages that other notebooks have too, such as empty ones, say nothing.
+fn same_notebook_gone(conn: &Connection, new: &[String]) -> Result<Option<String>> {
+    let any: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM gone)", [], |r| r.get(0))?;
+    if !any {
+        return Ok(None);
+    }
+    let mut found = vec![];
+    for hash in new.iter().collect::<HashSet<_>>() {
+        if with_hash(conn, "pages", hash)?.is_empty() {
+            found.extend(with_hash(conn, "gone", hash)?);
+        }
+    }
+    let Some((source, same)) = most(found) else {
+        return Ok(None);
+    };
+    let before = different(pages_of(conn, "gone", &source)?).len();
+    let now = new.iter().collect::<HashSet<_>>().len();
+    Ok(is_same(same, before, now).then_some(source))
+}
+
+/// The other way around: the file in the index that has the pages of one that is gone.
+fn same_notebook_here(conn: &Connection, gone: &str) -> Result<Option<String>> {
+    let hashes = different(pages_of(conn, "gone", gone)?);
+    let mut found = vec![];
+    for hash in &hashes {
+        let files = with_hash(conn, "pages", hash)?;
+        if files.len() == 1 {
+            found.extend(files);
+        }
+    }
+    let Some((source, same)) = most(found) else {
+        return Ok(None);
+    };
+    let now = different(pages_of(conn, "pages", &source)?).len();
+    Ok(is_same(same, hashes.len(), now).then_some(source))
+}
+
+/// Two files are one notebook when most of the pages of both are the same. Less could be a
+/// template: many notebooks begin with the same cover and an empty page.
+fn is_same(same: usize, before: usize, now: usize) -> bool {
+    same * 2 > before.max(now)
+}
+
+/// Put the pages of a file that is gone back under a new name. Their text follows, because
+/// whoever calls this is about to store it.
+fn bring_back(conn: &Connection, gone: &str, source: &str, notebook: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO pages (notebook, source_path, page, text, hash, revisions, first_seen,
+                            last_changed)
+         SELECT ?3, ?2, page, '', hash, revisions, first_seen, last_changed FROM gone
+         WHERE source_path = ?1",
+        params![gone, source, notebook],
+    )?;
+    for (page, hash) in pages_of(conn, "gone", gone)? {
+        let id = conn.query_row(
+            "SELECT id FROM pages WHERE source_path = ?1 AND page = ?2 AND hash = ?3",
+            params![source, page, hash],
+            |r| r.get(0),
+        )?;
+        restore_events(conn, gone, page, id)?;
+    }
+    rename_notebook(conn, gone, notebook)
+}
+
+/// Give the pages of `source` the history of the same pages in a file that is gone.
+fn hand_over(conn: &Connection, gone: &str, source: &str) -> Result<()> {
+    for (page, hash) in pages_of(conn, "gone", gone)? {
+        // Only a page that hasn't changed since eru first saw it has no history of its own.
+        let id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM pages WHERE source_path = ?1 AND hash = ?2 AND revisions = 1
+                 ORDER BY abs(page - ?3) LIMIT 1",
+                params![source, hash, page],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = id else { continue };
+        conn.execute(
+            "UPDATE pages SET (revisions, first_seen, last_changed) =
+                (SELECT revisions, first_seen, last_changed FROM gone
+                 WHERE source_path = ?1 AND page = ?2) WHERE id = ?3",
+            params![gone, page, id],
+        )?;
+        conn.execute("DELETE FROM events WHERE page_id = ?1", params![id])?;
+        restore_events(conn, gone, page, id)?;
+    }
+    let notebook: String = conn.query_row(
+        "SELECT notebook FROM pages WHERE source_path = ?1 LIMIT 1",
+        params![source],
+        |r| r.get(0),
+    )?;
+    rename_notebook(conn, gone, &notebook)
+}
+
+fn restore_events(conn: &Connection, gone: &str, page: i64, id: i64) -> Result<()> {
+    let events: String = conn.query_row(
+        "SELECT events FROM gone WHERE source_path = ?1 AND page = ?2",
+        params![gone, page],
+        |r| r.get(0),
+    )?;
+    for at in events.split_whitespace() {
+        conn.execute(
+            "INSERT INTO events (page_id, at) VALUES (?1, ?2)",
+            params![id, at],
+        )?;
+    }
+    Ok(())
+}
+
+/// Does another file have a notebook with this name? eru can't tell whose scores are whose then.
+fn others_named(conn: &Connection, notebook: &str, source: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pages WHERE notebook = ?1 AND source_path != ?2)",
+        params![notebook, source],
+        |r| r.get(0),
+    )?)
+}
+
+/// Move what is stored under a notebook's name, and forget that its file is gone.
+fn rename_notebook(conn: &Connection, gone: &str, new: &str) -> Result<()> {
+    let old: String = conn.query_row(
+        "SELECT notebook FROM gone WHERE source_path = ?1 LIMIT 1",
+        params![gone],
+        |r| r.get(0),
+    )?;
+    conn.execute("DELETE FROM gone WHERE source_path = ?1", params![gone])?;
+    if old != new && !others_named(conn, &old, gone)? {
+        for table in ["reviews", "recalls", "lessons"] {
+            conn.execute(
+                &format!("UPDATE {table} SET notebook = ?2 WHERE notebook = ?1"),
+                params![old, new],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn follow(old: &str, new: &str) -> Vec<(i64, i64)> {
+        let old: Vec<_> = (1..).zip(old.chars().map(String::from)).collect();
+        let new: Vec<_> = new.chars().map(String::from).collect();
+        moves(&old, &new)
+    }
+
+    #[test]
+    fn follows_pages_to_their_new_place() {
+        assert_eq!(follow("abc", "abcd"), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(follow("abc", "xabc"), [(1, 2), (2, 3), (3, 4)]);
+        assert_eq!(follow("abc", "ac"), [(1, 1), (3, 2)]);
+        assert_eq!(follow("abc", "cab"), [(1, 2), (2, 3), (3, 1)]);
+        // B is a changed b, also when it moved.
+        assert_eq!(follow("abc", "aBc"), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(follow("abc", "xaBc"), [(1, 2), (2, 3), (3, 4)]);
+        assert_eq!(follow("abc", "xAbc"), [(1, 2), (2, 3), (3, 4)]);
+        // Everything changed, or there are equal empty pages.
+        assert_eq!(follow("ab", "ABC"), [(1, 1), (2, 2)]);
+        assert_eq!(follow("a__b", "a_x_b"), [(1, 1), (2, 2), (3, 4), (4, 5)]);
+        assert_eq!(follow("abc", ""), []);
+    }
+}

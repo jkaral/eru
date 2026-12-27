@@ -46,6 +46,8 @@ commits, issues or pull requests: say what a student would notice and how it was
   `reviews` holds "Reviewed" clicks, `recalls` the scores AI apps save, `asked` the opened pages to read next.
   Text an AI app saved is in `read_cache` with a reader called `ai:<app>`; it wins over every other reader. `kept` holds small notes between eru
   processes. The schema is prepared once per process
+- `history.rs`: recognizes pages by their hash, so study history, scores and lessons follow a page that moved and a notebook that was renamed.
+  Files that are gone leave their history (no text) in `gone` for 90 days
 - `review.rs`: ranks notebooks by how long they weren't opened, using the study plan (`Plan` in `config.rs`) and those scores.
   Waits of 1, 3, 7, 14, 30, 60 days, shorter for exams, areas that matter most and shaky topics
 - `lessons.rs`: courses (folders) and lessons (every notebook until someone splits it up). The window has no screen for them: AI apps read and save them
