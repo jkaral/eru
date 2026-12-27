@@ -706,11 +706,13 @@ fn start_index() -> Result<Value> {
     });
     std::thread::spawn(|| {
         let settings = watch::settings_time();
+        let mut drive_failed = None;
         let result = (|| -> Result<usize> {
             let cfg = config()?;
             if let Some(d) = &cfg.drive {
                 set_index(|s| s.message = "Checking Google Drive…".into());
-                drive::sync(d, &cfg.data_dir)?;
+                // Without the internet, eru can still read the notes on this computer.
+                drive_failed = drive::sync(d, &cfg.data_dir).err();
             }
             let db = Db::open(&cfg.db_path())?;
             // Whoever has the notes right now, such as the eru of an AI app, may be waiting for
@@ -740,6 +742,10 @@ fn start_index() -> Result<Value> {
                 Ok(n) => format!("Done: {n} pages updated."),
                 Err(e) => format!("Stopped: {e}"),
             };
+            if let Some(e) = drive_failed {
+                s.message += &format!(" Google Drive could not be checked: {e}");
+                s.message = s.message.trim_start().into();
+            }
         });
     });
     Ok(json!({ "ok": true }))
