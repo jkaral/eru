@@ -28,8 +28,15 @@ fn local() -> Option<PathBuf> {
     Some(directories::BaseDirs::new()?.data_local_dir().into())
 }
 
+/// Keeps eru's settings and data in this folder instead of the usual places. For tests, so that
+/// they never touch the notes of whoever runs them.
+pub const HOME_ENV: &str = "ERU_HOME";
+
 /// Where the Store version keeps its settings and data. Windows deletes it with the app.
 pub fn data_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(HOME_ENV).filter(|d| !d.is_empty()) {
+        return Some(dir.into());
+    }
     let package = package()?;
     Some(local()?.join("Packages").join(package).join("LocalState"))
 }

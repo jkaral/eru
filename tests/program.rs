@@ -1,0 +1,366 @@
+//! Runs the real `eru` program the way people and AI apps do, on made-up notes in a temporary folder.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+/// Far more than anything here needs. It only decides how long a broken eru takes to fail.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// A computer with eru on it: a notes folder, and eru's own settings and data.
+struct Computer {
+    dir: tempfile::TempDir,
+}
+
+impl Computer {
+    /// With these notes, and no handwriting reader, so every system gives the same answers.
+    fn with_notes(notes: &[(&str, &str)]) -> Self {
+        let pc = Computer {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        std::fs::create_dir(pc.notes()).unwrap();
+        for (name, text) in notes {
+            pc.write(name, text);
+        }
+        let config = pc.home().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = json!({
+            "folders": [],
+            "data_dir": pc.home().join("data"),
+            "reader": { "backend": "none" },
+        });
+        let settings = toml::to_string(&settings).unwrap();
+        std::fs::write(config.join("config.toml"), settings).unwrap();
+        let notes = pc.notes();
+        pc.eru(&["init", notes.to_str().unwrap()]);
+        pc
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("eru")
+    }
+
+    fn notes(&self) -> PathBuf {
+        self.dir.path().join("notes")
+    }
+
+    fn write(&self, name: &str, text: impl AsRef<[u8]>) {
+        let file = self.notes().join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_eru"));
+        command.args(args).env("ERU_HOME", self.home());
+        command
+    }
+
+    /// Run a command to its end, and return what it said.
+    fn eru(&self, args: &[&str]) -> String {
+        let Output {
+            status,
+            stdout,
+            stderr,
+        } = self.command(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert!(status.success(), "`eru {}` failed: {stderr}", args[0]);
+        String::from_utf8(stdout).unwrap()
+    }
+}
+
+/// Stops the program when a test ends, also when it fails.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Every line a program prints, as it arrives.
+fn lines(out: ChildStdout) -> Receiver<String> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// An AI app that started `eru serve`.
+struct App {
+    said: Receiver<String>,
+    ask: ChildStdin,
+    id: u64,
+    _eru: Running,
+}
+
+impl App {
+    fn connect(pc: &Computer) -> Self {
+        let mut eru = pc
+            .command(&["serve"])
+            // Leaves the notes alone in the background, so a test decides when they are read.
+            .env("ERU_CHECK", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut app = App {
+            said: lines(eru.stdout.take().unwrap()),
+            ask: eru.stdin.take().unwrap(),
+            id: 0,
+            _eru: Running(eru),
+        };
+        let hello = app.request(
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } }),
+        );
+        assert_eq!(hello["serverInfo"]["name"], "eru");
+        app.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        app
+    }
+
+    fn send(&mut self, message: Value) {
+        writeln!(self.ask, "{message}").unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let id = self.id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        loop {
+            let line = self.said.recv_timeout(PATIENCE);
+            let line = line.unwrap_or_else(|e| panic!("no answer to {method}: {e}"));
+            // One stray line on standard output breaks the connection to every AI app.
+            let message: Value = serde_json::from_str(&line)
+                .unwrap_or_else(|_| panic!("eru printed something that isn't MCP: {line}"));
+            if message["id"] == id {
+                assert!(message["error"].is_null(), "{method}: {message}");
+                return message["result"].clone();
+            }
+        }
+    }
+
+    /// The text of a tool's answer.
+    fn call(&mut self, tool: &str, arguments: Value) -> String {
+        let answer = self.request(
+            "tools/call",
+            json!({ "name": tool, "arguments": arguments }),
+        );
+        assert_ne!(answer["isError"], true, "{tool}: {answer}");
+        let parts = answer["content"].as_array().unwrap();
+        parts.iter().filter_map(|c| c["text"].as_str()).collect()
+    }
+
+    fn search(&mut self, query: &str) -> String {
+        self.call("search_notes", json!({ "query": query }))
+    }
+}
+
+/// eru's window, started the way the desktop app does it.
+struct Window {
+    said: Receiver<String>,
+    port: u16,
+    eru: Running,
+}
+
+impl Window {
+    fn open(pc: &Computer) -> Self {
+        let mut eru = pc
+            .command(&["ui", "--app"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let said = lines(eru.stdout.take().unwrap());
+        let eru = Running(eru);
+        let first = said.recv_timeout(PATIENCE).expect("eru didn't start");
+        let port = first
+            .strip_prefix("eru is running at http://127.0.0.1:")
+            .and_then(|p| p.parse().ok());
+        Window {
+            said,
+            port: port.unwrap_or_else(|| panic!("the desktop app can't read this: {first}")),
+            eru,
+        }
+    }
+
+    /// Ask for something, and return the status and the answer.
+    fn get(&self, path: &str, headers: &str) -> (u16, String) {
+        let host = format!("Host: 127.0.0.1:{}\r\n", self.port);
+        self.get_as(&host, path, headers)
+    }
+
+    fn get_as(&self, host: &str, path: &str, headers: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        write!(stream, "GET {path} HTTP/1.1\r\n{host}{headers}\r\n").unwrap();
+        let mut answer = vec![];
+        stream.read_to_end(&mut answer).unwrap();
+        let answer = String::from_utf8_lossy(&answer);
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, body.to_string())
+    }
+
+    fn json(&self, path: &str) -> Value {
+        let (status, body) = self.get(path, "");
+        assert_eq!(status, 200, "{path}: {body}");
+        serde_json::from_str(&body).unwrap()
+    }
+}
+
+/// Wait until something is true, and fail when it never is.
+fn eventually(what: &str, mut is_true: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is_true() {
+        assert!(start.elapsed() < PATIENCE, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn an_ai_app_finds_and_reads_indexed_notes() {
+    let pc = Computer::with_notes(&[(
+        "BIO 110/Cells.md",
+        "# Cells\n\nMitochondria make most of the ATP.\n\nRibosomes build proteins.\n",
+    )]);
+    let pdf = std::fs::read("tests/fixtures/hello.pdf").unwrap();
+    pc.write("CS 201/Hello.pdf", pdf);
+    pc.eru(&["index"]);
+
+    let mut app = App::connect(&pc);
+    let found = app.search("mitochondria");
+    assert!(found.contains("Cells"), "{found}");
+    assert!(!found.contains("Hello"), "{found}");
+    // The whole page, not only the part that matched.
+    let page = app.call("read_notes", json!({ "notebook": "Cells" }));
+    assert!(page.contains("Ribosomes build proteins"), "{page}");
+    let pdf = app.call("read_notes", json!({ "notebook": "Hello" }));
+    assert!(pdf.contains("Hello eru notes"), "{pdf}");
+}
+
+#[test]
+fn an_ai_app_is_offered_every_tool_and_prompt() {
+    let pc = Computer::with_notes(&[]);
+    let mut app = App::connect(&pc);
+    let mut names = |method: &str, list: &str| {
+        let answer = app.request(method, json!({}));
+        let all = answer[list].as_array().unwrap().iter();
+        let mut names: Vec<String> = all.map(|t| t["name"].as_str().unwrap().into()).collect();
+        names.sort();
+        names
+    };
+    // Apps remember these names, and people allow them one by one: renaming one is a breaking change.
+    assert_eq!(
+        names("tools/list", "tools"),
+        [
+            "get_lessons",
+            "get_recent_study_activity",
+            "get_study_overview",
+            "get_weak_spots",
+            "list_notebooks",
+            "mark_reviewed",
+            "read_notes",
+            "save_confidence",
+            "save_lessons",
+            "save_reading",
+            "search_notes",
+        ]
+    );
+    assert_eq!(names("prompts/list", "prompts").len(), 4);
+}
+
+#[test]
+fn changed_and_deleted_notes_are_followed() {
+    let pc = Computer::with_notes(&[
+        ("Physics.md", "Inertia keeps things moving."),
+        ("Chemistry.md", "Covalent bonds share electrons."),
+    ]);
+    pc.eru(&["index"]);
+    // Another length too: eru compares size and time, and some disks keep time in whole seconds.
+    pc.write("Physics.md", "Torque turns things around an axis.");
+    std::fs::remove_file(pc.notes().join("Chemistry.md")).unwrap();
+    pc.eru(&["index"]);
+
+    let mut app = App::connect(&pc);
+    assert!(app.search("torque").contains("Physics"));
+    assert!(app.search("inertia").starts_with("No notes matched"));
+    assert!(app.search("covalent").starts_with("No notes matched"));
+}
+
+#[test]
+fn notes_stay_when_their_drive_is_missing() {
+    let pc = Computer::with_notes(&[("Physics.md", "Inertia keeps things moving.")]);
+    pc.eru(&["index"]);
+    std::fs::rename(pc.notes(), pc.dir.path().join("unplugged")).unwrap();
+    pc.eru(&["index"]);
+    assert!(App::connect(&pc).search("inertia").contains("Physics"));
+}
+
+#[test]
+fn what_an_ai_app_saves_is_there_the_next_time() {
+    let pc = Computer::with_notes(&[("Trees.md", "Red-black trees stay balanced.")]);
+    pc.eru(&["index"]);
+    App::connect(&pc).call(
+        "save_confidence",
+        json!({ "notebook": "Trees", "topic": "Rotations", "confidence": 30 }),
+    );
+    let weak = App::connect(&pc).call("get_weak_spots", json!({}));
+    assert!(weak.contains("Rotations"), "{weak}");
+}
+
+#[test]
+fn the_window_shows_notes_written_while_it_is_open() {
+    let pc = Computer::with_notes(&[("Physics.md", "Inertia keeps things moving.")]);
+    let window = Window::open(&pc);
+    let finds = |word: &str| {
+        let hits = window.json(&format!("/api/search?q={word}"));
+        !hits["hits"].as_array().unwrap().is_empty()
+    };
+    eventually("the first notes are read", || finds("inertia"));
+    pc.write("Biology.md", "Osmosis moves water.");
+    eventually("a new note is read", || finds("osmosis"));
+    assert_eq!(window.json("/api/state")["counts"]["pages"], 2);
+}
+
+#[test]
+fn the_window_answers_only_its_own_page() {
+    let pc = Computer::with_notes(&[]);
+    let window = Window::open(&pc);
+    let status = |headers: &str| window.get("/api/state", headers).0;
+    assert_eq!(status(""), 200);
+    assert_eq!(status("Origin: https://example.com\r\n"), 403);
+    assert_eq!(status("Sec-Fetch-Site: cross-site\r\n"), 403);
+    let other = window.get_as("Host: example.com\r\n", "/api/state", "");
+    assert_eq!(other.0, 403);
+}
+
+#[test]
+fn the_desktop_app_can_follow_the_window_and_stop_it() {
+    let pc = Computer::with_notes(&[]);
+    let mut window = Window::open(&pc);
+    let mut said = vec![];
+    while !said.iter().any(|l: &String| l.starts_with("status ")) {
+        said.push(window.said.recv_timeout(PATIENCE).expect("no status"));
+    }
+    assert!(said.iter().any(|l| l == "always-on false"), "{said:?}");
+    // The app is gone, whatever the reason: nothing may be left running.
+    drop(window.eru.0.stdin.take());
+    eventually("eru stops with the app", || {
+        window.eru.0.try_wait().unwrap().is_some()
+    });
+}
