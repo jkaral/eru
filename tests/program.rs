@@ -198,6 +198,17 @@ impl Window {
         }
     }
 
+    /// Press a button that needs nothing else.
+    fn press(&self, path: &str) {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let host = format!("Host: 127.0.0.1:{}", self.port);
+        write!(stream, "POST {path} HTTP/1.1\r\n{host}\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
+    }
+
     /// Ask for something, and return the status and the answer.
     fn get(&self, path: &str, headers: &str) -> (u16, String) {
         let host = format!("Host: 127.0.0.1:{}\r\n", self.port);
@@ -335,6 +346,31 @@ fn the_window_shows_notes_written_while_it_is_open() {
     pc.write("Biology.md", "Osmosis moves water.");
     eventually("a new note is read", || finds("osmosis"));
     assert_eq!(window.json("/api/state")["counts"]["pages"], 2);
+}
+
+#[test]
+fn the_button_reads_notes_when_google_drive_does_not_work() {
+    let pc = Computer::with_notes(&[("Physics.md", "Inertia keeps things moving.")]);
+    let settings = pc.home().join("config/config.toml");
+    let drive = "\n[drive]\nclient_id = \"\"\nclient_secret = \"\"\n\
+                 folders = [{ id = \"1\", name = \"GoodNotes\" }]\n";
+    let with_drive = std::fs::read_to_string(&settings).unwrap() + drive;
+    std::fs::write(&settings, with_drive).unwrap();
+    // A sign-in that can't be read fails the same way as no internet, without needing any.
+    std::fs::create_dir_all(pc.home().join("data")).unwrap();
+    std::fs::write(pc.home().join("data/google-token.json"), "?").unwrap();
+
+    let window = Window::open(&pc);
+    window.press("/api/index");
+    let message = || window.json("/api/state")["index"]["message"].to_string();
+    eventually("the button is done", || {
+        message().contains("Google Drive could")
+    });
+    let message = message();
+    assert!(
+        message.contains("up to date") || message.contains("Done"),
+        "{message}"
+    );
 }
 
 #[test]
