@@ -20,8 +20,8 @@ use crate::{connect, detect, drive, embed, ingest, reader, review, setup, watch}
 
 const PAGE: &str = include_str!("ui.html");
 /// Inter, kept inside eru so the page never loads anything from the internet.
-/// The garden behind the dashboard, the same one as on the website.
-const GARDEN: &str = include_str!("../site/garden.js");
+/// The turning tiles behind the dashboard, the same ones as on the website.
+const TILES: &str = include_str!("../site/tiles.js");
 const FONT: &[u8] = include_bytes!("../assets/inter-latin.woff2");
 
 #[derive(Default, Clone, serde::Serialize)]
@@ -296,8 +296,8 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
                 Response::new(200, "font/woff2", FONT).with("Cache-Control", "max-age=31536000")
             );
         }
-        ("GET", "/garden.js") => {
-            return Ok(Response::new(200, "text/javascript; charset=utf-8", GARDEN)
+        ("GET", "/tiles.js") => {
+            return Ok(Response::new(200, "text/javascript; charset=utf-8", TILES)
                 .with("Cache-Control", "no-cache"));
         }
         ("GET", "/api/image") => {
