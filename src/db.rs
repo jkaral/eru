@@ -390,6 +390,21 @@ impl Db {
                  COMMIT;"
             ))?;
         }
+        // Until 0.9, "Literature review:" also marked a page.
+        if version < 3 {
+            let tx = conn.unchecked_transaction()?;
+            let marked: Vec<(i64, String)> = tx
+                .prepare("SELECT id, text FROM pages WHERE flagged = 1")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (id, text) in marked {
+                if !crate::ingest::is_flagged(&text) {
+                    tx.execute("UPDATE pages SET flagged = 0 WHERE id = ?1", params![id])?;
+                }
+            }
+            tx.execute_batch("PRAGMA user_version = 3;")?;
+            tx.commit()?;
+        }
         // Until 0.6, Windows paths were stored in their long form (\\?\C:\...).
         if cfg!(windows) {
             conn.execute_batch(
@@ -1392,6 +1407,18 @@ mod tests {
         let weak = db.weak_spots(3, 10)?;
         assert_eq!(weak[0].page, 2, "flagged pages come first");
         assert_eq!(weak[1].revisions, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_from_older_versions_are_checked_again() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("Literature review: sleep", 1, true), Utc::now())?;
+        db.upsert_page(&page("Review: sleep", 2, true), Utc::now())?;
+        db.conn.execute_batch("PRAGMA user_version = 2;")?;
+        let db = Db::prepare(db.conn)?;
+        let marked = |db: &Db| db.weak_spots(3, 10).unwrap().len();
+        assert_eq!(marked(&db), 1);
         Ok(())
     }
 
