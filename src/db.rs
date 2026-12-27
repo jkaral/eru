@@ -606,6 +606,15 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The picture of every page that has one.
+    pub fn image_paths(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT image_path FROM pages WHERE image_path IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn cached_read(&self, image_hash: &str, reader: &str) -> Result<Option<String>> {
         Ok(self
             .conn

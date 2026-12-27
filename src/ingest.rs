@@ -1,7 +1,7 @@
 //! Turning note files into pages: Markdown and PDFs (typed or handwritten).
 
 use std::cmp::Reverse;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -653,6 +653,9 @@ impl<'a> Job<'a> {
 
     fn all(&mut self) -> Result<usize> {
         prune(self.cfg, self.db)?;
+        if let Err(e) = remove_old_pictures(self.cfg, self.db) {
+            warn!(error = %e, "could not remove old pictures");
+        }
         if !self.reader.is_none() {
             self.db.forget_unread(&self.reader.id())?;
         }
@@ -959,6 +962,40 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
         }
     }
     db.forget_long_gone()
+}
+
+/// Delete the pictures of pages that aren't in the index any more. Only while holding the index
+/// lock and before reading files: their pictures are made before their pages are saved.
+fn remove_old_pictures(cfg: &Config, db: &Db) -> Result<()> {
+    // The folder of the note and the name in it, so it doesn't matter where the data is now.
+    let name = |path: &Path| {
+        let folder = path.parent()?.file_name()?.to_os_string();
+        Some((folder, path.file_name()?.to_os_string()))
+    };
+    let used: HashSet<_> = db
+        .image_paths()?
+        .iter()
+        .filter_map(|p| name(Path::new(p)))
+        .collect();
+    let Ok(folders) = std::fs::read_dir(cfg.images_dir()) else {
+        return Ok(()); // No pictures yet.
+    };
+    for folder in folders {
+        let folder = folder?.path();
+        if !folder.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(&folder)? {
+            let file = file?.path();
+            let picture = file.extension().is_some_and(|e| e == "png");
+            if picture && name(&file).is_some_and(|n| !used.contains(&n)) {
+                std::fs::remove_file(&file)?;
+            }
+        }
+        // This only works when nothing is left in it.
+        let _ = std::fs::remove_dir(&folder);
+    }
+    Ok(())
 }
 
 /// Forget files outside the folders the user chose, without looking at any (slow) drive.
@@ -1649,6 +1686,35 @@ mod tests {
         write_drawing(&path, &[10, 20])?;
         index(&cfg, &db)?;
         assert_eq!(texts(&db, "Maths").len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn pictures_go_with_their_pages() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let (maths, art) = (dir.path().join("Maths.pdf"), dir.path().join("Art.pdf"));
+        let db = Db::open_in_memory()?;
+        let pictures = || {
+            walkdir::WalkDir::new(cfg.images_dir())
+                .into_iter()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_file())
+                .count()
+        };
+        write_drawing(&maths, &[10, 20, 30])?;
+        write_drawing(&art, &[40, 50])?;
+        index(&cfg, &db)?;
+        index(&cfg, &db)?;
+        assert_eq!(pictures(), 5);
+        write_drawing(&maths, &[10])?;
+        std::fs::remove_file(&art)?;
+        index(&cfg, &db)?;
+        index(&cfg, &db)?;
+        assert_eq!(pictures(), 1);
+        let left = db.image_paths()?;
+        assert!(left.len() == 1 && Path::new(&left[0]).exists());
+        assert_eq!(std::fs::read_dir(cfg.images_dir())?.count(), 1);
         Ok(())
     }
 }
