@@ -1,4 +1,4 @@
-// The turning tiles behind the whole website and behind the app's dashboard (src/ui.rs serves this same file there).
+// The turning tiles behind the app's dashboard (src/ui.rs serves this file).
 // The page is laid with square tiles that each hold two quarter circles. A tile the cursor crosses turns a quarter and lights up,
 // so the lines join in new ways and stay like that. One art pixel is 4 CSS pixels, one tile is 18 of them.
 // The tiles belong to the page and scroll with it. Only the colours change from section to section, so the pattern never starts over.

@@ -37,17 +37,23 @@ const SCREENS = {
       });
       await page.waitForLoadState('networkidle');
       await fits(page, name);
-      // The tiles behind the page answer the cursor, except for people who turn motion off, and stay off the title.
-      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-      await page.waitForTimeout(300);
-      const tiles = () => page.evaluate(() => { const c = document.querySelector('#tiles canvas'), r = c.getBoundingClientRect(), t = document.createRange(); t.selectNodeContents(document.querySelector('h1')); const q = t.getClientRects()[0], all = c.getContext('2d'), sum = (d) => d.reduce((a, v) => (a * 31 + v) | 0, 7);
-        return { all: sum(all.getImageData(0, 0, c.width, c.height).data), title: all.getImageData((q.left - r.left) / 4, (q.top - r.top) / 4, q.width / 4, q.height / 4).data.some(Boolean) }; });
-      const { height, width } = options.viewport, before = await tiles();
-      await page.mouse.move(width * .02, height * .3); await page.mouse.move(width * .1, height * .9, { steps: 5 }); await page.waitForTimeout(300);
-      const after = await tiles();
-      if (!options.reducedMotion && before.all === after.all) problem(`${name}: the tiles don't answer the cursor`);
-      if (options.reducedMotion && before.all !== after.all) problem(`${name}: the tiles move although motion is turned off`);
-      if (before.title || after.title) problem(`${name}: the tiles run through the title`);
+      // The logo is a picture that stands still, on every page.
+      if (await page.evaluate(() => !document.querySelector('.brand svg') || document.querySelector('.brand').getAnimations({ subtree: true }).length)) problem(`${name}: the logo is missing or moves`);
+      if (options.reducedMotion && await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length)) problem(`${name}: something moves although motion is turned off`);
+      // The top of the home page: the words stand on the wall, never over the books. Then try the parts people can press.
+      if (file === 'index.html') {
+        await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+        await page.waitForTimeout(300);
+        const over = await page.evaluate(() => { const img = document.querySelector('.hero img').getBoundingClientRect(), title = document.querySelector('h1').getBoundingClientRect(); return innerWidth > 820 ? title.bottom > img.bottom - img.width * .285 : title.top < img.bottom; });
+        if (over) problem(`${name}: the title runs into the books`);
+        const link = page.locator('#link button').first();
+        await link.click();
+        if (await link.getAttribute('aria-pressed') !== 'true' || !(await page.textContent('#said')).includes('Claude Desktop')) problem(`${name}: Connect doesn't answer`);
+        await page.locator('#seg [data-os=mac]').click();
+        if (!await page.locator('a[href$="eru-macos.dmg"]').isVisible() || await page.locator('a[href$="eru-windows-setup.exe"]').isVisible()) problem(`${name}: choosing Mac doesn't show the Mac download`);
+        await page.locator('#s1').click();
+        if (await page.textContent('#n') !== '1') problem(`${name}: the checklist doesn't count`);
+      }
       for (const src of await page.evaluate(() => [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => i.src))) problem(`${name}: the picture ${src} doesn't show`);
       for (const link of await page.evaluate(() => [...document.querySelectorAll('a[href]:not([href^="#"])')].map((a) => a.href))) links.set(link, file);
       for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].map((a) => a.hash.slice(1)).filter((id) => id && !document.getElementById(id)))) problem(`${name}: the link #${id} goes nowhere`);

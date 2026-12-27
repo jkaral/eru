@@ -83,19 +83,16 @@ commits, issues or pull requests: say what a student would notice and how it was
 ## Website (site/)
 
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
-- Layout follows granola.ai's design idea in eru's blue; words, art and mock-ups are eru's own. No invented reviews or users.
+- The look is the shelf (see `DESIGN.md`): 3D pictures of notebooks, made with Blender by the scripts in `art/`. Words, pictures and examples are eru's own. No invented reviews or users.
   `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
+- The first picture is held at the bottom edge and always as wide as the window, so the books' height follows the window's width. The title has to end above them:
+  its size also depends on the window's height, and `tests/browser/site.js` checks it.
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
-  and is frosted elsewhere. `.dim` turns its letters light over dark sections: add new dark sections there.
-- `site/tiles.js` is the pattern behind every page of the website, and behind the app's dashboard too: `ui.rs` serves the same file, so check both
-  after a change. Tiles turn and light up where the cursor goes. It is one pattern that belongs to the page, so it scrolls along and never starts over;
-  only its colours (`INK`) change per section. A new coloured section needs its colour in `:before` (style.css) and its name in `site.js`.
-  It must stay light (only changed tiles are drawn, nothing runs in between) and keep off the words it is given.
+  and is frosted elsewhere. It is clear at the very top of the home page. `.dim` turns its letters light over dark sections: add new dark sections there.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
 - One path: why, what, try it, download, questions. Facts about limits and privacy live in the questions.
-- Pixel art: `site/pixels.js` draws the moving e, the connect scene people press (canvas, one art pixel = 4px) and the plant that grows with the checklist;
-  still pictures are `px-` symbols in `index.html`. Same colours and plants as `INK` and `PIX` in `src/ui.html`. The `pixelcore` skill
-  (github.com/xikhar/pixelcore) is the guide for changing it: one pixel size, whole-pixel moves. Its engine is not on the site.
+- `site/tiles.js` is the pattern behind the app's dashboard (`ui.rs` serves it). The website itself doesn't use it any more, nor `pixels.js` or the Besley,
+  Instrument Sans and Caveat fonts.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
   in `release.yml` the same, and publish a release before describing new features on the site.
 - `privacy.html` must stay true to what the code does: update it (and its date) when eru stores or sends something new.

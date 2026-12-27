@@ -19,7 +19,7 @@
   const nav = document.querySelector('.nav'), bar = nav.firstElementChild;
 
   // Dark letters on light glass, light letters where the page behind it is dark
-  const dark = document.querySelectorAll('.apps, footer');
+  const dark = document.querySelectorAll('.apps');
   let queued = false;
   const tone = () => {
     queued = false;
