@@ -72,7 +72,7 @@ paragraph where it is.
 ```
 eru reads the notes you already take and makes them available to the AI apps you use. Ask your assistant about something from class, and it can look it up in your own notes first.
 
-To ask questions about your notes you need a separate AI app that supports MCP, such as Claude Desktop, the ChatGPT desktop app, Cursor or VS Code. Those apps may need their own account. Searching your notes, lessons, progress and review work in eru without one.
+To ask questions about your notes you need a separate AI app that supports MCP, such as Claude Desktop, the ChatGPT desktop app, Cursor or VS Code. Those apps may need their own account. Searching your notes and the review list work in eru without one.
 
 YOUR NOTES, AS THEY ARE
 eru works with folders of PDF, Markdown and text files. That includes PDF backups from Goodnotes and Notability, and Obsidian vaults. You keep writing where you write now. eru picks up new and changed pages and never changes your notes.
@@ -83,11 +83,11 @@ eru can use the text recognition that comes with Windows, which is rough on hand
 SEARCH
 Search all your notebooks from one window. If you want to find pages that say the same thing in other words, turn on search by meaning. It is an optional 37 MB download and works best with English notes.
 
-LESSONS, PROGRESS AND REVIEW
-Every notebook starts out as a lesson in its course. Mark lessons as learned, give them dates, or plan ones you have no notes for yet. Progress shows your study time per week, estimated from when your notes changed. Review ranks your notebooks by how long you haven't opened them, and brings back the areas that matter most to you sooner.
+REVIEW
+Review ranks your notebooks by how long you haven't opened them, and brings back the areas that matter most to you sooner. It also lists your weak spots: pages you marked or rewrote many times.
 
 YOUR AI APPS
-Click Connect next to an app, then quit that app completely and open it again. You can then ask things like "What did I study this week?" or "Explain red-black trees, starting from the parts I struggled with." eru shows you what each app looked up. Click Disconnect to take eru out again.
+Click Connect next to an app, then quit that app completely and open it again. You can then ask things like "Quiz me on my weak spots" or "Explain red-black trees, starting from the parts I struggled with." eru shows you what each app looked up. Click Disconnect to take eru out again.
 
 PRIVACY
 eru runs on your computer. It has no account, no ads and no tracking. When you ask a connected AI app about your notes, the pages it looks up go to that app's AI service, like anything else you type into it. If you connect Google Drive, which is optional, eru asks for read-only access and downloads your notes straight to your computer.
@@ -121,8 +121,6 @@ See what each connected app looked up in your notes.
 Give your assistant the picture of a handwritten page, so it can see your drawings.
 Read handwriting on your own computer with an optional 1 GB download.
 Find pages that say the same thing in other words with an optional 37 MB download.
-Keep track of courses and lessons, with dates and what you have learned.
-See your study time per week, compared with your own goal.
 Get a review list based on how long you haven't opened each notebook.
 Find weak spots: pages you revised many times or marked with ??.
 Make a study report to paste into an AI chat in your browser.
@@ -141,15 +139,13 @@ One is required, Microsoft recommends at least four, and the most is 10 for desk
 - **Captions:** optional, up to 200 characters.
 - Keep the important part in the top two thirds. Don't add logos or marketing text. Use made-up notes, never real ones.
 
-`screenshots.js` in this folder takes these six with made-up notes:
+`screenshots.js` in this folder takes these four with made-up notes:
 
 | Screen | Caption |
 |---|---|
-| Dashboard | Your recent study, courses and what to look at next. |
+| Dashboard | Your notebooks and what to look at next. |
 | Search, with a handwritten page open | Search your notes and open the page you wrote. |
 | AI Apps | Connect an AI app, and see what it looked up. |
-| Lessons | Keep track of your courses and lessons. |
-| Progress | See your study time per week. |
 | Review | Find the notebooks you haven't opened in a while. |
 
 ### Store logos
@@ -162,7 +158,7 @@ games and Xbox. Trailers are optional.
 Optional but recommended, up to 1,000 characters. Only the first 270 show in some places, so this stays below that.
 
 ```
-eru makes your handwritten and typed notes searchable on your own computer, and lets AI apps that support MCP look things up in them. It also keeps track of your lessons, study time and what to review next.
+eru makes your handwritten and typed notes searchable on your own computer, and lets AI apps that support MCP look things up in them. It also shows you what to review next.
 ```
 
 ### Additional system requirements
@@ -193,7 +189,7 @@ handwritten notes
 note search
 study tracker
 MCP server
-lesson planner
+review planner
 handwriting to text
 student notes
 ```

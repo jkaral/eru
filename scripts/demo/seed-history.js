@@ -1,6 +1,6 @@
 // Gives the demo notes a made-up term: study sessions, chats with AI apps and confidence scores.
 // Usage: node scripts/demo/seed-history.js <path to eru.db>   Only use it on a demo database.
-// Run it while no eru is using that database, then seed-lessons.js once eru is running.
+// Run it while no eru is using that database, then seed-plan.js once eru is running.
 const { DatabaseSync } = require('node:sqlite');
 const db = new DatabaseSync(process.argv[2]);
 const pages = db.prepare('SELECT id, notebook, source_path FROM pages ORDER BY notebook, page').all();
