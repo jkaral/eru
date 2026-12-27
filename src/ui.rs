@@ -17,10 +17,37 @@ use crate::http::{self, Request, Response};
 use crate::{connect, detect, drive, embed, ingest, lessons, reader, review, setup, watch};
 
 const PAGE: &str = include_str!("ui.html");
-/// Inter, kept inside eru so the page never loads anything from the internet.
-/// The turning tiles behind the dashboard, the same ones as on the website.
-const TILES: &str = include_str!("../site/tiles.js");
-const FONT: &[u8] = include_bytes!("../assets/inter-latin.woff2");
+/// The wind that moves the twigs on the dashboard's shelf.
+const WIND: &str = include_str!("../assets/wind.js");
+/// The type and the pictures of the shelf, kept inside eru so the page never loads anything from the internet.
+/// The pictures are made by `art/books.py`.
+const LOOKS: [(&str, &str, &[u8]); 5] = [
+    (
+        "/hanken.woff2",
+        "font/woff2",
+        include_bytes!("../site/fonts/hanken-grotesk.woff2"),
+    ),
+    (
+        "/bitter.woff2",
+        "font/woff2",
+        include_bytes!("../assets/bitter.woff2"),
+    ),
+    (
+        "/room.webp",
+        "image/webp",
+        include_bytes!("../assets/room.webp"),
+    ),
+    (
+        "/covers.webp",
+        "image/webp",
+        include_bytes!("../assets/covers.webp"),
+    ),
+    (
+        "/spines.webp",
+        "image/webp",
+        include_bytes!("../assets/spines.webp"),
+    ),
+];
 
 #[derive(Default, Clone, serde::Serialize)]
 struct IndexState {
@@ -289,14 +316,13 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
                 )
                 .with("Cache-Control", "no-cache"));
         }
-        ("GET", "/inter.woff2") => {
-            return Ok(
-                Response::new(200, "font/woff2", FONT).with("Cache-Control", "max-age=31536000")
-            );
-        }
-        ("GET", "/tiles.js") => {
-            return Ok(Response::new(200, "text/javascript; charset=utf-8", TILES)
+        ("GET", "/wind.js") => {
+            return Ok(Response::new(200, "text/javascript; charset=utf-8", WIND)
                 .with("Cache-Control", "no-cache"));
+        }
+        ("GET", path) if LOOKS.iter().any(|(name, ..)| *name == path) => {
+            let (_, kind, bytes) = LOOKS.iter().find(|(name, ..)| *name == path).unwrap();
+            return Ok(Response::new(200, kind, *bytes).with("Cache-Control", "max-age=86400"));
         }
         ("GET", "/api/image") => {
             // Only serve page images eru made itself.

@@ -62,6 +62,27 @@ async function everyScreen(browser) {
   await page.goto(home);
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
+  // The logo and the twigs in the vase move, but not for people who ask their computer for less motion.
+  await page.locator('nav [data-view=dash]').click();
+  const look = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(document.querySelector('.logo').toDataURL()))));
+  const before = await look();
+  await page.waitForFunction((b) => document.querySelector('.logo').toDataURL() !== b, before).catch(() => problem('the logo stands still'));
+  if (await page.locator('.now .wall canvas').count() !== 1) problem('the dashboard has no wind in its vase');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => document.querySelector('.logo').tagName === 'svg' && document.querySelector('.wall canvas').hidden).catch(() => problem('something still moves although motion is turned off'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const width of [1440, 1200, 1050, 700, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const view of ['dash', 'review']) {
+      await page.locator(`nav [data-view=${view}]`).click();
+      await drawn(page, view);
+      const hit = await page.evaluate((v) => {
+        const boxes = (s) => [...document.querySelectorAll(`#${v} ${s}`)].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+        return boxes('.garden .say h2, .garden .say p, .garden .say .btn').some((a) => boxes('.garden .cover').some((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom));
+      }, view);
+      if (hit) problem(`${view} screen at ${width}: a notebook covers the words`);
+    }
+  }
   for (const width of [1200, 700]) {
     await page.setViewportSize({ width, height: 800 });
     for (const view of SCREENS) {
