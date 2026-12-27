@@ -219,12 +219,31 @@ fn shrink(img: &Rgb, scale: f32) -> Rgb {
     }
 }
 
-/// If `text` ends in the same stretch over and over, the model is looping. Returns where the
-/// repeats start, so they can be cut off.
+/// If the last lines of `text` stand earlier in it too, in the same order, the model tells the page
+/// again. Returns where that starts. Short lines don't count: working in steps repeats those.
+pub fn told_again(text: &str) -> Option<usize> {
+    let mut lines = vec![];
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if !line.trim().is_empty() {
+            lines.push((at, line.trim()));
+        }
+        at += line.len();
+    }
+    let (before, last) = lines.split_at_checked(lines.len().checked_sub(4)?)?;
+    let same = |a: &[(usize, &str)]| a.iter().zip(last).all(|(a, b)| a.1 == b.1);
+    let length = |line: &str| line.chars().filter(|c| c.is_alphanumeric()).count();
+    let real = last.iter().all(|l| length(l.1) >= 3)
+        && last.iter().map(|l| length(l.1)).sum::<usize>() >= 40;
+    (real && before.windows(4).any(same)).then_some(last[0].0)
+}
+
+/// If `text` ends in the same stretch over and over, the model is looping. Returns the second
+/// copy: from where it starts, the text can be cut off.
 ///
 /// Notes repeat things too: a maths page can have the same fraction on several lines, and a
 /// worksheet has long blanks. So it takes many copies, right after each other.
-pub fn repeat_start(text: &str) -> Option<usize> {
+pub fn first_repeat(text: &str) -> Option<Range<usize>> {
     let b = text.as_bytes();
     for size in 1..=b.len() / 4 {
         // How much of the end equals what stands `size` bytes before it.
@@ -239,7 +258,8 @@ pub fn repeat_start(text: &str) -> Option<usize> {
             _ => lines || length >= 400,
         };
         if looping {
-            return (b.len() - same..b.len()).find(|&i| text.is_char_boundary(i));
+            let start = (b.len() - same..b.len()).find(|&i| text.is_char_boundary(i))?;
+            return Some(start..start + size);
         }
     }
     None
@@ -445,21 +465,36 @@ mod tests {
     }
 
     #[test]
+    fn notices_when_the_page_is_told_again() {
+        let half = "50 g of benzene\n1 mol is 78 g\nit takes 7.5 mol of oxygen\nso 154 g of it\n\n";
+        let once = format!("Limiting reagent\n{half}");
+        assert_eq!(told_again(&once), None);
+        let twice = format!("{once}Answer\n{half}");
+        assert_eq!(
+            told_again(&twice).map(|i| &twice[..i]),
+            Some(format!("{once}Answer\n").as_str())
+        );
+        // The same step twice, as on a real maths page.
+        let step = "$$\n= \\frac{20}{29}\n$$\n\n";
+        assert_eq!(told_again(&step.repeat(2)), None);
+    }
+
+    #[test]
     fn notices_loops_but_not_normal_repeats() {
         let notes = "Causes of the war\nGermany invaded Belgium\nBritain entered the war\n";
-        assert_eq!(repeat_start(notes), None);
+        assert_eq!(first_repeat(notes), None);
         let looping = format!("Unit 1\n{}", notes.repeat(5));
         assert_eq!(
-            repeat_start(&looping).map(|i| looping[..i].trim()),
+            first_repeat(&looping).map(|r| looping[..r.start].trim()),
             Some(format!("Unit 1\n{notes}").trim())
         );
         // A real maths page: the same step on three lines, between lines of dollar signs.
         let step = "$$\n= \\frac{20}{29}\n$$\n\n";
-        assert_eq!(repeat_start(&format!("tan 2x\n{}", step.repeat(3))), None);
-        assert_eq!(repeat_start(&format!("Name: {}", "_".repeat(80))), None);
-        assert!(repeat_start(&"a, ".repeat(200)).is_some());
-        assert_eq!(repeat_start("if a {\n}\nif b {\n}\n}\n}\n"), None);
-        assert!(repeat_start(&"[?]\n".repeat(9)).is_some());
+        assert_eq!(first_repeat(&format!("tan 2x\n{}", step.repeat(3))), None);
+        assert_eq!(first_repeat(&format!("Name: {}", "_".repeat(80))), None);
+        assert!(first_repeat(&"a, ".repeat(200)).is_some());
+        assert_eq!(first_repeat("if a {\n}\nif b {\n}\n}\n}\n"), None);
+        assert!(first_repeat(&"[?]\n".repeat(9)).is_some());
     }
 
     #[test]
