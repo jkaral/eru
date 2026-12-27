@@ -162,6 +162,9 @@ const KEEP_CALLS: i64 = 20_000;
 /// Look-ups by one app with less than this many minutes between them are one chat.
 const CHAT_GAP: i64 = 30;
 
+/// Changes to a page that are closer together than this are one time of writing it.
+const SAME_SITTING_HOURS: i64 = 3;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS pages (
     id           INTEGER PRIMARY KEY,
@@ -374,6 +377,19 @@ impl Db {
                  COMMIT;",
             )?;
         }
+        // Until 0.8, every save counted as a revision, so a page became a weak spot while it was
+        // being written. The times of the changes tell how often someone really came back to it.
+        if version < 2 {
+            conn.execute_batch(&format!(
+                "BEGIN IMMEDIATE;
+                 UPDATE pages SET revisions = min(revisions, (SELECT 1 + COUNT(*) FROM
+                     (SELECT julianday(at) AS day, LAG(julianday(at)) OVER (ORDER BY julianday(at))
+                          AS before FROM events WHERE page_id = pages.id)
+                     WHERE (day - before) * 24 >= {SAME_SITTING_HOURS})) WHERE revisions > 1;
+                 PRAGMA user_version = 2;
+                 COMMIT;"
+            ))?;
+        }
         // Until 0.6, Windows paths were stored in their long form (\\?\C:\...).
         if cfg!(windows) {
             conn.execute_batch(
@@ -385,7 +401,8 @@ impl Db {
     }
 
     /// Store a page. Returns true when it is new or its content changed,
-    /// in which case an edit event is recorded for study tracking.
+    /// in which case an edit event is recorded for study tracking. Note apps save while someone
+    /// writes, so it only counts as revised when they come back to it later.
     pub fn upsert_page(&self, p: &PageInput, at: DateTime<Utc>) -> Result<bool> {
         let with_text = text_hash(p.text, p.fingerprint);
         // A handwritten page changed when its picture did. Reading the same picture better
@@ -397,18 +414,18 @@ impl Db {
         };
         let now = at.to_rfc3339();
         // Versions before 0.5 made pictures of typed pages too, which is part of their hash.
-        let existing: Option<(i64, String, bool)> = self
+        let existing: Option<(i64, String, bool, String)> = self
             .conn
             .query_row(
-                "SELECT id, hash, NOT handwritten AND text = ?3 FROM pages
+                "SELECT id, hash, NOT handwritten AND text = ?3, last_changed FROM pages
                  WHERE source_path = ?1 AND page = ?2",
                 params![p.source_path, p.page, p.text],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
 
         let id = match existing {
-            Some((id, old, same_typed))
+            Some((id, old, same_typed, _))
                 if old == hash || old == with_text || (same_typed && !p.handwritten) =>
             {
                 self.conn.execute(
@@ -419,11 +436,23 @@ impl Db {
                 )?;
                 return Ok(false);
             }
-            Some((id, ..)) => {
+            Some((id, .., last)) => {
+                let last = DateTime::parse_from_rfc3339(&last)?;
+                let came_back = at.signed_duration_since(last).num_hours() >= SAME_SITTING_HOURS;
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4,
-                     revisions=revisions+1, last_changed=?5, notebook=?6, handwritten=?7 WHERE id=?8",
-                    params![p.text, hash, p.image_path, p.flagged, now, p.notebook, p.handwritten, id],
+                     revisions=revisions+?9, last_changed=?5, notebook=?6, handwritten=?7 WHERE id=?8",
+                    params![
+                        p.text,
+                        hash,
+                        p.image_path,
+                        p.flagged,
+                        now,
+                        p.notebook,
+                        p.handwritten,
+                        id,
+                        came_back
+                    ],
                 )?;
                 id
             }
@@ -1348,9 +1377,12 @@ mod tests {
         assert!(!db.upsert_page(&page("Dijkstra uses a priority queue", 1, false), t0)?);
         db.upsert_page(
             &page("Dijkstra uses a min-heap priority queue", 1, false),
-            t0,
+            t0 + Duration::days(1),
         )?;
-        db.upsert_page(&page("Dijkstra: min-heap, O(E log V)", 1, false), t0)?;
+        db.upsert_page(
+            &page("Dijkstra: min-heap, O(E log V)", 1, false),
+            t0 + Duration::days(2),
+        )?;
         db.upsert_page(&page("Red-black trees? review", 2, true), t0)?;
 
         let hits = db.search("dijkstra heap", None, 5)?;
@@ -1360,6 +1392,34 @@ mod tests {
         let weak = db.weak_spots(3, 10)?;
         assert_eq!(weak[0].page, 2, "flagged pages come first");
         assert_eq!(weak[1].revisions, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_page_is_not_weak_because_it_was_saved_while_writing() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let t0 = Utc::now() - Duration::days(9);
+        let write = |text: &str, minutes| {
+            db.upsert_page(&page(text, 1, false), t0 + Duration::minutes(minutes))
+        };
+        // A two hour lecture that the note app saves every ten minutes.
+        for n in 0..=12 {
+            assert!(write(&format!("Waves, part {n}"), n * 10)?);
+        }
+        assert!(db.weak_spots(3, 10)?.is_empty());
+        assert_eq!(db.sessions(t0 - Duration::hours(1), 30)?.len(), 1);
+        // Rewritten on two other days.
+        for day in [3, 6] {
+            write(&format!("Waves, from day {day}"), day * 24 * 60)?;
+            write(&format!("Waves, again on day {day}"), day * 24 * 60 + 5)?;
+        }
+        assert_eq!(db.weak_spots(3, 10)?[0].revisions, 3);
+
+        // What an older version counted is put right from the times of the changes.
+        db.conn
+            .execute_batch("UPDATE pages SET revisions = 17; PRAGMA user_version = 1;")?;
+        let db = Db::prepare(db.conn)?;
+        assert_eq!(db.page_infos()?[0].revisions, 3);
         Ok(())
     }
 
@@ -1400,7 +1460,8 @@ mod tests {
         assert!(!db.upsert_page(&hand("Dijkstra", "a"), t0)?);
         assert_eq!(db.search("dijkstra", None, 5)?.len(), 1);
         assert_eq!(db.page_infos()?[0].revisions, 1);
-        assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), t0)?);
+        let later = t0 + Duration::days(1);
+        assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), later)?);
         assert_eq!(db.page_infos()?[0].revisions, 2);
         Ok(())
     }
