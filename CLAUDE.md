@@ -104,6 +104,12 @@ commits, issues or pull requests: say what a student would notice and how it was
 
 - `cargo build --no-default-features` builds fast without llama.cpp; the full build compiles llama.cpp (needs CMake, a C++ compiler; several minutes).
 - Before pushing: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. CI runs these on all three OSes.
+- `tests/program.rs` runs the real program the way AI apps and the desktop app do; `tests/browser/` opens the website and eru's window in a browser
+  (`node tests/browser/site.js`, `node tests/browser/window.js target/debug/eru`, both need Playwright). They set `ERU_HOME`, which keeps eru's settings
+  and data in that folder: never start eru in a test without it, or it uses the real notes of whoever runs the test.
+- `main` can't be changed until `test (ubuntu-latest)`, `test (macos-latest)` and `test (windows-latest)` pass, so keep those names in `ci.yml` and never
+  skip them for some files. Actions are pinned to a commit with the version behind it; Dependabot proposes newer ones once a month.
+  The guide for all of this is GitHub's [effective CI](https://learn.github.com/well-architected/productivity/recommendations/effective-ci/).
 - Releases: publishing a GitHub release (tag `vX.Y.Z`) builds, tries out and attaches downloads (`.github/workflows/release.yml`). Pull requests that touch packaging run the same steps without publishing.
   Until its downloads are attached a release counts as a pre-release, so the website keeps offering the one before it.
   If only its last step fails, `attach.yml` puts the files it built on the release.

@@ -5,7 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# A new push to a pull request makes the checks of the one before it pointless. On main every commit is checked.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # also on Windows, so that a failure before a pipe counts
+
 jobs:
+  # `main` can't be changed until these three pass, by exactly these names: test (ubuntu-latest), and so on.
+  # So don't rename them, skip them for some files, or let them wait for another job.
   test:
     strategy:
       matrix:
@@ -13,11 +27,52 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - id: test
+        run: cargo test --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Say which tests failed
+        if: failure() && steps.test.outcome == 'failure'
+        run: .github/scripts/explain-tests.sh "$RUNNER_TEMP/test.log"
+
+  # The things that need no build, for an answer in less than a minute.
+  website:
+    name: website and workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Workflow files
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Every action is pinned to a commit
+        run: |
+          if grep -rnE '^\s*-?\s*uses:' .github/workflows | grep -vE '@[0-9a-f]{40}( |$)|uses: \./'; then
+            echo "::error::Write the commit instead of the version, with the version in a comment behind it. A version can be changed later by whoever owns the action."
+            exit 1
+          fi
+      - &playwright
+        name: Playwright (uses the Chrome that is already here)
+        run: |
+          npm install --silent --no-audit --no-fund --prefix "$RUNNER_TEMP" playwright@1.66.1
+          echo "NODE_PATH=$RUNNER_TEMP/node_modules" >> "$GITHUB_ENV"
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      - name: Website, on a computer and a phone
+        run: node tests/browser/site.js
+
+  window:
+    name: eru's window in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked --no-default-features
+      - *playwright
+      - run: node tests/browser/window.js target/debug/eru
