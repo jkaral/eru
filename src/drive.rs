@@ -4,11 +4,11 @@
 //! Files are mirrored into `<data_dir>/drive/<folder name>/`, which eru indexes like any
 //! other notes folder. Only PDFs and Markdown files are downloaded, and only when they change.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
@@ -49,6 +49,8 @@ pub struct RemoteFile {
     pub md5_checksum: Option<String>,
     #[serde(default)]
     pub modified_time: Option<String>,
+    #[serde(default)]
+    pub created_time: Option<String>,
 }
 
 fn agent() -> ureq::Agent {
@@ -239,7 +241,7 @@ fn list(token: &str, q: &str) -> Result<Vec<RemoteFile>> {
             .query("q", q)
             .query(
                 "fields",
-                "nextPageToken, files(id, name, mimeType, md5Checksum, modifiedTime)",
+                "nextPageToken, files(id, name, mimeType, md5Checksum, modifiedTime, createdTime)",
             )
             .query("pageSize", "1000");
         if let Some(p) = &page {
@@ -314,34 +316,63 @@ fn wanted(f: &RemoteFile) -> bool {
 
 /// Every wanted file below a folder, with its path relative to that folder.
 fn walk(
-    token: &str,
+    drive: &dyn Drive,
     folder_id: &str,
     prefix: &Path,
     out: &mut Vec<(PathBuf, RemoteFile)>,
 ) -> Result<()> {
-    let q = format!("'{folder_id}' in parents and trashed = false");
-    for f in list(token, &q)? {
-        let rel = prefix.join(safe_name(&f.name));
+    for f in drive.files_in(folder_id)? {
+        let mut name = safe_name(&f.name);
         if f.mime_type == FOLDER_MIME {
-            walk(token, &f.id, &rel, out)?;
+            walk(drive, &f.id, &prefix.join(name), out)?;
         } else if wanted(&f) {
-            out.push((rel, f));
+            let lower = name.to_lowercase();
+            if !lower.ends_with(".pdf") && !lower.ends_with(".md") {
+                name.push_str(".pdf"); // or eru wouldn't see that it's a note
+            }
+            out.push((prefix.join(name), f));
         }
     }
     Ok(())
 }
 
-/// Drive allows characters in names that file systems don't.
+/// Drive lets files share a name. Here the oldest keeps it, and the next ones get a number.
+fn tell_apart(files: &mut [(PathBuf, RemoteFile)]) {
+    files.sort_by(|(_, a), (_, b)| (&a.created_time, &a.id).cmp(&(&b.created_time, &b.id)));
+    let mut taken = HashSet::new();
+    for (path, _) in files {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let ext = path.extension().unwrap_or_default().to_string_lossy();
+        *path = free_name(&mut taken, |n| match n {
+            1 => path.clone(),
+            n => path.with_file_name(format!("{stem} ({n}).{ext}")),
+        });
+    }
+}
+
+/// The first of these names that isn't taken. Windows and Mac don't tell capitals apart.
+fn free_name(taken: &mut HashSet<String>, name: impl Fn(usize) -> PathBuf) -> PathBuf {
+    let mut n = 1;
+    while !taken.insert(name(n).to_string_lossy().to_lowercase()) {
+        n += 1;
+    }
+    name(n)
+}
+
+/// Drive allows names that file systems don't, and "..", which means the folder above.
 fn safe_name(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
         })
-        .collect()
+        .collect();
+    match name.trim_end_matches(['.', ' ']) {
+        "" => "_".into(),
+        name => name.into(),
+    }
 }
 
 pub fn mirror_root(data_dir: &Path) -> PathBuf {
@@ -353,45 +384,157 @@ pub fn sync(cfg: &DriveConfig, data_dir: &Path) -> Result<usize> {
     if cfg.folders.is_empty() || !is_signed_in(data_dir) {
         return Ok(0);
     }
-    let token = access_token(cfg, data_dir)?;
+    let google = Google {
+        token: access_token(cfg, data_dir)?,
+    };
+    mirror(&google, &cfg.folders, data_dir)
+}
+
+/// What eru asks of Google Drive, so that tests can answer instead.
+trait Drive {
+    fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>>;
+    fn download(&self, id: &str, dest: &Path) -> Result<()>;
+}
+
+struct Google {
+    token: String,
+}
+
+impl Drive for Google {
+    fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>> {
+        let q = format!("'{folder_id}' in parents and trashed = false");
+        list(&self.token, &q)
+    }
+
+    fn download(&self, id: &str, dest: &Path) -> Result<()> {
+        download(&self.token, id, dest)
+    }
+}
+
+fn mirror(drive: &dyn Drive, folders: &[DriveFolder], data_dir: &Path) -> Result<usize> {
+    let root = mirror_root(data_dir);
     let state_path = data_dir.join("drive-state.json");
     let mut state: HashMap<String, HashMap<String, String>> = std::fs::read_to_string(&state_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     let mut changed = 0;
-    for folder in &cfg.folders {
-        let local = mirror_root(data_dir).join(safe_name(&folder.name));
+    let mut taken = HashSet::new();
+    // A folder can be inside another one. Its notes are needed only once.
+    let mut seen = HashSet::new();
+    let mut used = HashMap::new();
+    for folder in folders {
+        let name = safe_name(&folder.name);
+        let local = root.join(free_name(&mut taken, |n| match n {
+            1 => name.clone().into(),
+            n => format!("{name} ({n})").into(),
+        }));
         let mut remote = vec![];
-        walk(&token, &folder.id, Path::new(""), &mut remote)?;
-        let previous = state.remove(&folder.id).unwrap_or_default();
-        let (plan, mut next) = plan(&remote, &previous);
-        for (id, rel) in &plan.download {
-            let dest = local.join(rel);
-            if let Some(dir) = dest.parent() {
-                std::fs::create_dir_all(dir)?;
+        walk(drive, &folder.id, Path::new(""), &mut remote)?;
+        remote.retain(|(_, f)| seen.insert(f.id.clone()));
+        tell_apart(&mut remote);
+        // What is here now. A file that disappeared from this computer is downloaded again.
+        let mut here = state.remove(&folder.id).unwrap_or_default();
+        let shared = root.join(&name);
+        if local != shared {
+            // Folders with the same name used to share one here. Clean up what this one left in it.
+            let old = here.keys().map(|rel| shared.join(rel));
+            // "GoodNotes" and "Goodnotes" are one folder on Windows and Mac, and two on Linux.
+            let real = |p: &Path| p.canonicalize().ok();
+            let is_used = |p: &PathBuf| {
+                let other: Option<&PathBuf> = used.get(&p.to_string_lossy().to_lowercase());
+                other.is_some_and(|o| real(o).is_some() && real(o) == real(p))
+            };
+            for path in old.filter(|p| !is_used(p)) {
+                let _ = std::fs::remove_file(path);
             }
+        }
+        used.extend(remote.iter().map(|(rel, _)| {
+            let path = local.join(rel);
+            (path.to_string_lossy().to_lowercase(), path)
+        }));
+        here.retain(|rel, _| local.join(rel).exists());
+        new_capitals(&local, &remote, &mut here);
+        let (plan, next) = plan(&remote, &here);
+        let mut saved = Instant::now();
+        for (id, rel) in &plan.download {
             info!(file = %rel.display(), "downloading from Google Drive");
-            match download(&token, id, &dest) {
-                Ok(()) => changed += 1,
-                Err(e) => {
-                    warn!(file = %rel.display(), error = %e, "download failed, will retry");
-                    next.remove(&rel.to_string_lossy().to_string());
-                }
+            let dest = local.join(rel);
+            let dir = dest.parent().unwrap_or(&local);
+            let result = std::fs::create_dir_all(dir)
+                .map_err(Into::into)
+                .and_then(|_| drive.download(id, &dest));
+            if let Err(e) = result {
+                warn!(file = %rel.display(), error = %e, "download failed, will retry");
+                continue;
+            }
+            changed += 1;
+            let key = rel.to_string_lossy().to_string();
+            here.insert(key.clone(), next[&key].clone());
+            // The first time can take hours. Don't start over when it's interrupted.
+            if saved.elapsed() > Duration::from_secs(10) {
+                state.insert(folder.id.clone(), here.clone());
+                save_state(&state_path, &state)?;
+                saved = Instant::now();
             }
         }
         for rel in &plan.delete {
             let _ = std::fs::remove_file(local.join(rel));
+            here.remove(&*rel.to_string_lossy());
             changed += 1;
         }
-        state.insert(folder.id.clone(), next);
+        state.insert(folder.id.clone(), here);
     }
-    std::fs::write(&state_path, serde_json::to_string(&state)?)?;
+    save_state(&state_path, &state)?;
     Ok(changed)
 }
 
+/// Rename files whose name only got other capitals. To Windows and Mac they are the same file, so
+/// removing the old name after downloading the new one would remove the note.
+fn new_capitals(
+    local: &Path,
+    remote: &[(PathBuf, RemoteFile)],
+    here: &mut HashMap<String, String>,
+) {
+    let old: HashMap<String, String> = here.keys().map(|k| (k.to_lowercase(), k.clone())).collect();
+    let names: HashSet<_> = remote
+        .iter()
+        .map(|(rel, _)| rel.to_string_lossy())
+        .collect();
+    for (rel, _) in remote {
+        let key = rel.to_string_lossy().to_string();
+        let Some(old) = old.get(&key.to_lowercase()) else {
+            continue;
+        };
+        if here.contains_key(&key) || names.contains(old.as_str()) {
+            continue;
+        }
+        let to = local.join(rel);
+        let _ = std::fs::create_dir_all(to.parent().unwrap_or(local));
+        if std::fs::rename(local.join(old), to).is_ok()
+            && let Some(version) = here.remove(old)
+        {
+            here.insert(key, version);
+        }
+    }
+}
+
+/// Written next to it first, so that it's never half there.
+fn save_state(path: &Path, state: &HashMap<String, HashMap<String, String>>) -> Result<()> {
+    let new = path.with_extension("new");
+    std::fs::write(&new, serde_json::to_string(state)?)?;
+    Ok(std::fs::rename(new, path)?)
+}
+
 fn download(token: &str, id: &str, dest: &Path) -> Result<()> {
-    let mut resp = agent()
+    // A big notebook on a slow connection needs far longer than an answer.
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_recv_body(Some(Duration::from_secs(3600)))
+        .build()
+        .into();
+    let mut resp = agent
         .get(format!("{FILES_URL}/{id}"))
         .header("Authorization", &format!("Bearer {token}"))
         .query("alt", "media")
@@ -482,6 +625,7 @@ mod tests {
             mime_type: "application/pdf".into(),
             md5_checksum: Some(md5.into()),
             modified_time: None,
+            created_time: None,
         }
     }
 
@@ -542,5 +686,246 @@ mod tests {
     #[test]
     fn makes_names_safe() {
         assert_eq!(safe_name("Week 1: Graphs?"), "Week 1_ Graphs_");
+    }
+
+    /// Google Drive with these files: (folder, id, name, content). Remembers what was downloaded.
+    #[derive(Default)]
+    struct Fake {
+        files: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+        broken: &'static str,
+        downloaded: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Drive for Fake {
+        fn files_in(&self, folder: &str) -> Result<Vec<RemoteFile>> {
+            let inside = self.files.iter().filter(|f| f.0 == folder);
+            Ok(inside
+                .map(|(_, id, name, content)| RemoteFile {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    mime_type: match *content {
+                        "folder" => FOLDER_MIME.into(),
+                        _ => "application/pdf".into(),
+                    },
+                    md5_checksum: Some(content.to_string()),
+                    modified_time: None,
+                    created_time: None,
+                })
+                .collect())
+        }
+
+        fn download(&self, id: &str, dest: &Path) -> Result<()> {
+            if id == self.broken {
+                bail!("no network");
+            }
+            let file = self.files.iter().find(|f| f.1 == id).unwrap();
+            self.downloaded.borrow_mut().push(id.into());
+            Ok(std::fs::write(dest, file.3)?)
+        }
+    }
+
+    fn folder(id: &str, name: &str) -> DriveFolder {
+        DriveFolder {
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+
+    /// Everything in the data folder's copy of Drive: path and content.
+    fn copied(data_dir: &Path) -> Vec<(String, String)> {
+        let root = mirror_root(data_dir);
+        let mut files: Vec<_> = walkdir::WalkDir::new(&root)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .map(|e| {
+                let path = e.path().strip_prefix(&root).unwrap().to_string_lossy();
+                let content = std::fs::read_to_string(e.path()).unwrap();
+                (path.replace('\\', "/"), content)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
+        let own = |f: &(&str, &str)| (f.0.to_string(), f.1.to_string());
+        files.iter().map(own).collect()
+    }
+
+    /// Drive lets two files in a folder have the same name, and computers don't.
+    #[test]
+    fn keeps_both_notes_with_the_same_name() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "Goodnotes")];
+        let drive = Fake {
+            files: vec![
+                ("g", "1", "Physics.pdf", "waves"),
+                ("g", "2", "Physics.pdf", "forces"),
+                ("g", "3", "physics.pdf", "heat"),
+            ],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path())?;
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[
+                ("Goodnotes/Physics (2).pdf", "forces"),
+                ("Goodnotes/Physics.pdf", "waves"),
+                ("Goodnotes/physics (3).pdf", "heat"),
+            ])
+        );
+        // Nothing changed in Drive, so nothing is downloaded again.
+        assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+        assert_eq!(drive.downloaded.borrow().len(), 3);
+        Ok(())
+    }
+
+    /// Signing in picks every folder with "goodnotes" in its name, also one inside another.
+    #[test]
+    fn keeps_folders_with_the_same_name_apart() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [
+            folder("a", "GoodNotes"),
+            folder("b", "Goodnotes"),
+            folder("c", "Old Goodnotes"),
+        ];
+        let mut drive = Fake {
+            files: vec![
+                ("a", "1", "Physics.pdf", "new"),
+                ("a", "c", "Old Goodnotes", "folder"),
+                ("b", "2", "Physics.pdf", "old"),
+                ("c", "3", "Maths.pdf", "sums"),
+            ],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path())?;
+        let all = [
+            ("GoodNotes/Old Goodnotes/Maths.pdf", "sums"),
+            ("GoodNotes/Physics.pdf", "new"),
+            ("Goodnotes (2)/Physics.pdf", "old"),
+        ];
+        assert_eq!(copied(dir.path()), pairs(&all));
+        assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+        // Deleting a note in one folder leaves the other's alone.
+        drive.files.remove(2);
+        mirror(&drive, &folders, dir.path())?;
+        assert_eq!(copied(dir.path()), pairs(&all[..2]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_missing_on_this_computer_is_downloaded_again() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "Goodnotes")];
+        let drive = Fake {
+            files: vec![("g", "1", "Physics.pdf", "waves")],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path())?;
+        std::fs::remove_file(mirror_root(dir.path()).join("Goodnotes/Physics.pdf"))?;
+        mirror(&drive, &folders, dir.path())?;
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[("Goodnotes/Physics.pdf", "waves")])
+        );
+        Ok(())
+    }
+
+    /// On Windows and Mac "physics.pdf" is the same file as "Physics.pdf".
+    #[test]
+    fn a_note_with_new_capitals_is_not_deleted() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "Goodnotes")];
+        let mut drive = Fake {
+            files: vec![("g", "1", "physics.pdf", "waves")],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path())?;
+        drive.files[0].2 = "Physics.pdf";
+        for _ in 0..2 {
+            assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+            assert_eq!(
+                copied(dir.path()),
+                pairs(&[("Goodnotes/Physics.pdf", "waves")])
+            );
+        }
+        Ok(())
+    }
+
+    /// Before, both folders were copied into one.
+    #[test]
+    fn cleans_up_after_folders_that_shared_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let shared = mirror_root(dir.path()).join("Goodnotes");
+        std::fs::create_dir_all(&shared)?;
+        for name in ["Maths.pdf", "Physics.pdf"] {
+            std::fs::write(shared.join(name), "sums")?;
+        }
+        std::fs::write(
+            dir.path().join("drive-state.json"),
+            r#"{"a":{"Physics.pdf":"sums"},"b":{"Physics.pdf":"old","Maths.pdf":"sums"}}"#,
+        )?;
+        let drive = Fake {
+            files: vec![
+                ("a", "1", "Physics.pdf", "sums"),
+                ("b", "2", "Physics.pdf", "old"),
+                ("b", "3", "Maths.pdf", "sums"),
+            ],
+            ..Default::default()
+        };
+        let folders = [folder("a", "Goodnotes"), folder("b", "Goodnotes")];
+        mirror(&drive, &folders, dir.path())?;
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[
+                ("Goodnotes (2)/Maths.pdf", "sums"),
+                ("Goodnotes (2)/Physics.pdf", "old"),
+                ("Goodnotes/Physics.pdf", "sums"),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_download_keeps_the_old_copy_until_the_next_try() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "Goodnotes")];
+        let mut drive = Fake {
+            files: vec![("g", "1", "Physics.pdf", "waves")],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path())?;
+        drive.files[0].3 = "waves and light";
+        drive.broken = "1";
+        mirror(&drive, &folders, dir.path())?;
+        assert_eq!(copied(dir.path())[0].1, "waves");
+        // Deleted in Drive before the new version arrived: the old copy goes too.
+        drive.files.clear();
+        mirror(&drive, &folders, dir.path())?;
+        assert_eq!(copied(dir.path()), pairs(&[]));
+        Ok(())
+    }
+
+    #[test]
+    fn odd_names_become_notes_inside_the_folder() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let drive = Fake {
+            files: vec![
+                ("g", "1", "Physics week 1.2", "waves"),
+                ("g", "up", "..", "folder"),
+                ("up", "2", "Maths.pdf ", "sums"),
+            ],
+            ..Default::default()
+        };
+        mirror(&drive, &[folder("g", "Goodnotes")], dir.path())?;
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[
+                ("Goodnotes/Physics week 1.2.pdf", "waves"),
+                ("Goodnotes/_/Maths.pdf", "sums"),
+            ])
+        );
+        Ok(())
     }
 }
