@@ -34,6 +34,12 @@ Main jobs are a mix of bugs and improvements a student would notice, and bugs ha
 
 Improvements here make something eru already does better, such as reading more words correctly. New features are ideas (below).
 
+## Work for Grok Build
+
+An open issue with the label `grok` belongs to a Grok Build agent. Don't build it, and don't count it as the main job. [GROK.md](../GROK.md) says which jobs suit
+it and how to write them: when a run finds one, open an issue with that label instead of doing it. Never label an issue that already has a branch.
+Check what comes back like any other pull request or report, and turn what it finds into factory jobs. Without the label, the job is the factory's again.
+
 ## Ideas
 
 Every recommendation gets its own issue: new features, design changes, and better ways to present eru. Label it `idea`. Say what a
