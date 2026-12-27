@@ -356,9 +356,9 @@ fn ollama_read(url: &str, model: &str, png: &[u8]) -> Result<String> {
         out.push_str(&piece.response);
         let answer = strip_thinking(&out);
         if piece.response.contains('\n')
-            && let Some(i) = prep::repeat_start(answer)
+            && let Some(repeat) = prep::first_repeat(answer)
         {
-            return Ok(prep::trim_filler(&answer[..i]).to_string());
+            return Ok(prep::trim_filler(&answer[..repeat.start]).to_string());
         }
         if piece.done {
             if answer.trim().is_empty() && piece.done_reason.as_deref() == Some("length") {

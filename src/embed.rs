@@ -240,4 +240,88 @@ mod tests {
         let v = [0.6f32, 0.8];
         assert!((alike(&v, &to_bytes(&v)) - 1.0).abs() < 1e-6);
     }
+
+    /// Made-up notebooks between printed worksheets, exam papers and articles on the same things.
+    fn a_students_notes() -> Db {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        for page in include_str!("../tests/finding/notes.txt")
+            .split("@ ")
+            .skip(1)
+        {
+            let (head, text) = page.split_once('\n').unwrap();
+            // Git on Windows ends lines with \r\n.
+            let head = head.trim_end();
+            let [notebook, number, kind] = head.split(" | ").collect::<Vec<_>>()[..] else {
+                panic!("{head}");
+            };
+            let ending = if kind == "typed" { "md" } else { "pdf" };
+            let input = crate::db::PageInput {
+                notebook,
+                source_path: &format!("/notes/{notebook}.{ending}"),
+                page: number.parse().unwrap(),
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: kind == "hand",
+                fingerprint: "",
+            };
+            db.upsert_page(&input, chrono::Utc::now()).unwrap();
+        }
+        db
+    }
+
+    /// How many of the questions, in percent, have the right page first, and in the first three.
+    fn score(db: &Db, data_dir: &Path, questions: &str) -> (usize, usize) {
+        let (mut first, mut three, mut all) = (0, 0, 0);
+        for line in questions.lines() {
+            let (question, page) = line.split_once(" => ").unwrap();
+            let hits = search(data_dir, db, question, None, 8).unwrap();
+            let names: Vec<_> = hits
+                .iter()
+                .map(|h| format!("{} {}", h.notebook, h.page))
+                .collect();
+            let place = names.iter().position(|n| n == page);
+            if place != Some(0) {
+                println!(
+                    "{question}: {place:?} {:?}",
+                    names.iter().take(3).collect::<Vec<_>>()
+                );
+            }
+            all += 1;
+            first += usize::from(place == Some(0));
+            three += usize::from(place.is_some_and(|p| p < 3));
+        }
+        (first * 100 / all, three * 100 / all)
+    }
+
+    const OWN: &str = include_str!("../tests/finding/questions.txt");
+    const PRINTED: &str = include_str!("../tests/finding/printed.txt");
+
+    #[test]
+    fn finds_your_own_page_first() {
+        let db = a_students_notes();
+        let nothing = Path::new("/no/search/model");
+        let own = score(&db, nothing, OWN);
+        let printed = score(&db, nothing, PRINTED);
+        println!("own {own:?} printed {printed:?}");
+        assert!(own.0 >= 90 && own.1 == 100, "own {own:?}");
+        assert_eq!(printed.0, 100);
+    }
+
+    /// The same with search by meaning. ERU_TEST_DATA is a data folder that has its model:
+    /// `cargo test by_meaning -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs the search model"]
+    fn finds_your_own_page_first_by_meaning() {
+        let db = a_students_notes();
+        let data_dir = std::env::var("ERU_TEST_DATA").unwrap();
+        let cfg: Config =
+            toml::from_str(&format!("folders = []\ndata_dir = '{data_dir}'")).unwrap();
+        catch_up(&cfg, &db).unwrap();
+        let own = score(&db, &cfg.data_dir, OWN);
+        let printed = score(&db, &cfg.data_dir, PRINTED);
+        println!("own {own:?} printed {printed:?}");
+        assert!(own.0 >= 90 && own.1 == 100, "own {own:?}");
+        assert!(printed.0 >= 90, "printed {printed:?}");
+    }
 }

@@ -166,6 +166,25 @@ const CHAT_GAP: i64 = 30;
 /// Changes to a page that are closer together than this are one time of writing it.
 const SAME_SITTING_HOURS: i64 = 3;
 
+/// Did the student write this page (`p`)? Worksheets, exam papers and articles are PDFs with typed
+/// text. Handwriting is the student's own, and so are notes from an app such as Obsidian.
+const OWN: &str = "(p.handwritten = 1 OR p.source_path NOT LIKE '%.pdf')";
+/// How much more a match counts on those pages. In the made-up notes in `tests/finding`, the page
+/// someone looked for came first for 38% of the questions with 1.0, for 69% with 1.25 and for 91%
+/// with 1.5. With 2.0, pages that are only printed started to drop.
+const OWN_WORDS: f64 = 1.5;
+/// The same for search by meaning, added to a score that is mostly between 0.56 and 0.73.
+const OWN_MEANING: f32 = 0.05;
+
+/// Words that say nothing about what someone looks for.
+const COMMON: &[&str] = &[
+    "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do", "does", "for",
+    "from", "had", "has", "have", "how", "i", "in", "is", "it", "its", "me", "my", "of", "on",
+    "or", "our", "should", "so", "that", "the", "their", "there", "these", "they", "this", "to",
+    "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "you",
+    "your",
+];
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS pages (
     id           INTEGER PRIMARY KEY,
@@ -870,14 +889,14 @@ impl Db {
         if fts_query.is_empty() {
             return Ok(vec![]);
         }
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path,
                     p.handwritten
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND (?3 IS NULL OR p.notebook = ?3)
-             ORDER BY bm25(pages_fts) LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![fts_query, limit, notebook], |r| {
+             ORDER BY bm25(pages_fts) * iif({OWN}, ?4, 1.0) LIMIT ?2",
+        ))?;
+        let rows = stmt.query_map(params![fts_query, limit, notebook, OWN_WORDS], |r| {
             Ok(SearchHit {
                 notebook: r.get(0)?,
                 page: r.get(1)?,
@@ -1272,20 +1291,25 @@ impl Db {
         min: f32,
         score: &dyn Fn(&[u8]) -> f32,
     ) -> Result<Vec<SearchHit>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT m.rowid, m.page_id, m.vector FROM meanings m JOIN pages p ON p.id = m.page_id
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT m.rowid, m.page_id, m.vector, {OWN}
+             FROM meanings m JOIN pages p ON p.id = m.page_id
              WHERE m.model = ?1 AND (?2 IS NULL OR p.notebook = ?2)",
-        )?;
+        ))?;
         let mut best: HashMap<i64, (f32, i64)> = HashMap::new();
         let mut rows = stmt.query(params![model, notebook])?;
         while let Some(r) = rows.next()? {
             let s = score(r.get_ref(2)?.as_blob()?);
+            if s < min {
+                continue;
+            }
+            let s = if r.get(3)? { s + OWN_MEANING } else { s };
             let top = best.entry(r.get(1)?).or_insert((f32::MIN, 0));
-            if s >= min && s > top.0 {
+            if s > top.0 {
                 *top = (s, r.get(0)?);
             }
         }
-        let mut best: Vec<(f32, i64)> = best.into_values().filter(|b| b.1 != 0).collect();
+        let mut best: Vec<(f32, i64)> = best.into_values().collect();
         best.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut hit = self.conn.prepare(
             "SELECT p.notebook, p.page, m.text, p.image_path, p.handwritten
@@ -1365,10 +1389,18 @@ fn gist(text: &str) -> String {
     lines[from..].join("\n").chars().take(240).collect()
 }
 
-/// Turn free text into a safe FTS5 query: each word quoted, any word may match.
+/// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
+/// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
-    q.split(|c: char| !c.is_alphanumeric())
+    let words: Vec<&str> = q
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
+        .collect();
+    let common = |w: &str| COMMON.contains(&w.to_lowercase().as_str());
+    let all = words.iter().all(|w| common(w));
+    words
+        .iter()
+        .filter(|w| all || !common(w))
         .map(|w| format!("\"{w}\""))
         .collect::<Vec<_>>()
         .join(" OR ")

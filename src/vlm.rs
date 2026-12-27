@@ -2,12 +2,14 @@
 //! with llama.cpp. No Ollama or other install: eru downloads the model once (about 1 GB).
 
 use std::num::NonZeroU32;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::session::LlamaStateSeqFlags;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
@@ -92,6 +94,8 @@ pub static GLM_OCR: Model = Model {
 const MAX_OUTPUT: usize = 3000;
 /// Caps how many tokens one page image becomes. `prep` normally sends well under this.
 const IMAGE_MAX_TOKENS: i32 = 2600;
+/// The most tokens the model takes in one go.
+const AT_ONCE: usize = 2048;
 /// A word is marked "[?]" when the model gave its pick less than an even chance. On three of the
 /// owner's pages of prose that marked 27 of the 59 misread words, and 29 of the 921 right ones.
 const UNSURE: f32 = 0.5;
@@ -206,7 +210,7 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     stats.load = started.elapsed();
     let ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(8192))
-        .with_n_batch(2048)
+        .with_n_batch(AT_ONCE as u32)
         .with_n_threads(stats.threads)
         .with_n_threads_batch(stats.threads);
     let mut ctx = model
@@ -230,7 +234,7 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     stats.input_tokens = chunks.total_tokens();
     let started = Instant::now();
     let mut n_past = chunks
-        .eval_chunks(mtmd, &mut ctx, 0, 0, 2048, true)
+        .eval_chunks(mtmd, &mut ctx, 0, 0, AT_ONCE as i32, true)
         .map_err(|e| anyhow!("{e}"))?;
 
     stats.looking = started.elapsed();
@@ -238,14 +242,28 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     let started = Instant::now();
     let vocab = model.vocab();
     let mut sampler = LlamaSampler::greedy();
-    let mut batch = LlamaBatch::new(1, 1);
+    let mut batch = LlamaBatch::new(AT_ONCE, 1);
+    // To step back to. The current model can't undo single tokens, so this is from before the first
+    // one, and what stays is told again.
+    let start = n_past;
+    let blank = if model.is_hybrid() || model.is_recurrent() {
+        Some(ctx.state_seq_get(0, LlamaStateSeqFlags::PARTIAL_ONLY)?)
+    } else {
+        None
+    };
     let mut out = vec![];
-    let mut unsure = vec![];
-    #[allow(clippy::explicit_counter_loop)]
+    let mut written: Vec<Written> = vec![];
+    let mut stuck: Option<Stuck> = None;
+    let mut closed: Option<(usize, LlamaToken)> = None;
+    let mut finished = false;
     for _ in 0..MAX_OUTPUT {
         idle::check()?;
-        let token = sampler.sample(&ctx, -1);
+        let token = match closed {
+            Some((at, token)) if at == written.len() => best_except(ctx.get_logits(), token),
+            _ => sampler.sample(&ctx, -1),
+        };
         if vocab.is_eog(token) {
+            finished = true;
             break;
         }
         let piece = vocab.token_to_piece(token, false, None);
@@ -254,19 +272,64 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         let check = piece.contains(&b'\n') || stats.output_tokens.is_multiple_of(32);
         let from = out.len();
         out.extend(piece);
-        if chance(ctx.get_logits(), token) < UNSURE {
-            unsure.push(from..out.len());
-        }
-        if check && let Some(i) = prep::repeat_start(&String::from_utf8_lossy(&out)) {
-            // Only the last letter can be incomplete, so `i` fits `out` too.
-            out.truncate(i);
+        written.push(Written {
+            token,
+            bytes: from..out.len(),
+            chance: chance(ctx.get_logits(), token),
+        });
+        batch.clear();
+        if stuck.is_some()
+            && check
+            && let Some(again) = prep::told_again(&String::from_utf8_lossy(&out))
+        {
+            // It got past the repeat, reached the end and started over from further up.
+            out.truncate(again);
+            written.retain(|w| w.bytes.end <= again);
+            finished = true;
             break;
         }
-        batch.clear();
-        batch.add(token, n_past, &[0], true)?;
+        if check && let Some(repeat) = prep::first_repeat(&String::from_utf8_lossy(&out)) {
+            // Only the last letter can be incomplete, so `repeat` fits `out` too.
+            let stuck = stuck.get_or_insert_with(|| Stuck::new(&out, &written, repeat));
+            let Some(turn) = stuck.turns.pop() else {
+                break;
+            };
+            written.clone_from(&stuck.written);
+            closed = Some((turn, written[turn].token));
+            out.clone_from(&stuck.out);
+            out.truncate(written[turn].bytes.start);
+            written.truncate(turn);
+            if let Some(blank) = &blank {
+                ctx.state_seq_set(blank, 0)?;
+            }
+            ctx.clear_kv_cache_seq(Some(0), Some(start as u32), None)?;
+            n_past = start;
+            for (i, w) in written.iter().enumerate() {
+                if batch.n_tokens() as usize == AT_ONCE {
+                    ctx.decode(&mut batch).map_err(|e| anyhow!("{e}"))?;
+                    batch.clear();
+                }
+                batch.add(w.token, n_past, &[0], i + 1 == turn)?;
+                n_past += 1;
+            }
+        } else {
+            batch.add(token, n_past, &[0], true)?;
+            n_past += 1;
+        }
         ctx.decode(&mut batch).map_err(|e| anyhow!("{e}"))?;
-        n_past += 1;
     }
+    // No other way led to the end of the page: keep what came before it got stuck.
+    if let Some(stuck) = stuck.filter(|_| !finished) {
+        out = stuck.out;
+        out.truncate(stuck.repeat.start);
+        written = stuck.written;
+        written.retain(|w| w.bytes.end <= stuck.repeat.start);
+    }
+    let unsure: Vec<_> = written
+        .into_iter()
+        .filter(|w| w.chance < UNSURE)
+        .map(|w| w.bytes)
+        .collect();
     stats.writing = started.elapsed();
     // Repairing broken letters would shift the marks, but that hardly ever happens.
     let text = match String::from_utf8(out) {
@@ -274,6 +337,61 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
     };
     Ok((prep::trim_filler(&text).to_string(), stats))
+}
+
+/// A part of the text, usually a few letters.
+#[derive(Clone)]
+struct Written {
+    token: LlamaToken,
+    /// Where it is in the text.
+    bytes: Range<usize>,
+    chance: f32,
+}
+
+/// The text when the model started to write the same thing over and over.
+struct Stuck {
+    out: Vec<u8>,
+    written: Vec<Written>,
+    /// The second copy.
+    repeat: Range<usize>,
+    /// Which parts to replace to get out of it. The last one is tried first.
+    turns: Vec<usize>,
+}
+
+impl Stuck {
+    fn new(out: &[u8], written: &[Written], repeat: Range<usize>) -> Self {
+        let copy: Vec<usize> = (1..written.len())
+            .filter(|&i| repeat.contains(&written[i].bytes.start))
+            .collect();
+        // Where it was least sure about writing it again.
+        let doubt = copy
+            .iter()
+            .copied()
+            .min_by(|&a, &b| written[a].chance.total_cmp(&written[b].chance));
+        // Where the copy starts a new paragraph, so that something else can follow there.
+        let paragraph = copy
+            .iter()
+            .copied()
+            .find(|&i| out[..written[i].bytes.start].ends_with(b"\n\n"));
+        let mut turns: Vec<usize> = paragraph.into_iter().chain(doubt).collect();
+        turns.dedup();
+        Self {
+            out: out.to_vec(),
+            written: written.to_vec(),
+            repeat,
+            turns,
+        }
+    }
+}
+
+/// The likeliest token other than `closed`.
+fn best_except(logits: &[f32], closed: LlamaToken) -> LlamaToken {
+    (0..)
+        .map(LlamaToken)
+        .zip(logits)
+        .filter(|(token, _)| *token != closed)
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map_or(closed, |(token, _)| token)
 }
 
 /// How likely the model found `token`, from 0 to 1.
