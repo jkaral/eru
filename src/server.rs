@@ -899,7 +899,8 @@ impl Eru {
             "Quiz me {about}. Ask one question at a time and wait for my answer. Tell me what I \
              got right, and correct mistakes using my own notes, naming the notebook and page. \
              After about five questions, sum up what I should go over again, and save how well I \
-             knew each topic with save_confidence."
+             knew each topic with save_confidence. Offer to keep the questions I missed with \
+             save_questions, so that eru asks me again later."
         ))
     }
 
