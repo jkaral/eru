@@ -165,7 +165,9 @@ impl Db {
         Ok(tx.commit()?)
     }
 
-    /// Forget the history of notes that have been gone for long.
+    /// Forget the history of notes that have been gone for long, and the handwriting read in
+    /// pictures that no page shows any more: earlier versions of a page, and notes that are gone.
+    /// Until then it is kept, because reading a renamed notebook again can take hours.
     pub fn forget_long_gone(&self) -> Result<()> {
         let before = Utc::now() - Duration::days(REMEMBER_DAYS);
         self.conn.execute(
@@ -175,6 +177,15 @@ impl Db {
         self.conn.execute(
             "DELETE FROM questions WHERE notebook NOT IN (SELECT notebook FROM pages)
              AND notebook NOT IN (SELECT notebook FROM gone)",
+            [],
+        )?;
+        // Versions before 0.5 identified handwritten pages another way. Those are brought up to
+        // date when their file is read, so wait for that.
+        self.conn.execute(
+            "DELETE FROM read_cache WHERE
+             NOT EXISTS (SELECT 1 FROM pages WHERE hash = 'image:' || image_hash)
+             AND NOT EXISTS (SELECT 1 FROM gone WHERE hash = 'image:' || image_hash)
+             AND NOT EXISTS (SELECT 1 FROM pages WHERE handwritten = 1 AND hash NOT GLOB 'image:*')",
             [],
         )?;
         Ok(())
@@ -378,6 +389,7 @@ fn rename_notebook(conn: &Connection, gone: &str, new: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::PageInput;
 
     fn follow(old: &str, new: &str) -> Vec<(i64, i64)> {
         let old: Vec<_> = (1..).zip(old.chars().map(String::from)).collect();
@@ -399,5 +411,46 @@ mod tests {
         assert_eq!(follow("ab", "ABC"), [(1, 1), (2, 2)]);
         assert_eq!(follow("a__b", "a_x_b"), [(1, 1), (2, 2), (3, 4), (4, 5)]);
         assert_eq!(follow("abc", ""), []);
+    }
+
+    #[test]
+    fn forgets_the_handwriting_of_notes_that_are_gone() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let store = |picture: &str| -> Result<()> {
+            db.store_read(picture, "builtin", "my notes")?;
+            let page = PageInput {
+                notebook: "Maths",
+                source_path: "/n/Maths.pdf",
+                page: 1,
+                text: "my notes",
+                image_path: None,
+                flagged: false,
+                handwritten: true,
+                fingerprint: picture,
+            };
+            db.upsert_page(&page, Utc::now())?;
+            Ok(())
+        };
+        let kept = |picture: &str| db.cached_read(picture, "builtin").unwrap().is_some();
+        store("a")?;
+        db.forget_long_gone()?;
+        assert!(kept("a"));
+
+        // The student wrote more: the page has another picture now.
+        store("b")?;
+        db.forget_long_gone()?;
+        assert!(!kept("a") && kept("b"));
+
+        // It may only have been renamed.
+        db.remove_file("/n/Maths.pdf")?;
+        db.forget_long_gone()?;
+        assert!(kept("b"));
+        db.conn.execute(
+            "UPDATE gone SET since = ?1",
+            params![(Utc::now() - Duration::days(REMEMBER_DAYS + 1)).to_rfc3339()],
+        )?;
+        db.forget_long_gone()?;
+        assert!(!kept("b"));
+        Ok(())
     }
 }
