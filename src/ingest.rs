@@ -205,7 +205,7 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
     } = ex;
     let source = path.to_string_lossy().to_string();
     let notebook = notebook_name(cfg, &path);
-    // Count the study time when the file was last changed, not when eru happened to read it.
+    // Note the change when the file was last changed, not when eru happened to read it.
     let at = stamped
         .and_then(|(_, ms)| chrono::DateTime::from_timestamp_millis(ms))
         .unwrap_or_else(Utc::now);
@@ -675,7 +675,7 @@ impl<'a> Job<'a> {
         if self.queue.len() < 2 {
             return Ok(());
         }
-        let courses = lessons::courses(self.db, &[], chrono::Local::now().date_naive())?;
+        let courses = lessons::courses(self.db, chrono::Local::now().date_naive())?;
         let most = review::matter_most(&self.cfg.plan, &courses);
         self.queue
             .sort_by_key(|f| (!most.contains(&f.notebook), Reverse(f.stamp.1)));

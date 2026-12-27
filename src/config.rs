@@ -18,10 +18,11 @@ pub struct Config {
     pub folders: Vec<PathBuf>,
     /// Where the database and page images live.
     pub data_dir: PathBuf,
-    /// Minutes of inactivity that end a study session.
+    /// Changes to a notebook less than this many minutes apart are counted as one.
     #[serde(default = "default_session_gap")]
     pub session_gap_minutes: i64,
-    /// How many minutes the user wants to study each week (0 = no goal).
+    /// A weekly goal set in version 0.8 or older. Nothing uses it: eru can't tell how long someone
+    /// studied. It is kept so that saving the settings doesn't throw away what the user wrote.
     #[serde(default)]
     pub weekly_goal_minutes: i64,
     /// Should the desktop app start with the computer and keep running when its window closes?

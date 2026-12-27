@@ -233,8 +233,8 @@ impl Eru {
 
     #[tool(
         description = "Start here for questions about the user's studies, such as what to work on \
-        next. One overview: what they studied lately, courses and their progress, lessons with \
-        dates, notebooks due for review and weak spots.",
+        next. One overview: which notebooks changed lately, courses, lessons with dates, notebooks \
+        due for review and weak spots.",
         annotations(
             title = "Study overview",
             read_only_hint = true,
@@ -432,8 +432,9 @@ impl Eru {
     }
 
     #[tool(
-        description = "What the user studied recently: sessions per notebook with times and \
-        pages touched, plus notebooks they have not reviewed in a while.",
+        description = "Which notebooks changed recently and how many pages, plus notebooks they \
+        have not reviewed in a while. The times are when eru saw the change, often a backup of \
+        a whole notebook. They don't say how long the user studied.",
         annotations(title = "Recent study", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_recent_study_activity(
@@ -450,10 +451,8 @@ impl Eru {
         let neglected = db
             .neglected(a.stale_after_days.unwrap_or(7), now)
             .map_err(internal)?;
-        let total: i64 = sessions.iter().map(|s| s.minutes).sum();
         answer(json!({
-            "total_minutes": total,
-            "sessions": sessions.iter().take(200).collect::<Vec<_>>(),
+            "changes": sessions.iter().take(200).collect::<Vec<_>>(),
             "not_reviewed_recently": neglected.iter().take(50).collect::<Vec<_>>(),
         }))
     }
@@ -506,8 +505,7 @@ impl Eru {
         ctx: Context,
     ) -> Result<CallToolResult, ErrorData> {
         let db = self.open(&ctx, "get_lessons", a.course.as_deref().unwrap_or(""))?;
-        let mut courses =
-            lessons::courses(&db, &[], Local::now().date_naive()).map_err(internal)?;
+        let mut courses = lessons::courses(&db, Local::now().date_naive()).map_err(internal)?;
         if let Some(wanted) = a.course.as_deref().filter(|c| !c.trim().is_empty()) {
             let wanted = wanted.trim().to_lowercase();
             let names: Vec<String> = courses.iter().map(|c| c.course.clone()).collect();
@@ -541,7 +539,7 @@ impl Eru {
     }
 
     #[tool(
-        description = "Add lessons to the user's lesson tracker or update them, for example to \
+        description = "Add lessons to the user's courses or update them, for example to \
         split a notebook into lessons, plan what comes next with dates, or mark something as \
         learned. Only use it when the user asked for that. What you leave out stays as it is.",
         annotations(
@@ -740,12 +738,12 @@ fn whats_new(db: &Db, cfg: &Config) -> anyhow::Result<String> {
         .filter(|s| seen.insert(s.notebook.clone()))
         .map(|s| short(&s.notebook))
         .collect();
-    let courses = lessons::courses(db, &[], today)?;
+    let courses = lessons::courses(db, today)?;
     let review = review::overview(db, &cfg.plan, &courses, now, &Local)?;
     let due: Vec<String> = review.due().iter().map(|i| short(&i.notebook)).collect();
     let mut parts = vec![];
     if !recent.is_empty() {
-        parts.push(format!("worked on in the last 7 days: {}", list(recent)));
+        parts.push(format!("changed in the last 7 days: {}", list(recent)));
     }
     if !due.is_empty() {
         parts.push(format!("due for review: {}", list(due)));
@@ -765,7 +763,7 @@ fn session_gap() -> i64 {
 }
 
 fn look(db: &Db, plan: &Plan) -> anyhow::Result<review::Overview> {
-    let courses = lessons::courses(db, &[], Local::now().date_naive())?;
+    let courses = lessons::courses(db, Local::now().date_naive())?;
     review::overview(db, plan, &courses, Utc::now(), &Local)
 }
 
@@ -783,27 +781,14 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
     }
     let cfg = Config::load_or_new()?;
     let (now, today) = (Utc::now(), Local::now().date_naive());
-    let sessions = db.sessions(lessons::weeks_since(now), cfg.session_gap_minutes)?;
-    let recent: Vec<_> = sessions
-        .iter()
-        .filter(|s| s.started >= now - Duration::days(7))
-        .collect();
-    let month: Vec<_> = db.sessions(now - Duration::days(30), cfg.session_gap_minutes)?;
-    let courses = lessons::courses(db, &month, today)?;
+    let recent = db.sessions(now - Duration::days(7), cfg.session_gap_minutes)?;
+    let courses = lessons::courses(db, today)?;
     let mut dated: Vec<_> = courses
         .iter()
         .flat_map(|c| &c.lessons)
         .filter(|l| l.due.is_some() && l.status != "learned")
         .collect();
     dated.sort_by(|a, b| a.due.cmp(&b.due));
-    let times = db.study_times()?;
-    let days = times
-        .iter()
-        .map(|(_, at)| at.with_timezone(&Local).date_naive())
-        .collect();
-    let week = lessons::weeks(&sessions, today, &Local)
-        .pop()
-        .map_or(0, |w| w.minutes);
     let review = review::overview(db, &cfg.plan, &courses, now, &Local)?;
     Ok(json!({
         "today": today,
@@ -811,14 +796,11 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
             "style": cfg.plan.style,
             "studying_now": cfg.plan.areas,
         },
-        "minutes_this_week": week,
-        "weekly_goal_minutes": (cfg.weekly_goal_minutes > 0).then_some(cfg.weekly_goal_minutes),
-        "study_streak_days": db::streak(&days, today).0,
-        "last_7_days": recent.iter().take(20).collect::<Vec<_>>(),
+        // When eru saw a change, not how long the user studied.
+        "changed_in_last_7_days": recent.iter().take(20).collect::<Vec<_>>(),
         "courses": courses.iter().take(30).map(|c| json!({
-            "course": c.course, "percent_learned": c.percent, "lessons": c.lessons.len(),
-            "learned": c.learned, "weak_pages": c.weak_pages,
-            "minutes_last_30_days": c.recent_minutes, "last_studied": c.last_studied,
+            "course": c.course, "lessons": c.lessons.len(), "learned": c.learned,
+            "weak_pages": c.weak_pages, "last_studied": c.last_studied,
         })).collect::<Vec<_>>(),
         "lessons_with_dates": dated.iter().take(20).map(|l| json!({
             "course": l.course, "title": l.title, "due": l.due, "late": l.late,
@@ -866,31 +848,15 @@ impl Eru {
 
     #[prompt(
         name = "plan-my-week",
-        description = "Turn your progress and review dates into a study plan."
+        description = "Turn what is due for review into a study plan."
     )]
     async fn plan_my_week(&self) -> Vec<PromptMessage> {
         ask(
             "Plan my studying for the next 7 days. Use get_study_overview and get_lessons to see \
-             what's late, due for review and still to learn. Give me a short plan per day that \
-             fits how much I usually study. Then ask if I want the dates saved in eru."
+             what's late, due for review and still to learn. Ask me how much time I have, then \
+             give me a short plan per day."
                 .into(),
         )
-    }
-
-    #[prompt(
-        name = "set-up-my-lessons",
-        description = "Split a course's notes into lessons you can tick off."
-    )]
-    async fn set_up_lessons(&self, Parameters(a): Parameters<TopicArgs>) -> Vec<PromptMessage> {
-        let which = topic(&a).map_or("Ask me which course to do".into(), |t| {
-            format!("Do this for {t}")
-        });
-        ask(format!(
-            "Set up my lesson tracker in eru. {which}. Read through its notebooks with \
-             list_notebooks and read_notes, and split them into lessons with a clear title and \
-             the pages each one covers. Show me the list first. When I agree, save it with \
-             save_lessons."
-        ))
     }
 }
 
@@ -903,7 +869,7 @@ fn ask(text: String) -> Vec<PromptMessage> {
     vec![PromptMessage::new_text(Role::User, text)]
 }
 
-const INSTRUCTIONS: &str = "eru gives you the user's own study notes, lessons and progress. Search the notes \
+const INSTRUCTIONS: &str = "eru gives you the user's own study notes, and what is due for review. Search the notes \
      before explaining a concept they have studied, and say which notebook and page you used. For \
      what to study next, start with get_study_overview. Check weak spots to pitch explanations at \
      their level. After you quiz the user, or they explain something to you, save how well they \
@@ -1024,7 +990,7 @@ mod tests {
             written(&db, &format!("{n} {}", "long ".repeat(60)), "cells")?;
         }
         let text = whats_new(&db, &cfg)?;
-        assert!(text.contains("worked on in the last 7 days: "));
+        assert!(text.contains("changed in the last 7 days: "));
         assert!(text.contains(" and 2 more"), "{text}");
         assert!(text.chars().count() < 900);
         Ok(())

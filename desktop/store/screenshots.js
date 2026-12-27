@@ -1,5 +1,5 @@
 // Takes the screenshots for eru's Microsoft Store page, with made-up notes.
-// Prepare a demo copy first with scripts/demo (make-notes.js, seed-history.js, seed-lessons.js).
+// Prepare a demo copy first with scripts/demo (make-notes.js, seed-history.js, seed-plan.js).
 // Usage: node desktop/store/screenshots.js <address of a running `eru ui`> <output folder>
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
@@ -11,10 +11,9 @@ const [url, out] = process.argv.slice(2);
   const p = await b.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 4 / 3 });
   const shot = async (name) => { await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(900); await p.screenshot({ path: path.join(out, name + '.png') }); };
   await p.goto(url);
-  await p.waitForSelector('#graph .plot');
-  await p.selectOption('#range', '120');
+  await p.waitForSelector('#dash .tiles');
   await shot('1-dashboard');
-  for (const [i, view] of ['agents', 'lessons', 'progress', 'review'].entries()) {
+  for (const [i, view] of ['agents', 'review'].entries()) {
     await p.click(`nav [data-view=${view}]`);
     await shot(`${i + 3}-${view}`);
   }

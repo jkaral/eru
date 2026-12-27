@@ -1,11 +1,11 @@
 //! The SQLite store: pages, their revision history, edit events and keyword search.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::Result;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -36,12 +36,13 @@ pub struct SearchHit {
     pub handwritten: bool,
 }
 
+/// Changes to one notebook that came close together. eru sees them when a file is saved or a backup
+/// arrives, which can be a whole notebook at once, so this never says how long someone studied.
 #[derive(Debug, Serialize)]
 pub struct StudySession {
     pub notebook: String,
     pub started: DateTime<Utc>,
     pub ended: DateTime<Utc>,
-    pub minutes: i64,
     pub pages_touched: usize,
 }
 
@@ -59,6 +60,9 @@ pub struct WeakSpot {
     pub revisions: i64,
     pub flagged: bool,
     pub snippet: String,
+    /// The page's picture, for eru's own window.
+    #[serde(skip)]
+    pub image_path: Option<String>,
 }
 
 /// One notebook, for the notebook list and the card stack.
@@ -838,7 +842,7 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Group edit events since `since` into study sessions per notebook.
+    /// Group edit events since `since` per notebook.
     pub fn sessions(&self, since: DateTime<Utc>, gap_minutes: i64) -> Result<Vec<StudySession>> {
         let mut stmt = self.conn.prepare(
             "SELECT p.notebook, e.at, e.page_id FROM events e JOIN pages p ON p.id = e.page_id
@@ -872,15 +876,10 @@ impl Db {
                         notebook,
                         started: at,
                         ended: at,
-                        minutes: 0,
                         pages_touched: 1,
                     });
                 }
             }
-        }
-        for s in &mut out {
-            // A single edit still counts as a few minutes of study.
-            s.minutes = (s.ended - s.started).num_minutes().max(5);
         }
         out.sort_by_key(|s| std::cmp::Reverse(s.started));
         Ok(out)
@@ -1053,22 +1052,6 @@ impl Db {
                 l.due
             ],
         )?;
-        Ok(())
-    }
-
-    /// Save a lesson in place of the one with this id, if any.
-    pub fn replace_lesson(&self, id: Option<i64>, l: &SavedLesson) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        if let Some(id) = id {
-            self.delete_lesson(id)?;
-        }
-        self.save_lesson(l)?;
-        Ok(tx.commit()?)
-    }
-
-    pub fn delete_lesson(&self, id: i64) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM lessons WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -1299,7 +1282,7 @@ impl Db {
     /// Pages revised often or marked for review, most worrying first.
     pub fn weak_spots(&self, min_revisions: i64, limit: i64) -> Result<Vec<WeakSpot>> {
         let mut stmt = self.conn.prepare(
-            "SELECT notebook, page, revisions, flagged, substr(text, 1, 240) FROM pages
+            "SELECT notebook, page, revisions, flagged, text, image_path FROM pages
              WHERE revisions >= ?1 OR flagged = 1
              ORDER BY flagged DESC, revisions DESC, last_changed DESC LIMIT ?2",
         )?;
@@ -1309,32 +1292,26 @@ impl Db {
                 page: r.get(1)?,
                 revisions: r.get(2)?,
                 flagged: r.get(3)?,
-                snippet: r.get(4)?,
+                snippet: gist(&r.get::<_, String>(4)?),
+                image_path: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
-/// Days studied in a row up to today, and the longest run ever. Not having studied yet today
-/// doesn't end the streak.
-pub fn streak(days: &BTreeSet<NaiveDate>, today: NaiveDate) -> (i64, i64) {
-    let (mut best, mut run) = (0, 0);
-    let mut previous: Option<NaiveDate> = None;
-    for &day in days {
-        run = if previous.is_some_and(|p| p.succ_opt() == Some(day)) {
-            run + 1
-        } else {
-            1
-        };
-        best = best.max(run);
-        previous = Some(day);
-    }
-    let current = match previous {
-        Some(p) if (today - p).num_days() <= 1 => run,
-        _ => 0,
-    };
-    (current, best)
+/// What a weak page is about, in a line or two: from the line the user marked, if there is one.
+/// Lines to write on, page numbers and rules say nothing, so they are left out.
+fn gist(text: &str) -> String {
+    let says_something = |l: &&str| l.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "._-".contains(c)))
+        .filter(says_something)
+        .collect();
+    let marked = lines.iter().position(|l| crate::ingest::is_flagged(l));
+    let from = marked.unwrap_or(0);
+    lines[from..].join("\n").chars().take(240).collect()
 }
 
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match.
@@ -1599,6 +1576,22 @@ mod tests {
     }
 
     #[test]
+    fn weak_spots_show_what_was_marked() {
+        let blank = ".".repeat(90);
+        assert_eq!(
+            gist(&format!(
+                "Bonding\n{blank}\n12\nWhy is this polar ??\nNext\n{blank}"
+            )),
+            "Why is this polar ??\nNext"
+        );
+        assert_eq!(
+            gist(&format!("{blank}\nIonic bonds\n{blank}")),
+            "Ionic bonds"
+        );
+        assert_eq!(gist(&blank), "");
+    }
+
+    #[test]
     fn groups_edits_into_sessions() -> Result<()> {
         let db = Db::open_in_memory()?;
         let t0 = Utc::now() - Duration::hours(5);
@@ -1608,7 +1601,6 @@ mod tests {
         let s = db.sessions(t0 - Duration::minutes(1), 30)?;
         assert_eq!(s.len(), 2);
         assert_eq!(s[1].pages_touched, 2);
-        assert_eq!(s[1].minutes, 20);
         Ok(())
     }
 
@@ -1663,15 +1655,5 @@ mod tests {
         db.upsert_page(&page("queues", 1, false), t0)?;
         assert_eq!(db.pages_without_meaning("m", 9)?.len(), 1);
         Ok(())
-    }
-
-    #[test]
-    fn counts_streaks() {
-        let day = |d| NaiveDate::from_ymd_opt(2026, 3, d).unwrap();
-        let days = BTreeSet::from([1, 2, 3, 4, 8, 9].map(day));
-        assert_eq!(streak(&days, day(9)), (2, 4));
-        assert_eq!(streak(&days, day(10)), (2, 4), "today isn't over yet");
-        assert_eq!(streak(&days, day(11)), (0, 4));
-        assert_eq!(streak(&BTreeSet::new(), day(1)), (0, 0));
     }
 }

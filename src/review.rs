@@ -412,7 +412,7 @@ mod tests {
 
     fn look(db: &Db, plan: &Plan) -> Result<Overview> {
         let now = Utc::now();
-        let courses = lessons::courses(db, &[], now.date_naive())?;
+        let courses = lessons::courses(db, now.date_naive())?;
         overview(db, plan, &courses, now, &Utc)
     }
 

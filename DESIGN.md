@@ -19,7 +19,11 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 - **The garden behind the whole website and the top of the dashboard** (`site/garden.js`). Chosen by the owner in Dec 2026 over a dotted notebook,
   a sky and a night scene. It answers the cursor: flowers come up, grass leans away, butterflies follow. It never covers words.
 
+- **Three things, done exceptionally well** (Dec 2026): reading handwriting right, finding the right page, and reviewing what you're shaky on.
+  A new tool in the app has to make one of them better.
+
 ## Turned down
+- The Lessons and Progress screens, study time, weekly goals, streaks and chat counts. eru sees when notes change, not how long someone studied.
 - Flat photo tiles behind the notes window at the top of the website. The garden took their place.
 - Explaining text around the connect scene: the title, the scene and the button are enough.
 - The big "For homework", "For exam week" line that crossed itself out between two sections: it interrupted the page and added nothing.
