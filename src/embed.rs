@@ -249,6 +249,8 @@ mod tests {
             .skip(1)
         {
             let (head, text) = page.split_once('\n').unwrap();
+            // Git on Windows ends lines with \r\n.
+            let head = head.trim_end();
             let [notebook, number, kind] = head.split(" | ").collect::<Vec<_>>()[..] else {
                 panic!("{head}");
             };
