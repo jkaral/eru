@@ -73,14 +73,76 @@ pub struct LessonInput {
     pub due: Option<String>,
 }
 
-/// Which course a notebook belongs to.
+/// Folders inside a course, with or without a number: "Week 3", "Lectures", "02 Labs".
+const PARTS: [&str; 46] = [
+    "",
+    "assignment",
+    "assignments",
+    "ch",
+    "chapter",
+    "chapters",
+    "class",
+    "classes",
+    "exam",
+    "exams",
+    "exercise",
+    "exercises",
+    "handout",
+    "handouts",
+    "homework",
+    "hw",
+    "lab",
+    "labs",
+    "lec",
+    "lecture",
+    "lecture notes",
+    "lectures",
+    "lesson",
+    "lessons",
+    "midterm",
+    "module",
+    "modules",
+    "note",
+    "notes",
+    "part",
+    "past papers",
+    "practice",
+    "problem sets",
+    "reading",
+    "readings",
+    "revision",
+    "seminar",
+    "seminars",
+    "slides",
+    "topic",
+    "topics",
+    "tutorial",
+    "tutorials",
+    "unit",
+    "units",
+    "week",
+];
+
+/// Is this folder only a part of the course it is in?
+fn is_part(folder: &str) -> bool {
+    let words: Vec<String> = folder
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    PARTS.contains(&words.join(" ").as_str())
+}
+
+/// Which course a notebook belongs to: the folder it is in, or the one around it if that is only a
+/// part of a course.
 fn course_of(notebook: &str, source_path: &str) -> String {
-    let mut parts = notebook.rsplit('/');
-    let name = parts.next().unwrap_or(notebook);
-    match parts.next() {
-        Some(folder) if !folder.is_empty() => folder.to_string(),
-        _ if source_path.to_lowercase().ends_with(".pdf") => name.to_string(),
-        _ => LOOSE.to_string(),
+    let (folders, name) = notebook.rsplit_once('/').unwrap_or(("", notebook));
+    let folders: Vec<&str> = folders.split('/').filter(|f| !f.is_empty()).collect();
+    let course = folders.iter().rfind(|f| !is_part(f)).or(folders.last());
+    match course {
+        Some(folder) => folder.to_string(),
+        None if source_path.to_lowercase().ends_with(".pdf") => name.to_string(),
+        None => LOOSE.to_string(),
     }
 }
 
@@ -376,6 +438,35 @@ mod tests {
             title: title.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn folders_inside_a_course_are_not_courses() -> Result<()> {
+        for (notebook, course) in [
+            ("CS 101/Heaps", "CS 101"),
+            ("Fall 2026/CS 101/Heaps", "CS 101"),
+            ("BIO 110/Week 3/Cells", "BIO 110"),
+            ("BIO 110/Lectures/02/Cells", "BIO 110"),
+            ("BIO 110/Lab_4/Cells", "BIO 110"),
+            ("Notes/Maths/Sets", "Maths"),
+            ("Labour law/Strikes", "Labour law"),
+            ("BIO 110/Unit 2 Genetics/DNA", "Unit 2 Genetics"),
+            // Nothing better to call these.
+            ("Week 3/Cells", "Week 3"),
+            ("Algebra", "Algebra"),
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
+        }
+        let db = Db::open_in_memory()?;
+        for notebook in ["Bio/Week 1/Cells", "Bio/Week 2/Cells", "Law/Week 1/Cells"] {
+            add(&db, notebook, 1, "a")?;
+        }
+        let courses = courses(&db, day())?;
+        let sizes = courses.iter().map(|c| (c.course.as_str(), c.lessons.len()));
+        let mut sizes: Vec<_> = sizes.collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, [("Bio", 2), ("Law", 1)]);
+        Ok(())
     }
 
     #[test]
