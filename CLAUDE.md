@@ -60,13 +60,15 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `http.rs`: the small local web server. It replaced tiny_http, which could leave a request waiting forever
 - `ui.rs` + `ui.html`: the window's requests (only answers its own page: Host and Origin are checked) and the single-page UI (vanilla JS, no build step).
   Sections draw at once from what is already loaded, then refresh. `ui.rs` must never make a request wait for a cloud drive
-  or Ollama: `slow()` checks those in the background. Light grey page, white panels, one blue gradient, black pills, Inter.
+  or Ollama: `slow()` checks those in the background. Cream page, lighter panels, one green cloth panel, brown pills, Hanken Grotesk.
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
   With `--app` it also tells the desktop app whether to stay and how eru is doing (`tell_app`), and `problems` lists what keeps notes from arriving.
   The dashboard opens with `nowPanel()`: the first steps until an AI app has answered (`plan.settled` ends them), then the notebook to open next.
-  Pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title. Loads nothing from the internet:
-  the font is in `assets/`, icons are Lucide symbols at the bottom of the page
+  The shelf (`.wall`, `cover()`, `spine()`): blank notebooks in twelve colours from `assets/covers.webp` and `spines.webp`, with the names printed on them by the page.
+  `mix()` gives each subject its colour. `assets/wind.js` bends a piece of `room.webp` (WebGL, 30 times a second, only while it can be seen); its numbers belong to that
+  picture, so change both together. The pictures come from `art/books.py`. Small pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title.
+  Loads nothing from the internet: fonts are in `assets/` and `site/fonts/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
 - `store.rs`: the Microsoft Store version's own data folder and the fixed address AI apps start it by
@@ -93,8 +95,7 @@ commits, issues or pull requests: say what a student would notice and how it was
   and is frosted elsewhere. It is clear at the very top of the home page. `.dim` turns its letters light over dark sections: add new dark sections there.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
 - One path: why, what, try it, download, questions. Facts about limits and privacy live in the questions.
-- `site/tiles.js` is the pattern behind the app's dashboard (`ui.rs` serves it). The website itself doesn't use it any more, nor `pixels.js` or the Besley,
-  Instrument Sans and Caveat fonts.
+- Not used any more: `tiles.js`, `pixels.js`, and the Besley, Instrument Sans and Caveat fonts. The app uses `site/fonts/hanken-grotesk.woff2` too.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
   in `release.yml` the same, and publish a release before describing new features on the site.
 - `privacy.html` must stay true to what the code does: update it (and its date) when eru stores or sends something new.
