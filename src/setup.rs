@@ -121,6 +121,7 @@ pub fn run(yes: bool) -> Result<()> {
         );
     }
     cfg.save()?;
+    detect::sync_apps(&cfg);
 
     println!("\n== 3. Your AI apps ==\n");
     let mut any = false;

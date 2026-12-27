@@ -39,6 +39,9 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 ureq = { version = "3.6.0", features = ["json"] }
 walkdir = "3.1.1"
 webbrowser = "1.2.8"
+onenote_parser = "2.1.1"
+typed-path = "0.12"
+time = "0.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"

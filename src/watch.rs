@@ -11,13 +11,16 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::{self, Db};
-use crate::ingest;
 use crate::reader::Reader;
+use crate::{detect, ingest};
 
 /// How long to wait after the last change before indexing (sync apps write files in bursts).
 const SETTLE: Duration = Duration::from_secs(3);
 /// How often to check Google Drive for changed notes.
 const DRIVE_EVERY: Duration = Duration::from_secs(120);
+
+/// How often to look for changed notes in Joplin and OneNote.
+const APPS_EVERY: Duration = Duration::from_secs(30);
 
 /// How often to look through the folders anyway: some drives never report changes.
 const RESCAN_EVERY: Duration = Duration::from_secs(300);
@@ -64,6 +67,7 @@ pub fn run_if_first(cfg: &Config, settings: Option<SystemTime>) -> Result<bool> 
 
 /// Index, then watch for changes. Returns when the settings file changes.
 fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
+    detect::sync_apps(cfg);
     let db = Db::open(&cfg.db_path())?;
     let mut reader = Reader::detect(&cfg.reader, &cfg.data_dir);
     info!(reader = %reader.describe(), "handwriting");
@@ -105,6 +109,21 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
                     Err(e) => warn!(error = %e, "Google Drive sync failed, will retry"),
                 }
                 std::thread::sleep(DRIVE_EVERY);
+            }
+        });
+    }
+
+    if detect::uses_apps(cfg) {
+        // Its files are in a folder that is watched, so changes are read like any others.
+        let cfg = cfg.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(APPS_EVERY);
+                // The user may have removed the app in the meantime.
+                if settings_time() != settings {
+                    return;
+                }
+                detect::sync_apps(&cfg);
             }
         });
     }

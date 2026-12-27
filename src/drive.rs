@@ -351,7 +351,7 @@ fn tell_apart(files: &mut [(PathBuf, RemoteFile)]) {
 }
 
 /// The first of these names that isn't taken. Windows and Mac don't tell capitals apart.
-fn free_name(taken: &mut HashSet<String>, name: impl Fn(usize) -> PathBuf) -> PathBuf {
+pub fn free_name(taken: &mut HashSet<String>, name: impl Fn(usize) -> PathBuf) -> PathBuf {
     let mut n = 1;
     while !taken.insert(name(n).to_string_lossy().to_lowercase()) {
         n += 1;
@@ -360,7 +360,7 @@ fn free_name(taken: &mut HashSet<String>, name: impl Fn(usize) -> PathBuf) -> Pa
 }
 
 /// Drive allows names that file systems don't, and "..", which means the folder above.
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| match c {
