@@ -1411,18 +1411,6 @@ mod tests {
     }
 
     #[test]
-    fn marks_from_older_versions_are_checked_again() -> Result<()> {
-        let db = Db::open_in_memory()?;
-        db.upsert_page(&page("Literature review: sleep", 1, true), Utc::now())?;
-        db.upsert_page(&page("Review: sleep", 2, true), Utc::now())?;
-        db.conn.execute_batch("PRAGMA user_version = 2;")?;
-        let db = Db::prepare(db.conn)?;
-        let marked = |db: &Db| db.weak_spots(3, 10).unwrap().len();
-        assert_eq!(marked(&db), 1);
-        Ok(())
-    }
-
-    #[test]
     fn a_page_is_not_weak_because_it_was_saved_while_writing() -> Result<()> {
         let db = Db::open_in_memory()?;
         let t0 = Utc::now() - Duration::days(9);
@@ -1490,6 +1478,18 @@ mod tests {
         let later = t0 + Duration::days(1);
         assert!(db.upsert_page(&hand("Dijkstra, O(E log V)", "b"), later)?);
         assert_eq!(db.page_infos()?[0].revisions, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_from_older_versions_are_checked_again() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("Literature review: sleep", 1, true), Utc::now())?;
+        db.upsert_page(&page("Review: sleep", 2, true), Utc::now())?;
+        db.conn.execute_batch("PRAGMA user_version = 2;")?;
+        let db = Db::prepare(db.conn)?;
+        let marked = |db: &Db| db.weak_spots(3, 10).unwrap().len();
+        assert_eq!(marked(&db), 1);
         Ok(())
     }
 
