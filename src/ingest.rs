@@ -235,14 +235,27 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
         .and_then(|(_, ms)| chrono::DateTime::from_timestamp_millis(ms))
         .unwrap_or_else(Utc::now);
     let count = raw.len() as i64;
+    // The picture's hash, for pages with handwriting.
+    let pictures: Vec<String> = raw
+        .iter()
+        .map(|r| match &r.image {
+            Some(img) if r.needs_reading => blake3::hash(&img.png).to_hex().to_string(),
+            _ => String::new(),
+        })
+        .collect();
+    let hashes: Vec<String> = raw
+        .iter()
+        .zip(&pictures)
+        .map(|(r, picture)| db::page_hash(&r.text, picture, r.needs_reading))
+        .collect();
+    // Half a file doesn't say which pages were taken out.
+    if !damaged {
+        db.follow_pages(&source, &notebook, &hashes)?;
+    }
     let mut changed = 0;
     let mut pages = VecDeque::new();
-    for (page, raw) in (1..).zip(raw) {
+    for ((page, raw), hash) in (1..).zip(raw).zip(pictures) {
         let mut text = raw.text;
-        let mut hash = String::new();
-        if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
-            hash = blake3::hash(&img.png).to_hex().to_string();
-        }
         let by_ai = if hash.is_empty() {
             None
         } else {
@@ -945,7 +958,7 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
             db.remove_file(&source)?;
         }
     }
-    Ok(())
+    db.forget_long_gone()
 }
 
 /// Forget files outside the folders the user chose, without looking at any (slow) drive.
@@ -1464,6 +1477,135 @@ mod tests {
         assert!(p(660, Some(1)).ends_with("about a minute left"));
         assert!(p(600, Some(89)).ends_with("about an hour left"));
         assert!(p(600, Some(90)).ends_with("about 2 hours left"));
+    }
+
+    /// Every page's picture and how often it was changed, in page order.
+    fn revisions(db: &Db) -> Vec<(i64, i64)> {
+        let infos = db.page_infos().unwrap();
+        infos.iter().map(|p| (p.page, p.revisions)).collect()
+    }
+
+    /// The day a notebook was studied, as how many days ago.
+    fn studied(db: &Db, notebook: &str) -> Vec<i64> {
+        let mut days: Vec<i64> = db
+            .study_times()
+            .unwrap()
+            .into_iter()
+            .filter(|(n, _)| n == notebook)
+            .map(|(_, at)| (Utc::now() - at).num_days())
+            .collect();
+        days.sort_unstable();
+        days.dedup();
+        days
+    }
+
+    fn quiz(db: &Db, notebook: &str, page: i64) -> Result<()> {
+        db.save_recall(&db::Recall {
+            at: Utc::now(),
+            app: "Claude".into(),
+            notebook: notebook.into(),
+            page: Some(page),
+            topic: "waves".into(),
+            confidence: 40,
+            note: String::new(),
+        })
+    }
+
+    #[test]
+    fn a_page_put_in_front_does_not_count_as_changing_the_others() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Maths.pdf");
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        write_drawing(&path, &[20, 30, 40, 50])?;
+        set_age(&path, 60 * 24 * 10)?;
+        assert_eq!(index(&cfg, &db)?, 4);
+        quiz(&db, "Maths", 2)?;
+        db.save_lesson(&db::SavedLesson {
+            course: "Maths".into(),
+            title: "Waves".into(),
+            notebook: Some("Maths".into()),
+            first_page: Some(1),
+            last_page: Some(3),
+            status: "learning".into(),
+            ..Default::default()
+        })?;
+        let lesson = |db: &Db| {
+            let l = db.saved_lessons().unwrap().remove(0);
+            (l.first_page, l.last_page)
+        };
+        // A new first page, and the page that shows 40 is changed as well.
+        write_drawing(&path, &[10, 20, 30, 45, 50])?;
+        assert_eq!(index(&cfg, &db)?, 2);
+        assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 1), (4, 2), (5, 1)]);
+        assert_eq!(db.recalls()?[0].page, Some(3));
+        assert_eq!(lesson(&db), (Some(2), Some(4)));
+        // The page that shows 20 is taken out.
+        write_drawing(&path, &[10, 30, 45, 50])?;
+        assert_eq!(index(&cfg, &db)?, 0);
+        assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2), (4, 1)]);
+        assert_eq!(db.recalls()?[0].page, Some(2));
+        assert_eq!(lesson(&db), (Some(2), Some(3)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_renamed_notebook_keeps_its_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = dir.path().join("Maths.pdf");
+        let new = dir.path().join("Year 1/Calculus.pdf");
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        write_drawing(&old, &[20, 30, 40])?;
+        set_age(&old, 60 * 24 * 10)?;
+        index(&cfg, &db)?;
+        write_drawing(&old, &[20, 30, 45])?;
+        set_age(&old, 60 * 24 * 5)?;
+        index(&cfg, &db)?;
+        quiz(&db, "Maths", 3)?;
+        db.mark_reviewed("Maths", Utc::now() - chrono::Duration::days(2))?;
+
+        // The note app writes the file again under its new name.
+        std::fs::remove_file(&old)?;
+        write_drawing(&new, &[20, 30, 45])?;
+        assert_eq!(index(&cfg, &db)?, 0);
+        assert_eq!(db.page_count()?, 3);
+        assert_eq!(studied(&db, "Year 1/Calculus"), [2, 5, 10]);
+        assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
+        assert_eq!(db.recalls()?[0].notebook, "Year 1/Calculus");
+
+        // This time eru sees the new file before the old one is gone.
+        write_drawing(&old, &[20, 30, 45])?;
+        index(&cfg, &db)?;
+        std::fs::remove_file(&new)?;
+        index(&cfg, &db)?;
+        assert_eq!(studied(&db, "Maths"), [2, 5, 10]);
+        assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
+        assert_eq!(db.recalls()?[0].notebook, "Maths");
+        Ok(())
+    }
+
+    #[test]
+    fn another_notebook_does_not_get_the_history_of_a_deleted_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        // All three begin with the same empty page.
+        for (name, last) in [("Maths", 20), ("Art", 30)] {
+            let path = dir.path().join(name).with_extension("pdf");
+            write_drawing(&path, &[10, last])?;
+            set_age(&path, 60 * 24 * 10)?;
+        }
+        index(&cfg, &db)?;
+        quiz(&db, "Maths", 2)?;
+        std::fs::remove_file(dir.path().join("Maths.pdf"))?;
+        write_drawing(&dir.path().join("Physics.pdf"), &[10, 50, 60])?;
+        assert_eq!(index(&cfg, &db)?, 3);
+        assert_eq!(studied(&db, "Physics"), [0]);
+        assert_eq!(studied(&db, "Art"), [10]);
+        // The scores wait, in case the deleted one comes back.
+        assert!(db.recalls()?.is_empty());
+        Ok(())
     }
 
     /// Notepad and other Windows programs used to save text this way, and some still do.
