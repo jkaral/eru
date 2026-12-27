@@ -121,6 +121,9 @@ pub fn run(yes: bool) -> Result<()> {
         );
     }
     cfg.save()?;
+    if let Err(e) = detect::joplin::sync(&cfg) {
+        println!("Couldn't read Joplin's notes: {e}");
+    }
 
     println!("\n== 3. Your AI apps ==\n");
     let mut any = false;

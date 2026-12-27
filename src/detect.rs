@@ -1,7 +1,11 @@
 //! Finding note folders automatically: Goodnotes and Notability backups in cloud-sync
-//! folders, and Obsidian vaults.
+//! folders, Obsidian vaults, and Joplin.
 
 use std::path::{Path, PathBuf};
+
+use crate::config::Config;
+
+pub mod joplin;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -73,8 +77,17 @@ pub fn cloud_roots(home: &Path) -> Vec<(PathBuf, String)> {
     roots
 }
 
-/// Look for note folders under the user's home folder.
+/// Look for notes on this computer.
 pub fn find(home: &Path) -> Vec<Found> {
+    let mut found = folders(home);
+    if let Ok(cfg) = Config::load_or_new() {
+        found.extend(joplin::find(home, &cfg.data_dir));
+    }
+    found
+}
+
+/// Look for note folders under the user's home folder.
+fn folders(home: &Path) -> Vec<Found> {
     let mut found: Vec<Found> = vec![];
     let mut push = |f: Found| {
         if !found
@@ -182,7 +195,7 @@ mod tests {
         std::fs::create_dir_all(h.join("Documents/Brain/.obsidian")).unwrap();
         std::fs::create_dir_all(h.join("Documents/Other")).unwrap();
 
-        let found = find(h);
+        let found = folders(h);
         let labels: Vec<_> = found.iter().map(|f| f.label.as_str()).collect();
         assert!(
             labels.contains(&"Goodnotes backup (Google Drive)"),
@@ -205,7 +218,7 @@ mod tests {
             .path()
             .join("Library/Mobile Documents/iCloud~md~obsidian/Documents/School");
         std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
-        let found = find(home.path());
+        let found = folders(home.path());
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].path, vault);
         assert_eq!(found[0].label, "Obsidian vault (iCloud Drive)");
@@ -235,10 +248,10 @@ mod tests {
                 "d4": { "path": sandbox, "ts": 4 },
             } });
             std::fs::write(settings.join("obsidian.json"), list.to_string()).unwrap();
-            let paths: Vec<_> = find(home.path()).into_iter().map(|f| f.path).collect();
+            let paths: Vec<_> = folders(home.path()).into_iter().map(|f| f.path).collect();
             assert_eq!(paths, [near.clone(), vault.clone()]);
             std::fs::write(settings.join("obsidian.json"), "{ broken").unwrap();
-            assert_eq!(find(home.path()).len(), 1);
+            assert_eq!(folders(home.path()).len(), 1);
         }
     }
 }

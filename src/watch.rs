@@ -19,6 +19,9 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// How often to check Google Drive for changed notes.
 const DRIVE_EVERY: Duration = Duration::from_secs(120);
 
+/// How often to look for changed notes in Joplin.
+const JOPLIN_EVERY: Duration = Duration::from_secs(30);
+
 /// How often to look through the folders anyway: some drives never report changes.
 const RESCAN_EVERY: Duration = Duration::from_secs(300);
 /// How often to check whether the process that keeps the notes up to date has stopped.
@@ -62,8 +65,17 @@ pub fn run_if_first(cfg: &Config, settings: Option<SystemTime>) -> Result<bool> 
     Ok(true)
 }
 
+fn sync_joplin(cfg: &Config) {
+    match crate::detect::joplin::sync(cfg) {
+        Ok(0) => {}
+        Ok(n) => info!(files = n, "Joplin updated"),
+        Err(e) => warn!(error = %e, "could not read Joplin's notes, will retry"),
+    }
+}
+
 /// Index, then watch for changes. Returns when the settings file changes.
 fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
+    sync_joplin(cfg);
     let db = Db::open(&cfg.db_path())?;
     let mut reader = Reader::detect(&cfg.reader, &cfg.data_dir);
     info!(reader = %reader.describe(), "handwriting");
@@ -105,6 +117,21 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
                     Err(e) => warn!(error = %e, "Google Drive sync failed, will retry"),
                 }
                 std::thread::sleep(DRIVE_EVERY);
+            }
+        });
+    }
+
+    if crate::detect::joplin::is_added(cfg) {
+        // Its files are in a folder that is watched, so changes are read like any others.
+        let cfg = cfg.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(JOPLIN_EVERY);
+                // The user may have removed Joplin in the meantime.
+                if settings_time() != settings {
+                    return;
+                }
+                sync_joplin(&cfg);
             }
         });
     }
