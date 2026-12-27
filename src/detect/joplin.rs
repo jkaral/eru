@@ -2,22 +2,21 @@
 //! writes them as Markdown files into its own data folder and reads those like any other notes.
 //! It only ever reads from Joplin.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, Row};
-use tracing::warn;
 
-use crate::config::{Config, full_path};
-use crate::detect::Found;
-use crate::drive::{free_name, safe_name};
+use super::Found;
+use super::copy::{self, Copy, Note, file_name};
+use crate::config::Config;
+
+pub const APP: &str = "joplin";
 
 /// Joplin's name for notes that are written in HTML, such as saved web pages.
 const HTML: i64 = 2;
-/// Titles can be whole sentences, but Windows stops at 260 letters for the full path.
-const LONGEST_NAME: usize = 80;
 
 /// Where Joplin keeps its notes. The help pages name the first one; the other is Flathub's.
 fn profile(home: &Path) -> Option<PathBuf> {
@@ -30,50 +29,28 @@ fn profile(home: &Path) -> Option<PathBuf> {
     .find(|p| p.join("database.sqlite").is_file())
 }
 
-fn mirror_root(data_dir: &Path) -> PathBuf {
-    data_dir.join("joplin")
-}
-
 /// Offer Joplin's notes when it's on this computer.
 pub fn find(home: &Path, data_dir: &Path) -> Option<Found> {
     profile(home)?;
-    // Only a folder that exists can be added.
-    let root = mirror_root(data_dir);
-    std::fs::create_dir_all(&root).ok()?;
-    Some(Found {
-        path: full_path(&root).ok()?,
-        label: "Joplin".into(),
-    })
-}
-
-/// Did the user add Joplin's notes?
-pub fn is_added(cfg: &Config) -> bool {
-    full_path(&mirror_root(&cfg.data_dir)).is_ok_and(|root| cfg.folders.contains(&root))
+    copy::offer(data_dir, APP, "Joplin")
 }
 
 /// Bring eru's copy up to date, or remove it when the user removed the folder. Returns how many
 /// files changed.
 pub fn sync(cfg: &Config) -> Result<usize> {
-    let root = mirror_root(&cfg.data_dir);
+    let root = copy::root(&cfg.data_dir, APP);
     if !root.is_dir() {
         return Ok(0);
     }
-    if !is_added(cfg) {
-        return mirror(&root, &[]);
+    if !copy::is_added(cfg, APP) {
+        return Ok(Copy::new(&root).finish());
     }
     let home = directories::BaseDirs::new().context("no home folder")?;
     // Joplin may be on a drive that isn't there right now. The copy stays.
     let Some(profile) = profile(home.home_dir()) else {
         return Ok(0);
     };
-    mirror(&root, &everything(&profile)?)
-}
-
-struct Note {
-    folder: PathBuf,
-    title: String,
-    text: String,
-    changed: SystemTime,
+    Ok(copy(&root, &everything(&profile)?))
 }
 
 /// The notes of every profile. Those beyond the first are in a folder with the profile's name.
@@ -135,7 +112,8 @@ fn notes(database: &Path, below: &Path) -> Result<Vec<Note>> {
         let millis = number(r, "user_updated_time").max(number(r, "updated_time"));
         out.push(Note {
             folder: below.join(place(&folders, &parent)),
-            text: format!("# {title}\n\n{}\n", body.trim()),
+            extension: "md",
+            content: format!("# {title}\n\n{}\n", body.trim()).into_bytes(),
             title,
             changed: SystemTime::UNIX_EPOCH + Duration::from_millis(millis.max(0) as u64),
         });
@@ -157,16 +135,6 @@ fn place(folders: &HashMap<String, (String, String)>, id: &str) -> PathBuf {
         id = parent;
     }
     names.iter().rev().collect()
-}
-
-fn file_name(title: &str) -> PathBuf {
-    let short: String = title.trim().chars().take(LONGEST_NAME).collect();
-    let name = safe_name(&short);
-    // Files that start with a dot are hidden, and eru leaves those alone.
-    match name.strip_prefix('.') {
-        Some(rest) => format!("_{rest}").into(),
-        None => name.into(),
-    }
 }
 
 /// Pictures and links to other notes look like `](:/0123…)`. The number means nothing outside Joplin.
@@ -224,58 +192,10 @@ fn plain(html: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// Make the files under `root` say what `notes` say.
-fn mirror(root: &Path, notes: &[Note]) -> Result<usize> {
-    let mut changed = 0;
-    let (mut taken, mut keep) = (HashSet::new(), HashSet::new());
-    for n in notes {
-        let name = file_name(&n.title).to_string_lossy().to_string();
-        let rel = free_name(&mut taken, |i| match i {
-            1 => n.folder.join(format!("{name}.md")),
-            i => n.folder.join(format!("{name} ({i}).md")),
-        });
-        let path = root.join(&rel);
-        // Written first: a note that got other capitals is still the same file on Windows and Mac.
-        keep.insert(rel.to_string_lossy().to_lowercase());
-        if std::fs::read_to_string(&path).is_ok_and(|old| old == n.text) {
-            continue;
-        }
-        if let Err(e) = write(&path, n) {
-            warn!(note = %rel.display(), error = %e, "could not copy a note from Joplin");
-            continue;
-        }
-        changed += 1;
-    }
-    // The deepest first, so that folders are empty when it's their turn.
-    for entry in walkdir::WalkDir::new(root)
-        .min_depth(1)
-        .contents_first(true)
-    {
-        let Ok(entry) = entry else { continue };
-        let rel = entry.path().strip_prefix(root).unwrap_or(entry.path());
-        if entry.file_type().is_dir() {
-            // Only works for empty ones.
-            let _ = std::fs::remove_dir(entry.path());
-        } else if !keep.contains(&rel.to_string_lossy().to_lowercase())
-            && std::fs::remove_file(entry.path()).is_ok()
-        {
-            changed += 1;
-        }
-    }
-    Ok(changed)
-}
-
-/// The file gets the date of the note, because that is when the user studied.
-fn write(path: &Path, n: &Note) -> Result<()> {
-    std::fs::create_dir_all(path.parent().context("no folder")?)?;
-    // Under another name first, so that eru never reads half a note.
-    let new = path.with_extension("new");
-    std::fs::write(&new, &n.text)?;
-    std::fs::File::options()
-        .write(true)
-        .open(&new)?
-        .set_modified(n.changed)?;
-    Ok(std::fs::rename(&new, path)?)
+fn copy(root: &Path, notes: &[Note]) -> usize {
+    let mut copy = Copy::new(root);
+    notes.iter().for_each(|n| copy.put(n));
+    copy.finish()
 }
 
 #[cfg(test)]
@@ -330,7 +250,7 @@ mod tests {
             find(&home, &dir.path().join("data")).unwrap().label,
             "Joplin"
         );
-        let copy = || mirror(&root, &everything(&profile(&home).unwrap())?);
+        let copy = || anyhow::Ok(copy(&root, &everything(&profile(&home).unwrap())?));
         assert_eq!(copy()?, 3);
         let names = [
             "Biology/Week 1_2/Cells.md",
@@ -354,7 +274,7 @@ mod tests {
         assert_eq!(files(&root), ["Bio/Week 1_2/Cells.md", "Bio/_hidden_.md"]);
         assert!(!root.join("Biology").exists());
         // Removed from eru: nothing of it stays behind.
-        assert_eq!(mirror(&root, &[])?, 2);
+        assert_eq!(Copy::new(&root).finish(), 2);
         assert_eq!(std::fs::read_dir(&root)?.count(), 0);
         Ok(())
     }
