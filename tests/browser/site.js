@@ -36,18 +36,19 @@ const SCREENS = {
       await page.evaluate(async () => {
         for (let y = 0; y < document.body.scrollHeight; y += innerHeight) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); }
       });
-      await page.waitForLoadState('networkidle');
+      // A busy computer can be past one before it starts to load, so go back to it.
+      await page.waitForFunction(() => { const late = [...document.images].find((i) => !i.complete && i.getClientRects().length); late?.scrollIntoView({ behavior: 'instant', block: 'center' }); return !late; }, null, { polling: 100 });
       await fits(page, name);
       // The logo is a picture that stands still, on every page.
       if (await page.evaluate(() => !document.querySelector('.brand svg') || document.querySelector('.brand').getAnimations({ subtree: true }).length)) problem(`${name}: the logo is missing or moves`);
       if (options.reducedMotion && await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length)) problem(`${name}: something moves although motion is turned off`);
-      // The top of the home page: the title and the buttons stand above the knitted bands. Then try the parts people can press.
+      // The top of the home page: the blocks are there, and the cell stays clear of the words and buttons. Then try the parts people can press.
       if (file === 'index.html') {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-        await page.waitForFunction(() => document.querySelectorAll('.knitted').length === 2).catch(() => problem(`${name}: the titles aren't knitted`));
-        const gap = await page.evaluate(() => document.querySelector('.win').getBoundingClientRect().top - document.querySelector('.cta').getBoundingClientRect().bottom);
-        if (gap < 120) problem(`${name}: the buttons run into the knitted bands (${gap})`);
-        if (await page.locator('.bars canvas').count() !== 8) problem(`${name}: the bars aren't knitted`);
+        if (await page.evaluate(() => [...document.querySelectorAll('.ground > canvas')].filter((c) => c.width === c.clientWidth && c.height === c.clientHeight).length) !== 3) problem(`${name}: a ground has no blocks`);
+        const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.cell'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
+        if (hit) problem(`${name}: the cell covers the words or the window`);
+        if (await page.evaluate(() => [...document.querySelectorAll('.bars i')].filter((i) => parseFloat(getComputedStyle(i, '::before').width) >= 60).length) !== 8) problem(`${name}: the bars are missing`);
         await page.locator('#qs button').nth(1).click();
         await page.waitForFunction(() => document.querySelector('.ai').textContent.endsWith('on this page.') && document.querySelectorAll('.sheet i').length === 2, null, { timeout: 5000 }).catch(() => problem(`${name}: a question gets no answer, or its place isn't marked`));
         const get = await page.locator('.hero [data-get]').getAttribute('href');

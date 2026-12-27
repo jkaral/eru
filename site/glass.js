@@ -19,7 +19,7 @@
   const nav = document.querySelector('.nav'), bar = nav.firstElementChild;
 
   // Dark letters on light glass, light letters where the page behind it is dark
-  const dark = document.querySelectorAll('.hero, .ask');
+  const dark = document.querySelectorAll('.hero, .pro, #what, .apps, .faq, .end, footer');
   let queued = false;
   const tone = () => {
     queued = false;
@@ -70,7 +70,7 @@
     const w = bar.offsetWidth, h = bar.offsetHeight, key = [w, h, innerWidth, innerHeight].join();
     if (w < 2 || h < 2 || key === made) return;
     made = key;
-    const [href, scale] = bake(w, h, Math.min(w, h) / 2), room = scale / 2 + 3 * BLUR, id = `glass-${count++}`;
+    const [href, scale] = bake(w, h, 1), room = scale / 2 + 3 * BLUR, id = `glass-${count++}`;
     defs.replaceChildren(make('filter', { id, x: `${-room / w * 100}%`, y: `${-room / h * 100}%`, width: `${100 + room / w * 200}%`, height: `${100 + room / h * 200}%`, 'color-interpolation-filters': 'sRGB' },
       make('feImage', { href, x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none', result: 'map' }),
       make('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale, xChannelSelector: 'R', yChannelSelector: 'G' }),

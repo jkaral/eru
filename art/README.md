@@ -27,4 +27,4 @@ Save the results as WebP, quality 82.
 `bit.ttf` is Bitter SemiBold with its outlines merged, for the names on the spines. Copyright 2011 The Bitter Project Authors
 (https://github.com/solmatas/BitterPro), SIL Open Font License 1.1 (`bit-LICENSE.txt`). The subjects and the notes are made up.
 
-The website and the app are knitted now (`site/knit.js`) and show none of these pictures. The scripts stay in case the shelf comes back.
+The website and the app are built out of blue blocks now (`site/blocks.js`) and show none of these pictures. The scripts stay in case the shelf comes back.

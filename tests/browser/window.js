@@ -67,8 +67,8 @@ async function everyScreen(browser) {
   const look = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(document.querySelector('.logo').toDataURL()))));
   const before = await look();
   await page.waitForFunction((b) => document.querySelector('.logo').toDataURL() !== b, before).catch(() => problem('the logo stands still'));
-  const bare = await page.evaluate(() => [...document.querySelectorAll('#dash .wool')].filter((c) => !c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3]).length);
-  if (bare) problem(`${bare} notebooks have no wool`);
+  const bare = await page.evaluate(() => [...document.querySelectorAll('#dash .blocks')].filter((c) => !c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3]).length);
+  if (bare) problem(`${bare} notebooks have no picture`);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.waitForFunction(() => document.querySelector('.logo').tagName === 'svg').catch(() => problem('the logo still moves although motion is turned off'));
   await page.emulateMedia({ reducedMotion: 'no-preference' });

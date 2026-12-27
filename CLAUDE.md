@@ -60,13 +60,13 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `http.rs`: the small local web server. It replaced tiny_http, which could leave a request waiting forever
 - `ui.rs` + `ui.html`: the window's requests (only answers its own page: Host and Origin are checked) and the single-page UI (vanilla JS, no build step).
   Sections draw at once from what is already loaded, then refresh. `ui.rs` must never make a request wait for a cloud drive
-  or Ollama: `slow()` checks those in the background. Blue knitted top, pale pink page, white panels, one plum knitted panel, yellow buttons, Jersey 10 and Schibsted Grotesk.
+  or Ollama: `slow()` checks those in the background. One strong blue, white panels and buttons, square corners, a ground of small blocks on top, Jersey 25 and Schibsted Grotesk.
   Screens are redrawn after a click, so `flow()` plays the change from what was chosen before (`.glider` is the pill that
   slides). Controls move with `scale` and `translate`, and stay still for people who turn motion off.
   With `--app` it also tells the desktop app whether to stay and how eru is doing (`tell_app`), and `problems` lists what keeps notes from arriving.
   The dashboard opens with `nowPanel()`: the first steps until an AI app has answered (`plan.settled` ends them), then the notebook to open next.
-  The knitted top is one canvas for all screens (`#yarn`, drawn by `site/knit.js`); `wool()` makes it as long as what lies on it. Notebooks are swatches (`cover()`, `spine()`):
-  `PAIRS` has the twelve sets of wool and `FORMS` the patterns, `mix()` gives each subject its own, and `dress()` fills every `.wool` on the screen.
+  The ground of blocks is one canvas for all screens (`#ground`, drawn by `site/blocks.js`); `lay()` makes it as long as what lies on it. Notebooks are covers (`cover()`, `spine()`):
+  `SUBJECTS` lists their pictures (`PICTURES` in `blocks.js`), `MEANS` finds the one a subject's name asks for, `mix()` gives each subject its own, and `dress()` fills every `.blocks` on the screen.
   Small pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title.
   Loads nothing from the internet: fonts are in `assets/` and `site/fonts/`, icons are Lucide symbols at the bottom of the page
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
@@ -87,17 +87,17 @@ commits, issues or pull requests: say what a student would notice and how it was
 ## Website (site/)
 
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
-- The look is knitted (see `DESIGN.md`). `site/knit.js` turns a small picture into wool, one pixel for each stitch: `Knit.fabric` for the big pieces (WebGL, gives way under
-  the cursor, draws only while something moves), `Knit.patch` for small ones that lie still. eru's window uses the same file. Words, pictures and examples are eru's own.
+- The look is blue blocks (see `DESIGN.md`). `site/blocks.js` turns a small picture into blocks that stand up, one pixel for each: `Blocks.field` for the big grounds (WebGL, ripples under
+  the cursor, draws only while something moves), `Blocks.piece` for small ones that lie still. eru's window uses the same file. Words, pictures and examples are eru's own.
   No invented reviews or users. `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
-- The two big titles are knitted into the fabric by `site.js`, which breaks them into lines by counting stitches. Their words stay in the page. Without WebGL or JavaScript they are plain text.
+- The cell stands where `.cell` keeps a place for it. Without WebGL or JavaScript the ground is plain blue.
 - `img/app.webp` and `img/app-phone.webp` are pictures of the real window with made-up notes. Take them again when the dashboard changes.
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
   and is frosted elsewhere. It is clear at the very top of the home page. `.dim` turns its letters light over dark sections: add new dark sections there.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
 - One path that leads to the download: the claim with a button for the visitor's own computer, the window, three promises, what it does, try asking, the apps, download with
   the checklist, questions, the button again. The big button fetches the file and goes to the steps. Facts about limits and privacy live in the questions.
-- Not used any more: `alive.js`, `tiles.js`, `pixels.js`, the pictures of the shelf and the desk, `demo.mp4`, and every font except Jersey 10 and Schibsted Grotesk.
+- Not used any more: `alive.js`, `tiles.js`, `pixels.js`, the pictures of the shelf and the desk, `demo.mp4`, and every font except Jersey 25 and Schibsted Grotesk.
 - Download buttons point at `releases/latest/download/<file>`, so they always get the newest release: keep the file names
   in `release.yml` the same, and publish a release before describing new features on the site.
 - `privacy.html` must stay true to what the code does: update it (and its date) when eru stores or sends something new.

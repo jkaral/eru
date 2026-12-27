@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>eru</title>
 <meta name="description" content="eru reads your Goodnotes, Notability and Obsidian notes on your own computer, so the AI agents you use can look things up in them. Free for Windows, macOS and Linux.">
-<meta name="theme-color" content="#17131f">
+<meta name="theme-color" content="#1230e0">
 <meta property="og:title" content="Stop letting your agents guess the material">
 <meta property="og:description" content="eru reads your class notes on your own computer, so the AI agents you use can look things up in them.">
 <meta property="og:type" content="website">
@@ -14,11 +14,11 @@
 <meta property="og:image" content="https://jkaral.github.io/eru/img/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The words Stop letting your agents guess the material, knitted in white wool above bands of coloured patterns">
+<meta property="og:image:alt" content="The words Stop letting your agents guess the material, next to a cell from a biology notebook built out of blue blocks">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://jkaral.github.io/eru/">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/jersey-10.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jersey-25.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -37,12 +37,13 @@
 </div></header>
 
 <main id="main">
-<!-- knit.js knits the title and the bands behind this. Without it, the title is plain text on the dark ground -->
-<section class="hero wool" id="top"><canvas aria-hidden="true"></canvas>
+<!-- blocks.js builds the ground and the cell. .cell only keeps its place -->
+<section class="hero ground" id="top"><canvas aria-hidden="true"></canvas>
   <div class="wrap">
-    <h1 data-knit><span>Stop letting your agents guess the material.</span></h1>
+    <h1>Stop letting your agents guess the material.</h1>
     <p class="lead">eru reads your class notes on your own computer and gives your AI apps everything you wrote, ready when you ask.</p>
     <p class="cta"><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a><a class="more" href="#download" data-others>Windows, Mac and Linux</a></p>
+    <div class="cell"></div>
     <figure class="win"><div aria-hidden="true"><i></i><i></i><i></i><span>eru</span></div><picture><source media="(max-width: 700px)" srcset="img/app-phone.webp" width="780" height="1120"><img src="img/app.webp" width="2080" height="1440" alt="The eru window: which notebook to open next, all your notebooks, and what your AI apps looked up in them" fetchpriority="high"></picture></figure>
   </div>
 </section>
@@ -53,7 +54,7 @@
     <h3>Your handwriting counts.</h3><p>Messy pages, formulas and arrows. eru reads them the way you left them, and marks the words it isn’t sure of.</p>
     <h3>Your apps stay the same.</h3><p>Keep writing in Goodnotes, Notability or Obsidian. Keep asking in the AI app you like.</p>
   </div>
-  <div class="patch"><canvas id="patch" width="1" height="1" aria-hidden="true"></canvas><b>Free. No account. Open source.</b><a class="more" href="#download">Download now</a></div>
+  <div class="patch"><i class="ground"><canvas aria-hidden="true"></canvas></i><b>Free. No account. Open source.</b><a class="more" href="#download">Download now</a></div>
 </section>
 
 <section class="wrap" id="what">
@@ -130,12 +131,12 @@
   </div>
 </section>
 
-<section class="end wool"><canvas aria-hidden="true"></canvas><div class="wrap"><h2 data-knit><span>You already wrote it down.</span></h2><p><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a></p></div></section>
+<section class="end ground"><canvas aria-hidden="true"></canvas><div class="wrap"><h2>You already wrote it down.</h2><p><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a></p></div></section>
 </main>
 
 <footer><nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav></footer>
 <script src="glass.js"></script>
-<script src="knit.js"></script>
+<script src="blocks.js"></script>
 <script src="site.js"></script>
 </body>
 </html>

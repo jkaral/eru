@@ -3,22 +3,23 @@
 Read this before changing how eru looks or sounds, on the website or in the app. It records what the owner chose, asked for
 or turned down. When a skill or a "best practice" disagrees with this file, this file wins. Add to it when they decide something new.
 
-## Knitted (Dec 2026)
+## Blue blocks (Dec 2026)
 The owner found the shelf "a little too safe", turned down twelve bold directions, asked for **pixels again, the flow of obsidian.md and a theme nobody else has**,
-and chose this one from four whole pages. The other three were a gold mosaic, a building with its lights on, and blue blocks.
-This section wins over the rest of the file, for the website and the app.
-- **Every pixel is a stitch.** Titles, bands and the student's notebooks are knitted. The fabric gives way under the cursor and a press sends a tug through it.
-  It is still for people who ask for less motion, and costs nothing while nobody touches it.
-- **Loud colours next to near-black**: orange `#ff7a1a`, pink `#ff9ccb`, yellow `#ffd83d`, blue `#2a46e8`, plum `#5a1f7a`, night `#17131f`, on a very pale pink page.
-  Never red, white and green together: that is a Christmas jumper.
-- Buttons are yellow with dark letters, and there is one kind of main button on a screen.
-- **Jersey 10 for titles**, a pixel font, in steps of 9.333px so its pixels stay square. Schibsted Grotesk for everything people read. Handwriting only on a page of notes.
+and chose this one from four whole pages. The other three were a gold mosaic, a building with its lights on, and knitting. Knitting was built first by mistake; the owner said
+"no, I wanted this one" to the picture of the blue blocks. This section wins over the rest of the file, for the website and the app.
+- **Every pixel is a block.** The ground is a field of small blocks with one light and real shadows. Pictures stand up out of it: a cell from a biology notebook, the "e".
+  The blocks ripple under the cursor and a press sends a wave through them. They are still for people who ask for less motion, and cost nothing while nobody touches them.
+- **One blue and white, nothing else**: `#1230e0` everywhere, `#0b22b4` for panels, `#061584` for hard shadows, `#edf0ff`, `#cdd6ff` and `#93a6ff` as pale blues, `#0a1c9a` for words on white.
+  Notes are shown in grey ink. Red only when something went wrong or was marked. The rainbow in the app's "e" and the logos of other apps are the only other colours.
+- **Square corners and hard shadows.** No round pills, no soft glow. The website's glass bar is the one see-through thing.
+- Buttons are white on blue and blue on white, and there is one kind of main button on a screen.
+- **Jersey 25 for titles**, a rounder pixel font, best in steps of 20.48px so its pixels stay square. Schibsted Grotesk for everything people read. Handwriting only on a page of notes.
 - **The website leads to the download**: a claim, a button that names the visitor's computer, the real window right below, three short promises, what it does, try it, the button again.
   The owner removed "One click to connect your AI app" and "You took the notes. Get something back for it." Don't bring them back.
 - **An answer shows its place**: when someone tries a question, the page slides to where the answer comes from and gets marked.
 - **In the app, where things are stays** (the owner asked for the old layout): search and menu on top, "Welcome Back!", what to open next, the big notebooks panel, what AI apps
-  looked up, three boxes. The student's own notebooks lie on the knitted top, each with its name on a sewn-in label and when it was last opened under it.
-- **Each subject has its own wool and pattern**, the same on every screen.
+  looked up, three boxes. The student's own notebooks lie on the blocks, each with its name on a strip and when it was last opened under it.
+- **Each subject has its own picture**, the same on every screen: a leaf for biology, a pi for maths, a book for literature, a shape for names eru doesn't know.
 - **The pixel "e" never sits still in the app**: a rainbow runs through it, it shines, hops, waves and falls apart. On the website it stands still.
 
 ## Asked for
@@ -52,5 +53,5 @@ This section wins over the rest of the file, for the website and the app.
 - Anything that sends notes to a cloud service.
 
 ## Keep
-- See "Knitted" above for colours, type and buttons.
+- See "Blue blocks" above for colours, type and buttons.
 - Words: short and plain, sentence case, no hype. No invented reviews, users or numbers. No small headline above a title.

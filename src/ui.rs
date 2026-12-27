@@ -17,8 +17,8 @@ use crate::http::{self, Request, Response};
 use crate::{connect, detect, drive, embed, ingest, lessons, reader, review, setup, watch};
 
 const PAGE: &str = include_str!("ui.html");
-/// Draws the knitted fabric. The website uses the same file.
-const KNIT: &str = include_str!("../site/knit.js");
+/// Draws the ground of blocks. The website uses the same file.
+const BLOCKS: &str = include_str!("../site/blocks.js");
 /// The type, kept inside eru so the page never loads anything from the internet. The two `-ext` files have the letters
 /// of languages such as Czech, Polish and Turkish.
 const TYPE: [(&str, &[u8]); 4] = [
@@ -32,11 +32,11 @@ const TYPE: [(&str, &[u8]); 4] = [
     ),
     (
         "/pixel.woff2",
-        include_bytes!("../site/fonts/jersey-10.woff2"),
+        include_bytes!("../site/fonts/jersey-25.woff2"),
     ),
     (
         "/pixel-ext.woff2",
-        include_bytes!("../assets/jersey-10-ext.woff2"),
+        include_bytes!("../assets/jersey-25-ext.woff2"),
     ),
 ];
 
@@ -307,8 +307,8 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
                 )
                 .with("Cache-Control", "no-cache"));
         }
-        ("GET", "/knit.js") => {
-            return Ok(Response::new(200, "text/javascript; charset=utf-8", KNIT)
+        ("GET", "/blocks.js") => {
+            return Ok(Response::new(200, "text/javascript; charset=utf-8", BLOCKS)
                 .with("Cache-Control", "no-cache"));
         }
         ("GET", path) if TYPE.iter().any(|(name, _)| *name == path) => {

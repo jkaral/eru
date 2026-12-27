@@ -1,5 +1,5 @@
 // eru's website. Everything on the page reads fine without this file; it adds
-// the knitting, the questions to try and the setup checklist.
+// the blocks, the questions to try and the setup checklist.
 // Segmented control and checklist follow affectUI's free
 // components (MIT, see affectui-LICENSE.txt), rewritten without React.
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -92,43 +92,14 @@ asks.forEach((b) => (b.onclick = () => {
   setTimeout(() => to.removeAttribute('aria-busy'), text.length * 8 + 60);
 }));
 
-// ---- The knitting ----
-// The titles are knitted in, so they break into lines by counting stitches. Everything else on the fabric is placed by
-// where the page puts it: the bands start above the window at any size.
-(document.fonts?.load(Knit.FONT) ?? Promise.resolve()).then(() => {
-  const W = Knit.WOOL, cell = () => (innerWidth > 1000 ? 7 : innerWidth > 560 ? 6 : (innerWidth - 48) / 84), HIGH = 17;
-  function knit(section, ink, centre, paint, grow) {
-    const canvas = $('canvas', section), title = $('[data-knit]', section), text = title.textContent.trim();
-    let rows = [];
-    // Room for the title, in whole stitches
-    const measure = () => { const s = cell(), box = getComputedStyle(title.parentElement); rows = Knit.lines(text, Math.min(centre ? 105 : 999, Math.floor((title.parentElement.clientWidth - parseFloat(box.paddingLeft) * 2) / s))); title.style.height = `${Math.ceil((rows.length * HIGH - 1) * s * Knit.TALL)}px`; };
-    section.classList.add('knitted'); measure();
-    const made = Knit.fabric(canvas, { cell, grow, paint(c, w, h, s) {
-      const top = canvas.getBoundingClientRect().top, row = (px) => Math.round(px / s / Knit.TALL), left = Math.round(parseFloat(getComputedStyle(title.parentElement).paddingLeft) / s);
-      paint(c, w, h, (el) => row(el.getBoundingClientRect().top - top));
-      const y = row(title.getBoundingClientRect().top - top) + 11;
-      rows.forEach((line, i) => Knit.write(c, line, centre ? Math.round((w - Knit.measure(line)) / 2) : left, y + i * HIGH, ink));
-    } });
-    if (!made) { section.classList.remove('knitted'); title.style.height = ''; return; }
-    addEventListener('resize', () => { measure(); made.redraw(); });
-  }
-  knit(hero, W.white, false, (c, w, h, row) => {
-    Knit.dot(c, 0, 0, w, h, W.night);
-    const y = Knit.border(c, row($('.win')) - (innerWidth > 820 ? 21 : 18), W.night);
-    for (let j = y + 1; j < h; j += 4) Knit.band(c, j, 'fleck', W.white, W.night);
-  }, true);
-  knit($('.end'), W.night, true, (c, w, h) => {
-    Knit.dot(c, 0, 0, w, h, W.orange);
-    for (const y of [8, h - 21]) Knit.band(c, y, 'leaf', W.night, W.orange, W.yellow);
-    for (const y of [23, h - 24]) Knit.dot(c, 0, y, w, 1, W.white);
-    Knit.dot(c, 0, 0, w, 1, W.night); Knit.band(c, 1, 'dot', W.night, W.orange); Knit.band(c, h - 6, 'zig', W.night, W.orange); Knit.dot(c, 0, h - 1, w, 1, W.night);
-  });
-  // Pieces that lie still
-  const lay = (canvas, piece) => { canvas.width = piece.width; canvas.height = piece.height; canvas.getContext('2d').drawImage(piece, 0, 0); };
-  lay($('#patch'), Knit.patch(28, 33, 18, (c, w, h) => { Knit.dot(c, 0, 0, w, h, W.orange); Knit.e(c, 6, 9, W.white); }));
-  $$('.bars').forEach((list) => $$('i', list).forEach((i) => {
-    const canvas = document.createElement('canvas'), n = +i.style.getPropertyValue('--n') / list.dataset.most;
-    lay(canvas, Knit.patch(40, 6, 12, (c, w, h) => { Knit.dot(c, 0, 0, w, h, W.pink); for (let y = 0; y < h; y++) Knit.dot(c, 0, y, Math.round(n * w), 1, (y >> 1) % 2 ? W.yellow : W.blue); }));
-    canvas.setAttribute('aria-hidden', 'true'); i.style.background = 'none'; i.append(canvas);
-  }));
-});
+// ---- The blocks ----
+// The cell stands where the page keeps a place for it, so it never gets under the words
+const place = (el, canvas, px) => { const a = el.getBoundingClientRect(), b = canvas.getBoundingClientRect(); return [(a.left - b.left) / px, (a.top - b.top) / px, a.width / px, a.height / px]; };
+const roof = $('canvas', hero), small = () => innerWidth <= 1180;
+const grounds = [
+  [hero, Blocks.field(roof, { rise: true, cell: () => (small() ? Math.min(9, (innerWidth - 32) / 63) : 10), paint(c, w, h, px) { const [x, y, a, b] = place($('.cell'), roof, px); Blocks.cell(c, Math.round(x + (small() ? (a - 61) / 2 : 0)), Math.round(y + (b - 39) / 2)); } })],
+  [$('.patch .ground'), Blocks.field($('.patch canvas'), { cell: () => 11, paint: (c) => Blocks.stamp(c, 'e', 4, 5) })],
+  [$('.end'), Blocks.field($('.end canvas'), { cell: () => (small() ? 7 : 10), paint(c, w, h) { if (small()) return; for (const x of [Math.round(w * .06), Math.round(w * .94) - 32]) Blocks.stamp(c, 'e', x, Math.round(h / 2) - 15, 2); } })],
+];
+// A press drops a wave where it lands
+grounds.forEach(([part, field]) => field && part.addEventListener('pointerdown', (e) => { const b = $('canvas', part).getBoundingClientRect(); field.drop(e.clientX - b.left, e.clientY - b.top); }));
