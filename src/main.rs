@@ -79,14 +79,14 @@ enum Command {
     Serve,
     /// Show settings and how many pages are indexed.
     Status,
-    /// Register eru with an AI app: claude-desktop, chatgpt, cursor, claude-code or vscode.
+    /// Register eru with an AI app.
     Connect {
-        /// claude-desktop | chatgpt | cursor | claude-code | vscode
+        /// claude-desktop | chatgpt | cursor | claude-code | vscode | gemini-cli | grok | openclaw
         app: String,
     },
     /// Remove eru from an AI app.
     Disconnect {
-        /// claude-desktop | chatgpt | cursor | claude-code | vscode
+        /// claude-desktop | chatgpt | cursor | claude-code | vscode | gemini-cli | grok | openclaw
         app: String,
     },
     /// The built-in handwriting reader.

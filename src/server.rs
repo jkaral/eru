@@ -183,6 +183,9 @@ fn app_name(client: &str) -> String {
         ("cursor", "Cursor"),
         ("visual studio code", "VS Code"),
         ("vscode", "VS Code"),
+        ("gemini-cli", "Gemini CLI"),
+        ("grok", "Grok Build"),
+        ("openclaw", "OpenClaw"),
     ];
     let lower = client.to_lowercase();
     known

@@ -109,6 +109,9 @@ Open **AI Apps** in eru's window and click **Connect**, or run `eru connect <app
 | Cursor | `eru connect cursor` | |
 | Claude Code | `eru connect claude-code` | |
 | VS Code (Copilot) | `eru connect vscode` | |
+| Gemini CLI | `eru connect gemini-cli` | Only uses eru in folders you trust; it asks when you open one |
+| Grok Build | `eru connect grok` | Also uses the eru you connected to Claude Code or Cursor. Disconnecting it stops that too |
+| OpenClaw | `eru connect openclaw` | Everyone you let message your OpenClaw can ask about your notes |
 | Anything else with MCP | | Copy the settings from **AI Apps** |
 
 chatgpt.com and claude.ai in a browser can't reach programs on your computer. Use their desktop apps, or click **Create Report** and paste the report into the chat.

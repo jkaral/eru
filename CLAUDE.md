@@ -15,7 +15,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 
 - `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (first-run questions, dashboard, review, AI apps, settings with the notebook list, search)
 - `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
-- `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
+- `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode|gemini-cli|grok|openclaw`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
 
 ## Code map (src/)
 
