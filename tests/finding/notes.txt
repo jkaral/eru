@@ -1,0 +1,174 @@
+@ Biology 11 | 1 | hand
+Photosynthesis
+light reactions happen in the thylakoid membrane
+water is split -> O2 leaves, H+ and electrons stay
+makes ATP + NADPH for the next part
+Ms Okafor: "the oxygen comes from the WATER not the CO2"
+@ Biology 11 | 2 | hand
+Calvin cycle = dark reactions (don't need dark!!)
+in the stroma. CO2 + RuBP, enzyme is rubisco
+uses the ATP and NADPH -> G3P -> glucose
+3 turns for one G3P
+@ Biology 11 | 3 | hand
+Mitosis: PMAT
+prophase chromosomes condense, metaphase line up in the middle, anaphase pulled apart, telophase 2 nuclei
+trick: Pass Me A Taco
+@ Biology 11 | 4 | hand
+Meiosis -> 4 cells, all different, half the chromosomes
+crossing over in prophase I = why siblings differ
+2 divisions, mitosis only 1
+@ Biology 11 | 5 | hand
+Osmosis lab
+potato in salt water lost 1.2 g, in distilled water gained 0.8 g
+water moves to where there is more solute
+error: didn't dry the potato before weighing
+@ Chemistry | 1 | hand
+Limiting reagent
+1. moles of each  2. divide by coefficient  3. smallest one runs out first
+the other one is in excess
+My mistake on the quiz: compared grams instead of moles
+@ Chemistry | 2 | hand
+Le Chatelier - system pushes back
+add reactant -> shifts right
+heat up exothermic -> shifts left
+pressure up -> side with fewer gas moles
+@ Chemistry | 3 | hand
+Acids + bases
+pH = -log[H+]
+strong acid: fully breaks apart (HCl), weak one only a bit (vinegar)
+buffer = weak acid + its salt, keeps pH steady
+@ Chemistry | 4 | hand
+Titration
+burette read at the bottom of the curve
+endpoint = pink stays 30 s
+c1v1 = c2v2 only if 1:1 !
+@ History 12 | 1 | hand
+Causes of WW1  M A I N
+militarism alliances imperialism nationalism
+spark: Franz Ferdinand shot in Sarajevo, June 1914
+I think alliances matter most, because one murder became a world war
+@ History 12 | 2 | hand
+Treaty of Versailles
+war guilt clause (231), reparations 132 billion gold marks, army 100 000 men
+Germans called it a Diktat -> Hitler uses that later
+@ History 12 | 3 | hand
+Berlin blockade 48-49
+Stalin closes roads + rail, west flies food in (airlift)
+why? new currency in the west zones
+ends May 49, result: NATO + two Germanys
+@ History 12 | 4 | hand
+Cuban missile crisis Oct 1962 13 days
+U2 photos of the missiles -> quarantine, not "blockade" (act of war)
+deal: missiles out of Cuba, secretly US ones out of Turkey
+hotline after
+@ Maths | 1 | hand
+Completing the square
+half of b, square it, add and take away
+x^2+6x+2 = (x+3)^2 - 7
+vertex is (-3,-7), sign flips!!
+@ Maths | 2 | hand
+Trig identities
+sin^2 + cos^2 = 1
+sin2x = 2 sinx cosx
+start from the messy side, turn everything into sin and cos
+@ Maths | 3 | hand
+Sine rule or cosine rule?
+have a side and its opposite angle -> sine
+two sides + angle between, or 3 sides -> cosine
+watch out for the 2 possible triangles
+@ Maths | 4 | hand
+Derivative = slope of the tangent
+power rule bring it down, minus one
+chain rule: outside first then times inside
+product rule: u'v + uv'
+@ Maths | 5 | hand
+Geometric series
+r = next / before
+infinite sum a/(1-r) only when |r| < 1
+bouncing ball question uses this, count up AND down
+@ English | 1 | hand
+Macbeth act 1
+"fair is foul" - nothing is what it seems
+Lady M: unsex me here = wants to be cruel
+ambition: he already thinks of murder before she says it
+@ English | 2 | hand
+Macbeth act 5
+sleepwalking, out damned spot -> guilt, blood that won't wash off
+"tomorrow and tomorrow" life means nothing now
+@ English | 3 | hand
+Essay feedback
+too much retelling, not enough why
+quote shorter, then explain ONE word of it
+topic sentence must answer the question
+@ Physics | 1 | hand
+Newton 1 2 3
+F = ma net force!!
+3rd law pairs act on DIFFERENT objects (book + table isn't one pair with its weight)
+@ Physics | 2 | hand
+Projectile
+split into x and y, only time is the same
+top of the path vy = 0 but still moving sideways
+@ Physics | 3 | hand
+Energy
+1/2mv^2 + mgh stays the same w/o friction
+rollercoaster: height decides the speed, mass cancels
+@ Physics | 4 | hand
+Circuits
+series: same current. parallel: same voltage
+1/R = 1/R1 + 1/R2, total gets SMALLER
+ammeter in line, voltmeter across
+@ Economics | 1 | typed
+# Elasticity
+How much quantity changes when price changes. Over 1 is elastic.
+Insulin is inelastic: people buy it anyway. Holidays are elastic.
+@ Economics | 2 | typed
+# Inflation
+Prices rise on average. Demand-pull: too much spending. Cost-push: oil gets dearer.
+The central bank raises interest rates to cool it down.
+@ Biology worksheet cells | 1 | print
+Name: ______ Date: ______ Class: ______
+Photosynthesis worksheet. Answer all questions in full sentences. 1. Define photosynthesis. 2. Write the word equation for photosynthesis. 3. Where in the plant cell does photosynthesis take place? 4. What is the role of light in photosynthesis? 5. Explain what happens to water during the light reactions of photosynthesis and where the oxygen goes.
+@ Biology worksheet cells | 2 | print
+Cell division worksheet. 1. List the stages of mitosis in order. 2. Compare mitosis and meiosis. 3. How many cells does meiosis produce? 4. Label the diagram of mitosis. 5. In which stage of mitosis do the chromosomes line up? 6. Define osmosis and describe how water moves in osmosis.
+@ Biology worksheet cells | 3 | print
+Food webs worksheet. Producers, primary consumers and decomposers. About ten percent of the energy passes from one trophic level to the next. Draw an energy pyramid for a pond with algae, snails, perch and heron.
+@ Chemistry exam paper 2019 | 1 | print
+Instructions to candidates. Do not open this paper until told to do so. Answer all questions. The periodic table is provided. 1. Calculate the limiting reagent when 5.0 g of sodium reacts with 10.0 g of chlorine. Show the moles of each reagent. State which reagent is in excess and calculate the mass of excess reagent left. [4]
+@ Chemistry exam paper 2019 | 2 | print
+2. State Le Chatelier's principle. [1] The reaction is exothermic. Predict the effect of an increase in temperature and an increase in pressure on the equilibrium. [3] 3. Define pH. Calculate the pH of a strong acid of concentration 0.010 mol dm-3. Explain how a buffer of a weak acid and its salt resists a change of pH. [5]
+@ Chemistry exam paper 2019 | 3 | print
+4. A student carried out a titration with a burette and an acid of unknown concentration. Describe how the titration endpoint is found. [2] 5. Draw the structural isomers of C4H10 and name them. State the general formula of the alkanes. [4]
+@ Chemistry exam paper 2019 | 4 | print
+6. Describe the bonding in graphite and diamond and explain why graphite conducts electricity while diamond does not. [4] Turn over. This page is intentionally left blank.
+@ History source booklet | 1 | print
+Source A. The causes of the First World War have been debated by historians since 1914. Alliances, militarism, imperialism and nationalism are the causes named most often. Fritz Fischer argued that Germany carried the main responsibility for the war. Which of the causes of the war mattered most?
+@ History source booklet | 2 | print
+Source B. The Treaty of Versailles was signed on 28 June 1919. The treaty made Germany accept responsibility for the war, pay reparations and reduce its army. How did Germans react to the Treaty of Versailles? How fair was the Treaty of Versailles?
+@ History source booklet | 3 | print
+Source C. In June 1948 the Soviet Union began the blockade of Berlin. The Berlin airlift supplied the city for eleven months. Explain why the Berlin blockade was started and why the Berlin blockade failed. Compare the views of the Berlin blockade in Sources C and D.
+@ History source booklet | 4 | print
+Source E. Letter from Khrushchev to Kennedy during the Cuban missile crisis, October 1962. The Cuban missile crisis is seen as the moment closest to nuclear war. What was agreed at the end of the Cuban missile crisis?
+@ History source booklet | 5 | print
+Source F. The Marshall Plan gave about 13 billion dollars to rebuild western Europe between 1948 and 1952. Stalin forbade the countries of eastern Europe to take part.
+@ Maths worksheet pack | 1 | print
+Completing the square practice. Write each expression by completing the square. 1. x^2 + 4x + 1 2. x^2 - 6x + 5 3. x^2 + 10x. State the vertex of each parabola after completing the square. Check your answers with the answer key.
+@ Maths worksheet pack | 2 | print
+Trigonometry practice. Prove each identity. Use the double angle identities for sin 2x and cos 2x. Use the sine rule or the cosine rule to solve each triangle. State when to use the sine rule and when to use the cosine rule. Watch for the ambiguous case of the sine rule.
+@ Maths worksheet pack | 3 | print
+Differentiation practice. Find the derivative of each function. Use the power rule, the product rule, the quotient rule or the chain rule. State the rule you used. Find the equation of the tangent at the point given.
+@ Maths worksheet pack | 4 | print
+Sequences and series practice. Find the sum of each geometric series. Find the sum to infinity of the geometric series where it exists. A ball is dropped from 2 m and bounces. Find the total distance.
+@ Maths worksheet pack | 5 | print
+Probability practice. Draw a Venn diagram for each pair of events. Decide if the events are independent or mutually exclusive. Use the formula for conditional probability.
+@ Macbeth study guide | 1 | print
+Macbeth: summary and themes. Ambition is the main theme of Macbeth. Lady Macbeth persuades Macbeth to murder Duncan. In act 5 Lady Macbeth walks in her sleep. Guilt, blood and ambition appear in every act of Macbeth. Key quotes from Macbeth: fair is foul and foul is fair; out, damned spot; tomorrow, and tomorrow, and tomorrow.
+@ Macbeth study guide | 2 | print
+Shakespeare's theatre. The Globe opened in 1599. Groundlings stood in the yard for a penny. James I believed in witches and wrote a book about them called Daemonologie. Essay tips: answer the question, use quotes, plan the essay.
+@ Physics exam paper 2021 | 1 | print
+Answer all questions. State Newton's laws of motion. A book rests on a table. Identify the Newton third law pair to the weight of the book. Calculate the net force on the book. [3] A projectile is launched at 30 degrees. Calculate the time of flight, the range and the maximum height of the projectile. [6]
+@ Physics exam paper 2021 | 2 | print
+A rollercoaster car starts from rest at a height of 40 m. Use conservation of energy to calculate the speed of the rollercoaster at the bottom. [3] Two resistors are connected in series and then in parallel. Calculate the total resistance in series and in parallel, and the current in the circuit. [4]
+@ Physics exam paper 2021 | 3 | print
+Describe the photoelectric effect. State what is meant by the work function and the threshold frequency. Explain why the intensity of the light does not change the maximum kinetic energy of the electrons. [5]
+@ Economics article | 1 | print
+The central bank kept its interest rates unchanged on Wednesday as inflation slowed for the third month. Economists had expected inflation to stay above target. Lower inflation makes a cut of interest rates more likely this spring, analysts said. Price elasticity of demand for fuel remains low, the report on inflation added.
