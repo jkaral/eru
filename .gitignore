@@ -1,1 +1,4 @@
 /target
+art/tex/
+art/__pycache__/
+art/node_modules/

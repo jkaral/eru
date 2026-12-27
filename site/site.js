@@ -1,5 +1,5 @@
 // eru's website. Everything on the page reads fine without this file; it adds
-// the travelling window and the setup checklist (pixels.js draws the pixel art).
+// the steps, the apps to try and the setup checklist.
 // Loader, segmented control and checklist follow affectUI's free
 // components (MIT, see affectui-LICENSE.txt), rewritten without React.
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -8,30 +8,28 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 const clamp = (n) => Math.max(0, Math.min(1, n));
 document.documentElement.classList.add('js');
 
-// Scroll: navigation pill, window size, step progress
-// The tiles keep off all the words on the page itself. Those on cards don't need it: cards stand in front.
-// The names of the three steps move while the page scrolls, so they bring their own white (style.css)
-const words = $$('h1, h2, h3, p, small, summary, .pill, .ledger li svg, .ledger li span, .belt, footer a, footer span').filter((e) => !e.closest('.nav, .rail, .scene, .beam, aside, .track, .send'));
-eruTiles($('#tiles'), () => words, { sections: [['.apps', 'dark'], ['.paper', 'paper'], ['footer', 'blue']].map(([s, ink]) => [$(s), ink]) });
-
-const tabs = $$('#tabs a'), arts = tabs.map((a) => $(a.hash)), hero = $('.hero');
+// Scroll: the bar turns to glass once the page moves, and the names of the three steps show how far you are
+const tabs = $$('#tabs a'), arts = tabs.map((a) => $(a.hash));
 let queued = false;
 function onScroll() {
   queued = false;
   $('#nav').classList.toggle('stuck', scrollY > 24);
-  if (innerWidth > 900 && !still.matches) $('#float').style.transform = `scale(${1 - .16 * clamp(scrollY / hero.offsetHeight)})`;
   const mid = innerHeight * .5;
   let now = -1;
   arts.forEach((a, i) => { const r = a.getBoundingClientRect(), p = clamp((mid - r.top) / r.height); tabs[i].style.setProperty('--p', p > 0 && p < 1 ? p : 0); if (r.top < mid) now = i; });
   tabs.forEach((t, i) => (i === Math.max(now, 0) ? t.setAttribute('aria-current', 'true') : t.removeAttribute('aria-current')));
 }
-addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } }, { passive: true });
+const soon = () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } };
+addEventListener('scroll', soon, { passive: true });
+addEventListener('resize', soon);
 
-// On phones the window sits at the end of the hero (style.css) instead of travelling
-function place() {
-  if (innerWidth <= 900) $('#float').style.transform = '';
-  onScroll();
-}
+// Connect an AI app, the way it goes in eru
+$$('#link button').forEach((b) => (b.onclick = () => {
+  const on = b.getAttribute('aria-pressed') !== 'true', app = b.previousElementSibling.textContent;
+  b.setAttribute('aria-pressed', on);
+  b.lastElementChild.textContent = on ? 'Connected' : 'Connect';
+  $('#said').textContent = on ? `${app} can now look things up in your notes. Ask it: “What should I study today? Use eru.”` : `${app} is disconnected.`;
+}));
 
 // The two rows of logos: repeat each until it is wider than the screen, then let it run
 if (!still.matches) $$('.belt').forEach((b) => {
@@ -81,12 +79,9 @@ function track() {
   boxes.forEach((b) => b.setAttribute('aria-checked', done.has(b.id)));
   $('#n').textContent = done.size;
   $('#track').style.setProperty('--done', done.size / boxes.length);
-  growPlant(done.size / boxes.length);
   $('#yay').textContent = done.size === boxes.length ? 'All set. Go ask your notes something.' : '';
   store.set('eru-setup', [...done].join(','));
 }
 boxes.forEach((b) => (b.onclick = () => { done.has(b.id) ? done.delete(b.id) : done.add(b.id); track(); }));
 
-setOs($('[aria-checked=true]', seg).dataset.os); track(); place();
-addEventListener('resize', place);
-document.fonts?.ready.then(place);
+setOs($('[aria-checked=true]', seg).dataset.os); track(); onScroll();

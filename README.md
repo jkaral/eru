@@ -4,7 +4,7 @@
 
 You took the notes by hand, and your AI app answers like a textbook because it has never seen them. eru reads your Goodnotes, Notability and Obsidian notes on your own computer, handwriting included, and lets Claude, ChatGPT, Cursor and other AI apps look things up in them.
 
-[![eru's website: your AI has never read your notes](site/img/share.png)](https://jkaral.github.io/eru/)
+[![eru's website: everything you wrote, ready when you ask](site/img/share.png)](https://jkaral.github.io/eru/)
 
 Ask things like:
 

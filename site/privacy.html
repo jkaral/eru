@@ -6,7 +6,7 @@
 <link rel="canonical" href="https://jkaral.github.io/eru/privacy.html">
 <title>Privacy at eru</title>
 <meta name="description" content="What eru reads, where it keeps it, and the four times it uses the internet.">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#fff3e6">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,7 +19,6 @@
   <a class="brand" href="./" aria-label="eru, home"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg></a>
   <span class="ends"><a class="pill line" href="https://github.com/jkaral/eru">GitHub</a><a class="pill" href="./#download">Download</a></span>
 </div></header>
-<div id="tiles" aria-hidden="true"></div>
 <main id="main" class="doc">
   <h1>Privacy</h1>
   <p class="lead">eru runs on your computer. It has no account, no server and no tracking, so the people who make eru never receive your notes or anything about how you use it.</p>
@@ -50,8 +49,5 @@
   <p>You can check all of this in <a href="https://github.com/jkaral/eru">eru’s source code</a>. Ask a question by <a href="https://github.com/jkaral/eru/issues">opening an issue on GitHub</a>. Issues are public, so please leave your notes out of them. If this page changes, the date at the top changes too.</p>
 </main>
 <script src="glass.js"></script>
-<script src="pixels.js"></script>
-<script src="tiles.js"></script>
-<script>eruTiles(document.querySelector("#tiles"), () => document.querySelectorAll(".doc > :not(ul), .doc li"));</script>
 </body>
 </html>
