@@ -9,9 +9,10 @@ const clamp = (n) => Math.max(0, Math.min(1, n));
 document.documentElement.classList.add('js');
 
 // Scroll: navigation pill, window size, step progress
-// The garden keeps off all the words on the page itself. Those on cards don't need it: cards stand in front of it
-const words = $$('h1, h2, h3, p, small, summary, .pill, .ledger li svg, .ledger li span, .steps nav a, .belt, footer a, footer span').filter((e) => !e.closest('.nav, .rail, .scene, .beam, aside, .track, .send'));
-eruGarden($('#garden'), () => words, { sinks: true, tints: [['.apps', 'night'], ['.paper', 'paper'], ['footer', 'blue']].map(([s, ink]) => [$(s + ' > .meadow'), ink]) });
+// The tiles keep off all the words on the page itself. Those on cards don't need it: cards stand in front.
+// The names of the three steps move while the page scrolls, so they bring their own white (style.css)
+const words = $$('h1, h2, h3, p, small, summary, .pill, .ledger li svg, .ledger li span, .belt, footer a, footer span').filter((e) => !e.closest('.nav, .rail, .scene, .beam, aside, .track, .send'));
+eruTiles($('#tiles'), () => words, { sections: [['.apps', 'dark'], ['.paper', 'paper'], ['footer', 'blue']].map(([s, ink]) => [$(s), ink]) });
 
 const tabs = $$('#tabs a'), arts = tabs.map((a) => $(a.hash)), hero = $('.hero');
 let queued = false;

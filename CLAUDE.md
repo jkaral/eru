@@ -87,9 +87,10 @@ commits, issues or pull requests: say what a student would notice and how it was
   `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
   and is frosted elsewhere. `.dim` turns its letters light over dark sections: add new dark sections there.
-- `site/garden.js` is the garden behind every page of the website, and behind the app's dashboard too: `ui.rs` serves the same file, so check both
-  after a change. It stands still at the bottom of the window while the page scrolls; dark and paper sections hold a `.meadow` that shows it in their own
-  colours (`INKS`), so give a new coloured section one too. It must stay light (slower at rest, stopped out of sight) and keep off the words it is given.
+- `site/tiles.js` is the pattern behind every page of the website, and behind the app's dashboard too: `ui.rs` serves the same file, so check both
+  after a change. Tiles turn and light up where the cursor goes. It is one pattern that belongs to the page, so it scrolls along and never starts over;
+  only its colours (`INK`) change per section. A new coloured section needs its colour in `:before` (style.css) and its name in `site.js`.
+  It must stay light (only changed tiles are drawn, nothing runs in between) and keep off the words it is given.
 - The apps rows name some that need an extra step (exporting notes, or pasting a report). The line under them and the questions say so; keep that true.
 - One path: why, what, try it, download, questions. Facts about limits and privacy live in the questions.
 - Pixel art: `site/pixels.js` draws the moving e, the connect scene people press (canvas, one art pixel = 4px) and the plant that grows with the checklist;

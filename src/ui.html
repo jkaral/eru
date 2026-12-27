@@ -15,7 +15,7 @@
   * { box-sizing: border-box; min-width: 0; }
   [hidden] { display: none !important; }
   html { background: var(--bg); color: var(--text); font: 400 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
-  body { margin: 0; }
+  body { position: relative; min-height: 100vh; margin: 0; }
   button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; border: 0; background: none; padding: 0; }
   button:disabled { cursor: default; opacity: .5; }
@@ -148,9 +148,9 @@
   .garden h2 { font-size: 34px; line-height: 1.12; letter-spacing: -.035em; font-weight: 500; overflow-wrap: anywhere; } .garden .say { padding-bottom: 92px; } .garden .say p { margin: 10px 0 20px; color: #17314f; } .garden .btn.light { background: #fff; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .garden.now { padding-top: 26px; } .now .say { padding-bottom: 78px; } .now h2 { font-size: 30px; }
-  /* On the dashboard this panel has no sky of its own: it stands in the garden behind it (site/garden.js) */
+  /* On the dashboard this panel has no sky of its own: it stands on the tiles behind it (site/tiles.js) */
   .now { background: none; overflow: visible; } .now::after { display: none; } .now .bed small { background: #fff; color: var(--text); padding: 0 8px; line-height: 20px; }
-  #garden { position: absolute; inset: 0 0 auto; z-index: -1; overflow: hidden; } .sunny .now .btn.light, .sunny .find input, .sunny nav, .sunny #bell { box-shadow: 0 0 0 1px #0a0b1014; }
+  #tiles { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; } .tiled .now .btn.light, .tiled .find input, .tiled nav, .tiled #bell { box-shadow: 0 0 0 1px #0a0b1014; }
   .first { display: flex; justify-content: flex-end; align-items: flex-end; gap: 36px; } .first ol { list-style: none; margin: 0; padding: 0 0 84px; display: grid; gap: 9px; color: #17314f; } .first li { display: flex; align-items: center; gap: 10px; } .first li i, .first li .i { width: 16px; height: 16px; flex: none; } .first li i { background: #fff; } .first .cur { font-weight: 600; color: var(--text); } .first .cur i { background: #1650d2; }
   .beds { display: flex; gap: 10px; align-items: flex-end; justify-content: flex-end; overflow-x: auto; scrollbar-width: none; } .bed { flex: 0 1 130px; min-width: 92px; display: flex; flex-direction: column; align-items: center; text-align: center; font-size: 13px; padding-bottom: 8px; }
   .bed .px { margin: 12px 0 5px; width: 96px; height: 96px; } .bed span { background: #fff; padding: 4px 9px; max-width: 100%; } .bed small { font-size: 12.5px; color: #0d2c08; line-height: 24px; }
@@ -218,7 +218,7 @@
 </style>
 </head>
 <body>
-<div id="garden" aria-hidden="true" hidden></div>
+<div id="tiles" aria-hidden="true" hidden></div>
 <main>
   <header>
     <button id="home" aria-label="eru, go to the dashboard"><svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><path d="M7.5 21.5h22.2c1.6-7.200-2.300-12.500-9-12.500-7.200 0-13.200 5.600-13.200 13 0 6 4.200 9.500 10.200 9.500 4 0 7.300-1.300 10-3.800" fill="none" stroke="currentColor" stroke-width="6.500" stroke-linejoin="round" transform="skewX(-10) translate(4 0)"/></svg></button>
@@ -264,7 +264,7 @@
 <symbol id="check-i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
 <symbol id="spark-i" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" /></symbol>
 </svg>
-<script src="/garden.js"></script>
+<script src="/tiles.js"></script>
 <script>
 {
 const $ = (s) => document.querySelector(s), $$ = (s) => document.querySelectorAll(s);
@@ -399,16 +399,9 @@ function focusKey(a) {
   const d = [...a.attributes].filter((x) => x.name.startsWith('data-') && x.name !== 'data-name').map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
   return d && `#${view} ${d}`;
 }
-// The garden reaches from the top of the window to just under the first panel of the dashboard
-const garden = eruGarden($('#garden'), () => $$('.title h1, .title .btn, .now .say > *, .now .first, .now .bed'));
-function meadow() {
-  const now = $('#dash.on .now'), box = $('#garden');
-  box.hidden = !now; document.body.classList.toggle('sunny', !!now);
-  if (!now) return;
-  let y = now.offsetHeight + 24; for (let e = now; e; e = e.offsetParent) y += e.offsetTop;
-  box.style.height = y + 'px'; garden();
-}
-new ResizeObserver(meadow).observe($('main'));
+// The turning tiles lie behind the whole dashboard. Panels stand in front of them
+const layTiles = eruTiles($('#tiles'), () => $$('.title h1, .title .btn, .now .say > *, .now .first ol, .now .bed'), { ink: 'app' });
+function floor() { const on = !!$('#dash.on .now'); $('#tiles').hidden = !on; document.body.classList.toggle('tiled', on); layTiles(); }
 function draw() {
   const back = focusKey(document.activeElement);
   stale = false;
@@ -417,7 +410,7 @@ function draw() {
   $('#me').textContent = [...(state.name || 'e')][0].toUpperCase();
   $('#report').hidden = !state.counts.pages || ['setup', 'search', 'agents'].includes(view);
   ({ dash: drawDash, review: drawReview, agents: drawAgents, setup: drawSetup, search: () => {} })[view]();
-  flow(); meadow();
+  flow(); floor();
   if (back && document.activeElement === document.body) $(back)?.focus({ preventScroll: true });
 }
 // Look again in a while, as long as this screen stays open.

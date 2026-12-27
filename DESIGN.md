@@ -16,15 +16,18 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 - **Big, readable lists.** The three reasons and the three steps were made 1.5 and 2.5 times larger at the owner's request.
 - Compatible apps in two rows: note apps on top, AI apps below, the best known first.
 
-- **The garden behind the whole website and the top of the dashboard** (`site/garden.js`). Chosen by the owner in Dec 2026 over a dotted notebook,
-  a sky and a night scene. It answers the cursor: flowers come up, grass leans away, butterflies follow. It never covers words.
+- **Turning tiles behind the whole website and the dashboard** (`site/tiles.js`). Chosen by the owner in Dec 2026 out of fourteen ideas.
+  Faint curved lines cover the page; tiles the cursor crosses turn a quarter and light up. It never covers words.
+- A background is one piece: it runs through every section without starting over.
 
 - **Three things, done exceptionally well** (Dec 2026): reading handwriting right, finding the right page, and reviewing what you're shaky on.
   A new tool in the app has to make one of them better.
 
 ## Turned down
+- The garden behind the website and the dashboard (flowers, grass, butterflies): it started over in every section. Flowers, pots and grass
+  stay where they were before it, such as the plants and the connect scene, and don't spread further.
 - The Lessons and Progress screens, study time, weekly goals, streaks and chat counts. eru sees when notes change, not how long someone studied.
-- Flat photo tiles behind the notes window at the top of the website. The garden took their place.
+- Flat photo tiles behind the notes window at the top of the website.
 - Explaining text around the connect scene: the title, the scene and the button are enough.
 - The big "For homework", "For exam week" line that crossed itself out between two sections: it interrupted the page and added nothing.
   Every section has to earn its place.
@@ -36,5 +39,5 @@ or turned down. When a skill or a "best practice" disagrees with this file, this
 ## Keep
 - Website: white and warm paper backgrounds, eru blue `#1a4bd0`, sky `#9dbcff`, ink `#22252d`; Besley for titles, Instrument Sans for text,
   Caveat for handwriting. Pill buttons. Photo-like blue landscapes behind the product windows.
-- App: light grey page, white panels, one blue gradient, black pills, Inter, pixel pictures, the green garden.
+- App: light grey page, white panels, one blue gradient, black pills, Inter, pixel pictures, the turning tiles behind the dashboard.
 - Words: short and plain, sentence case, no hype. No invented reviews, users or numbers. No small headline above a title.
