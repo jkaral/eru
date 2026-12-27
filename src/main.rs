@@ -22,6 +22,7 @@ mod review;
 mod server;
 mod setup;
 mod store;
+mod typed;
 mod ui;
 #[cfg(feature = "builtin-reader")]
 mod vlm;
