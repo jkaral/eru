@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::{history, practise};
+use crate::{history, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -529,6 +529,34 @@ impl Db {
             params![id, now],
         )?;
         Ok(true)
+    }
+
+    /// Versions before 0.9 kept the data of pictures inside typed notes. Take it out of the notes
+    /// that are here already, once. Nobody edited them, so it isn't noted as studying.
+    pub fn clean_typed(&self) -> Result<()> {
+        const DONE: &str = "typed_cleaned";
+        if self.kept(DONE)?.is_some() {
+            return Ok(());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, text FROM pages WHERE NOT handwritten AND length(text) > 200")?;
+        let mut rows = stmt.query([])?;
+        let mut cleaned = vec![];
+        while let Some(r) = rows.next()? {
+            let text: String = r.get(1)?;
+            if typed::has_data(&text) {
+                cleaned.push((r.get::<_, i64>(0)?, typed::without_data(&text)));
+            }
+        }
+        drop(rows);
+        for (id, text) in cleaned {
+            self.conn.execute(
+                "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3",
+                params![text, page_hash(&text, "", false), id],
+            )?;
+        }
+        self.keep(DONE, Some("yes"))
     }
 
     /// The text a handwritten page has now, if it still shows the same picture.
@@ -1441,6 +1469,36 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn old_picture_data_is_taken_out_once_and_is_not_studying() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let data: String = (0..4000u32)
+            .map(|i| char::from_digit(i * 7 % 36, 36).unwrap())
+            .collect();
+        let page = PageInput {
+            notebook: "Bio",
+            source_path: "/n/Bio.md",
+            page: 1,
+            text: &format!("ATP ![](data:image/png;base64,{data})"),
+            image_path: None,
+            flagged: false,
+            handwritten: false,
+            fingerprint: "",
+        };
+        db.upsert_page(&page, Utc::now())?;
+        db.clean_typed()?;
+        assert_eq!(db.read_pages("Bio", 1, 1)?[0].text, "ATP ![]()");
+        assert_eq!(db.search("atp", None, 5)?.len(), 1);
+        // Reading the file again finds nothing new.
+        let page = PageInput {
+            text: "ATP ![]()",
+            ..page
+        };
+        assert!(!db.upsert_page(&page, Utc::now())?);
+        assert_eq!(db.study_times()?.len(), 1);
+        Ok(())
     }
 
     #[test]

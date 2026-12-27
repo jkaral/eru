@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
 use crate::watch::settings_time;
-use crate::{db, embed, idle, lessons, pdfscan, render, review};
+use crate::{db, embed, idle, lessons, pdfscan, render, review, typed};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -96,7 +96,7 @@ fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
 fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let stamp = stamp(path);
     if !is_pdf(path) {
-        let text = decode(&std::fs::read(path)?);
+        let text = typed::without_data(&decode(&std::fs::read(path)?));
         return Ok(Extracted {
             path: path.to_path_buf(),
             raw: vec![RawPage {
@@ -663,6 +663,9 @@ impl<'a> Job<'a> {
         prune(self.cfg, self.db)?;
         if let Err(e) = remove_old_pictures(self.cfg, self.db) {
             warn!(error = %e, "could not remove old pictures");
+        }
+        if let Err(e) = self.db.clean_typed() {
+            warn!(error = %e, "could not clean typed notes");
         }
         if !self.reader.is_none() {
             self.db.forget_unread(&self.reader.id())?;
