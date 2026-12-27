@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::corrections::{self, CORRECTED};
 use crate::history;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -289,7 +290,8 @@ END;
 /// Is this page's handwriting still to be read, or only read by Windows' rough reader?
 /// 'image:' in front of a picture's hash is 6 letters long.
 const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
-    WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows'))";
+    WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows')
+    AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.hash = pages.hash))";
 
 /// What an AI app read in a picture is stored in `read_cache` under this and the app's name.
 const BY_AI: &str = "ai:";
@@ -376,6 +378,7 @@ impl Db {
     fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(history::SCHEMA)?;
+        conn.execute_batch(corrections::SCHEMA)?;
         // Which reader read a file's handwriting. Added in 0.6.
         let has_reader: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = 'reader')",
@@ -476,7 +479,8 @@ impl Db {
                 )?;
                 return Ok(false);
             }
-            Some((id, .., last)) => {
+            Some((id, old, _, last)) => {
+                self.corrected_page_changed(&old, &hash)?;
                 let last = DateTime::parse_from_rfc3339(&last)?;
                 let came_back = at.signed_duration_since(last).num_hours() >= SAME_SITTING_HOURS;
                 self.conn.execute(
@@ -748,7 +752,10 @@ impl Db {
             params![BY_AI],
         )?;
         tx.execute(
-            &format!("UPDATE pages SET text = '' WHERE {}", Self::AI_READ),
+            &format!(
+                "UPDATE pages SET text = '' WHERE {} AND NOT {CORRECTED}",
+                Self::AI_READ
+            ),
             params![BY_AI],
         )?;
         tx.execute(

@@ -349,6 +349,9 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/always-on") => set_always_on(body),
         ("POST", "/api/readings/forget") => forget_readings(),
         ("POST", "/api/opened") => opened(body),
+        ("GET", "/api/page") => page(&param(query, "path")),
+        ("POST", "/api/page/correct") => correct(body),
+        ("POST", "/api/page/undo") => undo_correction(body),
         ("POST", "/api/reviewed") => mark_reviewed(body),
         ("POST", "/api/name") => set_name(body),
         ("POST", "/api/plan") => set_plan(body),
@@ -589,6 +592,32 @@ fn opened(body: &str) -> Result<Value> {
     let arg: PathArg = serde_json::from_str(body)?;
     Db::open(&config()?.db_path())?.ask_for_picture(&arg.path)?;
     Ok(json!({ "ok": true }))
+}
+
+/// What eru read on a page, to correct it next to its picture.
+fn page(path: &str) -> Result<Value> {
+    Ok(json!({ "reading": Db::open(&config()?.db_path())?.reading(path)? }))
+}
+
+#[derive(Deserialize)]
+struct Correction {
+    path: String,
+    picture: String,
+    text: String,
+}
+
+fn correct(body: &str) -> Result<Value> {
+    let c: Correction = serde_json::from_str(body)?;
+    let (text, db) = (c.text.trim(), Db::open(&config()?.db_path())?);
+    db.correct(&c.path, &c.picture, text, ingest::is_flagged(text))?;
+    Ok(json!({ "reading": db.reading(&c.path)? }))
+}
+
+fn undo_correction(body: &str) -> Result<Value> {
+    let arg: PathArg = serde_json::from_str(body)?;
+    let db = Db::open(&config()?.db_path())?;
+    db.undo_correction(&arg.path, &ingest::is_flagged)?;
+    Ok(json!({ "reading": db.reading(&arg.path)? }))
 }
 
 fn edit_folders(body: &str, add: bool) -> Result<Value> {

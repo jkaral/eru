@@ -701,6 +701,11 @@ fn keep_reading(
             a.page
         )));
     };
+    if db.is_corrected(&p.hash)? {
+        return Ok(Err(
+            "The user corrected this page themselves, so its text stays as it is.".into(),
+        ));
+    }
     let length = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count();
     if text.is_empty() || text.chars().count() > LONGEST_READING {
         return Ok(Err(format!(
@@ -981,6 +986,12 @@ mod tests {
         assert_eq!(db.ai_readings()?, 0);
         assert!(save(id, &whole).is_ok());
         assert_eq!(db.read_pages("bio", 1, 1)?[0].text, whole.trim());
+
+        // What the user typed themselves counts for more.
+        let page = db.reading("1.png")?.unwrap();
+        db.correct("1.png", &page.picture, "Cells, tissue", false)?;
+        assert!(save(id, &whole).is_err());
+        assert_eq!(db.read_pages("bio", 1, 1)?[0].text, "Cells, tissue");
         Ok(())
     }
 

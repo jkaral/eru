@@ -98,10 +98,61 @@ async function everyScreen(browser) {
   }
 }
 
+// A PDF of one page with writing on it: a few strokes, as a note app saves them.
+function handwriting() {
+  const strokes = '3 w 1 0 0 1 60 700 cm ' + Array.from({ length: 40 }, (_, i) => `${i * 11} ${(i * 37) % 30} m ${i * 11 + 8} ${(i * 53) % 34} l S`).join(' ');
+  const parts = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Contents 4 0 R >>', `<< /Length ${strokes.length} >>\nstream\n${strokes}\nendstream`];
+  let pdf = '%PDF-1.5\n';
+  const places = parts.map((p, i) => { const at = pdf.length; pdf += `${i + 1} 0 obj\n${p}\nendobj\n`; return at; });
+  const table = pdf.length;
+  return pdf + `xref\n0 5\n0000000000 65535 f \n${places.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+}
+
+async function correcting(browser) {
+  const home = await run({ 'BIO 110/Cells.pdf': handwriting() }, true);
+  const page = await open(browser, home, 'correcting', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.handwritten === 1);
+  await page.reload();
+  const text = page.locator('#says textarea'), says = (words) => page.locator('#saysDone', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`correcting: it never said “${words}”`));
+  const see = async () => { await page.locator('#bookRows [data-img]').click(); await text.waitFor(); };
+  const shut = () => page.locator('#photo .round').click();
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('#books summary').click();
+  await see();
+  await text.fill('The mitochondna[?] make ATP');
+  await page.locator('#fix').click();
+  await says('Saved');
+  // The unsure word is selected with its mark, so that typing replaces both.
+  await page.locator('#unsure').click();
+  await page.keyboard.type('mitochondria');
+  // What isn't saved yet is still there when the page is opened again.
+  await shut();
+  await see();
+  if (await text.inputValue() !== 'The mitochondria make ATP') problem(`correcting: the page says “${await text.inputValue()}”`);
+  await page.locator('#fix').click();
+  await says('Saved');
+  for (const [width, height] of [[1200, 800], [700, 800], [390, 700]]) {
+    await page.setViewportSize({ width, height });
+    await fits(page, `correcting at ${width}`);
+    const over = await page.evaluate(() => { const d = document.querySelector('#photo'); return d.scrollWidth - d.clientWidth; });
+    if (over > 1) problem(`correcting at ${width}: ${over} pixels wider than its box`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await shut();
+  const found = async (words) => { await page.locator('#q').fill(''); await page.locator('#q').fill(words); return page.locator('#search .hit').waitFor({ timeout: 5000 }).then(() => true, () => false); };
+  if (!await found('mitochondria')) problem("correcting: search doesn't find the corrected word");
+  await page.locator('#search [data-img]').click();
+  await page.locator('#unfix').click();
+  await says('This is what eru read');
+  if (await text.inputValue() !== '') problem('correcting: going back to eru’s reading kept the correction');
+}
+
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser)]);
+    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
