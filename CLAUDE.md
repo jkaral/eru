@@ -15,7 +15,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 
 - `eru` (no args) / `eru ui`: local web window at 127.0.0.1 (first-run questions, dashboard, review, AI apps, settings with the notebook list, search)
 - `eru setup`: terminal setup; `eru index`, `eru watch`, `eru serve` (MCP over stdio), `eru status`
-- `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode|gemini-cli|grok|openclaw`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
+- `eru connect|disconnect claude-desktop|chatgpt|cursor|claude-code|vscode|gemini-cli|grok|muse-code|openclaw`, `eru reader download`, `eru reader test <file>`, `eru drive login|sync`
 
 ## Code map (src/)
 
@@ -42,6 +42,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `llama.rs`: what the two models share: starting llama.cpp once, and downloads that continue where they stopped
 - `embed.rs`: search by meaning (bge-small-en-v1.5, 37 MB, optional download), mixed with keyword search. `ALIKE` was set by
   measuring: related pages score 0.58 to 0.73, unrelated ones up to 0.52
+- `finding.rs` finds formulas however they are written, notebooks by name, and words in Chinese, Japanese, Korean and Thai; `spelling.rs` finds words with a letter wrong
 - `prep.rs`: makes the built-in reader fast: crops blank paper, sizes the image, stops the model when it loops.
   Time per page grows with image tokens and output length; `eru reader test <file> --page N` measures both.
   Words the model gave less than an even chance get "[?]" behind them (`mark_unsure`), and AI apps are told what that means
