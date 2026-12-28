@@ -167,10 +167,10 @@ async function correcting(browser) {
 
 // Practising: the page stays covered until it is asked for, and how it went is saved.
 async function practising(browser) {
-  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n' }, true);
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
   const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`practising: it never said “${words}”`));
@@ -178,6 +178,16 @@ async function practising(browser) {
   await begin('BIO 110/Empty');
   await says('Nothing to practise yet');
   await page.locator('#enough').click();
+  await begin('BIO 110/Hebrew');
+  await page.locator('#look').click();
+  // Hebrew starts on the right, and a line in English on the left.
+  const starts = await page.evaluate(() => {
+    const box = document.querySelector('#round .typed'), text = box.firstChild, all = box.getBoundingClientRect(), pad = parseFloat(getComputedStyle(box).paddingLeft);
+    const at = (words) => { const r = document.createRange(), i = text.data.indexOf(words); r.setStart(text, i); r.setEnd(text, i + words.length); return r.getBoundingClientRect(); };
+    return Math.abs(at('התא הוא').right - all.right + pad) < 20 && Math.abs(at('The cell').left - all.left - pad) < 3;
+  });
+  if (!starts) problem('practising: Hebrew and English start on the wrong side');
+  await page.locator('#practise [aria-label=Close]').click();
   await begin('BIO 110/Cells');
   await says('What do you remember');
   if ((await page.locator('#round').innerText()).includes('ATP')) problem('practising: the answer shows before it is asked for');

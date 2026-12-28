@@ -160,7 +160,7 @@
   .bed { flex: none; display: flex; flex-direction: column; align-items: center; } .bed small { margin-top: 12px; padding: 1px 10px; background: var(--shade); font-size: 15px; font-weight: 600; white-space: nowrap; }
   .cover { position: relative; width: 170px; height: 224px; overflow: hidden; color: var(--text); box-shadow: 9px 9px 0 var(--shade); transition: rotate .5s var(--spring), translate .5s var(--spring); } .garden:not(.now) .cover { width: 136px; height: 188px; } @media (hover: hover) { .bed:hover .cover { rotate: 0deg; translate: 0 -5px; } }
   /* The name stands on its own strip, in the colour the cover isn't */
-  .cover { display: flex; flex-direction: column; } .cover > span { flex: 1; min-height: 0; overflow: hidden; } .cover b { flex: none; padding: 9px 12px 10px; background: var(--blue); color: #fff; font-size: 16px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .cover.k1 b, .cover.k2 b { background: #fff; color: var(--text); } .garden:not(.now) .cover b { font-size: 14.5px; } .cover.long b, .garden:not(.now) .cover.long b { font-size: 12.5px; padding-inline: 8px; }
+  .cover { display: flex; flex-direction: column; } .cover > span { flex: 1; min-height: 0; overflow: hidden; } .cover b { flex: none; padding: 9px 12px 10px; background: var(--blue); color: #fff; font-size: 16px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; } .cover b span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .cover.k1 b, .cover.k2 b { background: #fff; color: var(--text); } .garden:not(.now) .cover b { font-size: 14.5px; } .cover.long b, .garden:not(.now) .cover.long b { font-size: 12.5px; padding-inline: 8px; }
   .spine { display: block; width: 40px; height: 40px; margin: auto; overflow: hidden; }
   .first { display: flex; align-items: flex-end; gap: 40px; } .first ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; font-size: 18px; } .first li { display: flex; align-items: center; gap: 12px; } .first li i, .first li .i { width: 18px; height: 18px; flex: none; } .first li i { border: 2px solid #fff; } .first .cur { font-weight: 700; } .first .cur i { background: #fff; }
   /* The first steps: the e stands up a piece further with each one */
@@ -215,6 +215,8 @@
   /* Practising: a page that stays covered until you said what you remember */
   #practise h3 { font-size: 26px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; outline: 0; } #practise .said { margin-top: 10px; }
   #practise img { display: block; max-width: 100%; max-height: 50vh; margin: 18px auto 0; } #practise .typed { margin-top: 18px; padding: 18px; max-height: 46vh; overflow: auto; background: var(--soft); font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* Arabic and Hebrew notes start on the right, line by line. */
+  .hit p, #practise h3, #practise .ans, #practise .typed, #says textarea { unicode-bidi: plaintext; text-align: start; }
   #practise .ans { font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; } #round { margin-top: 18px; }
   @media (max-width: 960px) { #photo .sheet { flex-direction: column; } #photo .sheet:has(#says:not([hidden])) img { max-width: 100%; max-height: 42vh; align-self: center; } #says { width: auto; padding: 0 4px 4px; } }
 
@@ -644,7 +646,7 @@ function mix() {
 }
 const inkOf = (i) => (stats.review.areas.length > 1 && i.area in inks ? inks[i.area] : wants(i.notebook ? short(i.notebook) : i.name));
 const swatch = (n, more = '') => `<canvas class="blocks" data-n="${n}" ${more} aria-hidden="true"></canvas>`;
-const cover = (name, n) => `<div class="cover k${skin(n)} ${/\S{13}/.test(name) ? 'long' : ''}" title="${esc(name)}"><span>${swatch(n)}</span><b>${esc(name)}</b></div>`;
+const cover = (name, n) => `<div class="cover k${skin(n)} ${/\S{13}/.test(name) ? 'long' : ''}" title="${esc(name)}"><span>${swatch(n)}</span><b><span>${esc(name)}</span></b></div>`;
 const spine = (n) => `<i class="spine">${swatch(n)}</i>`;
 
 // ---- Dashboard ----
