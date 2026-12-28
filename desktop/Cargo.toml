@@ -13,6 +13,8 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Tauri writes code with it for the settings of the updater, which only builds that can update have.
+serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"

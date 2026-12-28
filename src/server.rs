@@ -64,6 +64,9 @@ pub struct ReadArgs {
     pub first_page: Option<i64>,
     /// Last page to read (default: as far as fits).
     pub last_page: Option<i64>,
+    /// Where to read on in a first_page that is too long for one answer: the next_part of the
+    /// last answer, or the part that search_notes names.
+    pub part: Option<usize>,
     /// Also return pictures of the pages (at most 3), to see diagrams, formulas and handwriting.
     /// Pages whose handwriting isn't read properly yet (no text, or rough_text) come with their
     /// picture anyway, unless this is false.
@@ -157,6 +160,40 @@ pub struct ReadingArgs {
 pub struct TopicArgs {
     /// What it should be about, e.g. "red-black trees". Leave empty to let your notes decide.
     pub topic: Option<String>,
+}
+
+/// A page in pieces that fit in one answer, cut at the end of a line where that is possible.
+fn parts(text: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some((end, _)) = rest.char_indices().nth(MAX_TEXT) {
+        let full = &rest[..end];
+        let line = full.rfind('\n').or_else(|| full.rfind(' '));
+        let (part, later) = rest.split_at(line.map_or(end, |at| at + 1));
+        out.push(part);
+        rest = later;
+    }
+    out.push(rest);
+    out
+}
+
+/// Which part of a long page an excerpt is from. None for a page that fits in one answer.
+fn part_with(text: &str, excerpt: &str) -> Option<usize> {
+    let parts = parts(text);
+    if parts.len() == 1 {
+        return None;
+    }
+    // The found words stand between stars, and dots show that the text goes on.
+    let excerpt = excerpt.trim_matches([' ', '…']).replace("**", "");
+    let at = text.replace("**", "").find(&excerpt)?;
+    let mut end = 0;
+    parts
+        .iter()
+        .position(|p| {
+            end += p.replace("**", "").len();
+            at < end
+        })
+        .map(|i| i + 1)
 }
 
 /// Comes with a picture whose page has no good text yet.
@@ -320,14 +357,19 @@ impl Eru {
                 .map_err(internal)?,
             _ => None,
         };
+        let mut list = vec![];
+        for h in &hits {
+            let mut hit = json!({ "notebook": h.notebook, "page": h.page, "excerpt": h.snippet,
+                                  "handwritten": h.handwritten });
+            let pages = db
+                .read_pages(&h.notebook, h.page, h.page)
+                .map_err(internal)?;
+            if let Some(part) = pages.iter().find_map(|p| part_with(&p.text, &h.snippet)) {
+                hit["part"] = part.into();
+            }
+            list.push(hit);
+        }
         drop(db);
-        let mut list: Vec<Value> = hits
-            .iter()
-            .map(|h| {
-                json!({ "notebook": h.notebook, "page": h.page, "excerpt": h.snippet,
-                        "handwritten": h.handwritten })
-            })
-            .collect();
         let with_picture = a.include_image.unwrap_or(hits[0].handwritten);
         if let Some(id) = rough.filter(|_| with_picture) {
             list[0]["picture"] = id.into();
@@ -342,8 +384,9 @@ impl Eru {
 
     #[tool(
         description = "Read the full text of pages in one of the user's notebooks, in order. Use \
-        it after search_notes, or to go through a whole lesson. Long notebooks come in parts: \
-        next_page says where to go on.",
+        it after search_notes, or to go through a whole lesson. Long notebooks don't fit in one \
+        answer: next_page says where to go on. When a single page is too long, next_part does, \
+        for the same page.",
         annotations(title = "Read notes", read_only_hint = true, open_world_hint = false)
     )]
     async fn read_notes(
@@ -392,13 +435,22 @@ impl Eru {
         let next = pages.get(fit).map(|p| p.page);
         pages.truncate(fit);
         // A single page can be a whole long document.
-        let cut = pages[0].text.chars().count() > MAX_TEXT;
-        if cut {
-            pages[0].text = pages[0].text.chars().take(MAX_TEXT).collect();
+        let parts = parts(&pages[0].text);
+        let part = a.part.unwrap_or(1).max(1);
+        let Some(&text) = parts.get(part - 1) else {
+            let page = pages[0].page;
+            return Ok(problem(format!(
+                "Page {page} of {notebook} ends with part {}.",
+                parts.len()
+            )));
+        };
+        let (count, next_part) = (parts.len(), (part < parts.len()).then_some(part + 1));
+        if count > 1 {
+            pages[0].text = text.to_string();
         }
-        let note = if cut {
+        let note = if next_part.is_some() {
             Some(
-                "This page is very long and was cut off. Use search_notes with this notebook to find later parts.",
+                "This page is too long for one answer. Read on with the same first_page and part set to next_part.",
             )
         } else if pages.iter().any(|p| p.rough_text) {
             Some(
@@ -431,7 +483,7 @@ impl Eru {
         }
         let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
         let mut content = vec![ContentBlock::json(json!({
-            "notebook": notebook, "pages": pages, "next_page": next,
+            "notebook": notebook, "pages": pages, "next_part": next_part, "next_page": next,
             "note": note,
         }))?];
         content.extend(pictures(&paths));

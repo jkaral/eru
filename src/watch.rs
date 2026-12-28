@@ -6,7 +6,8 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
-use notify::{RecursiveMode, Watcher};
+use notify::event::ModifyKind;
+use notify::{EventKind, RecursiveMode, Watcher};
 use tracing::{info, warn};
 
 use crate::config::Config;
@@ -144,7 +145,15 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
             scanned = std::time::Instant::now();
         }
         match rx.recv_timeout(SETTLE) {
-            Ok(Ok(event)) => pending.extend(event.paths),
+            Ok(Ok(event)) => {
+                // Windows also reports a folder when something in it changes. The file itself is
+                // reported too, so a folder only counts when it is new or has another name.
+                let moved = event.kind.is_create()
+                    || event.kind.is_remove()
+                    || matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
+                let paths = event.paths.into_iter();
+                pending.extend(paths.filter(|p| moved || !p.is_dir()));
+            }
             Ok(Err(e)) => warn!(error = %e, "watch error"),
             Err(mpsc::RecvTimeoutError::Timeout) if !pending.is_empty() => {
                 ingest::index_files(cfg, &db, &reader, settings, pending.drain())?;
