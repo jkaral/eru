@@ -8,14 +8,6 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 const clamp = (n) => Math.max(0, Math.min(1, n));
 document.documentElement.classList.add('js');
 
-// Scroll: the bar turns to glass once the page moves
-const hero = $('#top');
-let queued = false;
-function onScroll() { queued = false; $('#nav').classList.toggle('stuck', scrollY > 24); }
-const soon = () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } };
-addEventListener('scroll', soon, { passive: true });
-addEventListener('resize', soon);
-
 // The two rows of logos: repeat each until it is wider than the screen, then let it run
 if (!still.matches) $$('.belt').forEach((b) => {
   const one = b.firstElementChild;
@@ -29,11 +21,8 @@ function setOs(os, focus) {
   radios.forEach((b, i) => { const on = b.dataset.os === os; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; if (on) { seg.style.setProperty('--i', i); if (focus) b.focus(); } });
   $$('[data-for]').forEach((el) => el.classList.toggle('on', el.dataset.for === os));
 }
-// The big buttons name this computer. They fetch the file and go to the steps, so nobody is left with only a download
-const NAMES = { win: 'Windows', mac: 'Mac', linux: 'Linux' };
+// The big buttons fetch the file for this computer and go to the steps, so nobody is left with only a download
 function offer(os) {
-  $$('[data-os-name]').forEach((e) => { e.textContent = `for ${NAMES[os]}`; });
-  $('[data-others]').textContent = Object.keys(NAMES).filter((n) => n !== os).map((n) => NAMES[n]).join(' and ');
   $$('[data-get]').forEach((a) => { a.href = $(`[data-for=${os}] [data-dl]`).href; a.onclick = () => { setOs(os); $('#download').scrollIntoView(); }; });
 }
 radios.forEach((b, i) => {
@@ -68,7 +57,7 @@ function track() {
 }
 boxes.forEach((b) => (b.onclick = () => { done.has(b.id) ? done.delete(b.id) : done.add(b.id); track(); }));
 
-setOs($('[aria-checked=true]', seg).dataset.os); track(); onScroll();
+setOs($('[aria-checked=true]', seg).dataset.os); track();
 
 // Questions to try. eru opens the page and marks the place; the answer appears a few letters at a time; with less motion it's simply there
 const asks = $$('#qs button');
@@ -94,14 +83,14 @@ asks.forEach((b) => (b.onclick = () => {
 
 // ---- The blocks ----
 Blocks.logo($('.brand svg'));
-// The cell stands where the page keeps a place for it, so it never gets under the words
+// The brain stands where the page keeps a place for it, so it never gets under the words
 const place = (el, canvas, px) => { const a = el.getBoundingClientRect(), b = canvas.getBoundingClientRect(); return [(a.left - b.left) / px, (a.top - b.top) / px, a.width / px, a.height / px]; };
-const roof = $('canvas', hero), small = () => innerWidth <= 1180;
+const hero = $('#top'), roof = $('canvas', hero), small = () => innerWidth <= 1180;
 const grounds = [
-  [hero, Blocks.field(roof, { rise: true, cell: () => (small() ? Math.min(9, (innerWidth - 32) / 63) : 10), paint(c, w, h, px) { const [x, y, a, b] = place($('.cell'), roof, px); Blocks.cell(c, Math.round(x + (small() ? (a - 61) / 2 : 0)), Math.round(y + (b - 39) / 2)); } })],
+  [hero, Blocks.field(roof, { rise: true, cell: () => Math.min(small() ? 9 : 10, $('.brain').clientWidth / 60), paint(c, w, h, px, inks) { const [x, y, a, b] = place($('.brain'), roof, px); Blocks.brain(c, inks, Math.round(x + (a - 58) / 2), Math.round(y + (b - 41) / 2)); } })],
   [$('.patch .ground'), Blocks.field($('.patch canvas'), { cell: () => 11, paint: (c) => Blocks.stamp(c, 'e', 4, 5) })],
   // One letter on each side of the title, as big as the space beside it allows
-  [$('.end'), Blocks.field($('.end canvas'), { wave: true, cell: () => (small() ? 7 : Math.min(10, (innerWidth / 2 - 265) / 38)), paint(c, w, h, px) { if (small()) return; const side = w / 2 - 265 / px, x = Math.round((side - 34) / 2); for (const left of [x, Math.round(w - side) + x]) Blocks.stamp(c, 'e', left, Math.round(h / 2) - 15, 2); } })],
+  [$('.end'), Blocks.field($('.end canvas'), { wave: true, cell: () => (small() ? 7 : Math.min(10, (innerWidth / 2 - 315) / 38)), paint(c, w, h, px) { if (small()) return; const side = w / 2 - 315 / px, x = Math.round((side - 34) / 2); for (const left of [x, Math.round(w - side) + x]) Blocks.stamp(c, 'e', left, Math.round(h / 2) - 15, 2); } })],
 ];
 // A press drops a wave where it lands
 grounds.forEach(([part, field]) => field && part.addEventListener('pointerdown', (e) => { const b = $('canvas', part).getBoundingClientRect(); field.drop(e.clientX - b.left, e.clientY - b.top); }));

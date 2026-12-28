@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://jkaral.github.io/eru/img/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The words Stop letting your agents guess the material, next to a cell from a biology notebook built out of blue blocks">
+<meta property="og:image:alt" content="The words Stop letting your agents guess the material, next to a brain built out of colourful blocks">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://jkaral.github.io/eru/">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
@@ -30,20 +30,20 @@
   <symbol id="px-pe" viewBox="0 0 16 16"><path fill="currentColor" d="M7 1h6v1h-6zM6 2h8v1h-8zM4 3h11v1h-11zM3 4h6v1h-6zM11 4h5v1h-5zM2 5h5v1h-5zM13 5h3v1h-3zM2 6h4v1h-4zM13 6h3v1h-3zM1 7h4v1h-4zM13 7h3v1h-3zM1 8h15v1h-15zM1 9h15v1h-15zM0 10h15v1h-15zM0 11h4v1h-4zM12 11h1v1h-1zM0 12h4v1h-4zM10 12h4v1h-4zM1 13h13v1h-13zM1 14h11v1h-11zM3 15h7v1h-7z"/></symbol>
 </svg>
 
-<header class="nav clear" id="nav"><div>
+<header class="nav dim" id="nav"><div>
   <a class="brand" href="#top" aria-label="eru, back to top"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg><b>eru</b></a>
   <nav aria-label="Main"><a href="#what">What it does</a><a href="#ask">Ask</a><a href="#questions">Questions</a></nav>
   <a class="pill" href="#download">Download</a>
 </div></header>
 
 <main id="main">
-<!-- blocks.js builds the ground and the cell. .cell only keeps its place -->
+<!-- blocks.js builds the ground and the brain. .brain only keeps its place -->
 <section class="hero ground" id="top"><canvas aria-hidden="true"></canvas>
   <div class="wrap">
     <h1>Stop letting your agents guess the material.</h1>
     <p class="lead">eru reads your class notes on your own computer and gives your AI apps everything you wrote, ready when you ask.</p>
-    <p class="cta"><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a><a class="more" href="#download" data-others>Windows, Mac and Linux</a></p>
-    <div class="cell"></div>
+    <p class="cta"><a class="pill big" data-get href="#download">Get eru</a><small>Supports Mac, Windows and Linux</small></p>
+    <div class="brain"></div>
     <figure class="win"><div aria-hidden="true"><i></i><i></i><i></i><span>eru</span></div><picture><source media="(max-width: 700px)" srcset="img/app-phone.webp" width="780" height="1120"><img src="img/app.webp" width="2080" height="1440" alt="The eru window: which notebook to open next, all your notebooks, and what your AI apps looked up in them" fetchpriority="high"></picture></figure>
   </div>
 </section>
@@ -119,19 +119,17 @@
 <section class="faq" id="questions">
   <h2>Questions</h2>
   <div>
-    <details><summary>Is eru free?</summary><p>Yes. eru is open source under the MIT license, and you can read all of its code on <a href="https://github.com/jkaral/eru">GitHub</a>. Your AI app may have its own price.</p></details>
     <details><summary>Who can see my notes?</summary><p>eru keeps its index on your computer and never changes your files. When you ask a question, the AI app you chose receives the pages it looks up, and that app’s privacy terms apply to them. <a href="privacy.html">Read more about privacy</a></p></details>
-    <details><summary>Which note apps work?</summary><p>Any app that can save PDF, Markdown or text files to a folder. Goodnotes and Notability back up by themselves, and Obsidian and Logseq are already folders: set those up once and leave them. From Apple Notes, OneNote, Notion, Evernote, Bear, Joplin, Heptabase and Google Keep, export or print your notes to a folder eru reads, and do it again when they change. More about <a href="goodnotes-chatgpt-claude.html">Goodnotes</a> and <a href="notability-chatgpt-claude.html">Notability</a> with ChatGPT and Claude.</p></details>
-    <details><summary>Which AI apps work?</summary><p>eru connects to Claude Desktop, ChatGPT’s desktop app, Cursor, Claude Code, VS Code with GitHub Copilot, Gemini CLI, Grok Build and OpenClaw in one click. Other apps that can start a local MCP server, such as Perplexity for Mac, can use eru too, but you add it in their settings yourself. Chats in a browser or on a phone, and apps such as Microsoft Copilot and Meta Muse, can’t reach programs on your computer. There, press Create Report in eru and paste the report into the chat.</p></details>
-    <details><summary>Can I use it on my iPad?</summary><p>You write on the iPad as usual, and eru runs on your computer. The backup from your note app gets the pages across.</p></details>
-    <details><summary>Will it slow my computer down?</summary><p>eru reads handwriting while you take a break and your computer is plugged in. It stops when you come back.</p></details>
-    <details><summary>How well does it read messy handwriting?</summary><p>Neat writing works best, and it will get some words wrong. That’s why your AI app can also get a picture of the page, to check for itself. eru’s own reader is a one-time 1 GB download. A full page took one to two minutes in our tests, so eru reads in the background. Until you get it, eru uses the text recognition in Windows or macOS. That is rough on Windows, and skips diagrams on a Mac.</p></details>
-    <details><summary>Why does my computer warn me about it?</summary><p>Windows and macOS warn about any app that hasn’t paid for a signing certificate, and eru hasn’t yet. If you’d rather not run it as is, you can <a href="https://github.com/jkaral/eru#build-from-source">build it from the source code</a>.</p></details>
-    <details><summary>How do I remove it?</summary><p>Uninstall it like any other app: from Settings on Windows, by moving it to the Trash on a Mac, or with <code>sudo apt remove eru</code> on Linux. Your notes are never touched. eru’s own data stays until you <a href="privacy.html">delete its folder</a>.</p></details>
+    <details><summary>Which note apps work?</summary><p><a href="goodnotes-chatgpt-claude.html">Goodnotes</a> and <a href="notability-chatgpt-claude.html">Notability</a> back up by themselves, and Obsidian and Logseq are already folders. From Apple Notes, OneNote, Notion, Evernote, Bear, Joplin, Heptabase and Google Keep, save PDF, Markdown or text files to a folder, and again after changes.</p></details>
+    <details><summary>Which AI apps work?</summary><p>One click connects Claude Desktop, ChatGPT desktop, Cursor, Claude Code, GitHub Copilot in VS Code, Gemini CLI, Grok Build and OpenClaw. In Perplexity for Mac, you add eru yourself. For Microsoft Copilot, Meta Muse, browsers and phones, paste eru’s report.</p></details>
+    <details><summary>Can I use it on my iPad?</summary><p>You write on the iPad as usual, and eru runs on your Windows, Mac or Linux computer. Your note app’s backup brings the pages there through a cloud drive, such as Google Drive, and eru reads them.</p></details>
+    <details><summary>Will it slow my computer down?</summary><p>eru reads handwriting while you take a break and your computer is plugged in. It stops when you come back. In a hurry? Press Read handwriting now in eru, and it reads on while you work.</p></details>
+    <details><summary>How well does it read messy handwriting?</summary><p>Neat writing works best. Expect some wrong words. Your AI app can check the picture. eru’s reader, a one-time 1 GB download, took one to two minutes a page in our tests. Until then, Windows or macOS reads, less accurately.</p></details>
+    <details><summary>Why does my computer warn me about it?</summary><p>Windows and macOS warn about any app that hasn’t paid for a signing certificate, and eru hasn’t bought one yet. If you’d rather not run it as is, you can <a href="https://github.com/jkaral/eru#build-from-source">build it from the source code</a>.</p></details>
   </div>
 </section>
 
-<section class="end ground"><canvas aria-hidden="true"></canvas><div class="wrap"><h2>You already wrote it down.</h2><p><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a></p></div></section>
+<section class="end ground"><canvas aria-hidden="true"></canvas><div class="wrap"><h2><span>You wrote it down,</span> <span>now make it</span> <span>work for you</span></h2><p class="cta"><a class="pill big" data-get href="#download">Get eru</a><small>Supports Mac, Windows and Linux</small></p></div></section>
 </main>
 
 <footer><nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav></footer>

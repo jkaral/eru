@@ -32,18 +32,35 @@ const Blocks = (() => {
   };
   const dot = (c, x, y, w = 1, h = 1, ink = '#fff') => { c.fillStyle = ink; c.fillRect(x, y, w, h); };
   const stamp = (c, name, x, y, size = 1, ink) => PICTURES[name].forEach((row, j) => [...row].forEach((k, i) => { if (k === '#') dot(c, x + i * size, y + j * size, size, size, ink); }));
-  // The chloroplast from the notes on the website: 61 by 39 blocks
-  function cell(c, x, y) {
-    const oval = (X, Y, a, b, ink, edge) => { for (let j = -Math.ceil(b); j <= b + 1; j++) for (let i = -a - 1; i <= a + 1; i++) { const d = (i / a) ** 2 + (j / b) ** 2; if (edge ? Math.abs(Math.sqrt(d) - 1) < edge : d < 1) dot(c, x + X + i, y + Y + j, 1, 1, ink); } };
-    oval(30, 19, 29, 18, '#fff', .045);
-    for (const [a, b, n] of [[14, 14, 4], [29, 9, 3], [45, 16, 4], [31, 25, 2]]) { dot(c, x + a, y + b - 1, 1, n * 3, '#bbb'); for (let i = 0; i < n; i++) dot(c, x + a - 4, y + b + i * 3, 9, 2, '#bbb'); }
+  // The brain at the top of the website, seen from the side: 58 by 41 blocks. `c` gets the heights and `inks` the colours
+  const PARTS = [[8, 19, '#ff5f52'], [17, 7, '#ff9736'], [32, 4, '#ffd52e'], [47, 11, '#35d493'], [29, 17, '#ff86c0'], [44, 23, '#78d2ff'], [18, 29, '#b497ff']];
+  function brain(c, inks, x, y) {
+    const oval = (i, j, X, Y, a, b) => ((i - X) / a) ** 2 + ((j - Y) / b) ** 2;
+    const put = (i, j, high, ink, dark) => {
+      const n = parseInt(ink.slice(1), 16), v = Math.round(255 * high);
+      dot(c, x + i, y + j, 1, 1, `rgb(${v},${v},${v})`); dot(inks, x + i, y + j, 1, 1, `rgb(${[16, 8, 0].map((k) => Math.round((n >> k & 255) * (dark ? .68 : 1)))})`);
+    };
+    for (let j = 0; j < 41; j++) for (let i = 0; i < 58; i++) {
+      const a = i + .5, b = j + .5, d = Math.min(oval(a, b, 29, 16, 28, 15.5), oval(a, b, 19, 14, 17, 13), oval(a, b, 41, 15, 16.5, 13), oval(a, b, 21, 26, 14, 8));
+      if (d < 1) {
+        // The part it belongs to, with a wavy edge, and the folds that run through it
+        const u = a + Math.sin(b * .55) * 1.6, v = b + Math.sin(a * .5) * 1.6;
+        const [one, two] = PARTS.map(([X, Y, ink], k) => ({ far: Math.hypot(u - X, (v - Y) * 1.15), ink, k })).sort((p, q) => p.far - q.far);
+        const turn = one.k * 1.1 + .4, along = u * Math.cos(turn) + v * Math.sin(turn), across = -u * Math.sin(turn) + v * Math.cos(turn);
+        const edge = two.far - one.far < 1.5, fold = Math.cos((across + Math.sin(along * .5) * 1.7) * .95) > .7;
+        put(i, j, .42 + .55 * Math.sqrt(1 - d) - (edge ? .3 : fold ? .17 : 0), one.ink, edge || fold);
+      } else if (oval(a, b, 43, 32, 10.5, 6) < 1) put(i, j, .46 - (j % 2 ? .1 : 0), '#ff9736', j % 2);
+      else if (a > 28 && a < 34 + (b - 34) * .15 && b > 28) put(i, j, .3, '#ff86c0');
+    }
   }
 
   // ---- The ground ----
   // Each pixel looks along a slanted line until it meets a block, then towards the light to see if another block is in the way
   const FRAGMENT = `precision highp float;uniform vec2 R,M,G,P;uniform float C,S,A,K,W,F;uniform sampler2D T;
 float n1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float pic(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?0.:texture2D(T,(c+.5)/G).r;}
+float pic(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?0.:texture2D(T,(c+.5)/vec2(G.x,G.y*2.)).r;}
+// The colours lie under the heights in the same picture. Black is no colour: those blocks are blue
+vec3 ink(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?vec3(0):texture2D(T,(c+.5+vec2(0.,G.y))/vec2(G.x,G.y*2.)).rgb;}
 // F sends waves through the picture: its blocks go up and down, one column after the other
 float swell(vec2 c){return F*sin(c.x*.24+c.y*.09-W*2.8);}
 float H(vec2 c){float d=length(c+.5-M),q=length(c+.5-P)-A*46.;
@@ -53,14 +70,15 @@ for(int i=0;i<26;i++){float h=H(c);if(o.z+rd.z*t<=h)break;float u=(h-o.z)/rd.z;i
 vec3 q=o+rd*t,L=normalize(vec3(-.75,-.42,.62)),s=q+n*.02;vec2 e=floor(s.xy),g=sign(L.xy),a=((e+max(g,0.))-s.xy)/L.xy,b=abs(1./L.xy);float lit=1.;
 for(int i=0;i<12;i++){float u;if(a.x<a.y){u=a.x;a.x+=b.x;e.x+=g.x;}else{u=a.y;a.y+=b.y;e.y+=g.y;}if(s.z+L.z*u>8.7)break;if(s.z+L.z*u<H(e)){lit=0.;break;}}
 float l=max(dot(n,L),0.)*lit;vec3 k=mix(vec3(.012,.05,.42),vec3(.07,.19,.88),clamp(l*1.55+.16+.25*n.z,0.,1.));k=mix(k,vec3(.36,.5,1.)*(1.+swell(c)*.22),smoothstep(.1,.8,pic(c))*n.z*(.35+.65*lit)*.8*min(1.,K*1.2));
+vec3 z=ink(c);if(z.r+z.g+z.b>.02)k=mix(k,z*(n.z>.5?.62+.38*lit:n.y>.5?.42:.55),min(1.,K*1.2));
 vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec4(k,1);}`;
   const at = { x: -9999, y: -9999, when: -9999 }, living = new Set();
   addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') { at.x = e.clientX; at.y = e.clientY; at.when = performance.now(); if (!calm.matches) living.forEach((f) => f.wake()); } }, { passive: true });
 
-  // `paint(c, w, h)` draws the picture and `cell()` is the width of a block. `rise` lets the picture stand up the first time, `wave` keeps
+  // `paint(c, w, h, px, inks)` draws the picture, and on `inks` the colours of blocks that aren't blue. `cell()` is the width of a block. `rise` lets the picture stand up the first time, `wave` keeps
   // waves running through it for as long as it is on the screen.
   function field(canvas, { cell: size, paint, rise = false, wave = false }) {
-    const picture = document.createElement('canvas'), c = picture.getContext('2d', { willReadFrequently: true });
+    const picture = document.createElement('canvas'), c = picture.getContext('2d', { willReadFrequently: true }), colours = document.createElement('canvas'), inks = colours.getContext('2d'), both = document.createElement('canvas'), all = both.getContext('2d', { willReadFrequently: true });
     let gl, u, run = 0, seen = false, ready = false, born = 0, drop = null, x = -999, y = -999, soft = 0, clock = 0, last = 0, slow = 0, stuck = 0, drawn = false, w = 0, h = 0, px = 10;
     const start = () => {
       gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
@@ -106,9 +124,10 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
       w = canvas.clientWidth; h = canvas.clientHeight;
       if (!w || !h || !gl || gl.isContextLost()) return;
       px = size(); canvas.width = w; canvas.height = h;
-      picture.width = Math.ceil(w / px); picture.height = Math.ceil(h / px);
-      dot(c, 0, 0, picture.width, picture.height, '#000'); paint(c, picture.width, picture.height, px);
-      gl.viewport(0, 0, w, h); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture);
+      picture.width = colours.width = both.width = Math.ceil(w / px); picture.height = colours.height = Math.ceil(h / px); both.height = picture.height * 2;
+      dot(c, 0, 0, picture.width, picture.height, '#000'); paint(c, picture.width, picture.height, px, inks);
+      dot(all, 0, 0, both.width, both.height, '#000'); all.drawImage(picture, 0, 0); all.drawImage(colours, 0, picture.height);
+      gl.viewport(0, 0, w, h); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, both);
       ready = true;
       // Drawn right away: a canvas that changed its size is empty until then
       if (seen) { cancelAnimationFrame(run); draw(performance.now(), true); }
@@ -181,5 +200,5 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
     calm.addEventListener('change', choose); choose();
   }
 
-  return { calm, logo, PICTURES, WHITE, BLUE, DEEP, dot, stamp, cell, field, piece };
+  return { calm, logo, PICTURES, WHITE, BLUE, DEEP, dot, stamp, brain, field, piece };
 })();
