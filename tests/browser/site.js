@@ -72,6 +72,8 @@ async function waves(browser, home) {
       // The top of the home page: the blocks are there, and the cell stays clear of the words and buttons. Then try the parts people can press.
       if (file === 'index.html') {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+        // The glass bar is there before anyone scrolls
+        if (await page.locator('.nav > div').evaluate((e) => { const c = getComputedStyle(e); return c.backdropFilter === 'none' || c.boxShadow === 'none'; })) problem(`${name}: the glass bar is missing at the top`);
         if (await page.evaluate(() => [...document.querySelectorAll('.ground > canvas')].filter((c) => c.width === c.clientWidth && c.height === c.clientHeight).length) !== 3) problem(`${name}: a ground has no blocks`);
         const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.cell'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
         if (hit) problem(`${name}: the cell covers the words or the window`);

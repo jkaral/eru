@@ -13,7 +13,7 @@ and chose this one from four whole pages. The other three were a gold mosaic, a 
   Notes are shown in grey ink. Red only when something went wrong or was marked. The rainbow in the app's "e" and the logos of other apps are the only other colours.
 - **Every box with words or pictures has round corners** (the owner asked for it after seeing them square). What belongs to the ground stays square: the blocks, the title letters, the bars.
   Shadows are hard, without a soft glow.
-- **The website's bar is glossy, see-through liquid glass**, a clear pill like Apple's. The owner asked for it twice: don't tint it until it looks solid.
+- **The website's bar is glossy, see-through liquid glass**, a clear pill like Apple's. The owner asked for it twice: don't tint it until it looks solid. It is there from the start and never appears while scrolling.
 - Buttons are white on blue and blue on white, and there is one kind of main button on a screen.
 - **Jersey 25 for titles**, a rounder pixel font, best in steps of 20.48px so its pixels stay square. Schibsted Grotesk for everything people read. Handwriting only on a page of notes.
 - **The website leads to the download**: a claim, a button that names the visitor's computer, the real window right below, three short promises, what it does, try it, the button again.

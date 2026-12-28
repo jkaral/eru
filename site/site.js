@@ -8,14 +8,6 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 const clamp = (n) => Math.max(0, Math.min(1, n));
 document.documentElement.classList.add('js');
 
-// Scroll: the bar turns to glass once the page moves
-const hero = $('#top');
-let queued = false;
-function onScroll() { queued = false; $('#nav').classList.toggle('stuck', scrollY > 24); }
-const soon = () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } };
-addEventListener('scroll', soon, { passive: true });
-addEventListener('resize', soon);
-
 // The two rows of logos: repeat each until it is wider than the screen, then let it run
 if (!still.matches) $$('.belt').forEach((b) => {
   const one = b.firstElementChild;
@@ -65,7 +57,7 @@ function track() {
 }
 boxes.forEach((b) => (b.onclick = () => { done.has(b.id) ? done.delete(b.id) : done.add(b.id); track(); }));
 
-setOs($('[aria-checked=true]', seg).dataset.os); track(); onScroll();
+setOs($('[aria-checked=true]', seg).dataset.os); track();
 
 // Questions to try. eru opens the page and marks the place; the answer appears a few letters at a time; with less motion it's simply there
 const asks = $$('#qs button');
@@ -93,7 +85,7 @@ asks.forEach((b) => (b.onclick = () => {
 Blocks.logo($('.brand svg'));
 // The cell stands where the page keeps a place for it, so it never gets under the words
 const place = (el, canvas, px) => { const a = el.getBoundingClientRect(), b = canvas.getBoundingClientRect(); return [(a.left - b.left) / px, (a.top - b.top) / px, a.width / px, a.height / px]; };
-const roof = $('canvas', hero), small = () => innerWidth <= 1180;
+const hero = $('#top'), roof = $('canvas', hero), small = () => innerWidth <= 1180;
 const grounds = [
   [hero, Blocks.field(roof, { rise: true, cell: () => (small() ? Math.min(9, (innerWidth - 32) / 63) : 10), paint(c, w, h, px) { const [x, y, a, b] = place($('.cell'), roof, px); Blocks.cell(c, Math.round(x + (small() ? (a - 61) / 2 : 0)), Math.round(y + (b - 39) / 2)); } })],
   [$('.patch .ground'), Blocks.field($('.patch canvas'), { cell: () => 11, paint: (c) => Blocks.stamp(c, 'e', 4, 5) })],
