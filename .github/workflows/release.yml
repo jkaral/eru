@@ -182,7 +182,10 @@ jobs:
           if [ "$RUNNER_OS" != Linux ]; then
             updates=$(update/settings.sh "$KIND" "$RUNNER_TEMP/update.key")
             updates=${updates:-'{}'}
-            if [ "$KIND" = test ]; then TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/update.key"); fi
+            if [ "$KIND" = test ]; then
+              TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/update.key")
+              export TAURI_SIGNING_PRIVATE_KEY
+            fi
           fi
           # A Mac app is updated from a packed copy of itself, not from the disk image.
           if [ "$updates" != '{}' ] && [ "$RUNNER_OS" = macOS ]; then bundles=app,dmg; fi
@@ -203,7 +206,7 @@ jobs:
             env -u TAURI_SIGNING_PRIVATE_KEY npx -y @tauri-apps/cli@2.13.1 signer sign -f "$RUNNER_TEMP/update.key" -p "" --app-version 99.0.0 "$file"
             signature=$file.sig
           fi
-          cp "$signature" ../signatures/$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]').sig
+          cp "$signature" "../signatures/$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]').sig"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os != 'Linux'
         with:

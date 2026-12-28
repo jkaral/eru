@@ -65,7 +65,7 @@ touch /Applications/eru.app/Contents/old
 open /Applications/eru.app
 find_port
 state() { curl -fsS "http://127.0.0.1:$port/api/state" | python3 -c "import json, sys; print(json.load(sys.stdin)['update'])"; }
-for _ in $(seq 20); do state | grep -q "'installs': True" && break; sleep 1; done
+for _ in $(seq 20); do [[ $(state) == *"'installs': True"* ]] && break; sleep 1; done
 before=$(pgrep -f MacOS/eru-app)
 curl -fsS -X POST "http://127.0.0.1:$port/api/update"
 for _ in $(seq 60); do
