@@ -116,7 +116,7 @@ Search handwritten and typed notes from one window.
 Read PDF, Markdown and text files from the folders you choose, without changing them.
 Use PDF backups from Goodnotes and Notability, and Obsidian vaults.
 Let AI apps that support MCP look things up in your notes.
-Connect Claude Desktop, the ChatGPT desktop app, Cursor, Claude Code, VS Code, Gemini CLI, Grok Build, Muse Code or OpenClaw with one click, and disconnect them the same way.
+Connect Claude Desktop, the ChatGPT desktop app, Cursor, Claude Code, VS Code, Gemini CLI, Grok Build or OpenClaw with one click, and disconnect them the same way.
 See what each connected app looked up in your notes.
 Give your assistant the picture of a handwritten page, so it can see your drawings.
 Read handwriting on your own computer with an optional 1 GB download.
