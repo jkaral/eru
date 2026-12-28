@@ -233,10 +233,58 @@ async function exam(browser) {
   await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after choosing another area'));
 }
 
+// Copilot and Muse can't connect to eru, so the report is copied and their site opens.
+async function pasting(browser) {
+  const notes = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`BIO 110/Lecture ${i}.md`, `# Lecture ${i}\n\n${'Why does the membrane let water through but not salt? '.repeat(5)}??\n`]));
+  const home = await run(notes, true);
+  const page = await open(browser, home, 'pasting', { viewport: { width: 1200, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  await page.context().route(/^https:\/\/(copilot\.microsoft\.com|muse\.ai)\/$/, (route) => route.fulfill({ contentType: 'text/html', body: '<title>AI</title>' }));
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 40);
+  await page.reload();
+  await page.locator('#report').click();
+  await page.locator('#paper[open]').waitFor();
+  const report = await page.locator('#text').inputValue(), whole = report.length;
+  for (const [name, most] of [['Microsoft Copilot', 4000], ['Meta Muse', Infinity]]) {
+    const [site] = await Promise.all([page.waitForEvent('popup'), page.locator('[data-site]', { hasText: name }).click()]);
+    await site.close();
+    await page.bringToFront();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    if (!copied.includes('ask me first') || !copied.includes('## Weak spots')) problem(`pasting: ${name} gets only “${copied.slice(0, 80)}”`);
+    if (copied.length > most) problem(`pasting: ${copied.length} characters are too many for ${name}`);
+    if (most === Infinity && copied.length < whole) problem(`pasting: ${name} gets only a part of the report`);
+    const shorter = (await page.locator('#pasted').innerText()).includes('shorter');
+    if (shorter !== (whole > most)) problem(`pasting: ${name} ${shorter ? 'says' : "doesn't say"} that the report is shorter`);
+  }
+  if (whole <= 4000) problem('pasting: this report is too short to try the limit');
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits(page, `the report at ${width}`);
+    const over = await page.evaluate(() => { const d = document.querySelector('#paper'); return d.scrollWidth - d.clientWidth; });
+    if (over > 1) problem(`the report at ${width}: ${over} pixels wider than its box`);
+  }
+}
+
+// With more courses than fit on the screen, the questions still have their white panel behind them.
+async function manyCourses(browser) {
+  const home = await run(Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`Course ${i + 1}/Notes.md`, `# Lecture ${i + 1}\n\nSomething to remember.\n`])), true);
+  const page = await open(browser, home, 'many courses', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 16);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#editPlan').click();
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const over = await page.evaluate(() => document.querySelector('#welcome .foot').getBoundingClientRect().bottom - document.querySelector('#welcome form').getBoundingClientRect().bottom);
+    if (over > 0) problem(`many courses at ${width}: the questions go ${Math.round(over)} pixels past their panel`);
+  }
+}
+
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser)]);
+    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

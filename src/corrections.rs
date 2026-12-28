@@ -7,7 +7,7 @@ use chrono::Utc;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use crate::db::Db;
+use crate::db::{Db, ROUGH};
 
 pub const SCHEMA: &str = r#"
 -- Both columns say what a picture is the way pages.hash does.
@@ -39,6 +39,8 @@ pub struct Reading {
     /// Stands for the picture, so that a correction never ends up on another version of the page.
     pub picture: String,
     pub corrected: bool,
+    /// No good reader has read it yet, so this is the text the note app saved.
+    pub rough: bool,
     /// What the student made of the page before they wrote more on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub earlier: Option<String>,
@@ -54,7 +56,7 @@ impl Db {
                 &format!(
                     "SELECT text, hash, {CORRECTED},
                         (SELECT text FROM corrections WHERE now_on = pages.hash
-                         ORDER BY at DESC LIMIT 1)
+                         ORDER BY at DESC LIMIT 1), {ROUGH}
                      FROM pages WHERE image_path = ?1 AND handwritten = 1 AND hash GLOB 'image:*'"
                 ),
                 params![image_path],
@@ -64,6 +66,7 @@ impl Db {
                         picture: r.get(1)?,
                         corrected: r.get(2)?,
                         earlier: r.get(3)?,
+                        rough: r.get(4)?,
                     })
                 },
             )

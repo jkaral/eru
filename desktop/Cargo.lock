@@ -875,6 +875,7 @@ dependencies = [
 name = "eru-app"
 version = "0.8.0"
 dependencies = [
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
