@@ -1,5 +1,6 @@
 //! Words in a search that are on no page: typed wrong, or written right and misread by eru.
-//! The search then also looks for the words in the notes that are spelled almost the same.
+//! The search then also looks for the words in the notes that are spelled almost the same, and
+//! "nonlinear" finds "non-linear".
 
 use std::collections::HashMap;
 
@@ -26,6 +27,14 @@ struct Missing {
 impl Db {
     /// The search, followed by words from the notes for those that are on no page.
     pub fn with_close_words(&self, query: &str) -> Result<String> {
+        let mut out = query.to_string();
+        for (first, second) in hyphened(query).take(MOST) {
+            let whole = format!("{first}{second}");
+            if whole.chars().count() >= SHORTEST && self.is_written(&whole)? {
+                out.push(' ');
+                out += &whole;
+            }
+        }
         let mut missing: Vec<Missing> = vec![];
         for word in words(query).take(MOST) {
             let letters = lower(word);
@@ -42,16 +51,30 @@ impl Db {
             }
         }
         if missing.is_empty() {
-            return Ok(query.into());
+            return Ok(out);
         }
         // For every missing word: the words like it, with how many letters differ and how often
         // they are written.
         let mut close: Vec<HashMap<Vec<char>, (usize, usize)>> =
             vec![HashMap::new(); missing.len()];
+        let mut halves: Vec<Option<(String, String)>> = vec![None; missing.len()];
         let mut pages = self.conn.prepare("SELECT text FROM pages")?;
         let mut rows = pages.query([])?;
         while let Some(row) = rows.next()? {
             let text = row.get_ref(0)?.as_str()?;
+            for (first, second) in hyphened(text) {
+                for (m, halves) in missing.iter().zip(&mut halves) {
+                    if halves.is_none()
+                        && first.len() + second.len() >= m.word.len()
+                        && lower(first)
+                            .into_iter()
+                            .chain(lower(second))
+                            .eq(m.word.iter().copied())
+                    {
+                        *halves = Some((first.into(), second.into()));
+                    }
+                }
+            }
             for word in words(text) {
                 for (m, close) in missing.iter().zip(&mut close) {
                     if !could_be(m, word) {
@@ -69,8 +92,11 @@ impl Db {
                 }
             }
         }
-        let mut out = query.to_string();
-        for close in close {
+        for (close, halves) in close.into_iter().zip(halves) {
+            if let Some((first, second)) = halves {
+                out += &format!(" {first} {second}");
+                continue;
+            }
             let Some(least) = close.values().map(|(wrong, _)| *wrong).min() else {
                 continue;
             };
@@ -100,6 +126,20 @@ impl Db {
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
+}
+
+/// Words with a hyphen in them, also when the second half is on the next line.
+fn hyphened(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.char_indices()
+        .filter(|(_, c)| matches!(c, '-' | '\u{ad}' | '\u{2010}' | '\u{2011}'))
+        .filter_map(|(at, c)| {
+            let after = &text[at + c.len_utf8()..];
+            let after = after.trim_start_matches('\r');
+            let after = after.strip_prefix('\n').unwrap_or(after);
+            let first = text[..at].rsplit(|c: char| !c.is_alphanumeric()).next()?;
+            let second = after.split(|c: char| !c.is_alphanumeric()).next()?;
+            (!first.is_empty() && !second.is_empty()).then_some((first, second))
+        })
 }
 
 fn lower(word: &str) -> Vec<char> {
@@ -183,6 +223,25 @@ mod tests {
             q("\"; DROP -- 'velocityy"),
             "\"; DROP -- 'velocityy velocity"
         );
+    }
+
+    #[test]
+    fn a_hyphen_makes_no_difference() {
+        let db = notes(&[
+            "Non-linear systems",
+            "Cooperative binding",
+            "Photo-\nsynthesis needs light",
+            "A list - of things",
+        ]);
+        let q = |q| db.with_close_words(q).unwrap();
+        assert_eq!(q("nonlinear"), "nonlinear Non linear");
+        assert_eq!(q("co-operative"), "co-operative cooperative");
+        assert_eq!(q("photosynthesis"), "photosynthesis Photo synthesis");
+        assert_eq!(q("listof"), "listof");
+        assert_eq!(q("- -a a- non-linear"), "- -a a- non-linear");
+        let nothing = Path::new("/no/search/model");
+        let first = |q| crate::embed::search(nothing, &db, q, None, 5).unwrap()[0].page;
+        assert_eq!((first("nonlinear"), first("co-operative")), (1, 2));
     }
 
     #[test]
