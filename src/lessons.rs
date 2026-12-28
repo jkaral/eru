@@ -10,6 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, PageInfo, SavedLesson};
+use crate::finding::{has_words, plain};
 
 /// Pages revised at least this many times count as weak spots.
 pub const WEAK_REVISIONS: i64 = 3;
@@ -375,18 +376,25 @@ fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
     Ok(())
 }
 
-/// Find a notebook from what someone calls it: its full name, its short name, or part of it.
+/// AI apps sometimes ask for the file.
+const ENDINGS: [&str; 6] = ["md", "markdown", "txt", "pdf", "docx", "pptx"];
+
+/// Find a notebook from what someone calls it: its full name, its short name, part of it, or its
+/// words. Accents, capitals and the ending of the file don't matter.
 pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     let all: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
     let name = name.trim();
-    let wanted = name.to_lowercase();
+    let wanted = plain(name);
+    let ending = wanted.rsplit_once('.').filter(|(_, e)| ENDINGS.contains(e));
+    let wanted = ending.map_or(wanted.as_str(), |(name, _)| name);
     if let Some(n) = all.iter().find(|n| *n == name) {
         return Ok(n.clone());
     }
-    let tests: [&dyn Fn(&str) -> bool; 3] = [
-        &|n| n.to_lowercase() == wanted,
-        &|n| short(n).to_lowercase() == wanted,
-        &|n| !wanted.is_empty() && n.to_lowercase().contains(&wanted),
+    let tests: [&dyn Fn(&str) -> bool; 4] = [
+        &|n| plain(n) == wanted,
+        &|n| plain(short(n)) == wanted,
+        &|n| !wanted.is_empty() && plain(n).contains(wanted),
+        &|n| has_words(n, wanted),
     ];
     for test in tests {
         let found: Vec<&String> = all.iter().filter(|n| test(n)).collect();

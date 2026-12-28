@@ -41,6 +41,7 @@ walkdir = "3.1.1"
 webbrowser = "1.2.8"
 onenote_parser = "2.1.1"
 typed-path = "0.12"
+unicode-normalization = "0.1.26"
 time = "0.3"
 roxmltree = "0.21.3"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
