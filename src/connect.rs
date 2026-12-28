@@ -65,6 +65,12 @@ pub const APPS: &[App] = &[
         first: "Open it once, then connect again.",
     },
     App {
+        id: "muse-code",
+        name: "Muse Code",
+        next: "Start a new Muse Code session. If it asks whether you trust the folder, say yes: it only uses eru in folders you trust.",
+        first: "Open it once, then connect again.",
+    },
+    App {
         id: "openclaw",
         name: "OpenClaw",
         next: "Start a new OpenClaw chat to use it. Everyone you let message your OpenClaw can then ask about your notes.",
@@ -83,7 +89,12 @@ enum Format {
     Toml,
     /// Grok Build's config.toml: Codex's layout, plus a list of servers that are turned off.
     Grok,
+    /// Meta's Muse Code: JSON that also has a version, and an older name for the servers.
+    Muse,
 }
+
+/// What Muse Code called its servers before. It starts no server at all when a file has both names.
+const MUSE_OLD: &str = "mcp_servers";
 
 /// Grok Build also uses the servers of Claude Code and Cursor, unless they are in this list.
 const GROK_OFF: &str = "disabled_mcp_servers";
@@ -148,6 +159,11 @@ impl Dirs {
                 let dir = env_dir("GROK_HOME").unwrap_or_else(|| self.home.join(".grok"));
                 (vec![dir.join("config.toml")], Format::Grok)
             }
+            // The same place on every system, also Windows.
+            "muse-code" => {
+                let dir = env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| self.home.join(".config"));
+                (vec![dir.join("muse").join("settings.json")], Format::Muse)
+            }
             "openclaw" => {
                 let file = env_dir("OPENCLAW_CONFIG_PATH").unwrap_or_else(|| {
                     env_dir("OPENCLAW_STATE_DIR")
@@ -201,6 +217,9 @@ impl Dirs {
                     || crate::setup::which("gemini")
             }
             "grok" => self.home.join(".grok").is_dir() || crate::setup::which("grok"),
+            "muse-code" => {
+                self.home.join(".config").join("muse").is_dir() || crate::setup::which("muse")
+            }
             "openclaw" => self.home.join(".openclaw").is_dir() || crate::setup::which("openclaw"),
             _ => false,
         }
@@ -343,6 +362,11 @@ fn command_in(file: &Path, format: Format) -> Option<Start> {
     let text = text.trim_start_matches('\u{feff}');
     let (settings, key) = match format {
         Format::Json(key) => (serde_json::from_str::<Value>(text).ok()?, key),
+        Format::Muse => {
+            let settings = serde_json::from_str::<Value>(text).ok()?;
+            let old = settings["mcpServers"].is_null();
+            (settings, if old { MUSE_OLD } else { "mcpServers" })
+        }
         Format::Toml | Format::Grok => (toml::from_str::<Value>(text).ok()?, "mcp_servers"),
     };
     let servers = key.split('.').fold(&settings, |v, name| &v[name]);
@@ -375,6 +399,7 @@ fn edit(path: &Path, format: Format, exe: Option<&str>) -> Result<()> {
         Format::Json(key) => edit_json(text, key, exe)?,
         Format::Toml => edit_toml(text, exe)?,
         Format::Grok => grok_turn_off(&edit_toml(text, exe)?, exe.is_none())?,
+        Format::Muse => edit_json(&muse_settings(text)?, "mcpServers", exe)?,
     };
     if new == text {
         return Ok(());
@@ -391,14 +416,32 @@ fn edit(path: &Path, format: Format, exe: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Muse Code's settings with the servers under the new name, as its own `muse mcp add` does it.
+fn muse_settings(text: &str) -> Result<String> {
+    let mut root = parse_json(text)?;
+    let settings = root
+        .as_object_mut()
+        .context("the settings are not a JSON object")?;
+    settings.entry("schema_version").or_insert_with(|| json!(1));
+    if !settings.contains_key("mcpServers")
+        && let Some(servers) = settings.remove(MUSE_OLD)
+    {
+        settings.insert("mcpServers".into(), servers);
+    }
+    Ok(root.to_string())
+}
+
+fn parse_json(text: &str) -> Result<Value> {
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(text).context(
+        "its settings file isn't plain JSON, so eru left it alone. Add eru by hand instead",
+    )
+}
+
 fn edit_json(text: &str, key: &str, exe: Option<&str>) -> Result<String> {
-    let mut root: Value = if text.trim().is_empty() {
-        json!({})
-    } else {
-        serde_json::from_str(text).context(
-            "its settings file isn't plain JSON, so eru left it alone. Add eru by hand instead",
-        )?
-    };
+    let mut root = parse_json(text)?;
     let mut servers = root
         .as_object_mut()
         .context("the settings are not a JSON object")?;
@@ -722,6 +765,35 @@ mod tests {
             text.starts_with("disabled_mcp_servers = [\"x\"]\n"),
             "{text}"
         );
+        Ok(())
+    }
+
+    /// Muse Code refuses every server when a file has both the old and the new name for them.
+    #[test]
+    fn adds_to_muse_code_settings_old_and_new() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("muse").join("settings.json");
+        let read =
+            || -> Result<Value> { Ok(serde_json::from_str(&std::fs::read_to_string(&path)?)?) };
+        edit(&path, Format::Muse, Some("/eru"))?;
+        let eru = json!({ "command": "/eru", "args": ["serve"] });
+        assert_eq!(
+            read()?,
+            json!({ "schema_version": 1, "mcpServers": { "eru": eru } })
+        );
+
+        let docs = json!({ "transport": "stdio", "command": "x" });
+        let old = json!({ "schema_version": 1, "mcp_servers": { "docs": docs, "eru": { "command": "/old" } } });
+        std::fs::write(&path, old.to_string())?;
+        assert_eq!(command_in(&path, Format::Muse).unwrap().0, "/old");
+        edit(&path, Format::Muse, Some("/eru"))?;
+        assert_eq!(
+            read()?,
+            json!({ "schema_version": 1, "mcpServers": { "docs": docs, "eru": eru } })
+        );
+        edit(&path, Format::Muse, None)?;
+        assert!(command_in(&path, Format::Muse).is_none());
+        assert_eq!(read()?["mcpServers"], json!({ "docs": docs }));
         Ok(())
     }
 

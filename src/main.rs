@@ -90,12 +90,12 @@ enum Command {
     Status,
     /// Register eru with an AI app.
     Connect {
-        /// claude-desktop | chatgpt | cursor | claude-code | vscode | gemini-cli | grok | openclaw
+        /// claude-desktop | chatgpt | cursor | claude-code | vscode | gemini-cli | grok | muse-code | openclaw
         app: String,
     },
     /// Remove eru from an AI app.
     Disconnect {
-        /// claude-desktop | chatgpt | cursor | claude-code | vscode | gemini-cli | grok | openclaw
+        /// claude-desktop | chatgpt | cursor | claude-code | vscode | gemini-cli | grok | muse-code | openclaw
         app: String,
     },
     /// The built-in handwriting reader.
