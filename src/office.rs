@@ -4,6 +4,7 @@
 
 mod pictures;
 mod signs;
+pub use signs::is_power;
 
 use std::collections::HashMap;
 use std::fs::File;

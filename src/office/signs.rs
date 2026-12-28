@@ -17,12 +17,15 @@ pub fn text(node: Node) -> String {
         Some((font, only_signs)) => in_font(text, font, only_signs),
         None => text.to_string(),
     };
-    // "1st" and "2e" read well without it, "x^n" doesn't.
-    let is_power = |c: char| c.is_ascii_digit() || "+-−–".contains(c);
-    let power = is_raised(style)
-        && (text.starts_with(is_power) || ["n", "m", "k", "i", "j", "x", "t"].contains(&&*text))
-        && !run.is_some_and(follows_raised);
+    let power = is_raised(style) && is_power(&text) && !run.is_some_and(follows_raised);
     if power { format!("^{text}") } else { text }
+}
+
+/// Does this mean something else when it stands above the line? "1st" and "2e" read well without a
+/// sign for it, "x^n" doesn't.
+pub fn is_power(raised: &str) -> bool {
+    raised.starts_with(|c: char| c.is_ascii_digit() || "+-−–".contains(c))
+        || ["n", "m", "k", "i", "j", "x", "t"].contains(&raised)
 }
 
 /// Word's "Insert symbol", as in `<w:sym w:font="Symbol" w:char="F061"/>`.
