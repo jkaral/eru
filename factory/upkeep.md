@@ -35,4 +35,4 @@ For improvements, look for what a student meets most often and eru does poorly. 
 - The factory doesn't wait for a pull request to be approved before it opens the next one (2026-12-26).
 - One main job a night with no size limit, a mix of bugs and noticeable improvements with bugs first, and an issue for every idea (2026-12-26).
 - Making eru work with every app students use (#43) is the first of the main jobs, but not the only focus (2026-12-26).
-- The owner merges, releases and puts the website online.
+- The owner releases and puts the website online. Pull requests merge by themselves, except the kinds listed under "Merging" in `README.md` (2026-12-28).

@@ -125,6 +125,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `main` can't be changed until `test (ubuntu-latest)`, `test (macos-latest)` and `test (windows-latest)` pass, so keep those names in `ci.yml` and never
   skip them for some files. Actions are pinned to a commit with the version behind it; Dependabot proposes newer ones once a month.
   The guide for all of this is GitHub's [effective CI](https://learn.github.com/well-architected/productivity/recommendations/effective-ci/).
+- Finished pull requests from Claude agents merge by themselves (auto-merge, squash), except the kinds that wait for the owner: see "Merging" in `factory/README.md`.
 - Releases: publishing a GitHub release (tag `vX.Y.Z`) builds, tries out and attaches downloads (`.github/workflows/release.yml`). Pull requests that touch packaging run the same steps without publishing.
   Until its downloads are attached a release counts as a pre-release, so the website keeps offering the one before it.
   If only its last step fails, `attach.yml` puts the files it built on the release.
