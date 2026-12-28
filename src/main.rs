@@ -26,6 +26,7 @@ mod render;
 mod review;
 mod server;
 mod setup;
+mod spelling;
 mod store;
 mod typed;
 mod ui;
