@@ -47,6 +47,13 @@ impl Piece {
                 add(Piece::Formula(word.into()));
             }
         }
+        // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
+        for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
+            let sides = word.split_once('^');
+            if sides.is_some_and(|(a, b)| !a.is_empty() && b.contains(char::is_alphanumeric)) {
+                add(Piece::Formula(word.into()));
+            }
+        }
         for run in query.split(|c| !without_spaces(c)) {
             // Nobody writes the question the way the page does, so every two letters count too.
             let letters: Vec<char> = run.chars().collect();
@@ -272,10 +279,14 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
                 add(at, '^');
                 next += "sup>".len();
             }
+            '−' | '–' => add(at, '-'),
             '₀'..='₉' => add(at, char::from(b'0' + (c as u32 - '₀' as u32) as u8)),
-            '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '⁺' | '⁻' => {
-                add(at, '^');
-                c.nfkd().for_each(|c| add(at, c));
+            c if is_raised(c) => {
+                if !text[..at].ends_with(is_raised) {
+                    add(at, '^');
+                }
+                c.nfkd()
+                    .for_each(|c| add(at, if c == '−' { '-' } else { c }));
             }
             c => add(at, c.to_ascii_lowercase()),
         }
@@ -283,13 +294,21 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
     }
 }
 
+/// "10²³" has two of them, and is 10^23.
+fn is_raised(c: char) -> bool {
+    matches!(c, '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '⁺' | '⁻')
+}
+
 /// Where a formula stands on its own: "co2" is in "3co2", but not in "co23" or "hco2".
 fn find_formula(text: &str, formula: &str) -> Option<(usize, usize)> {
     text.match_indices(formula)
         .map(|(at, _)| (at, at + formula.len()))
         .find(|&(from, to)| {
-            let before = text[..from].trim_end_matches(|c: char| c.is_ascii_digit());
-            // "3co2" is three of them. In "c2h6", the 2 belongs to the c.
+            let mut before = &text[..from];
+            if !formula.starts_with(|c: char| c.is_ascii_digit()) {
+                // "3co2" is three of them. In "c2h6", the 2 belongs to the c.
+                before = before.trim_end_matches(|c: char| c.is_ascii_digit());
+            }
             !before.ends_with(|c: char| c.is_alphanumeric())
                 && !text[to..].starts_with(|c: char| c.is_alphanumeric())
         })
@@ -391,6 +410,31 @@ mod tests {
             ("O2", ""),
             ("H2", ""),
             ("CO3", ""),
+        ] {
+            assert_eq!(first(&db, query), notebook, "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_a_power_however_it_is_written() {
+        let db = notes(&[
+            ("latex", r"One mole is $6.02 \times 10^{23}$ particles"),
+            ("plain", "The speed of light is 3 × 10^8 m s^−1"),
+            ("small", "Planck: 6.6 × 10⁻³⁴ J s"),
+            ("square", "The area is πr²"),
+            (
+                "table",
+                "10 people, 23 chairs, 8 tables, 34 lamps, r and 2, 110^23",
+            ),
+        ]);
+        for (query, notebook) in [
+            ("10^23", "latex"),
+            ("10²³", "latex"),
+            ("10^{23}", "latex"),
+            ("10^8", "plain"),
+            ("s^-1", "plain"),
+            ("10^-34", "small"),
+            ("πr^2", "square"),
         ] {
             assert_eq!(first(&db, query), notebook, "{query}");
         }
