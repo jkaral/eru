@@ -21,8 +21,34 @@ const server = http.createServer((req, res) => {
 const PAGES = { ...Object.fromEntries(fs.readdirSync(root).filter((f) => f.endsWith('.html') && f !== '404.html').map((f) => [f, f === 'index.html' ? '' : f])), '404.html': 'no/such/page' };
 const SCREENS = {
   computer: { viewport: { width: 1280, height: 800 } },
-  phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' },
+  wide: { viewport: { width: 1920, height: 1000 } },
+  phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
 };
+
+// Waves run through the two big letters at the end. The test turns the clock itself, so it doesn't matter how fast this computer draws.
+async function waves(browser, home) {
+  const page = await open(browser, home, 'the big letters', SCREENS.computer);
+  await page.addInitScript(() => {
+    let waiting = [], now = 0, last = 0;
+    window.requestAnimationFrame = (f) => { waiting.push([++last, f]); return last; };
+    window.cancelAnimationFrame = (id) => { waiting = waiting.filter((w) => w[0] !== id); };
+    window.turn = (ms, times = 1) => { while (times--) { now += ms; const due = waiting; waiting = []; due.forEach((w) => w[1](now)); } };
+  });
+  await page.goto(`${home}/eru/`);
+  await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.evaluate(() => new Promise((done) => new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); setTimeout(done, 100); } }).observe(document.querySelector('.end canvas'))));
+  const moves = async () => { const one = await page.locator('.end').screenshot(); await page.evaluate(() => turn(100, 6)); return !one.equals(await page.locator('.end').screenshot()); };
+  await page.evaluate(() => turn(100, 3));
+  if (!await moves()) problem('the big letters stand still');
+  await page.evaluate(() => turn(600, 8));
+  if (await moves()) problem('the big letters keep moving on a computer that is too slow for them');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => turn(100, 3)); // draws them the first time
+  if (await moves()) problem('the big letters move although motion is turned off');
+}
 
 (async () => {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
@@ -35,20 +61,25 @@ const SCREENS = {
       await page.evaluate(async () => {
         for (let y = 0; y < document.body.scrollHeight; y += innerHeight) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); }
       });
-      await page.waitForLoadState('networkidle');
+      // A busy computer can be past one before it starts to load, so go back to it.
+      await page.waitForFunction(() => { const late = [...document.images].find((i) => !i.complete && i.getClientRects().length); late?.scrollIntoView({ behavior: 'instant', block: 'center' }); return !late; }, null, { polling: 100 });
       await fits(page, name);
-      // The logo is a picture that stands still, on every page.
-      if (await page.evaluate(() => !document.querySelector('.brand svg') || document.querySelector('.brand').getAnimations({ subtree: true }).length)) problem(`${name}: the logo is missing or moves`);
+      // The logo moves on every page, but not for people who ask their computer for less motion.
+      const logo = () => page.evaluate(() => document.querySelector('.brand canvas')?.toDataURL()), first = await logo();
+      if (options.reducedMotion ? first || !await page.locator('.brand svg').isVisible() : !first) problem(`${name}: the logo is missing, or moves when it shouldn't`);
+      else if (first) await page.waitForFunction((f) => document.querySelector('.brand canvas').toDataURL() !== f, first, { timeout: 5000 }).catch(() => problem(`${name}: the logo stands still`));
       if (options.reducedMotion && await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length)) problem(`${name}: something moves although motion is turned off`);
-      // The top of the home page: the words stand on the wall, never over the books. Then try the parts people can press.
+      // The top of the home page: the blocks are there, and the cell stays clear of the words and buttons. Then try the parts people can press.
       if (file === 'index.html') {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-        await page.waitForTimeout(300);
-        const over = await page.evaluate(() => { const img = document.querySelector('.hero img').getBoundingClientRect(), title = document.querySelector('h1').getBoundingClientRect(); return innerWidth > 820 ? title.bottom > img.bottom - img.width * .285 : title.top < img.bottom; });
-        if (over) problem(`${name}: the title runs into the books`);
-        const link = page.locator('#link button').first();
-        await link.click();
-        if (await link.getAttribute('aria-pressed') !== 'true' || !(await page.textContent('#said')).includes('Claude Desktop')) problem(`${name}: Connect doesn't answer`);
+        if (await page.evaluate(() => [...document.querySelectorAll('.ground > canvas')].filter((c) => c.width === c.clientWidth && c.height === c.clientHeight).length) !== 3) problem(`${name}: a ground has no blocks`);
+        const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.cell'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
+        if (hit) problem(`${name}: the cell covers the words or the window`);
+        if (await page.evaluate(() => [...document.querySelectorAll('.bars i')].filter((i) => parseFloat(getComputedStyle(i, '::before').width) >= 60).length) !== 8) problem(`${name}: the bars are missing`);
+        await page.locator('#qs button').nth(1).click();
+        await page.waitForFunction(() => document.querySelector('.ai').textContent.endsWith('on this page.') && document.querySelectorAll('.sheet i').length === 2, null, { timeout: 5000 }).catch(() => problem(`${name}: a question gets no answer, or its place isn't marked`));
+        const get = await page.locator('.hero [data-get]').getAttribute('href');
+        if (options.isMobile ? get !== '#download' : !get.includes('/releases/latest/download/')) problem(`${name}: the first button leads to ${get}`);
         await page.locator('#seg [data-os=mac]').click();
         if (!await page.locator('a[href$="eru-macos.dmg"]').isVisible() || await page.locator('a[href$="eru-windows-setup.exe"]').isVisible()) problem(`${name}: choosing Mac doesn't show the Mac download`);
         await page.locator('#s1').click();
@@ -58,6 +89,7 @@ const SCREENS = {
       for (const link of await page.evaluate(() => [...document.querySelectorAll('a[href]:not([href^="#"])')].map((a) => a.href))) links.set(link, file);
       for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].map((a) => a.hash.slice(1)).filter((id) => id && !document.getElementById(id)))) problem(`${name}: the link #${id} goes nowhere`);
     })));
+    await waves(browser, home);
   } finally {
     await browser.close();
     server.close();

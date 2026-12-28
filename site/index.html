@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>eru</title>
 <meta name="description" content="eru reads your Goodnotes, Notability and Obsidian notes on your own computer, so the AI agents you use can look things up in them. Free for Windows, macOS and Linux.">
-<meta name="theme-color" content="#e0a07a">
-<meta property="og:title" content="Everything you wrote, ready when you ask">
+<meta name="theme-color" content="#1230e0">
+<meta property="og:title" content="Stop letting your agents guess the material">
 <meta property="og:description" content="eru reads your class notes on your own computer, so the AI agents you use can look things up in them.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jkaral.github.io/eru/">
@@ -14,57 +14,64 @@
 <meta property="og:image" content="https://jkaral.github.io/eru/img/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A shelf of cloth-bound notebooks, one for each subject, in evening light">
+<meta property="og:image:alt" content="The words Stop letting your agents guess the material, next to a cell from a biology notebook built out of blue blocks">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://jkaral.github.io/eru/">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jersey-25.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="down" viewBox="0 0 16 16"><path d="M8 2.500v10.500M3.800 9 8 13.200 12.200 9"/></symbol>
-  <symbol id="page" viewBox="0 0 16 16"><path d="M4 1.800h5l3.500 3.500v8.900H4zM9 1.800v3.500h3.500"/></symbol>
-  <symbol id="find" viewBox="0 0 16 16"><path d="M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zM10.300 10.300l3.400 3.400"/></symbol>
   <symbol id="tick" viewBox="0 0 16 16"><path d="M3 8.500l3.300 3.200L13 4.800"/></symbol>
   <symbol id="px-pe" viewBox="0 0 16 16"><path fill="currentColor" d="M7 1h6v1h-6zM6 2h8v1h-8zM4 3h11v1h-11zM3 4h6v1h-6zM11 4h5v1h-5zM2 5h5v1h-5zM13 5h3v1h-3zM2 6h4v1h-4zM13 6h3v1h-3zM1 7h4v1h-4zM13 7h3v1h-3zM1 8h15v1h-15zM1 9h15v1h-15zM0 10h15v1h-15zM0 11h4v1h-4zM12 11h1v1h-1zM0 12h4v1h-4zM10 12h4v1h-4zM1 13h13v1h-13zM1 14h11v1h-11zM3 15h7v1h-7z"/></symbol>
 </svg>
 
 <header class="nav clear" id="nav"><div>
-  <a class="brand" href="#top" aria-label="eru, back to top"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg></a>
-  <nav aria-label="Main"><a href="#why">Why eru</a><a href="#how">What it does</a><a href="#connect">Try it</a><a href="#questions">Questions</a></nav>
-  <span class="ends"><a class="pill" href="#download">Download</a></span>
+  <a class="brand" href="#top" aria-label="eru, back to top"><svg class="px" viewBox="0 0 16 16"><use href="#px-pe"/></svg><b>eru</b></a>
+  <nav aria-label="Main"><a href="#what">What it does</a><a href="#ask">Ask</a><a href="#questions">Questions</a></nav>
+  <a class="pill" href="#download">Download</a>
 </div></header>
 
 <main id="main">
-<section class="hero" id="top">
-  <img src="img/shelf.webp" srcset="img/shelf-small.webp 1280w, img/shelf.webp 2560w" sizes="(max-width: 820px) 170vw, max(100vw, 160vh)" width="2560" height="1600" alt="" fetchpriority="high">
-  <div class="say">
-    <h1>Everything you wrote, ready when you ask</h1>
-    <div>
-      <p>eru reads your handwriting on your own computer, so your AI apps can answer from what you wrote in class.</p>
-      <a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a>
-      <small>Windows, macOS and Linux. No account. Open source.</small>
-    </div>
+<!-- blocks.js builds the ground and the cell. .cell only keeps its place -->
+<section class="hero ground" id="top"><canvas aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1>Stop letting your agents guess the material.</h1>
+    <p class="lead">eru reads your class notes on your own computer and gives your AI apps everything you wrote, ready when you ask.</p>
+    <p class="cta"><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a><a class="more" href="#download" data-others>Windows, Mac and Linux</a></p>
+    <div class="cell"></div>
+    <figure class="win"><div aria-hidden="true"><i></i><i></i><i></i><span>eru</span></div><picture><source media="(max-width: 700px)" srcset="img/app-phone.webp" width="780" height="1120"><img src="img/app.webp" width="2080" height="1440" alt="The eru window: which notebook to open next, all your notebooks, and what your AI apps looked up in them" fetchpriority="high"></picture></figure>
   </div>
 </section>
 
-<section class="why" id="why">
-  <div class="two">
-    <div>
-      <h2>It read your notebook. Even the drawings</h2>
-      <div class="talk"><p class="me">Why did I write that grana are stacks?</p><div class="it"><p>In your drawing the thylakoids sit in stacks, and you wrote “stacks = grana” next to them. The light reactions happen there.</p><cite>From Biology, Photosynthesis, page 3</cite></div></div>
-    </div>
-    <img class="pic" src="img/notebook.webp" width="1600" height="1000" loading="lazy" alt="An open notebook with handwritten notes on photosynthesis and a labelled drawing of a chloroplast">
+<section class="wrap pro">
+  <div>
+    <h3>Your notes stay yours.</h3><p>eru reads and keeps everything on your own computer. An AI app only gets the pages it looks up.</p>
+    <h3>Your handwriting counts.</h3><p>Messy pages, formulas and arrows. eru reads them the way you left them, and marks the words it isn’t sure of.</p>
+    <h3>Your apps stay the same.</h3><p>Keep writing in Goodnotes, Notability or Obsidian. Keep asking in the AI app you like.</p>
   </div>
-  <h2>You took the notes. Get something back for it.</h2>
-  <ul class="three">
-    <li><h3>In your own words</h3><p>Your handwriting, sketches and diagrams, not a generic explanation.</p></li>
-    <li><h3>Nothing left behind</h3><p>eru tells you which notebook you haven’t opened for too long.</p></li>
-    <li><h3>Yours alone</h3><p>eru runs on your computer and never changes your files.</p></li>
-  </ul>
+  <div class="patch"><i class="ground"><canvas aria-hidden="true"></canvas></i><b>Free. No account. Open source.</b><a class="more" href="#download">Download now</a></div>
 </section>
+
+<section class="wrap" id="what">
+  <h2>Every page, within reach.</h2><p class="lead">You wrote it down once. That should be enough.</p>
+  <div class="four">
+    <article><h3>Reads your pages</h3><p>Handwriting becomes text your AI apps can search. They get the picture too, so your drawings count.</p><div class="v read"><img src="img/page.webp" width="1000" height="1333" loading="lazy" alt="A handwritten page on photosynthesis with a labelled drawing of a chloroplast"><p>1. light reactions (thylakoid)<br>2. Calvin cycle (stroma)</p></div></article>
+    <article><h3>Finds by meaning</h3><p>Ask in your own words. You don’t have to remember what you called it.</p><div class="v find"><p>why do plants need light</p><ul><li><b>Photosynthesis</b>page 3</li><li><b>Photosynthesis</b>page 5</li><li><b>Energy in cells</b>page 2</li></ul></div></article>
+    <article><h3>Knows what went quiet</h3><p>See which notebooks you haven’t opened in a while, before the exam does.</p><div class="v"><ul class="bars" data-most="34"><li>Macbeth<i style="--n:34"></i><span>34 days</span></li><li>Volcanoes<i style="--n:16"></i><span>16 days</span></li><li>Photosynthesis<i style="--n:12"></i><span>12 days</span></li><li>Derivatives<i style="--n:9"></i><span>9 days</span></li></ul></div></article>
+    <article><h3>Remembers what was hard</h3><p>When an AI app quizzes you, the topics you were shaky on come back sooner.</p><div class="v"><ul class="bars" data-most="100"><li>Lady Macbeth<i style="--n:35"></i><span>35% sure</span></li><li>Chain rule<i style="--n:50"></i><span>50% sure</span></li><li>Causes of WW1<i style="--n:70"></i><span>70% sure</span></li><li>pH scale<i style="--n:95"></i><span>95% sure</span></li></ul></div></article>
+  </div>
+</section>
+
+<section class="ask" id="ask"><div class="wrap two">
+  <div><h2>Ask. It opens the right page.</h2><p class="lead">Your AI app looks in your notes before it answers. Try it:</p>
+    <div class="qs" id="qs"><button type="button" aria-pressed="true" data-a="The stacks inside the chloroplast. You drew them on page 3 and wrote “stacks = grana !!” underneath." data-mark="64.5|39,87.700,41,5.500">What are grana?</button><button type="button" aria-pressed="false" data-a="First one: which part happens in the thylakoid, and which in the stroma? You numbered both on this page." data-mark="17|6.500,25.700,63,4.300|6.500,30.900,55,4.300">Quiz me on photosynthesis</button><button type="button" aria-pressed="false" data-a="You wrote sugar and oxygen as the products, but the equation isn’t balanced yet. Want to try it?" data-mark="2|6.500,11.200,45,9.500">What did I leave out?</button></div></div>
+  <div class="chat"><p class="me">What are grana?</p><p class="ai" aria-live="polite">The stacks inside the chloroplast. You drew them on page 3 and wrote “stacks = grana !!” underneath.</p><figure class="src"><div class="sheet" style="--y:64.5"><img src="img/page.webp" width="1000" height="1333" loading="lazy" alt="The handwritten page the answer comes from"><i style="--x:39;--t:87.700;--w:41;--h:5.500"></i></div><figcaption><b>Photosynthesis, page 3</b>12 November</figcaption></figure></div>
+</div></section>
 
 <section class="apps">
   <h2>Fits the apps you already use</h2>
@@ -72,51 +79,6 @@
   <div class="belt back"><ul aria-label="AI apps"><li><i><img src="img/logos/openai.svg" alt="" width="30" height="30"></i>ChatGPT</li><li><i><img src="img/logos/gemini.svg" alt="" width="30" height="30"></i>Gemini</li><li><i><img src="img/logos/claude.svg" alt="" width="30" height="30"></i>Claude</li><li><i><img src="img/logos/copilot.svg" alt="" width="30" height="30"></i>Microsoft Copilot</li><li><i><img src="img/logos/muse.svg" alt="" width="30" height="30"></i>Meta Muse</li><li><i><img src="img/logos/grok.svg" alt="" width="30" height="30"></i>Grok</li><li><i><img src="img/logos/perplexity.svg" alt="" width="30" height="30"></i>Perplexity</li><li><i><img src="img/logos/githubcopilot.svg" alt="" width="30" height="30"></i>GitHub Copilot</li><li><i><img src="img/logos/cursor.svg" alt="" width="30" height="30"></i>Cursor</li><li><i><img src="img/logos/visualstudiocode.svg" alt="" width="30" height="30"></i>VS Code</li><li><i><img src="img/logos/openclaw.svg" alt="" width="30" height="30"></i>OpenClaw</li></ul></div>
   <p>Some take one more step: save your notes as PDF or Markdown, or paste a report from eru into the chat. <a href="#questions">See which</a></p>
   <p>All names and logos belong to their owners. eru is independent and not affiliated with them.</p>
-</section>
-
-<section class="how" id="how">
-  <h2>Write, ask, review. eru does the part in between.</h2>
-  <div class="steps">
-    <nav aria-label="Steps" id="tabs"><a href="#write">While you write</a><a href="#ask">When you ask</a><a href="#review">Before the exam</a></nav>
-    <div>
-      <article id="write">
-        <h3>Take notes the way you do now</h3>
-        <p>Keep your iPad, your note app and your handwriting. Your app backs up to a folder, and eru picks up new and changed pages from there.</p>
-        <div class="scene desk"><div class="toast"><i><svg><use href="#page"/></svg></i><span><b>New page read</b>Biology, Photosynthesis, page 3</span><svg class="ok"><use href="#tick"/></svg></div></div>
-      </article>
-      <article id="ask">
-        <h3>Ask, and get your own notes back</h3>
-        <p>Your assistant searches your notes before it answers. When the best match is handwritten it gets the picture too, so it sees your drawing as you drew it.</p>
-        <div class="scene plain"><div class="card chat"><p class="me">What did I write about why WW1 started?</p>
-          <details class="call" open><summary><svg><use href="#find"/></svg><code>search_notes</code><span>2 pages found</span><svg class="ok"><use href="#tick"/></svg></summary><div><p><b>World War One, page 2</b>“M.A.I.N. = <mark>militarism, alliances</mark>, imperialism, nationalism”</p></div></details>
-          <p class="ai">Your notes use M.A.I.N.: militarism, alliances, imperialism and nationalism. You marked alliances with ??, so let’s start there.</p></div></div>
-      </article>
-      <article id="review">
-        <h3>See what you haven’t looked at</h3>
-        <p>Tell eru what you’re studying, and whether you like a little often, one catch-up a week, or have exams coming. It ranks your notebooks by how long you’ve left them.</p>
-        <div class="scene covers"><div class="card due"><h4>What to look at next</h4><ul><li><i style="--c:#d98f86"></i><span><b>Literature</b>34 days ago</span><em>4 days late</em></li><li><i style="--c:#e0a234"></i><span><b>Maths</b>9 days ago</span><em>2 days late</em></li><li><i style="--c:#6b7a43"></i><span><b>Economics</b>3 days ago</span><em class="now">Due today</em></li><li><i style="--c:#2f4a6d"></i><span><b>Chemistry</b>Yesterday</span><em class="fine">64% sure</em></li></ul></div></div>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section class="connect" id="connect">
-  <div class="two">
-    <div><h2>One click to connect your AI app</h2><p class="lead">It works like this in eru. Try one.</p><a class="pill big" href="#download">Get eru for free <svg><use href="#down"/></svg></a></div>
-    <div class="card"><ul id="link">
-      <li><img src="img/logos/claude.svg" alt="" width="28" height="28"><b>Claude Desktop</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect Claude Desktop"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
-      <li><img src="img/logos/openai.svg" alt="" width="28" height="28"><b>ChatGPT desktop</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect ChatGPT desktop"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
-      <li><img src="img/logos/cursor.svg" alt="" width="28" height="28"><b>Cursor</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect Cursor"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
-      <li><img src="img/logos/claude.svg" alt="" width="28" height="28"><b>Claude Code</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect Claude Code"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
-      <li><img src="img/logos/visualstudiocode.svg" alt="" width="28" height="28"><b>VS Code</b><button class="pill" type="button" aria-pressed="false" aria-label="Connect VS Code"><svg><use href="#tick"/></svg><span>Connect</span></button></li>
-    </ul><p id="said" role="status">Press Connect next to the app you use.</p></div>
-  </div>
-</section>
-
-<section class="see">
-  <h2>See eru at work</h2>
-  <div class="film"><video id="film" src="img/demo.mp4" poster="img/demo.webp" width="1200" height="900" controls muted loop playsinline preload="none" aria-label="A short silent film of eru: the dashboard, a search, the handwritten page it finds, the Review page with its plants, and the AI Apps page"></video></div>
-  <p>The film shows eru with made-up notes.</p>
 </section>
 
 <section class="get" id="download">
@@ -162,19 +124,19 @@
     <details><summary>Which note apps work?</summary><p>Any app that can save PDF, Markdown or text files to a folder. Goodnotes and Notability back up by themselves, and Obsidian and Logseq are already folders: set those up once and leave them. From Apple Notes, OneNote, Notion, Evernote, Bear, Joplin, Heptabase and Google Keep, export or print your notes to a folder eru reads, and do it again when they change.</p></details>
     <details><summary>Which AI apps work?</summary><p>eru connects to Claude Desktop, ChatGPT’s desktop app, Cursor, Claude Code, VS Code with GitHub Copilot, Gemini CLI, Grok Build and OpenClaw in one click. Other apps that can start a local MCP server, such as Perplexity for Mac, can use eru too, but you add it in their settings yourself. Chats in a browser or on a phone, and apps such as Microsoft Copilot and Meta Muse, can’t reach programs on your computer. There, press Create Report in eru and paste the report into the chat.</p></details>
     <details><summary>Can I use it on my iPad?</summary><p>You write on the iPad as usual, and eru runs on your computer. The backup from your note app gets the pages across.</p></details>
+    <details><summary>Will it slow my computer down?</summary><p>eru reads handwriting while you take a break and your computer is plugged in. It stops when you come back.</p></details>
     <details><summary>How well does it read messy handwriting?</summary><p>Neat writing works best, and it will get some words wrong. That’s why your AI app can also get a picture of the page, to check for itself. eru’s own reader is a one-time 1 GB download. A full page took one to two minutes in our tests, so eru reads in the background. Until you get it, eru uses the text recognition in Windows or macOS. That is rough on Windows, and skips diagrams on a Mac.</p></details>
     <details><summary>Why does my computer warn me about it?</summary><p>Windows and macOS warn about any app that hasn’t paid for a signing certificate, and eru hasn’t yet. If you’d rather not run it as is, you can <a href="https://github.com/jkaral/eru#build-from-source">build it from the source code</a>.</p></details>
     <details><summary>How do I remove it?</summary><p>Uninstall it like any other app: from Settings on Windows, by moving it to the Trash on a Mac, or with <code>sudo apt remove eru</code> on Linux. Your notes are never touched. eru’s own data stays until you <a href="privacy.html">delete its folder</a>.</p></details>
   </div>
 </section>
+
+<section class="end ground"><canvas aria-hidden="true"></canvas><div class="wrap"><h2>You already wrote it down.</h2><p><a class="pill big" data-get href="#download"><span>Get eru <i data-os-name>for your computer</i></span></a></p></div></section>
 </main>
 
-<footer>
-  <div><p>Put your notebooks to work.</p><a class="pill big" href="#download">Download for free <svg><use href="#down"/></svg></a></div>
-  <img src="img/spines.webp" width="2000" height="875" loading="lazy" alt="">
-  <nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav>
-</footer>
+<footer><nav aria-label="Footer"><a href="https://github.com/jkaral/eru">Source code</a><a href="https://github.com/jkaral/eru/releases">Releases</a><a href="https://github.com/jkaral/eru/issues">Report a problem</a><a href="privacy.html">Privacy</a><a href="https://github.com/jkaral/eru/blob/main/LICENSE">MIT license</a><span>Notes shown on this page are made-up examples.</span></nav></footer>
 <script src="glass.js"></script>
+<script src="blocks.js"></script>
 <script src="site.js"></script>
 </body>
 </html>

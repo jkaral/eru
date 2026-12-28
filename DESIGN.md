@@ -3,21 +3,31 @@
 Read this before changing how eru looks or sounds, on the website or in the app. It records what the owner chose, asked for
 or turned down. When a skill or a "best practice" disagrees with this file, this file wins. Add to it when they decide something new.
 
-## The website: the shelf (Dec 2026)
-The owner turned down 28 ideas (backgrounds, small effects, five front pages) as too plain, too gimmicky, too childish and generic,
-asked for **warm and calm** with everything allowed to change, and chose the shelf. This section wins over the rest of the file for the website.
-- **A real picture carries the page**: cloth-bound notebooks, one per subject, in evening light on a clay wall. They are 3D pictures made for eru
-  (`art/`), never stock. Every new picture belongs to the same room: same light, wood, cloth and wall.
-- **Colours come from that picture**: clay `#e6a480`, cream `#fff3e6`, peach `#f7d6bd`, brown `#40190c` for text and buttons, brick red `#a8321a`, forest green
-  `#24493b`. Each subject keeps the colour of its notebook wherever it shows up.
-- **The pixel "e" is the logo, in brick red, and it stands still.** It is the only pixel art on the website.
-- One typeface, Hanken Grotesk, bold and tight for titles. Handwriting appears only on a notebook page, never as decoration.
-- Nothing follows the cursor and nothing runs behind the words. What people can press shows what eru does: connecting an app, the checklist.
-- The dashboard still has the look described below until it gets its own step.
+## Blue blocks (Dec 2026)
+The owner found the shelf "a little too safe", turned down twelve bold directions, asked for **pixels again, the flow of obsidian.md and a theme nobody else has**,
+and chose this one from four whole pages. The other three were a gold mosaic, a building with its lights on, and knitting. Knitting was built first by mistake; the owner said
+"no, I wanted this one" to the picture of the blue blocks. This section wins over the rest of the file, for the website and the app.
+- **Every pixel is a block.** The ground is a field of small blocks with one light and real shadows. Pictures stand up out of it: a cell from a biology notebook, the "e".
+  The blocks ripple under the cursor and a press sends a wave through them. They are still for people who ask for less motion, and cost nothing while nobody touches them, except the two letters at the end.
+- **One blue and white, nothing else**: `#1230e0` everywhere, `#0b22b4` for panels, `#061584` for hard shadows, `#edf0ff`, `#cdd6ff` and `#93a6ff` as pale blues, `#0a1c9a` for words on white.
+  Notes are shown in grey ink. Red only when something went wrong or was marked. The rainbow in the app's "e" and the logos of other apps are the only other colours.
+- **Every box with words or pictures has round corners** (the owner asked for it after seeing them square). What belongs to the ground stays square: the blocks, the title letters, the bars.
+  Shadows are hard, without a soft glow.
+- **The website's bar is glossy, see-through liquid glass**, a clear pill like Apple's. The owner asked for it twice: don't tint it until it looks solid.
+- Buttons are white on blue and blue on white, and there is one kind of main button on a screen.
+- **Jersey 25 for titles**, a rounder pixel font, best in steps of 20.48px so its pixels stay square. Schibsted Grotesk for everything people read. Handwriting only on a page of notes.
+- **The website leads to the download**: a claim, a button that names the visitor's computer, the real window right below, three short promises, what it does, try it, the button again.
+  The owner removed "One click to connect your AI app" and "You took the notes. Get something back for it." Don't bring them back.
+- **An answer shows its place**: when someone tries a question, the page slides to where the answer comes from and gets marked.
+- **In the app, where things are stays** (the owner asked for the old layout): search and menu on top, "Welcome Back!", what to open next, the big notebooks panel, what AI apps
+  looked up, three boxes. The student's own notebooks lie on the blocks, each with its name on a strip and when it was last opened under it.
+- **Each subject has its own picture**, the same on every screen: a leaf for biology, a pi for maths, a book for literature, a shape for names eru doesn't know.
+- **The pixel "e" at the top never sits still**, in the app and on the website: a rainbow runs through it, it shines, hops, waves and falls apart. It is the same animation in both.
+- **Waves run through the two big "e"s at the end of the website all the time**, for as long as they are on the screen.
 
 ## Asked for
-- **Pixel art is eru's signature** in the app. One pixel size per picture, whole-pixel moves in held steps,
-  eru's own palette (`INK`), and the potted plants: they grow with progress and wilt with neglect.
+- **Pixel art is eru's signature**: the logo, and the small pictures in the app's settings and first questions. One pixel size per picture, whole-pixel moves
+  in held steps, eru's own palette (`INK`).
 - **Things people can press.** A demo reacts at once to what the visitor does; it doesn't play a film at them.
 - **Animation that feels alive and never repeats itself exactly.** No straight, even, linear movement.
 - **Big titles, set to the left.** Not small and centred.
@@ -27,16 +37,15 @@ asked for **warm and calm** with everything allowed to change, and chose the she
 - **Big, readable lists.** The steps on the website were made larger at the owner's request.
 - Compatible apps in two rows: note apps on top, AI apps below, the best known first.
 
-- **Turning tiles behind the dashboard** (`site/tiles.js`). They were on the website too, until the shelf replaced them.
-  Faint curved lines cover the page; tiles the cursor crosses turn a quarter and light up. It never covers words.
 - A background is one piece: it runs through every section without starting over.
 
 - **Three things, done exceptionally well** (Dec 2026): reading handwriting right, finding the right page, and reviewing what you're shaky on.
   A new tool in the app has to make one of them better.
 
 ## Turned down
-- The garden behind the website and the dashboard (flowers, grass, butterflies): it started over in every section. Flowers, pots and grass
-  don't spread: only the plants in the app stay.
+- The garden behind the website and the dashboard (flowers, grass, butterflies): it started over in every section. The plants in the app are gone too.
+- The turning tiles behind the website and then the dashboard.
+- The shelf: 3D pictures of cloth-bound notebooks on a clay wall, a vase with twigs in the wind, brown and brick red. Calm, and too safe.
 - The Lessons and Progress screens, study time, weekly goals, streaks and chat counts. eru sees when notes change, not how long someone studied.
 - Flat photo tiles behind the notes window at the top of the website.
 - The big "For homework", "For exam week" line that crossed itself out between two sections: it interrupted the page and added nothing.
@@ -47,6 +56,5 @@ asked for **warm and calm** with everything allowed to change, and chose the she
 - Anything that sends notes to a cloud service.
 
 ## Keep
-- Website: see the shelf above. Pill buttons.
-- App: light grey page, white panels, one blue gradient, black pills, Inter, pixel pictures, the turning tiles behind the dashboard.
+- See "Blue blocks" above for colours, type and buttons.
 - Words: short and plain, sentence case, no hype. No invented reviews, users or numbers. No small headline above a title.

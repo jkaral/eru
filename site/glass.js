@@ -19,12 +19,15 @@
   const nav = document.querySelector('.nav'), bar = nav.firstElementChild;
 
   // Dark letters on light glass, light letters where the page behind it is dark
-  const dark = document.querySelectorAll('.apps');
+  const dark = document.querySelectorAll('.hero, .pro, #what, .apps, .faq, .end, footer');
+  const white = document.querySelectorAll('.v, .belt'), win = document.querySelector('.win'); // white boxes inside those dark parts
   let queued = false;
   const tone = () => {
     queued = false;
-    const y = bar.getBoundingClientRect(), mid = y.top + y.height / 2;
-    nav.classList.toggle('dim', [...dark].some((d) => { const r = d.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; }));
+    const y = bar.getBoundingClientRect(), mid = y.top + y.height / 2, under = (parts) => [...parts].some((d) => { const r = d.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; });
+    // The picture of the window is white near its lower edge
+    const w = win?.getBoundingClientRect(), low = w && innerWidth > 820 && mid > w.top + w.height * .84 && mid < w.bottom;
+    nav.classList.toggle('dim', under(dark) && !under(white) && !low);
   };
   const ask = () => { if (!queued) { queued = true; requestAnimationFrame(tone); } };
   addEventListener('scroll', ask, { passive: true }); addEventListener('resize', ask); tone();
