@@ -140,9 +140,9 @@ fn one_word(first: &str, second: &str, known: &HashSet<String>) -> bool {
         return false;
     }
     let (first, second) = (first.to_lowercase(), second.to_lowercase());
+    // The second half of "discov-ered" is no word, and the one of "mixed-mode" is.
     known.contains(&format!("{first}{second}"))
-        || (!known.contains(&format!("{first}-{second}"))
-            && !(known.contains(&first) && known.contains(&second)))
+        || !(known.contains(&format!("{first}-{second}")) || known.contains(&second))
 }
 
 #[cfg(test)]
