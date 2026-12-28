@@ -168,12 +168,54 @@ jobs:
           done
       - name: Build the installer
         working-directory: desktop
+        env:
+          # Optional: signs updates, so that eru installs them from inside the app. See desktop/README.md.
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'release' && secrets.UPDATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'release' && secrets.UPDATE_KEY_PASSWORD || '' }}
+          KIND: ${{ github.event_name == 'release' && 'release' || 'test' }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
           cargo test --locked
-          npx -y @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --config "{\"version\":\"$version\"}" -- --locked
-          cp target/${{ matrix.target }}/release/bundle/${{ matrix.bundle }}/*.${{ matrix.bundle == 'nsis' && 'exe' || matrix.bundle }} ../${{ matrix.name }}
+          bundles=${{ matrix.bundle }}
+          updates='{}'
+          if [ "$RUNNER_OS" != Linux ]; then
+            updates=$(update/settings.sh "$KIND" "$RUNNER_TEMP/update.key")
+            updates=${updates:-'{}'}
+            if [ "$KIND" = test ]; then TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/update.key"); fi
+          fi
+          # A Mac app is updated from a packed copy of itself, not from the disk image.
+          if [ "$updates" != '{}' ] && [ "$RUNNER_OS" = macOS ]; then bundles=app,dmg; fi
+          npx -y @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles $bundles --config "{\"version\":\"$version\"}" --config "$updates" -- --locked
+          made=target/${{ matrix.target }}/release/bundle
+          cp $made/${{ matrix.bundle }}/*.${{ matrix.bundle == 'nsis' && 'exe' || matrix.bundle }} ../${{ matrix.name }}
           ls -l ../${{ matrix.name }}
+          mkdir ../signatures
+          [ "$updates" != '{}' ] || exit 0
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp $made/macos/eru.app.tar.gz ../eru-macos-update.tar.gz
+            file=../eru-macos-update.tar.gz signature=$made/macos/eru.app.tar.gz.sig
+          else
+            file=../${{ matrix.name }} signature=$(ls $made/nsis/*.exe.sig)
+          fi
+          # `try` gives its update a high version number, and the signature has to say the same.
+          if [ "$KIND" = test ]; then
+            env -u TAURI_SIGNING_PRIVATE_KEY npx -y @tauri-apps/cli@2.13.1 signer sign -f "$RUNNER_TEMP/update.key" -p "" --app-version 99.0.0 "$file"
+            signature=$file.sig
+          fi
+          cp "$signature" ../signatures/$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]').sig
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os != 'Linux'
+        with:
+          name: signature-${{ runner.os }}
+          path: signatures
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'macOS'
+        with:
+          name: eru-macos-update.tar.gz
+          path: eru-macos-update.tar.gz
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}
@@ -205,6 +247,20 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ matrix.name }}
+      # Everything but a release is built to look for its update here, so that one can be installed.
+      - if: runner.os != 'Linux' && github.event_name != 'release'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '{signature-${{ runner.os }},eru-macos-update.tar.gz}'
+          merge-multiple: true
+          path: update
+      - if: runner.os != 'Linux' && github.event_name != 'release'
+        shell: bash
+        run: |
+          cd update
+          if [ "$RUNNER_OS" = Windows ]; then cp ../${{ matrix.name }} .; fi
+          ../desktop/update/list.sh 99.0.0 http://127.0.0.1:8123 .
+          ls -l
       - if: runner.os == 'Windows'
         shell: pwsh
         run: desktop/try/windows.ps1 ${{ matrix.name }}
@@ -253,9 +309,32 @@ jobs:
           path: screenshot.png
           if-no-files-found: ignore
 
+  # Tells installed copies about this version. Without a key there is nothing to tell.
+  update:
+    if: github.event_name == 'release'
+    needs: desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signature-*
+          merge-multiple: true
+          path: signatures
+      - run: |
+          if [ ! -d signatures ]; then echo "Nothing is signed for updates."; exit 0; fi
+          desktop/update/list.sh "${TAG#v}" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" signatures
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eru-update.json
+          path: eru-update.json
+          if-no-files-found: ignore
+
   publish:
-    if: ${{ !cancelled() && github.event_name == 'release' && needs.build.result == 'success' && needs.desktop.result == 'success' && needs.try.result == 'success' }}
-    needs: [hold, build, desktop, try]
+    if: ${{ !cancelled() && github.event_name == 'release' && needs.build.result == 'success' && needs.desktop.result == 'success' && needs.try.result == 'success' && needs.update.result == 'success' }}
+    needs: [hold, build, desktop, try, update]
     runs-on: ubuntu-latest
     permissions:
       contents: write

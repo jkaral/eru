@@ -25,6 +25,27 @@ reads those lines:
 Linux has no icon, because many desktops don't show one. The Microsoft Store version isn't offered it either: a Store
 app has to ask Windows for a startup task instead, which isn't built yet.
 
+## Updates from inside the app
+
+Once a day `eru` asks GitHub which release is the latest (`src/update.rs` in the main folder). When there is a newer one, the page
+says so. On Windows and a Mac the app then installs it (`src/update.rs` here): the page's button makes `eru` print `update now`, and
+the app answers with `updates yes`, `update <percent>` and `update-failed <why>`. On Linux the page links to the download, and the
+Microsoft Store updates its own version.
+
+Installed copies only accept an update signed with the owner's key. **Only the owner can set this up, once:**
+
+1. With [Node.js](https://nodejs.org) installed, run `npx @tauri-apps/cli@2 signer generate -w eru-update.key` in a folder outside this
+   repository, and choose a password.
+2. In [Settings > Secrets and variables > Actions](https://github.com/jkaral/eru/settings/secrets/actions), add two secrets: `UPDATE_KEY`
+   (everything in `eru-update.key`) and `UPDATE_KEY_PASSWORD`. Under
+   [Variables](https://github.com/jkaral/eru/settings/variables/actions), add `UPDATE_PUBLIC_KEY` (everything in `eru-update.key.pub`).
+3. Keep the file and its password somewhere safe, such as a password manager. Without them, installed copies never accept an
+   update again, and everyone has to download eru by hand once more. Never put them in the repository.
+
+Until then releases work as before, and the page links to the download. The version that first has the key still has to be installed by
+hand; updates work from there on. `release.yml` signs the files and adds `eru-update.json`, which tells the app where they are.
+Builds that aren't releases use a key that is thrown away, and `try/` installs a real update with it.
+
 ## Build it here
 
 ```sh

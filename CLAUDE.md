@@ -78,6 +78,7 @@ commits, issues or pull requests: say what a student would notice and how it was
   `SUBJECTS` lists their pictures (`PICTURES` in `blocks.js`), `MEANS` finds the one a subject's name asks for, `mix()` gives each subject its own, and `dress()` fills every `.blocks` on the screen.
   Small pictures are pixel art, drawn from text grids in `PIX`. No small headline above a title.
   Loads nothing from the internet: fonts are in `assets/` and `site/fonts/`, icons are Lucide symbols at the bottom of the page
+- `update.rs`: asks GitHub once a day for the latest release, unless turned off. The desktop app installs it when asked (`desktop/src/update.rs`)
 - `drive.rs`: Google Drive OAuth (PKCE, read-only) and mirror sync; key baked in from
   `ERU_GOOGLE_CLIENT_ID/SECRET` repo secrets at release build time
 - `store.rs`: the Microsoft Store version's own data folder and the fixed address AI apps start it by
