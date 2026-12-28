@@ -202,6 +202,9 @@ fn app_name(client: &str) -> String {
         ("vscode", "VS Code"),
         ("gemini-cli", "Gemini CLI"),
         ("grok", "Grok Build"),
+        ("muse", "Muse Code"),
+        // What Muse Code calls itself.
+        ("tbh", "Muse Code"),
         ("openclaw", "OpenClaw"),
     ];
     let lower = client.to_lowercase();

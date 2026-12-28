@@ -138,7 +138,7 @@ pub fn run(yes: bool) -> Result<()> {
     }
     if !any {
         println!(
-            "No AI apps found. Later, run `eru connect claude-desktop` (or chatgpt, cursor, claude-code, vscode, gemini-cli, grok, openclaw)."
+            "No AI apps found. Later, run `eru connect claude-desktop` (or chatgpt, cursor, claude-code, vscode, gemini-cli, grok, muse-code, openclaw)."
         );
     }
 
