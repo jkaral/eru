@@ -100,7 +100,7 @@ Turn on **Search by meaning** in Settings to find pages that say the same thing 
 
 ## Your AI apps
 
-Open **AI Apps** in eru's window and click **Connect**, or run `eru connect <app>`. Then quit the app completely and reopen it. **Test** starts eru the way the app does and checks that it answers.
+Open **AI Apps** in eru's window and click **Connect**, or run `eru connect <app>`. eru then says what the app needs: quit Claude Desktop and ChatGPT completely and reopen them, restart Cursor, reload VS Code, or start a new session or chat in the others. **Test** starts eru the way the app does and checks that it answers.
 
 | App | Command | Notes |
 |---|---|---|
@@ -118,20 +118,20 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 
 | Tool | What your assistant gets |
 |---|---|
-| `get_study_overview` | One answer with what changed lately, your courses, dated lessons, reviews due and weak spots |
+| `get_study_overview` | One answer with what changed lately, your courses, lessons and exams with dates, reviews due and weak spots |
 | `search_notes` | Matching pages with highlighted excerpts, plus the page image when the first result is handwritten |
 | `read_notes` | The full text of a notebook or some of its pages, with page images when asked, or while their handwriting is still being read |
-| `list_notebooks` | Every notebook, its size and when it last changed |
+| `list_notebooks` | Every notebook, how many pages it has, how many of those are handwritten, and when it last changed |
 | `get_lessons` | Your courses and lessons, with status, dates and where the notes are |
 | `save_lessons` | Adds or updates lessons, when you ask for it |
 | `mark_reviewed` | Notes that you went over a notebook |
 | `save_reading` | Saves what a handwritten page says, after it read the page's picture |
 | `save_questions` | Saves questions about your notes, which eru asks you again later under Review |
 | `save_confidence` | Saves how well you knew a topic, from 0 to 100, after it quizzed you |
-| `get_recent_study_activity` | Which notebooks changed and when, the pages touched, and notebooks you haven't reviewed lately |
+| `get_recent_study_activity` | Which notebooks changed and when, how many pages changed, and notebooks you haven't reviewed lately |
 | `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:`, and topics you aren't sure of yet |
 
-When an app connects, eru also tells it which notebooks that changed in the last week and which are due for review. Many apps connect once, when you open them.
+When an app connects, eru also tells it which notebooks changed in the last week and which are due for review. Many apps connect once, when you open them.
 
 Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes` and `plan-my-week`.
 
