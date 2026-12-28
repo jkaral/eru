@@ -61,22 +61,26 @@ if kill -0 "$server" 2>/dev/null; then echo "eru kept running"; exit 1; fi
 [ -d update ] || exit 0
 (cd update && exec python3 -m http.server 8123 --bind 127.0.0.1) &
 files=$!
-# On a busy machine it can take seconds to answer, and eru tries only once per click.
-curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8123/eru-update.json
+# On a busy machine it can take half a minute to answer, and eru tries only once per click.
+curl -fsS --retry 120 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8123/eru-update.json
 touch /Applications/eru.app/Contents/old
 open /Applications/eru.app
 find_port
 state() { curl -fsS "http://127.0.0.1:$port/api/state" | python3 -c "import json, sys; print(json.load(sys.stdin)['update'])"; }
 for _ in $(seq 20); do [[ $(state) == *"'installs': True"* ]] && break; sleep 1; done
 before=$(pgrep -f MacOS/eru-app)
+still_open() { kill -0 "$before" 2>/dev/null || kill -0 "$old_server" 2>/dev/null; }
+old_server=$server
 curl -fsS -X POST "http://127.0.0.1:$port/api/update"
 for _ in $(seq 60); do
-  now=$(pgrep -f MacOS/eru-app || true)
-  [ -n "$now" ] && [ "$now" != "$before" ] && break
+  # For a moment, the old one and the new one are both there.
+  now=$(pgrep -f MacOS/eru-app | grep -vx "$before" || true)
+  [ -n "$now" ] && ! still_open && break
   state || true
   sleep 1
 done
-[ -n "$now" ] && [ "$now" != "$before" ]
+[ -n "$now" ]
+if still_open; then echo "the old eru stayed open after the update"; exit 1; fi
 [ ! -e /Applications/eru.app/Contents/old ]
 codesign --verify --deep --strict /Applications/eru.app
 find_port
