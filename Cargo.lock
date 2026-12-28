@@ -815,6 +815,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "typed-path 0.12.4",
+ "unicode-bidi",
  "unicode-normalization",
  "ureq",
  "walkdir 3.1.1",
