@@ -1,7 +1,7 @@
 //! Runs the real `eru` program the way people and AI apps do, on made-up notes in a temporary folder.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -58,6 +58,8 @@ impl Computer {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_eru"));
         command.args(args).env("ERU_HOME", self.home());
+        // Tests never ask GitHub for the newest version.
+        command.env("ERU_LATEST", "http://127.0.0.1:1");
         command
     }
 
@@ -178,8 +180,11 @@ struct Window {
 
 impl Window {
     fn open(pc: &Computer) -> Self {
-        let mut eru = pc
-            .command(&["ui", "--app"])
+        Self::start(pc.command(&["ui", "--app"]))
+    }
+
+    fn start(mut command: Command) -> Self {
+        let mut eru = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -262,6 +267,37 @@ fn an_ai_app_finds_and_reads_indexed_notes() {
     assert!(page.contains("Ribosomes build proteins"), "{page}");
     let pdf = app.call("read_notes", json!({ "notebook": "Hello" }));
     assert!(pdf.contains("Hello eru notes"), "{pdf}");
+}
+
+/// Many people keep a whole course in one Markdown file, which is one page to eru.
+#[test]
+fn an_ai_app_reads_a_very_long_note_to_its_end() {
+    let chapter = |n: usize| {
+        let filler = "The lecture went over this slowly, with an example. ".repeat(40);
+        format!("## Chapter {n}\n\nThe answer to exercise {n} is fact{n}é.\n\n{filler}\n\n")
+    };
+    let course: String = (1..=60).map(chapter).collect();
+    let pc = Computer::with_notes(&[("Course.md", &course)]);
+    pc.eru(&["index"]);
+    let mut app = App::connect(&pc);
+
+    let mut read = String::new();
+    let mut part = json!(1);
+    while !part.is_null() {
+        let answer = app.call("read_notes", json!({ "notebook": "Course", "part": part }));
+        assert!(answer.len() < 100_000, "{}", answer.len());
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        read += answer["pages"][0]["text"].as_str().unwrap();
+        assert_ne!(answer["next_part"], part, "it never ends");
+        part = answer["next_part"].clone();
+    }
+    assert_eq!(read.trim(), course.trim());
+
+    // Search says where to read on.
+    let found: Value = serde_json::from_str(&app.search("fact57é")).unwrap();
+    assert_eq!(found[0]["part"], json!(4), "{found}");
+    let args = json!({ "notebook": "Course", "part": found[0]["part"] });
+    assert!(app.call("read_notes", args).contains("fact57é"));
 }
 
 #[test]
@@ -439,5 +475,51 @@ fn the_desktop_app_can_follow_the_window_and_stop_it() {
     drop(window.eru.0.stdin.take());
     eventually("eru stops with the app", || {
         window.eru.0.try_wait().unwrap().is_some()
+    });
+}
+
+#[test]
+fn the_desktop_app_installs_a_newer_version_when_asked() {
+    // Answers like GitHub's page of the latest release.
+    let github = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", github.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in github.incoming().map_while(Result::ok) {
+            let _ = stream.read(&mut [0; 2048]);
+            let to = "https://github.com/jkaral/eru/releases/tag/v99.1.0";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    let pc = Computer::with_notes(&[]);
+    let mut command = pc.command(&["ui", "--app"]);
+    for proxy in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        command.env_remove(proxy).env_remove(proxy.to_lowercase());
+    }
+    command.env("ERU_LATEST", address);
+    let mut window = Window::start(command);
+    let update = |window: &Window| window.json("/api/state")["update"].clone();
+    eventually("eru finds the newer version", || {
+        update(&window)["newer"] == "99.1.0"
+    });
+    assert_eq!(update(&window)["installs"], false);
+
+    let mut app = window.eru.0.stdin.take().unwrap();
+    writeln!(app, "updates yes").unwrap();
+    eventually("the app can install it", || {
+        update(&window)["installs"] == true
+    });
+    window.press("/api/update");
+    while window.said.recv_timeout(PATIENCE).expect("no update") != "update now" {}
+    writeln!(app, "update 40").unwrap();
+    eventually("the page shows how far it is", || {
+        update(&window)["progress"] == 40
+    });
+    writeln!(app, "update-failed no internet").unwrap();
+    eventually("the page says what went wrong", || {
+        let u = update(&window);
+        u["problem"] == "no internet" && u["progress"].is_null()
     });
 }

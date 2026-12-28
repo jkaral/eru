@@ -108,6 +108,39 @@ if (-not $busy.HasExited) { throw 'the update did not stop the old eru' }
 & "$dir\eru.exe" --version
 if (-not (Starts-With-Windows)) { throw 'the update turned off starting with Windows' }
 
+# An update from inside the app: the page's button fetches it, and the new eru opens by itself.
+if (Test-Path update) {
+    $files = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1' -WorkingDirectory "$PWD\update" -PassThru
+    # The installer writes its version here. Anything else shows that it ran.
+    $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\eru'
+    Set-ItemProperty $entry DisplayVersion 'old'
+    $app = Start-Process "$dir\eru-app.exe" -PassThru
+    function Get-Page($id) {
+        foreach ($i in 1..60) {
+            $server = Get-CimInstance Win32_Process -Filter "ParentProcessId=$id AND Name='eru.exe'"
+            if ($server) { $found = (Get-NetTCPConnection -State Listen -OwningProcess $server.ProcessId -ErrorAction SilentlyContinue).LocalPort }
+            if ($found) { return "http://127.0.0.1:$found/api" }
+            Start-Sleep 1
+        }
+        throw 'eru has no page'
+    }
+    $page = Get-Page $app.Id
+    foreach ($i in 1..20) { if ((Invoke-RestMethod "$page/state").update.installs) { break }; Start-Sleep 1 }
+    Invoke-RestMethod "$page/update" -Method Post
+    foreach ($i in 1..90) {
+        if (-not $app.HasExited) { try { (Invoke-RestMethod "$page/state" -TimeoutSec 5).update | Out-Host } catch {} }
+        $new = Get-Process eru-app -ErrorAction SilentlyContinue | Where-Object Id -ne $app.Id
+        if ($new) { break }
+        Start-Sleep 1
+    }
+    if (-not $new) { throw 'no new eru opened after the update' }
+    if ((Get-ItemProperty $entry).DisplayVersion -eq 'old') { throw 'the installer did not run' }
+    Get-Page $new.Id
+    if (-not (Starts-With-Windows)) { throw 'updating from inside the app turned off starting with Windows' }
+    Stop-Process -Id $new.Id, $files.Id -Force
+    Start-Sleep 3
+}
+
 Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
 Start-Sleep 5
 if (Test-Path "$dir\eru.exe") { throw 'eru.exe is still there after uninstalling' }

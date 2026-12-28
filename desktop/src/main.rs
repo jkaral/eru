@@ -9,8 +9,9 @@
 
 mod login;
 mod stay;
+mod update;
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -53,6 +54,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Eru::default())
         .setup(move |app| {
+            update::prepare(app.handle())?;
             if hidden {
                 // Until `eru` says otherwise.
                 stay::set(app.handle(), true);
@@ -108,6 +110,15 @@ fn show(app: &AppHandle) {
             show_problem(&window, &problem);
         }
     });
+}
+
+/// Say something to the running `eru`, one line at a time.
+fn tell(app: &AppHandle, line: &str) {
+    if let Some(eru) = app.state::<Eru>().server.lock().unwrap().as_mut()
+        && let Some(to) = eru.stdin.as_mut()
+    {
+        let _ = writeln!(to, "{line}").and_then(|()| to.flush());
+    }
 }
 
 fn stop(app: &AppHandle) {
@@ -312,6 +323,7 @@ fn run(app: &AppHandle) -> Result<(), String> {
     };
     *eru.problem.lock().unwrap() = None;
     *eru.page.lock().unwrap() = Some(url.clone());
+    update::introduce(app);
     if let Some(window) = app.get_webview_window("main") {
         window.navigate(url).map_err(|e| e.to_string())?;
     }
@@ -319,6 +331,7 @@ fn run(app: &AppHandle) -> Result<(), String> {
         match line.split_once(' ') {
             Some(("always-on", on)) => stay::set(app, on == "true"),
             Some(("status", text)) => stay::status(app, text),
+            Some(("update", _)) => update::install(app),
             _ => {}
         }
     }

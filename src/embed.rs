@@ -80,7 +80,7 @@ pub fn search(
     notebook: Option<&str>,
     limit: i64,
 ) -> Result<Vec<SearchHit>> {
-    let words = db.search(query, notebook, limit.max(20))?;
+    let words = db.search(&db.with_close_words(query)?, notebook, limit.max(20))?;
     if !is_installed(data_dir) || query.trim().is_empty() {
         return Ok(words.into_iter().take(limit as usize).collect());
     }
@@ -296,6 +296,7 @@ mod tests {
 
     const OWN: &str = include_str!("../tests/finding/questions.txt");
     const PRINTED: &str = include_str!("../tests/finding/printed.txt");
+    const MISSPELLED: &str = include_str!("../tests/finding/misspelled.txt");
 
     #[test]
     fn finds_your_own_page_first() {
@@ -303,9 +304,14 @@ mod tests {
         let nothing = Path::new("/no/search/model");
         let own = score(&db, nothing, OWN);
         let printed = score(&db, nothing, PRINTED);
-        println!("own {own:?} printed {printed:?}");
+        let misspelled = score(&db, nothing, MISSPELLED);
+        println!("own {own:?} printed {printed:?} misspelled {misspelled:?}");
         assert!(own.0 >= 90 && own.1 == 100, "own {own:?}");
         assert_eq!(printed.0, 100);
+        assert!(
+            misspelled.0 >= 75 && misspelled.1 >= 95,
+            "misspelled {misspelled:?}"
+        );
     }
 
     /// The same with search by meaning. ERU_TEST_DATA is a data folder that has its model:
