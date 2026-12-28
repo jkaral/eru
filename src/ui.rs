@@ -15,7 +15,8 @@ use crate::config::{Area, Config, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
 use crate::{
-    connect, detect, drive, embed, exams, ingest, lessons, practise, reader, review, setup, watch,
+    connect, detect, drive, embed, exams, ingest, lessons, practise, reader, review, setup, update,
+    watch,
 };
 
 const PAGE: &str = include_str!("ui.html");
@@ -260,6 +261,12 @@ pub fn run(port: Option<u16>, open: bool, app: bool) -> Result<()> {
     }
     std::thread::spawn(watch::keep_up_to_date);
     slow();
+    std::thread::spawn(|| {
+        loop {
+            let _ = look_for_update();
+            std::thread::sleep(std::time::Duration::from_secs(600));
+        }
+    });
     if app {
         std::thread::spawn(|| {
             loop {
@@ -342,6 +349,8 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/index") => start_index(),
         ("POST", "/api/index/now") => read_now(body),
         ("POST", "/api/always-on") => set_always_on(body),
+        ("POST", "/api/update") => update::install().map(|()| json!({ "ok": true })),
+        ("POST", "/api/updates") => set_updates(body),
         ("POST", "/api/readings/forget") => forget_readings(),
         ("POST", "/api/opened") => opened(body),
         ("GET", "/api/page") => page(&param(query, "path")),
@@ -485,6 +494,7 @@ fn state() -> Result<Value> {
             .map(|(title, text)| json!({ "title": title, "text": text }))
             .collect::<Vec<_>>(),
         "always_on": { "offered": can_stay(), "on": cfg.always_on },
+        "update": update::state(&db)?,
     }))
 }
 
@@ -813,6 +823,19 @@ fn set_always_on(body: &str) -> Result<Value> {
         std::thread::sleep(std::time::Duration::from_millis(300));
         tell_app();
     });
+    Ok(json!({ "ok": true }))
+}
+
+fn look_for_update() -> Result<()> {
+    update::look(&Db::open(&config()?.db_path())?);
+    Ok(())
+}
+
+/// May eru look for newer versions?
+fn set_updates(body: &str) -> Result<Value> {
+    let arg: OnArg = serde_json::from_str(body)?;
+    update::allow(&Db::open(&config()?.db_path())?, arg.on)?;
+    std::thread::spawn(look_for_update);
     Ok(json!({ "ok": true }))
 }
 

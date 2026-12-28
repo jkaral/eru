@@ -56,3 +56,28 @@ sleep 5
 kill -9 "$(pgrep -f MacOS/eru-app)"
 sleep 2
 if kill -0 "$server" 2>/dev/null; then echo "eru kept running"; exit 1; fi
+
+# An update from inside the app: the page's button fetches it, and the new eru opens by itself.
+[ -d update ] || exit 0
+(cd update && exec python3 -m http.server 8123 --bind 127.0.0.1) &
+files=$!
+touch /Applications/eru.app/Contents/old
+open /Applications/eru.app
+find_port
+state() { curl -fsS "http://127.0.0.1:$port/api/state" | python3 -c "import json, sys; print(json.load(sys.stdin)['update'])"; }
+for _ in $(seq 20); do [[ $(state) == *"'installs': True"* ]] && break; sleep 1; done
+before=$(pgrep -f MacOS/eru-app)
+curl -fsS -X POST "http://127.0.0.1:$port/api/update"
+for _ in $(seq 60); do
+  now=$(pgrep -f MacOS/eru-app || true)
+  [ -n "$now" ] && [ "$now" != "$before" ] && break
+  state || true
+  sleep 1
+done
+[ -n "$now" ] && [ "$now" != "$before" ]
+[ ! -e /Applications/eru.app/Contents/old ]
+codesign --verify --deep --strict /Applications/eru.app
+find_port
+curl -fsS "http://127.0.0.1:$port/api/state" >/dev/null
+kill "$files"
+kill -9 "$now"

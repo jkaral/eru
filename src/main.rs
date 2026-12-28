@@ -29,6 +29,7 @@ mod setup;
 mod store;
 mod typed;
 mod ui;
+mod update;
 #[cfg(feature = "builtin-reader")]
 mod vlm;
 mod watch;
@@ -151,7 +152,7 @@ fn main() -> Result<()> {
     }) {
         Command::Ui { port, no_open, app } => {
             if app {
-                stop_when_stdin_closes();
+                update::listen();
             }
             ui::run(port, !no_open && !app, app)?
         }
@@ -249,15 +250,6 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// The desktop app holds the other end of standard input. When it goes away for any reason,
-/// even a crash, so does this process.
-fn stop_when_stdin_closes() {
-    std::thread::spawn(|| {
-        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-        std::process::exit(0);
-    });
 }
 
 #[cfg(feature = "builtin-reader")]

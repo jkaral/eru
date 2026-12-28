@@ -42,6 +42,9 @@ jobs:
           github-token: ${{ github.token }}
       - run: |
           ls -l eru-*
-          [ "$(ls eru-* | wc -l)" = 7 ] || { echo "::error::Expected 7 downloads."; exit 1; }
+          # Two more when the release is signed for updates: the packed Mac app and the list that names both.
+          expected=7
+          if [ -f eru-update.json ]; then expected=9; fi
+          [ "$(ls eru-* | wc -l)" = $expected ] || { echo "::error::Expected $expected downloads."; exit 1; }
           gh release upload "$TAG" eru-* --clobber
           [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = false ] || echo "::warning::$TAG still counts as a pre-release, so the website's buttons give people the one before it. Edit it on GitHub, untick 'Set as a pre-release' and tick 'Set as the latest release'."

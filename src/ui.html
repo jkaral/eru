@@ -475,7 +475,7 @@ function draw() {
 // Look again in a while, as long as this screen stays open.
 let again;
 function later(ms) { clearTimeout(again); const v = view; again = setTimeout(() => { if (view === v && $('#welcome').hidden) refresh().then(() => { if (view === v && busy()) later(ms); }); }, ms); }
-const busy = () => state.index.running || state.reader.download?.running || state.meaning.download?.running || !state.looked;
+const busy = () => state.index.running || state.reader.download?.running || state.meaning.download?.running || state.update.progress != null || !state.looked;
 $$('nav button').forEach((b) => b.onclick = () => show(b.dataset.view));
 $('#home').onclick = () => show('dash');
 $('#me').onclick = async () => { await show('setup'); $('#name').focus(); };
@@ -491,6 +491,9 @@ document.addEventListener('click', (e) => {
   const copy = e.target.closest('[data-copy]');
   const stay = e.target.closest('[data-stay]');
   if (stay) act('/api/always-on', { on: !!stay.dataset.stay });
+  if (e.target.closest('[data-update]')) act('/api/update', {});
+  const look = e.target.closest('[data-look]');
+  if (look) act('/api/updates', { on: !!look.dataset.look });
   if (copy) toClipboard(copy.dataset.copy).then(() => { const u = copy.querySelector('use'); u.setAttribute('href', '#check-i'); setTimeout(() => u.setAttribute('href', '#copy-i'), 1500); });
   if (seen) { const back = (seen.closest('.rank') ? '.rank ' : '.garden ') + `[data-seen="${CSS.escape(seen.dataset.seen)}"]`; seen.disabled = true; api('/api/reviewed', { notebook: seen.dataset.seen }).then(changed).finally(() => { seen.disabled = false; if (document.activeElement === document.body) $(back)?.focus({ preventScroll: true }); }); }
   if (!e.target.closest('#bell')) { $('#pop').hidden = true; $('#bell').setAttribute('aria-expanded', 'false'); }
@@ -682,7 +685,7 @@ function drawDash() {
   const weak = s.weak.marked + s.weak.revised;
   // Asked once, after the first steps. Settings has it too.
   const ask = state.plan.settled && state.always_on.offered && state.always_on.on == null;
-  el.innerHTML = nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
+  el.innerHTML = (state.update.newer ? `<div class="panel" id="newer" style="margin-bottom:var(--gap)"><h2>eru ${esc(state.update.newer)} is out</h2>${updateBody(state.update)}</div>` : '') + nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
     <div class="cloth">${swatch('deep')}<h2>Notebooks</h2>
       <div class="tools"><button class="glass" id="allBooks">All Notebooks</button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
       <div class="big">${c.pages.toLocaleString()}<span> page${c.pages === 1 ? '' : 's'}</span></div>
@@ -700,7 +703,7 @@ function drawDash() {
   $('#allBooks').onclick = showBooks;
   $('#plus').onclick = async () => { await show('setup'); $('#newpath').focus(); };
   $('#sync').onclick = async () => { await api('/api/index', {}); changed(); };
-  if (running) later(2500);
+  if (running || state.update.progress != null) later(2500);
 }
 const tile = (go, name, ic, n, unit, mood, note, tight) => `<button class="tile" data-go="${go}"><span class="t">${name}${icon(ic)}</span><span class="big">${n.toLocaleString()}<span>${tight ? '' : ' '}${unit}</span></span><span class="trend ${mood}">${esc(note)}</span></button>`;
 // The three latest notebooks as a stack of cards. Clicking a card behind brings it forward.
@@ -891,7 +894,8 @@ function drawSetup() {
     + step('star', 'Read your notes', `<p class="muted">${idx.running ? loading : ''}${esc(idx.message || `${plural(s.counts.pages, 'page')} indexed so far.`)}</p>${idx.running ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}${idx.usable ? '<p class="muted small">Your notes are ready to use in the meantime.</p>' : ''}${s.last_note ? `<p class="muted small">Last change to your notes: ${when(s.last_note)}</p>` : ''}<div class="line"><button class="btn" id="idxBtn" ${idx.running ? 'disabled' : ''}>${idx.running ? 'Reading…' : 'Look for new notes'}</button>${idx.waiting || s.read_now ? `<button class="btn light" id="paceBtn">${s.read_now ? 'Wait until I take a break' : 'Read handwriting now'}</button>` : ''}</div>
       ${s.ai_readings ? `<div class="line"><span class="muted">${plural(s.ai_readings, 'page')} read by your AI apps</span><button class="btn light sm" id="forgetBtn">Remove these readings</button></div>` : ''}`)
     + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
-    + step('star', 'Your name <span class="muted">(optional)</span>', `<p class="muted">For the greeting on your dashboard. It stays on this computer.</p><form class="line" id="nameForm"><input class="field" id="name" maxlength="40" value="${esc(s.name)}" placeholder="What should eru call you?" aria-label="Your name"><button class="btn light">Save</button></form>`);
+    + step('star', 'Your name <span class="muted">(optional)</span>', `<p class="muted">For the greeting on your dashboard. It stays on this computer.</p><form class="line" id="nameForm"><input class="field" id="name" maxlength="40" value="${esc(s.name)}" placeholder="What should eru call you?" aria-label="Your name"><button class="btn light">Save</button></form>`)
+    + (s.update.offered ? step('sync', 'About eru', aboutBody(s.update)) : '');
   $$('[data-folder]').forEach((b) => b.onclick = () => {
     if (!b.dataset.add && b.textContent === 'Remove') { b.textContent = 'Forget these notes?'; return; }
     folder(!!b.dataset.add, b.dataset.folder);
@@ -913,6 +917,13 @@ function drawSetup() {
   if ($('#dlBtn')) $('#dlBtn').onclick = () => act('/api/reader/download', {});
   if (busy()) later(1000);
 }
+// The newer version: install it, or fetch it from the download page where eru can't replace itself.
+function updateBody(u) {
+  if (u.progress != null) return `<p class="muted">${loading}${u.progress < 100 ? `Downloading, ${u.progress}%` : 'Installing. eru closes and opens again by itself.'}</p><div class="bar"><i style="width:${Math.max(u.progress, 5)}%"></i></div>`;
+  const get = `<a class="btn ${u.installs ? 'light' : ''}" href="${esc(u.download)}" target="_blank" rel="noopener" style="text-decoration:none">Download it</a>`;
+  return `<p class="muted">Your notes and settings stay. An AI app that is open may need a restart afterwards.</p>${u.problem ? `<div class="err">That didn't work: ${esc(u.problem)}</div>` : ''}<div class="line">${u.installs ? '<button class="btn" data-update="1">Update now</button>' : ''}${!u.installs || u.problem ? get : ''}</div>`;
+}
+const aboutBody = (u) => `<p class="muted">Version ${esc(state.version)}. ${u.newer ? `Version ${esc(u.newer)} is out.` : u.on ? 'eru asks GitHub once a day whether there is a newer version. Nothing about you or your notes is sent.' : 'eru doesn’t look for newer versions.'}</p>${u.newer ? updateBody(u) : ''}<div class="line"><button class="btn light" data-look="${u.on ? '' : 1}">${u.on ? 'Stop looking for updates' : 'Look for updates'}</button></div>`;
 const STAY = 'eru starts with your computer and stays next to the clock when you close its window, so new notes come in by themselves. It reads handwriting only while you take a break and the computer is plugged in.';
 const stayBody = () => `<p class="muted">${STAY}</p><div class="line"><button class="btn ${state.always_on.on ? 'light' : ''}" data-stay="${state.always_on.on ? '' : 1}">${state.always_on.on ? 'Turn off' : 'Turn on'}</button></div>`;
 let booksOpen = false, bookFilter = '';
