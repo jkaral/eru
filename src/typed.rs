@@ -35,6 +35,26 @@ pub fn without_data(text: &str) -> String {
     out
 }
 
+/// The note without the properties (tags and such) Obsidian keeps between two lines of "---" at
+/// its start.
+pub fn without_properties(text: &str) -> &str {
+    let rest = text.trim_start_matches('\u{feff}');
+    let Some((first, rest)) = rest.split_once('\n') else {
+        return text;
+    };
+    if first.trim_end() != "---" {
+        return text;
+    }
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        at += line.len();
+        if line.trim_end() == "---" {
+            return &rest[at..];
+        }
+    }
+    text
+}
+
 pub fn has_data(text: &str) -> bool {
     text.contains("```compressed-json") || runs(text).any(is_data)
 }

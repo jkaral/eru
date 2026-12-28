@@ -147,7 +147,7 @@ impl Reader {
                 OLLAMA_MODELS[0]
             ),
             Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
-            Reader::None => "Not installed yet: handwritten pages are tracked but not searchable. \
+            Reader::None => "Not installed yet: handwritten pages are found only by the rough text of your note app. \
                  Download the handwriting reader (about 1 GB) from eru's Settings, \
                  or run `eru reader download`."
                 .into(),

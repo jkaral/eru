@@ -13,6 +13,7 @@ use crate::db::{Db, Recall};
 use crate::ingest::is_flagged;
 use crate::office;
 use crate::review::{SHAKY, SOLID};
+use crate::typed::without_properties;
 
 /// How many pages one round has. Short enough to finish.
 const ROUND: usize = 5;
@@ -230,6 +231,34 @@ impl Db {
         Ok(Ok(()))
     }
 
+    /// A page is scored under its first line, which changes when its handwriting is read better or
+    /// the student rewrites it. Its earlier scores move along, or they would stay shaky forever.
+    fn rename_page_scores(&self, notebook: &str, page: i64, topic: &str) -> Result<()> {
+        let asked: Vec<String> = self
+            .questions(notebook)?
+            .iter()
+            .filter(|q| q.page == page)
+            .map(|q| short(&q.question).to_lowercase())
+            .collect();
+        if asked.contains(&topic.to_lowercase()) {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT topic FROM recalls WHERE app = 'eru' AND notebook = ?1 AND page = ?2",
+        )?;
+        let before: Vec<String> = stmt
+            .query_map(rusqlite::params![notebook, page], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for old in before.iter().filter(|t| !asked.contains(&t.to_lowercase())) {
+            self.conn.execute(
+                "UPDATE recalls SET topic = ?4
+                 WHERE app = 'eru' AND notebook = ?1 AND page = ?2 AND topic = ?3",
+                rusqlite::params![notebook, page, old, topic],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn delete_question(&self, id: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM questions WHERE id = ?1", [id])?;
@@ -249,6 +278,7 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
     if topic.is_empty() || db.read_pages(notebook, page, page)?.is_empty() {
         bail!("This page isn't in your notes any more.");
     }
+    db.rename_page_scores(notebook, page, &short(topic))?;
     db.save_recall(&Recall {
         at: Utc::now(),
         app: "eru".into(),
@@ -262,7 +292,7 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
 
 /// The first line that says something, without Markdown and LaTeX around it.
 fn heading(text: &str) -> String {
-    let line = text
+    let line = without_properties(text)
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "#*_$>-•=".contains(c)))
         .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3)
@@ -391,6 +421,30 @@ mod tests {
         db.delete_question(next.question.as_ref().unwrap().id)?;
         assert_eq!(round(&db, "Bio")?[1].heading, "Where does water go?");
         Ok(())
+    }
+
+    #[test]
+    fn scores_follow_a_page_that_is_read_better() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, 1, "Osmasis woter moves to where the solt is", 9)?;
+        db.save_question("Bio", 1, "Where does water go?", "To the salt")?
+            .unwrap();
+        save(&db, "Bio", 1, "Where does water go?", Answer::Partly)?;
+        save(&db, "Bio", 1, "Osmasis woter moves", Answer::Not)?;
+        save(&db, "Bio", 1, "Osmosis", Answer::Knew)?;
+        let topics: Vec<_> = db.recalls()?.into_iter().map(|r| r.topic).collect();
+        assert_eq!(topics, ["Where does water go?", "Osmosis", "Osmosis"]);
+        Ok(())
+    }
+
+    #[test]
+    fn asks_about_the_note_and_not_its_properties() {
+        let note = "---\ntags: [history, exam]\naliases: [Versailles]\n---\n# Treaty of Versailles";
+        assert_eq!(heading(note), "Treaty of Versailles");
+        assert_eq!(
+            heading("---\nA line between two rules\n"),
+            "A line between two rules"
+        );
     }
 
     #[test]
