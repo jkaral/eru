@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
-use chrono::{Duration, Local, Utc};
+use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     handler::server::{
@@ -209,8 +209,41 @@ fn problem(e: impl std::fmt::Display) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(e.to_string())])
 }
 
-fn answer(value: Value) -> Result<CallToolResult, ErrorData> {
+fn answer(mut value: Value) -> Result<CallToolResult, ErrorData> {
+    local_times(&mut value, &Local);
     Ok(CallToolResult::success(vec![ContentBlock::json(value)?]))
+}
+
+/// Times as they are on the user's clock. eru keeps them in UTC, where an evening in America is the
+/// next day already, and an AI app would say that the user studied tomorrow.
+fn local_times<Z: TimeZone>(value: &mut Value, zone: &Z)
+where
+    Z::Offset: std::fmt::Display,
+{
+    // What is in the notes stays as it is, also when it looks like a time.
+    const TIMES: [&str; 5] = [
+        "started",
+        "ended",
+        "last_changed",
+        "last_studied",
+        "last_reviewed",
+    ];
+    match value {
+        Value::Array(all) => all.iter_mut().for_each(|v| local_times(v, zone)),
+        Value::Object(all) => {
+            for (name, v) in all {
+                if let Some(at) = v.as_str().filter(|_| TIMES.contains(&name.as_str()))
+                    && let Ok(at) = DateTime::parse_from_rfc3339(at)
+                {
+                    let at = at.with_timezone(zone);
+                    *v = at.format("%Y-%m-%dT%H:%M%:z").to_string().into();
+                } else {
+                    local_times(v, zone);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Page pictures, made small enough that they fit in one answer together.
@@ -587,6 +620,15 @@ impl Eru {
         ctx: Context,
     ) -> Result<CallToolResult, ErrorData> {
         let db = self.open(&ctx, "get_lessons", a.course.as_deref().unwrap_or(""))?;
+        let status = a.status.map(|s| s.trim().to_lowercase());
+        let status = status.filter(|s| !s.is_empty());
+        if let Some(s) = &status
+            && !lessons::STATUSES.contains(&s.as_str())
+        {
+            return Ok(problem(format!(
+                "There is no status \"{s}\". Lessons are planned, learning or learned."
+            )));
+        }
         let mut courses = lessons::courses(&db, Local::now().date_naive()).map_err(internal)?;
         if let Some(wanted) = a.course.as_deref().filter(|c| !c.trim().is_empty()) {
             let wanted = wanted.trim().to_lowercase();
@@ -608,7 +650,7 @@ impl Eru {
                 let wanted: Vec<_> = c
                     .lessons
                     .iter()
-                    .filter(|l| a.status.as_ref().is_none_or(|s| *s == l.status))
+                    .filter(|l| status.as_ref().is_none_or(|s| *s == l.status))
                     .collect();
                 let shown = wanted.len().min(room);
                 room -= shown;
@@ -781,6 +823,18 @@ impl Eru {
             Ok(n) => n,
             Err(e) => return Ok(problem(e)),
         };
+        // A score for a page that isn't there never goes away.
+        if let Some(page) = a.page
+            && db
+                .read_pages(&notebook, page, page)
+                .map_err(internal)?
+                .is_empty()
+        {
+            return Ok(problem(format!(
+                "{notebook} has no page {page}, so nothing was saved. Give the page you asked \
+                 about, or leave it out."
+            )));
+        }
         let now = Utc::now();
         db.save_recall(&Recall {
             at: now,
@@ -1087,6 +1141,21 @@ mod tests {
             Utc::now(),
         )?;
         Ok(())
+    }
+
+    #[test]
+    fn times_are_the_ones_on_the_users_clock() {
+        let toronto = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+        let mut answer = json!({
+            "changes": [{ "notebook": "Bio", "started": "2026-12-28T01:30:12.666Z" }],
+            "last_studied": null,
+            "text": "2026-12-28T01:30:00Z",
+        });
+        local_times(&mut answer, &toronto);
+        let started = &answer["changes"][0]["started"];
+        assert_eq!(started, "2026-12-27T20:30-05:00");
+        assert_eq!(answer["text"], "2026-12-28T01:30:00Z");
+        assert!(answer["last_studied"].is_null());
     }
 
     #[test]
