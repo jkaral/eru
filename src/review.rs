@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::config::{Emphasis, Plan, Style};
 use crate::db::{Db, Recall, WeakSpot};
+use crate::exams::{self, Schedule};
 use crate::lessons::{Course, WEAK_REVISIONS};
 
 /// Notebooks untouched for longer than this are finished courses, not overdue reviews, unless the
@@ -46,6 +47,22 @@ fn wait(style: Style, emphasis: Emphasis, days_studied: usize, confidence: Optio
     days.max(1)
 }
 
+/// The same, but with an exam ahead at most a third of the days until then, so that there is time to
+/// see it once more.
+pub fn fitted_wait(
+    style: Style,
+    emphasis: Emphasis,
+    days_studied: usize,
+    confidence: Option<i64>,
+    until_exam: Option<i64>,
+) -> i64 {
+    let days = wait(style, emphasis, days_studied, confidence);
+    match until_exam {
+        Some(left) => days.min((left + 2) / 3).max(1),
+        None => days,
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Item {
     pub notebook: String,
@@ -66,6 +83,7 @@ pub struct AreaInfo {
     pub name: String,
     pub chosen: bool,
     pub emphasis: Emphasis,
+    pub exam: Option<NaiveDate>,
     pub notebooks: usize,
     /// Days since any of its notebooks was studied.
     pub days_ago: Option<i64>,
@@ -116,6 +134,7 @@ pub struct Overview {
     pub weak_spots: Vec<Weak>,
     pub topics: Vec<Topic>,
     pub confidence: Confidence,
+    pub exams: Schedule,
 }
 
 impl Overview {
@@ -192,6 +211,12 @@ pub fn overview<Tz: TimeZone>(
         .map(|a| (key(&a.name), a.emphasis))
         .collect();
 
+    let exams: HashMap<String, NaiveDate> = plan
+        .areas
+        .iter()
+        .filter_map(|a| Some((key(&a.name), a.exam?)))
+        .collect();
+
     let area_of = area_of(courses, |c| chosen.contains_key(&key(c)));
     let wanted = |notebook: &str| {
         chosen.is_empty()
@@ -231,11 +256,18 @@ pub fn overview<Tz: TimeZone>(
             let emphasis = chosen.get(&key(&area)).copied().unwrap_or_default();
             let confidence = sure(&notebook);
             let days_ago = days_since(last).max(0);
+            // Once the exam is over, the notebook goes back to the usual waits.
+            let until_exam = exams
+                .get(&key(&area))
+                .map(|d| (*d - today).num_days())
+                .filter(|left| *left >= 0)
+                .map(|left| left + days_ago);
+            let wait = fitted_wait(plan.style, emphasis, days.len(), confidence, until_exam);
             Some(Item {
                 emphasis,
                 last_studied: last,
                 days_ago,
-                overdue: days_ago - wait(plan.style, emphasis, days.len(), confidence),
+                overdue: days_ago - wait,
                 times: days.len(),
                 weak_pages: weak
                     .iter()
@@ -261,6 +293,7 @@ pub fn overview<Tz: TimeZone>(
                 name: c.course.clone(),
                 chosen: emphasis.is_some(),
                 emphasis: emphasis.copied().unwrap_or_default(),
+                exam: exams.get(&key(&c.course)).copied(),
                 notebooks: mine().count(),
                 days_ago: mine().map(|i| i.days_ago).min(),
                 weak_pages: mine().map(|i| i.weak_pages).sum(),
@@ -275,6 +308,7 @@ pub fn overview<Tz: TimeZone>(
                 name: a.name.clone(),
                 chosen: true,
                 emphasis: a.emphasis,
+                exam: a.exam,
                 notebooks: 0,
                 days_ago: None,
                 weak_pages: 0,
@@ -293,6 +327,7 @@ pub fn overview<Tz: TimeZone>(
     });
     weak.retain(|w| wanted(&w.spot.notebook));
     Ok(Overview {
+        exams: exams::schedule(plan, &items, today, key),
         areas,
         items,
         weak_spots: weak,
@@ -420,6 +455,7 @@ mod tests {
         Area {
             name: name.into(),
             emphasis,
+            exam: None,
         }
     }
 
@@ -460,6 +496,33 @@ mod tests {
         assert!(look(&db, &plan)?.due().is_empty());
         db.mark_reviewed("No such notebook", Utc::now())?;
         assert_eq!(db.study_times()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn an_exam_brings_its_notebooks_back_in_time() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for days_ago in [40, 30, 20, 9] {
+            add(&db, "CS/Heaps", days_ago)?;
+            db.mark_reviewed("CS/Heaps", Utc::now() - Duration::days(days_ago))?;
+        }
+        let mut plan = Plan {
+            areas: vec![area("cs", Emphasis::Normal)],
+            ..Plan::default()
+        };
+        assert_eq!(look(&db, &plan)?.items[0].overdue, 9 - 14);
+        plan.areas[0].exam = Some(Utc::now().date_naive() + Duration::days(6));
+        let o = look(&db, &plan)?;
+        assert_eq!(o.items[0].overdue, 9 - 5);
+        assert_eq!(
+            (o.exams.exams[0].days_left, o.areas[0].exam),
+            (6, plan.areas[0].exam)
+        );
+        assert_eq!(o.exams.days[0].notebooks, ["CS/Heaps"]);
+        // Afterwards nothing is left of it.
+        plan.areas[0].exam = Some(Utc::now().date_naive() - Duration::days(1));
+        let o = look(&db, &plan)?;
+        assert_eq!((o.items[0].overdue, o.exams.days.len()), (9 - 14, 0));
         Ok(())
     }
 
