@@ -1,6 +1,8 @@
 //! Finds what the word index can't: chemical formulas, however they are written, words inside
 //! text without spaces between them (Chinese, Japanese, Thai) or with endings stuck to them
-//! (Korean), and notebooks by their name.
+//! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
+
+mod glued;
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -24,6 +26,8 @@ enum Piece {
     Formula(String),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
+    /// An Arabic or Hebrew word, whatever is stuck to the front of it.
+    Glued(String),
 }
 
 impl Piece {
@@ -53,6 +57,7 @@ impl Piece {
                 add(Piece::Letters(two.iter().collect()));
             }
         }
+        glued::words(query).for_each(|word| add(Piece::Glued(word)));
         out
     }
 
@@ -60,6 +65,7 @@ impl Piece {
         match self {
             Piece::Formula(f) => find_formula(squeezed, f).is_some(),
             Piece::Letters(l) => text.contains(l),
+            Piece::Glued(word) => glued::find(text, word).is_some(),
         }
     }
 
@@ -67,6 +73,7 @@ impl Piece {
     fn place(&self, text: &str) -> Option<(usize, usize)> {
         match self {
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
+            Piece::Glued(word) => glued::find(text, word),
             Piece::Formula(f) => {
                 let (mut short, mut from) = (String::new(), vec![]);
                 squeeze(text, |at, c| {
@@ -415,6 +422,35 @@ mod tests {
         }
         let hit = db.written_inside("帝国主义", None, 1).unwrap().remove(0);
         assert!(hit.snippet.contains("、**帝国主义**和"), "{}", hit.snippet);
+    }
+
+    #[test]
+    fn finds_words_with_others_stuck_to_them() {
+        let db = notes(&[
+            ("תא", "התא הוא יחידת החיים, ובממברנה יש תעלות."),
+            ("שדה", "השדה המגנטי פועל על מטען נע"),
+            ("خلايا", "الخلية هي الوحدة الأساسية للحياة"),
+            ("قلب", "يضخ القَلْبُ الدم إلى الرئتين"),
+        ]);
+        for (query, notebook) in [
+            ("תא", "תא"),
+            ("ממברנה", "תא"),
+            ("מגנטי", "שדה"),
+            ("המטען", "שדה"),
+            ("خلية", "خلايا"),
+            ("ما هي الحياة؟", "خلايا"),
+            ("اساسية", "خلايا"),
+            ("قلب", "قلب"),
+            ("دم", "قلب"),
+            // Only the end of another word, or a part of one.
+            ("יים", ""),
+            ("طع", ""),
+            ("נטי", ""),
+        ] {
+            assert_eq!(first(&db, query), notebook, "{query}");
+        }
+        let hit = db.written_inside("ממברנה", None, 1).unwrap().remove(0);
+        assert!(hit.snippet.contains("**ובממברנה**"), "{}", hit.snippet);
     }
 
     #[test]
