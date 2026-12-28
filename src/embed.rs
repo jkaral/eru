@@ -72,7 +72,7 @@ pub fn catch_up(cfg: &Config, db: &Db) -> Result<()> {
     }
 }
 
-/// Find pages by words and, when the model is there, by meaning too.
+/// Find pages by words, formulas and names and, when the model is there, by meaning too.
 pub fn search(
     data_dir: &Path,
     db: &Db,
@@ -80,9 +80,16 @@ pub fn search(
     notebook: Option<&str>,
     limit: i64,
 ) -> Result<Vec<SearchHit>> {
-    let words = db.search(&db.with_close_words(query)?, notebook, limit.max(20))?;
+    let many = limit.max(20) as usize;
+    let mut found = vec![
+        db.written_inside(query, notebook, many)?,
+        db.search(&db.with_close_words(query)?, notebook, many as i64)?,
+    ];
+    if notebook.is_none() {
+        found.push(db.named(query)?);
+    }
     if !is_installed(data_dir) || query.trim().is_empty() {
-        return Ok(words.into_iter().take(limit as usize).collect());
+        return Ok(merge(found, limit as usize));
     }
     // The question goes in with the words the model was trained to expect.
     let question: String = query.chars().take(PIECE).collect();
@@ -93,19 +100,19 @@ pub fn search(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(error = %e, "searching by words only");
-            return Ok(words.into_iter().take(limit as usize).collect());
+            return Ok(merge(found, limit as usize));
         }
     };
-    let close = db.closest(MODEL, notebook, limit.max(20) as usize, ALIKE, &|stored| {
+    found.push(db.closest(MODEL, notebook, many, ALIKE, &|stored| {
         alike(&wanted, stored)
-    })?;
-    Ok(merge(words, close, limit as usize))
+    })?);
+    Ok(merge(found, limit as usize))
 }
 
-/// Merge two rankings: what is high in either one, or in both, comes first.
-fn merge(words: Vec<SearchHit>, close: Vec<SearchHit>, limit: usize) -> Vec<SearchHit> {
+/// Merge rankings: what is high in one of them, or in more than one, comes first.
+fn merge(rankings: Vec<Vec<SearchHit>>, limit: usize) -> Vec<SearchHit> {
     let mut out: Vec<(f32, SearchHit)> = vec![];
-    for list in [words, close] {
+    for list in rankings {
         for (i, hit) in list.into_iter().enumerate() {
             let points = 1.0 / (RANK + i as f32);
             match out
@@ -230,7 +237,7 @@ mod tests {
             image_path: None,
             handwritten: false,
         };
-        let out = merge(vec![hit("a"), hit("b")], vec![hit("c"), hit("b")], 2);
+        let out = merge(vec![vec![hit("a"), hit("b")], vec![hit("c"), hit("b")]], 2);
         let names: Vec<_> = out.iter().map(|h| h.notebook.as_str()).collect();
         assert_eq!(names, ["b", "a"]);
     }

@@ -1,0 +1,452 @@
+//! Finds what the word index can't: chemical formulas, however they are written, words inside
+//! text without spaces between them (Chinese, Japanese, Thai) or with endings stuck to them
+//! (Korean), and notebooks by their name.
+
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+use crate::db::{Db, SearchHit};
+use crate::office::IN_PICTURES;
+
+/// AI apps sometimes send whole paragraphs. The first things in them say enough.
+const MOST: usize = 32;
+/// How many notebooks one search finds by their name.
+const NAMED: usize = 3;
+/// How much more a match counts on a page the student wrote, as for words.
+const OWN: f64 = 1.5;
+
+/// Something to look for in the text of every page.
+#[derive(Debug, PartialEq)]
+enum Piece {
+    /// "h2so4", without what LaTeX puts around it.
+    Formula(String),
+    /// Letters of a language without spaces, as they are on the page.
+    Letters(String),
+}
+
+impl Piece {
+    fn all_in(query: &str) -> Vec<Piece> {
+        let mut out = vec![];
+        let mut add = |piece| {
+            if out.len() < MOST && !out.contains(&piece) {
+                out.push(piece);
+            }
+        };
+        for word in squeezed(query).split(|c: char| !c.is_ascii_alphanumeric()) {
+            let has = |test: fn(&char) -> bool| word.chars().any(|c| test(&c));
+            if word.starts_with(|c: char| c.is_ascii_alphabetic())
+                && has(char::is_ascii_digit)
+                && word.len() <= 24
+            {
+                add(Piece::Formula(word.into()));
+            }
+        }
+        for run in query.split(|c| !without_spaces(c)) {
+            // Nobody writes the question the way the page does, so every two letters count too.
+            let letters: Vec<char> = run.chars().collect();
+            if !letters.is_empty() {
+                add(Piece::Letters(run.into()));
+            }
+            for two in letters.windows(2) {
+                add(Piece::Letters(two.iter().collect()));
+            }
+        }
+        out
+    }
+
+    fn is_in(&self, text: &str, squeezed: &str) -> bool {
+        match self {
+            Piece::Formula(f) => find_formula(squeezed, f).is_some(),
+            Piece::Letters(l) => text.contains(l),
+        }
+    }
+
+    /// Where it stands in the text of the page.
+    fn place(&self, text: &str) -> Option<(usize, usize)> {
+        match self {
+            Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
+            Piece::Formula(f) => {
+                let (mut short, mut from) = (String::new(), vec![]);
+                squeeze(text, |at, c| {
+                    short.push(c);
+                    from.resize(short.len(), at);
+                });
+                let at = find_formula(&short, f)?;
+                let last = from[at.1 - 1];
+                Some((from[at.0], last + text[last..].chars().next()?.len_utf8()))
+            }
+        }
+    }
+}
+
+impl Db {
+    /// The pages with the formulas and unspaced words of a search. Empty when it has none.
+    pub fn written_inside(
+        &self,
+        query: &str,
+        notebook: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let pieces = Piece::all_in(query);
+        if pieces.is_empty() {
+            return Ok(vec![]);
+        }
+        let formulas = pieces.iter().any(|p| matches!(p, Piece::Formula(_)));
+        let mut stmt = self.conn.prepare(
+            "SELECT id, text, handwritten, source_path FROM pages
+             WHERE ?1 IS NULL OR notebook = ?1",
+        )?;
+        let mut rows = stmt.query(params![notebook])?;
+        let (mut all, mut on) = (0, vec![0; pieces.len()]);
+        let mut found: Vec<(i64, bool, Vec<bool>)> = vec![];
+        while let Some(row) = rows.next()? {
+            let text = row.get_ref(1)?.as_str()?;
+            let short = if formulas {
+                squeezed(text)
+            } else {
+                String::new()
+            };
+            let has: Vec<bool> = pieces.iter().map(|p| p.is_in(text, &short)).collect();
+            all += 1;
+            if has.contains(&true) {
+                for (on, has) in on.iter_mut().zip(&has) {
+                    *on += usize::from(*has);
+                }
+                let own = is_own(row.get(2)?, row.get_ref(3)?.as_str()?, text);
+                found.push((row.get(0)?, own, has));
+            }
+        }
+        // What is on few pages says more than what is on many.
+        let points = |has: &[bool]| -> f64 {
+            has.iter()
+                .zip(&on)
+                .filter(|(has, _)| **has)
+                .map(|(_, on)| (1.0 + all as f64 / *on as f64).ln())
+                .sum()
+        };
+        let mut best: Vec<_> = found
+            .into_iter()
+            .map(|(id, own, has)| (points(&has), own, id, has))
+            .collect();
+        let most = best.iter().map(|b| b.0).fold(0.0, f64::max);
+        best.retain(|b| b.0 >= most / 2.0);
+        let worth = |points: f64, own: bool| if own { points * OWN } else { points };
+        best.sort_by(|a, b| worth(b.0, b.1).total_cmp(&worth(a.0, a.1)));
+
+        let mut page = self.conn.prepare(
+            "SELECT notebook, page, text, image_path, handwritten FROM pages WHERE id = ?1",
+        )?;
+        let mut hits = vec![];
+        for (_, _, id, has) in best.into_iter().take(limit) {
+            let hit = page.query_row(params![id], |r| {
+                let text: String = r.get(2)?;
+                let place = pieces
+                    .iter()
+                    .zip(&has)
+                    .find(|(_, has)| **has)
+                    .and_then(|(piece, _)| piece.place(&text));
+                Ok(SearchHit {
+                    notebook: r.get(0)?,
+                    page: r.get(1)?,
+                    snippet: excerpt(&text, place.unwrap_or((0, 0))),
+                    image_path: r.get(3)?,
+                    handwritten: r.get::<_, bool>(4)? && !text.contains(IN_PICTURES),
+                })
+            });
+            // Another eru process may have replaced the page since: then it is left out.
+            hits.extend(hit.optional()?);
+        }
+        Ok(hits)
+    }
+
+    /// The first page of notebooks that have every word of the search in their name or course.
+    pub fn named(&self, query: &str) -> Result<Vec<SearchHit>> {
+        let query = plain(query);
+        // They come with the last changed one first.
+        let found = self
+            .notebooks()?
+            .into_iter()
+            .filter(|n| has_words(&n.notebook, &query));
+        let mut hits = vec![];
+        for n in found.take(NAMED) {
+            let pages = self.read_pages(&n.notebook, 0, i64::MAX)?;
+            hits.extend(pages.into_iter().next().map(|p| SearchHit {
+                notebook: n.notebook,
+                page: p.page,
+                snippet: excerpt(&p.text, (0, 0)),
+                image_path: p.image_path,
+                handwritten: p.handwritten && !p.text.contains(IN_PICTURES),
+            }));
+        }
+        Ok(hits)
+    }
+}
+
+/// A name the way people type it: "Révolution" and "revolution" are the same, and so are the two
+/// ways computers store an é. File names on a Mac often have the one that nobody types.
+pub fn plain(name: &str) -> String {
+    name.nfkd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Does the name of a notebook, with its folders, have every word of this `plain` text?
+pub fn has_words(notebook: &str, text: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (name, wanted) = (words(&plain(notebook)), words(text));
+    !wanted.is_empty() && wanted.iter().all(|w| name.contains(w))
+}
+
+/// Did the student write this page? The same as `OWN` in `db.rs`.
+fn is_own(handwritten: bool, source: &str, text: &str) -> bool {
+    let source = source.to_lowercase();
+    (handwritten && !text.contains(IN_PICTURES))
+        || !(source.ends_with(".pdf") || source.ends_with(".pptx"))
+}
+
+/// Letters of languages that don't put spaces around each word.
+fn without_spaces(c: char) -> bool {
+    matches!(c,
+        '\u{0e00}'..='\u{0eff}' // Thai, Lao
+        | '\u{1000}'..='\u{109f}' // Burmese
+        | '\u{1780}'..='\u{17ff}' // Khmer
+        | '\u{3005}'..='\u{3007}' | '\u{3041}'..='\u{30ff}' // Japanese
+        | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}' // Chinese
+        | '\u{ac00}'..='\u{d7af}' // Korean
+    ) && c != '・'
+}
+
+/// The text without the marks around formulas, so that CO2, CO₂, $CO_2$, H<sub>2</sub>O and
+/// \text{H}_2\text{O} read "co2" and "h2o". What is written above the line keeps a ^ before it.
+fn squeezed(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    squeeze(text, |_, c| out.push(c));
+    out
+}
+
+/// Calls `add` with each letter that stays, and where it comes from.
+fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at + c.len_utf8()..];
+        let mut next = at + c.len_utf8();
+        match c {
+            // Between the two halves of a fraction.
+            '}' if rest.starts_with('{') => add(at, ' '),
+            '{' | '}' | '_' | '$' | '~' => {}
+            '\\' => {
+                let name = rest.len()
+                    - rest
+                        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                        .len();
+                if !matches!(
+                    &rest[..name],
+                    "text" | "mathrm" | "rm" | "ce" | "mathsf" | "textrm"
+                ) {
+                    add(at, ' ');
+                }
+                next += name;
+            }
+            '<' if let Some(tag) = ["sub>", "/sub>", "/sup>"]
+                .iter()
+                .find(|t| rest.starts_with(**t)) =>
+            {
+                next += tag.len();
+            }
+            '<' if rest.starts_with("sup>") => {
+                add(at, '^');
+                next += "sup>".len();
+            }
+            '₀'..='₉' => add(at, char::from(b'0' + (c as u32 - '₀' as u32) as u8)),
+            '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '⁺' | '⁻' => {
+                add(at, '^');
+                c.nfkd().for_each(|c| add(at, c));
+            }
+            c => add(at, c.to_ascii_lowercase()),
+        }
+        at = next;
+    }
+}
+
+/// Where a formula stands on its own: "co2" is in "3co2", but not in "co23" or "hco2".
+fn find_formula(text: &str, formula: &str) -> Option<(usize, usize)> {
+    text.match_indices(formula)
+        .map(|(at, _)| (at, at + formula.len()))
+        .find(|&(from, to)| {
+            let before = text[..from].trim_end_matches(|c: char| c.is_ascii_digit());
+            // "3co2" is three of them. In "c2h6", the 2 belongs to the c.
+            !before.ends_with(|c: char| c.is_alphanumeric())
+                && !text[to..].starts_with(|c: char| c.is_alphanumeric())
+        })
+}
+
+/// The text around a place, with stars around what was found, as in other search results.
+fn excerpt(text: &str, (from, to): (usize, usize)) -> String {
+    let start = text[..from]
+        .char_indices()
+        .rev()
+        .take(60)
+        .last()
+        .map_or(from, |(i, _)| i);
+    let end = to
+        + text[to..]
+            .char_indices()
+            .nth(120)
+            .map_or(text.len() - to, |(i, _)| i);
+    // Not in the middle of a word, where there are spaces.
+    let start = match text[start..from].find(char::is_whitespace) {
+        Some(space) if start > 0 => start + space,
+        _ => start,
+    };
+    let end = match text[to..end].rfind(char::is_whitespace) {
+        Some(space) if end < text.len() => to + space,
+        _ => end,
+    };
+    let found = &text[from..to];
+    // Stars inside LaTeX would break it.
+    let stars = if found.is_empty() || found.contains(['\\', '{', '_']) {
+        ""
+    } else {
+        "**"
+    };
+    format!(
+        "{}{}{stars}{found}{stars}{}{}",
+        if start > 0 { " … " } else { "" },
+        &text[start..from],
+        &text[to..end],
+        if end < text.len() { " … " } else { "" },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{embed, lessons};
+
+    fn notes(pages: &[(&str, &str)]) -> Db {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        for (notebook, text) in pages {
+            let input = crate::db::PageInput {
+                notebook,
+                source_path: &format!("/notes/{notebook}.md"),
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&input, chrono::Utc::now()).unwrap();
+        }
+        db
+    }
+
+    fn first(db: &Db, query: &str) -> String {
+        let hits = embed::search(Path::new("/no/search/model"), db, query, None, 8).unwrap();
+        hits.first().map_or(String::new(), |h| h.notebook.clone())
+    }
+
+    /// The handwriting reader writes LaTeX, people type "CO2", and typed notes have all kinds.
+    #[test]
+    fn finds_a_formula_however_it_is_written() {
+        let db = notes(&[
+            (
+                "latex",
+                r"$\frac{2 \, \text{mol} \, CO_2}{1 \, \text{mol}}$ from the air",
+            ),
+            ("upright", r"$2\text{H}_2\text{SO}_4$ is an acid"),
+            ("small", "Plants need H₂O and light."),
+            ("html", "Table salt and NH<sub>3</sub>"),
+            ("ion", r"Sulfate is $SO_4^{2-}$, and Ca²⁺ is calcium"),
+            ("other", "2 mol of CO, 4 moles of H, and SO on: 3 O 2"),
+        ]);
+        for (query, notebook) in [
+            ("CO2", "latex"),
+            ("co₂", "latex"),
+            ("$CO_2$", "latex"),
+            ("H2SO4", "upright"),
+            ("what is H2SO4 used for?", "upright"),
+            ("H2O", "small"),
+            ("NH3", "html"),
+            ("SO4", "ion"),
+            (r"\text{SO}_4", "ion"),
+            // Parts of other formulas.
+            ("O2", ""),
+            ("H2", ""),
+            ("CO3", ""),
+        ] {
+            assert_eq!(first(&db, query), notebook, "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_words_in_text_without_spaces() {
+        let db = notes(&[
+            (
+                "历史",
+                "第一次世界大战的原因包括军国主义、同盟体系、帝国主义和民族主义。",
+            ),
+            (
+                "生物",
+                "光合成は葉緑体で行われ、光エネルギーを化学エネルギーに変換する。",
+            ),
+            ("물리", "힘은 질량과 가속도의 곱이다."),
+            ("เคมี", "พันธะโคเวเลนต์คือการใช้อิเล็กตรอนร่วมกัน"),
+        ]);
+        for (query, notebook) in [
+            ("帝国主义", "历史"),
+            ("第一次世界大战的原因是什么？", "历史"),
+            ("葉緑体", "生物"),
+            ("가속도", "물리"),
+            ("อิเล็กตรอน", "เคมี"),
+            ("革命", ""),
+        ] {
+            assert_eq!(first(&db, query), notebook, "{query}");
+        }
+        let hit = db.written_inside("帝国主义", None, 1).unwrap().remove(0);
+        assert!(hit.snippet.contains("、**帝国主义**和"), "{}", hit.snippet);
+    }
+
+    #[test]
+    fn finds_notebooks_by_name() {
+        // The way Macs often store an é: an e, and an accent behind it.
+        let mac = "Franc\u{327}ais/Re\u{301}volution";
+        let db = notes(&[
+            (mac, "Les causes"),
+            ("Bio/Week 1", "Cells"),
+            ("Chem/Week 1", "Bonds"),
+            ("Physics/Thermal Physics", "Entropy only goes up"),
+        ]);
+        assert_eq!(first(&db, "thermal physics"), "Physics/Thermal Physics");
+        assert_eq!(first(&db, "révolution"), mac);
+        assert_eq!(first(&db, "entropy"), "Physics/Thermal Physics");
+        let find = |name: &str| lessons::find_notebook(&db, name);
+        for name in [
+            "Révolution",
+            "revolution",
+            "Français/Révolution",
+            "Révolution.md",
+        ] {
+            assert_eq!(find(name).unwrap(), mac, "{name}");
+        }
+        assert_eq!(find("bio week 1").unwrap(), "Bio/Week 1");
+        assert!(
+            find("Week 1")
+                .unwrap_err()
+                .to_string()
+                .contains("More than one")
+        );
+        assert!(find("Week 2").is_err());
+        assert!(find(".md").is_err());
+    }
+}

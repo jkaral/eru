@@ -9,6 +9,7 @@ mod detect;
 mod drive;
 mod embed;
 mod exams;
+mod finding;
 mod history;
 mod http;
 mod idle;
