@@ -466,20 +466,25 @@ impl Db {
         let hash = page_hash(p.text, p.fingerprint, p.handwritten);
         let now = at.to_rfc3339();
         // Versions before 0.5 made pictures of typed pages too, which is part of their hash.
-        let existing: Option<(i64, String, bool, String)> = self
+        let existing: Option<(i64, String, Option<String>, String)> = self
             .conn
             .query_row(
-                "SELECT id, hash, NOT handwritten AND text = ?3, last_changed FROM pages
+                "SELECT id, hash, CASE WHEN NOT handwritten THEN text END, last_changed FROM pages
                  WHERE source_path = ?1 AND page = ?2",
-                params![p.source_path, p.page, p.text],
+                params![p.source_path, p.page],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
 
+        // Nobody studied when eru got better at reading a PDF.
+        let pdf = p.source_path.to_lowercase().ends_with(".pdf");
+        let same_typed = |text: &Option<String>| {
+            let same = |t: &String| t == p.text || (pdf && pdftext::same_words(t, p.text));
+            !p.handwritten && text.as_ref().is_some_and(same)
+        };
+
         let id = match existing {
-            Some((id, old, same_typed, _))
-                if old == hash || old == with_text || (same_typed && !p.handwritten) =>
-            {
+            Some((id, old, typed, _)) if old == hash || old == with_text || same_typed(&typed) => {
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4, handwritten=?5
                      WHERE id=?6 AND (text != ?1 OR hash != ?2 OR image_path IS NOT ?3
@@ -595,20 +600,17 @@ impl Db {
                 .collect::<Result<_, _>>()?;
             let (ids, old): (Vec<(i64, bool, usize)>, Vec<String>) = pages.into_iter().unzip();
             let mut new = old.clone();
+            pdftext::repair(&mut new);
             if new.iter().any(|t| t.contains(pdftext::from_right)) {
-                let mut whole = vec![String::new(); ids.iter().map(|i| i.2).max().unwrap_or(0)];
-                for ((_, _, page), text) in ids.iter().zip(&old) {
-                    whole[page - 1].clone_from(text);
-                }
                 // A file that isn't there now stays as it is until it changes.
-                let turned = std::fs::read(&source).map_err(Into::into).and_then(|pdf| {
-                    unless_it_panics(|| pdftext::repair_from_right(&pdf, &mut whole))
-                });
-                if turned.is_ok() {
-                    new = ids.iter().map(|i| whole[i.2 - 1].trim().into()).collect();
+                let read = std::fs::read(&source).map_err(Into::into);
+                let read = read.and_then(|pdf| unless_it_panics(|| pdftext::pages(&pdf)));
+                for ((_, _, page), text) in ids.iter().zip(&mut new) {
+                    if let Some(turned) = read.as_ref().ok().and_then(|all| all.get(page - 1)) {
+                        *text = turned.trim().to_string();
+                    }
                 }
             }
-            pdftext::repair(&mut new);
             let lost = ids.iter().zip(&new).any(|((_, unseen, _), text)| {
                 *unseen && text.chars().filter(|c| c.is_alphanumeric()).count() < LITTLE
             });
@@ -1569,6 +1571,17 @@ mod tests {
         // Reading the file again finds nothing new.
         assert!(!db.upsert_page(&page("The definition of a graph", 1, false), Utc::now())?);
         assert_eq!(db.study_times()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn reading_a_pdf_better_is_not_studying() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("6.02 × 1023 per\nmole", 1, false), Utc::now())?;
+        let better = "6.02 × 10^23 per mole";
+        assert!(!db.upsert_page(&page(better, 1, false), Utc::now())?);
+        assert_eq!(db.read_pages("Algorithms", 1, 1)?[0].text, better);
+        assert!(db.upsert_page(&page("6.02 × 10^23 per mole!", 1, false), Utc::now())?);
         Ok(())
     }
 

@@ -159,14 +159,10 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         });
     }
     let bytes = std::fs::read(path)?;
-    let texts = unless_it_panics(|| Ok(pdf_extract::extract_text_from_mem_by_pages(&bytes)?))
+    let texts = unless_it_panics(|| pdftext::pages(&bytes))
         .map_err(|e| warn!(file = %path.display(), error = %e, "no text layer"));
     let no_text = texts.is_err();
-    let mut texts = texts.unwrap_or_default();
-    unless_it_panics(|| pdftext::repair_from_right(&bytes, &mut texts)).unwrap_or_else(
-        |e| warn!(file = %path.display(), error = %e, "kept the order of its text"),
-    );
-    pdftext::repair(&mut texts);
+    let texts = texts.unwrap_or_default();
     let amounts = unless_it_panics(|| Ok(pdfscan::scan(&bytes))).unwrap_or_default();
     let count = texts.len().max(amounts.len());
     let to_render: Vec<usize> = (0..count)

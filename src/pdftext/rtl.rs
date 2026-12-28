@@ -8,30 +8,18 @@ use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-/// Turn the pages around that came out backwards.
-pub fn repair(pdf: &[u8], pages: &mut [String]) -> anyhow::Result<()> {
-    if !pages.iter().any(|p| p.contains(from_right)) {
-        return Ok(());
+/// The text of page `n`, turned around if it came out backwards.
+pub fn in_reading_order(doc: &Document, n: u32, text: String) -> Result<String, OutputError> {
+    if !text.contains(from_right) {
+        return Ok(text);
     }
-    let mut doc = Document::load_mem(pdf)?;
-    if doc.is_encrypted() {
-        doc.decrypt("")?;
-    }
-    for (n, text) in (1..).zip(pages) {
-        if !text.contains(from_right) {
-            continue;
-        }
-        let mut page = Page::default();
-        pdf_extract::output_doc_page(&doc, &mut page, n)?;
-        let backwards = page.is_backwards();
-        let new = page.text();
-        // Hidden text can lie anywhere, so what the words look like counts more.
-        let gain = 2 * (order(&new) - order(text)) + if backwards { 1 } else { -1 };
-        if gain > 0 {
-            *text = new;
-        }
-    }
-    Ok(())
+    let mut page = Page::default();
+    pdf_extract::output_doc_page(doc, &mut page, n)?;
+    let backwards = page.is_backwards();
+    let new = page.text();
+    // Hidden text can lie anywhere, so what the words look like counts more.
+    let gain = 2 * (order(&new) - order(&text)) + if backwards { 1 } else { -1 };
+    Ok(if gain > 0 { new } else { text })
 }
 
 /// A letter of a script that is read from right to left.

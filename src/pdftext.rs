@@ -2,13 +2,43 @@
 //! accent next to its letter, and split words over two lines. Then nobody finds "definition",
 //! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
+mod layout;
 mod rtl;
+mod widths;
 
 use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization;
 
-pub use rtl::{from_right, repair as repair_from_right};
+use anyhow::{Result, bail};
+use lopdf::Document;
+
+use crate::ingest::unless_it_panics;
+pub use rtl::from_right;
+
+/// The text of every page of a PDF. A page that can't be read has none.
+pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
+    let mut doc = Document::load_mem(pdf)?;
+    if doc.is_encrypted() {
+        doc.decrypt("")?;
+    }
+    widths::repair(&mut doc);
+    let read = |n: u32| {
+        unless_it_panics(|| {
+            let mut page = layout::Text::new();
+            pdf_extract::output_doc_page(&doc, &mut page, n)?;
+            Ok(rtl::in_reading_order(&doc, n, page.out)?)
+        })
+    };
+    let numbers: Vec<u32> = doc.get_pages().into_keys().collect();
+    let texts: Vec<Result<String>> = numbers.into_iter().map(read).collect();
+    if !texts.iter().any(Result::is_ok) {
+        bail!("none of its pages have text that can be read");
+    }
+    let mut texts: Vec<String> = texts.into_iter().map(Result::unwrap_or_default).collect();
+    repair(&mut texts);
+    Ok(texts)
+}
 
 /// Put the text of the pages of one PDF back into ordinary words.
 pub fn repair(pages: &mut [String]) {
@@ -30,6 +60,12 @@ pub fn repair(pages: &mut [String]) {
             *page = whole_words(page, &known);
         }
     }
+}
+
+/// Is this the same text, read better? Spaces, new lines and the signs for powers don't count.
+pub fn same_words(a: &str, b: &str) -> bool {
+    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_".contains(*c));
+    words(a).eq(words(b))
 }
 
 /// Is most of what is printed on a page missing from its text? Then the PDF doesn't say which
@@ -198,6 +234,16 @@ mod tests {
         ] {
             assert_eq!(repaired(&[printed]), [text]);
         }
+    }
+
+    #[test]
+    fn powers_stay_powers() {
+        let pdf = std::fs::read("tests/fixtures/powers.pdf").unwrap();
+        assert_eq!(
+            pages(&pdf).unwrap()[0].trim(),
+            "One mole is 6.02 × 10^23 particles, on the 1st day.\n\n\
+              SO4^2− and x^2 + 1, at 5 m s^−1 or e^x."
+        );
     }
 
     #[test]
