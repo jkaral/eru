@@ -1,0 +1,11 @@
+{
+  "name": "eru",
+  "displayName": "eru",
+  "version": "1.0.0",
+  "description": "Get quizzed on your own study notes, handwritten ones included. Needs the free eru app on your computer.",
+  "author": { "name": "eru" },
+  "homepage": "https://jkaral.github.io/eru/",
+  "repository": "https://github.com/jkaral/eru",
+  "license": "MIT",
+  "keywords": ["study", "notes", "quiz", "goodnotes", "notability", "obsidian"]
+}

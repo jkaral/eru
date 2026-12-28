@@ -295,6 +295,24 @@ fn an_ai_app_is_offered_every_tool_and_prompt() {
     assert_eq!(names("prompts/list", "prompts").len(), 3);
 }
 
+/// The plugin for Claude tells it which tools to use.
+#[test]
+fn the_plugin_only_names_tools_that_exist() {
+    let pc = Computer::with_notes(&[]);
+    let tools = App::connect(&pc).request("tools/list", json!({}))["tools"].to_string();
+    let skill = include_str!("../plugin/skills/quiz-me/SKILL.md");
+    let named: Vec<&str> = skill
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|n| n.contains('_') && !n.starts_with("mcp__"))
+        .collect();
+    assert!(named.len() > 5, "{named:?}");
+    for name in named {
+        assert!(tools.contains(&format!("\"name\":\"{name}\"")), "{name}");
+    }
+}
+
 #[test]
 fn changed_and_deleted_notes_are_followed() {
     let pc = Computer::with_notes(&[
