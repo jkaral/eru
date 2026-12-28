@@ -29,11 +29,8 @@ function setOs(os, focus) {
   radios.forEach((b, i) => { const on = b.dataset.os === os; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; if (on) { seg.style.setProperty('--i', i); if (focus) b.focus(); } });
   $$('[data-for]').forEach((el) => el.classList.toggle('on', el.dataset.for === os));
 }
-// The big buttons name this computer. They fetch the file and go to the steps, so nobody is left with only a download
-const NAMES = { win: 'Windows', mac: 'Mac', linux: 'Linux' };
+// The big buttons fetch the file for this computer and go to the steps, so nobody is left with only a download
 function offer(os) {
-  $$('[data-os-name]').forEach((e) => { e.textContent = `for ${NAMES[os]}`; });
-  $('[data-others]').textContent = Object.keys(NAMES).filter((n) => n !== os).map((n) => NAMES[n]).join(' and ');
   $$('[data-get]').forEach((a) => { a.href = $(`[data-for=${os}] [data-dl]`).href; a.onclick = () => { setOs(os); $('#download').scrollIntoView(); }; });
 }
 radios.forEach((b, i) => {

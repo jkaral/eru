@@ -30,7 +30,7 @@ details::details-content{height:0;opacity:0;overflow:clip;transition:height .35s
 
 /* The ground: a canvas of blocks behind everything */
 .ground{position:relative;isolation:isolate}.ground>canvas{position:absolute;z-index:-1;inset:0;width:100%;height:100%}
-.hero{padding-top:150px}.hero h1{max-width:7em}.hero .lead{max-width:23em}.hero .lead,.hero .more{font-weight:600}.cta{display:flex;align-items:center;flex-wrap:wrap;gap:18px 26px;margin-top:28px}
+.hero{padding-top:150px}.hero h1{max-width:7em}.hero .lead{max-width:23em}.hero .lead{font-weight:600}.cta{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:28px}.cta .big{min-width:190px}.cta small{font-size:15px;font-weight:500}.end .cta{align-items:center}
 .cell{position:absolute;top:140px;left:55.500vw;width:610px;height:400px}
 .win{position:relative;margin-top:96px;border:solid #dfe5ff;border-width:0 8px 8px;color:var(--ink);background:#dfe5ff;box-shadow:14px 14px 0 var(--shade)}.win>div{height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;font-weight:600;font-size:16px}.win i{width:12px;height:12px;background:#b9c5ff}.win span{margin:0 auto;translate:-26px}.win img{width:100%}
 
