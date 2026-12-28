@@ -19,6 +19,7 @@ mod lessons;
 mod llama;
 mod office;
 mod pdfscan;
+mod pdftext;
 mod practise;
 #[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
 mod prep;

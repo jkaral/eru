@@ -1,0 +1,197 @@
+//! PDFs store text the way it was printed. Many made with LaTeX have "fi" as one letter, put an
+//! accent next to its letter, and split words over two lines. Then nobody finds "definition",
+//! "Schrödinger" or "information" on the page.
+
+use std::collections::HashSet;
+
+use unicode_normalization::UnicodeNormalization;
+
+/// Put the text of the pages of one PDF back into ordinary words.
+pub fn repair(pages: &mut [String]) {
+    for page in pages.iter_mut() {
+        if page.contains(printed) {
+            *page = letters(page);
+        }
+    }
+    if !pages.iter().any(|p| p.contains("-\n")) {
+        return;
+    }
+    // Whether "in-" and "deed" are one word, the rest of the document says best.
+    let mut known = HashSet::new();
+    for page in pages.iter() {
+        known.extend(whole_lines(page).flat_map(words));
+    }
+    for page in pages {
+        if page.contains("-\n") {
+            *page = whole_words(page, &known);
+        }
+    }
+}
+
+/// Letters that `letters` replaces.
+fn printed(c: char) -> bool {
+    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || mark(c).is_some()
+}
+
+/// The accent that goes on top of a letter, for one that stands next to it.
+fn mark(c: char) -> Option<char> {
+    Some(match c {
+        '¨' => '\u{308}',
+        '´' => '\u{301}',
+        'ˆ' => '\u{302}',
+        '˜' => '\u{303}',
+        'ˇ' => '\u{30c}',
+        '˚' => '\u{30a}',
+        _ => return None,
+    })
+}
+
+fn letters(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            'ﬀ'..='ﬆ' => out.extend(c.nfkc()),
+            // Marks where a word may be split. It isn't printed.
+            '\u{ad}' => {}
+            _ => {
+                // "it´s" has an apostrophe there.
+                let fits = |l: &&char| c != '´' || "aeiouyAEIOUY".contains(**l);
+                let whole = mark(c)
+                    .zip(rest.peek().filter(fits))
+                    .and_then(|(mark, letter)| unicode_normalization::char::compose(*letter, mark));
+                if whole.is_some() {
+                    rest.next();
+                }
+                out.push(whole.unwrap_or(c));
+            }
+        }
+    }
+    out
+}
+
+/// The text without the halves of split words, which would count as words.
+fn whole_lines(text: &str) -> impl Iterator<Item = &str> {
+    let letter = |c: char| c.is_alphabetic();
+    let splits = text.matches("-\n").count();
+    text.split("-\n").enumerate().map(move |(i, piece)| {
+        let piece = piece.trim_start_matches('\n');
+        let piece = if i > 0 {
+            piece.trim_start_matches(letter)
+        } else {
+            piece
+        };
+        if i < splits {
+            piece.trim_end_matches(letter)
+        } else {
+            piece
+        }
+    })
+}
+
+/// All words, in small letters. "mixed-mode" is one, and so are "mixed" and "mode".
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split(|c: char| !c.is_alphabetic() && c != '-')
+        .flat_map(|w| {
+            let parts = w.contains('-').then(|| w.split('-')).into_iter().flatten();
+            std::iter::once(w).chain(parts)
+        })
+        .filter(|w| !w.is_empty() && !w.ends_with('-'))
+        .map(str::to_lowercase)
+}
+
+/// Join the words that were split at the end of a line.
+fn whole_words(text: &str, known: &HashSet<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("-\n") {
+        let (before, after) = (&rest[..at], rest[at + 1..].trim_start_matches('\n'));
+        out += before;
+        let start = before.rfind(|c: char| !c.is_alphabetic());
+        let start = start.map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let end = after
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(after.len());
+        let (first, second) = (&before[start..], &after[..end]);
+        if one_word(first, second, known) {
+            out += second;
+            // The line ends after the word.
+            let left = after[end..].trim_start_matches(' ');
+            let sign = left.find(|c: char| c.is_whitespace() || c.is_alphanumeric());
+            let sign = sign.unwrap_or(left.len());
+            out += &left[..sign];
+            out.push('\n');
+            rest = left[sign..].trim_start_matches([' ', '\n']);
+        } else {
+            out += "-\n";
+            rest = &rest[at + 2..];
+        }
+    }
+    out + rest
+}
+
+fn one_word(first: &str, second: &str, known: &HashSet<String>) -> bool {
+    if first.chars().count() < 2
+        || second.chars().count() < 2
+        || !second.starts_with(char::is_lowercase)
+    {
+        return false;
+    }
+    let (first, second) = (first.to_lowercase(), second.to_lowercase());
+    // The second half of "discov-ered" is no word, and the one of "mixed-mode" is.
+    known.contains(&format!("{first}{second}"))
+        || !(known.contains(&format!("{first}-{second}")) || known.contains(&second))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repaired(pages: &[&str]) -> Vec<String> {
+        let mut pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
+        repair(&mut pages);
+        pages
+    }
+
+    #[test]
+    fn puts_printed_letters_back() {
+        for (printed, text) in [
+            (
+                "The deﬁnition of a ﬂow, eﬃcient",
+                "The definition of a flow, efficient",
+            ),
+            ("Schr¨odinger and Poincar´e", "Schrödinger and Poincaré"),
+            ("soft\u{ad}ware", "software"),
+            // Maths, and accents that stand alone.
+            ("x² ≤ ½ on ˜M, at 20 ˚C", "x² ≤ ½ on ˜M, at 20 ˚C"),
+            ("5´ to 3´ end, and it´s", "5´ to 3´ end, and it´s"),
+        ] {
+            assert_eq!(repaired(&[printed]), [text]);
+        }
+    }
+
+    #[test]
+    fn joins_words_split_over_two_lines() {
+        let pages = [
+            "The infor-\nmation in a time-\ndependent field, and in-\n\ndeed, a point-\nlike charge.",
+            "A time-dependent wave. Information like this is a point of discussion.",
+        ];
+        assert_eq!(
+            repaired(&pages)[0],
+            "The information\nin a time-\ndependent field, and indeed,\na point-\nlike charge."
+        );
+        // Lists, sums and names.
+        for text in [
+            "-\nitem",
+            "a -\nb",
+            "2-\n3",
+            "Anti-\nSemitism",
+            "x-\ny",
+            "-\n-\n",
+        ] {
+            assert_eq!(repaired(&[text]), [text]);
+        }
+    }
+}
