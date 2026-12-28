@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use chrono::NaiveDate;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +75,8 @@ pub struct Area {
     pub name: String,
     #[serde(default)]
     pub emphasis: Emphasis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exam: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd, Eq, Ord, Serialize, Deserialize)]
@@ -219,6 +222,7 @@ mod tests {
             areas: vec![Area {
                 name: "CS 101".into(),
                 emphasis: Emphasis::Most,
+                exam: NaiveDate::from_ymd_opt(2027, 4, 21),
             }],
         };
         let text = toml::to_string_pretty(&cfg).unwrap();

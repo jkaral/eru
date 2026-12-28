@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::added;
-use crate::history;
+use crate::corrections::{self, CORRECTED};
+use crate::{history, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -290,7 +291,8 @@ END;
 /// Is this page's handwriting still to be read, or only read by Windows' rough reader?
 /// 'image:' in front of a picture's hash is 6 letters long.
 const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
-    WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows'))";
+    WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows')
+    AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.hash = pages.hash))";
 
 /// What an AI app read in a picture is stored in `read_cache` under this and the app's name.
 pub const BY_AI: &str = "ai:";
@@ -377,6 +379,8 @@ impl Db {
     fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(history::SCHEMA)?;
+        conn.execute_batch(corrections::SCHEMA)?;
+        conn.execute_batch(practise::SCHEMA)?;
         conn.execute_batch(added::SCHEMA)?;
         // Which reader read a file's handwriting. Added in 0.6.
         let has_reader: bool = conn.query_row(
@@ -479,6 +483,7 @@ impl Db {
                 return Ok(false);
             }
             Some((id, old, _, last)) => {
+                self.corrected_page_changed(&old, &hash)?;
                 self.read_page_changed(&old, &hash)?;
                 let last = DateTime::parse_from_rfc3339(&last)?;
                 let came_back = at.signed_duration_since(last).num_hours() >= SAME_SITTING_HOURS;
@@ -524,6 +529,34 @@ impl Db {
             params![id, now],
         )?;
         Ok(true)
+    }
+
+    /// Versions before 0.9 kept the data of pictures inside typed notes. Take it out of the notes
+    /// that are here already, once. Nobody edited them, so it isn't noted as studying.
+    pub fn clean_typed(&self) -> Result<()> {
+        const DONE: &str = "typed_cleaned";
+        if self.kept(DONE)?.is_some() {
+            return Ok(());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, text FROM pages WHERE NOT handwritten AND length(text) > 200")?;
+        let mut rows = stmt.query([])?;
+        let mut cleaned = vec![];
+        while let Some(r) = rows.next()? {
+            let text: String = r.get(1)?;
+            if typed::has_data(&text) {
+                cleaned.push((r.get::<_, i64>(0)?, typed::without_data(&text)));
+            }
+        }
+        drop(rows);
+        for (id, text) in cleaned {
+            self.conn.execute(
+                "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3",
+                params![text, page_hash(&text, "", false), id],
+            )?;
+        }
+        self.keep(DONE, Some("yes"))
     }
 
     /// The text a handwritten page has now, if it still shows the same picture.
@@ -756,7 +789,10 @@ impl Db {
             params![BY_AI],
         )?;
         tx.execute(
-            &format!("UPDATE pages SET text = '' WHERE {}", Self::AI_READ),
+            &format!(
+                "UPDATE pages SET text = '' WHERE {} AND NOT {CORRECTED}",
+                Self::AI_READ
+            ),
             params![BY_AI],
         )?;
         tx.execute(
@@ -1433,6 +1469,36 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn old_picture_data_is_taken_out_once_and_is_not_studying() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let data: String = (0..4000u32)
+            .map(|i| char::from_digit(i * 7 % 36, 36).unwrap())
+            .collect();
+        let page = PageInput {
+            notebook: "Bio",
+            source_path: "/n/Bio.md",
+            page: 1,
+            text: &format!("ATP ![](data:image/png;base64,{data})"),
+            image_path: None,
+            flagged: false,
+            handwritten: false,
+            fingerprint: "",
+        };
+        db.upsert_page(&page, Utc::now())?;
+        db.clean_typed()?;
+        assert_eq!(db.read_pages("Bio", 1, 1)?[0].text, "ATP ![]()");
+        assert_eq!(db.search("atp", None, 5)?.len(), 1);
+        // Reading the file again finds nothing new.
+        let page = PageInput {
+            text: "ATP ![]()",
+            ..page
+        };
+        assert!(!db.upsert_page(&page, Utc::now())?);
+        assert_eq!(db.study_times()?.len(), 1);
+        Ok(())
     }
 
     #[test]

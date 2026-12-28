@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use crate::config::{Area, Config, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
-use crate::{connect, detect, drive, embed, ingest, lessons, reader, review, setup, watch};
+use crate::{
+    connect, detect, drive, embed, exams, ingest, lessons, practise, reader, review, setup, watch,
+};
 
 const PAGE: &str = include_str!("ui.html");
 /// Draws the ground of blocks. The website uses the same file.
@@ -342,7 +344,15 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/always-on") => set_always_on(body),
         ("POST", "/api/readings/forget") => forget_readings(),
         ("POST", "/api/opened") => opened(body),
+        ("GET", "/api/page") => page(&param(query, "path")),
+        ("POST", "/api/page/correct") => correct(body),
+        ("POST", "/api/page/undo") => undo_correction(body),
         ("POST", "/api/reviewed") => mark_reviewed(body),
+        ("GET", "/api/calendar") => calendar(),
+        ("GET", "/api/practise") => practise_round(&param(query, "notebook")),
+        ("GET", "/api/test") => practice_test(&param(query, "area")),
+        ("POST", "/api/practise") => practised(body),
+        ("POST", "/api/questions/delete") => delete_question(body),
         ("POST", "/api/name") => set_name(body),
         ("POST", "/api/plan") => set_plan(body),
         ("POST", "/api/meaning/download") => start_meaning(),
@@ -509,7 +519,7 @@ fn stats() -> Result<Value> {
         "due": review.due(),
         "weak": { "marked": marked, "revised": revised },
         "weak_spots": weak_spots,
-        "review": { "areas": review.areas, "items": review.items },
+        "review": { "areas": review.areas, "items": review.items, "exams": review.exams },
         "confidence": all.confidence,
         "topics": all.topics.iter().take(50).collect::<Vec<_>>(),
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
@@ -536,6 +546,77 @@ struct NotebookArg {
 fn mark_reviewed(body: &str) -> Result<Value> {
     let arg: NotebookArg = serde_json::from_str(body)?;
     Db::open(&config()?.db_path())?.mark_reviewed(&arg.notebook, Utc::now())?;
+    Ok(json!({ "ok": true }))
+}
+
+/// The days before the exams, as a file for a calendar app.
+fn calendar() -> Result<Value> {
+    let cfg = config()?;
+    let db = Db::open(&cfg.db_path())?;
+    let now = Utc::now();
+    let courses = lessons::courses(&db, Local::now().date_naive())?;
+    let review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
+    Ok(json!({ "ics": exams::calendar(&review.exams, now) }))
+}
+
+/// Pages to practise now.
+fn practise_round(notebook: &str) -> Result<Value> {
+    cards(practise::round(&Db::open(&config()?.db_path())?, notebook)?)
+}
+
+/// A test over one area, or over everything that is studied now.
+fn practice_test(area: &str) -> Result<Value> {
+    let cfg = config()?;
+    let db = Db::open(&cfg.db_path())?;
+    let courses = lessons::courses(&db, Local::now().date_naive())?;
+    let review = review::overview(&db, &cfg.plan, &courses, Utc::now(), &Local)?;
+    let area = area.to_lowercase();
+    let notebooks: Vec<String> = review
+        .items
+        .into_iter()
+        .filter(|i| area.is_empty() || i.area.to_lowercase() == area)
+        .map(|i| i.notebook)
+        .collect();
+    cards(practise::test(&db, &notebooks)?)
+}
+
+fn cards(mut cards: Vec<practise::Card>) -> Result<Value> {
+    for c in &mut cards {
+        c.image = image_url(c.image.take());
+    }
+    Ok(json!({ "cards": cards }))
+}
+
+#[derive(Deserialize)]
+struct Practised {
+    notebook: String,
+    page: i64,
+    topic: String,
+    answer: practise::Answer,
+    #[serde(default)]
+    test: bool,
+}
+
+fn practised(body: &str) -> Result<Value> {
+    let p: Practised = serde_json::from_str(body)?;
+    let db = Db::open(&config()?.db_path())?;
+    let save = if p.test {
+        practise::score
+    } else {
+        practise::save
+    };
+    save(&db, &p.notebook, p.page, &p.topic, p.answer)?;
+    Ok(json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct QuestionArg {
+    id: i64,
+}
+
+fn delete_question(body: &str) -> Result<Value> {
+    let q: QuestionArg = serde_json::from_str(body)?;
+    Db::open(&config()?.db_path())?.delete_question(q.id)?;
     Ok(json!({ "ok": true }))
 }
 
@@ -582,6 +663,32 @@ fn opened(body: &str) -> Result<Value> {
     let arg: PathArg = serde_json::from_str(body)?;
     Db::open(&config()?.db_path())?.ask_for_picture(&arg.path)?;
     Ok(json!({ "ok": true }))
+}
+
+/// What eru read on a page, to correct it next to its picture.
+fn page(path: &str) -> Result<Value> {
+    Ok(json!({ "reading": Db::open(&config()?.db_path())?.reading(path)? }))
+}
+
+#[derive(Deserialize)]
+struct Correction {
+    path: String,
+    picture: String,
+    text: String,
+}
+
+fn correct(body: &str) -> Result<Value> {
+    let c: Correction = serde_json::from_str(body)?;
+    let (text, db) = (c.text.trim(), Db::open(&config()?.db_path())?);
+    db.correct(&c.path, &c.picture, text, ingest::is_flagged(text))?;
+    Ok(json!({ "reading": db.reading(&c.path)? }))
+}
+
+fn undo_correction(body: &str) -> Result<Value> {
+    let arg: PathArg = serde_json::from_str(body)?;
+    let db = Db::open(&config()?.db_path())?;
+    db.undo_correction(&arg.path, &ingest::is_flagged)?;
+    Ok(json!({ "reading": db.reading(&arg.path)? }))
 }
 
 fn edit_folders(body: &str, add: bool) -> Result<Value> {

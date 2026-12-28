@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::config::{Config, Plan};
 use crate::db::{self, Db, Recall};
 use crate::lessons::{self, LessonInput};
-use crate::{connect, embed, ingest, prep, review};
+use crate::{connect, embed, ingest, practise, prep, review};
 
 /// The most text one answer carries. Longer notebooks are read in parts.
 const MAX_TEXT: usize = 40_000;
@@ -120,6 +120,23 @@ pub struct ConfidenceArgs {
     pub confidence: i64,
     /// One sentence on what they still get wrong, if anything.
     pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct QuestionArgs {
+    /// The notebook, as named by read_notes or search_notes.
+    pub notebook: String,
+    pub questions: Vec<NewQuestion>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct NewQuestion {
+    /// The page the answer is on.
+    pub page: i64,
+    /// One question that makes the user remember something. It must make sense on its own.
+    pub question: String,
+    /// The answer, short, as the user's notes say it.
+    pub answer: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -236,8 +253,8 @@ impl Eru {
 
     #[tool(
         description = "Start here for questions about the user's studies, such as what to work on \
-        next. One overview: which notebooks changed lately, courses, lessons with dates, notebooks \
-        due for review and weak spots.",
+        next. One overview: which notebooks changed lately, courses, lessons and \
+        exams with dates, notebooks due for review and weak spots.",
         annotations(
             title = "Study overview",
             read_only_hint = true,
@@ -633,6 +650,49 @@ impl Eru {
     }
 
     #[tool(
+        description = "Save questions about the user's notes, with their answers. eru asks them \
+        again later in its own window, without you, and shows the page with the answer. Use it \
+        when the user asks for questions to practise, or to keep the good ones from a quiz. Ask \
+        only about what is on that page of the notes, and read the page first.",
+        annotations(
+            title = "Save questions",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn save_questions(
+        &self,
+        Parameters(a): Parameters<QuestionArgs>,
+        ctx: Context,
+    ) -> Result<CallToolResult, ErrorData> {
+        let detail = format!("{}, {} questions", a.notebook, a.questions.len());
+        let db = self.open(&ctx, "save_questions", &detail)?;
+        let notebook = match lessons::find_notebook(&db, &a.notebook) {
+            Ok(n) => n,
+            Err(e) => return Ok(problem(e)),
+        };
+        if a.questions.is_empty() || a.questions.len() > practise::MOST_QUESTIONS {
+            let most = practise::MOST_QUESTIONS;
+            return Ok(problem(format!("Give 1 to {most} questions at a time.")));
+        }
+        let (mut saved, mut not_saved) = (0, vec![]);
+        for q in &a.questions {
+            match db
+                .save_question(&notebook, q.page, &q.question, &q.answer)
+                .map_err(internal)?
+            {
+                Ok(()) => saved += 1,
+                Err(why) => not_saved.push(json!({ "question": q.question, "why": why })),
+            }
+        }
+        answer(json!({
+            "saved": saved, "not_saved": not_saved, "notebook": notebook,
+            "tell_the_user": "They can practise these in eru, under Review.",
+        }))
+    }
+
+    #[tool(
         description = "Record how well the user knows something, after you quizzed them on it or \
         they explained it to you. Judge it from their answers; don't ask them for a number, and \
         don't use it when you only explained something. Call it once per topic. It also counts as \
@@ -701,6 +761,11 @@ fn keep_reading(
             a.page
         )));
     };
+    if db.is_corrected(&p.hash)? {
+        return Ok(Err(
+            "The user corrected this page themselves, so its text stays as it is.".into(),
+        ));
+    }
     let length = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count();
     if text.is_empty() || text.chars().count() > LONGEST_READING {
         return Ok(Err(format!(
@@ -809,6 +874,8 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
             "course": l.course, "title": l.title, "due": l.due, "late": l.late,
             "status": l.status, "notebook": l.notebook,
         })).collect::<Vec<_>>(),
+        "exams": review.exams.exams,
+        "days_before_the_exams": review.exams.days.iter().take(14).collect::<Vec<_>>(),
         "due_for_review": review.due().iter().take(15).collect::<Vec<_>>(),
         "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).collect::<Vec<_>>(),
         "confidence_in_shaky_topics": review.confidence,
@@ -832,7 +899,8 @@ impl Eru {
             "Quiz me {about}. Ask one question at a time and wait for my answer. Tell me what I \
              got right, and correct mistakes using my own notes, naming the notebook and page. \
              After about five questions, sum up what I should go over again, and save how well I \
-             knew each topic with save_confidence."
+             knew each topic with save_confidence. Offer to keep the questions I missed with \
+             save_questions, so that eru asks me again later."
         ))
     }
 
@@ -981,6 +1049,12 @@ mod tests {
         assert_eq!(db.ai_readings()?, 0);
         assert!(save(id, &whole).is_ok());
         assert_eq!(db.read_pages("bio", 1, 1)?[0].text, whole.trim());
+
+        // What the user typed themselves counts for more.
+        let page = db.reading("1.png")?.unwrap();
+        db.correct("1.png", &page.picture, "Cells, tissue", false)?;
+        assert!(save(id, &whole).is_err());
+        assert_eq!(db.read_pages("bio", 1, 1)?[0].text, "Cells, tissue");
         Ok(())
     }
 
