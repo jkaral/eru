@@ -296,7 +296,7 @@ END;
 
 /// Is this page's handwriting still to be read, or only read by Windows' rough reader?
 /// 'image:' in front of a picture's hash is 6 letters long.
-const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
+pub const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cache
     WHERE image_hash = substr(pages.hash, 7) AND reader != 'windows')
     AND NOT EXISTS (SELECT 1 FROM corrections c WHERE c.hash = pages.hash))";
 
@@ -933,6 +933,12 @@ impl Db {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
+    }
+
+    /// Handwritten pages that only have the rough text of the note app.
+    pub fn rough_count(&self) -> Result<i64> {
+        let count = format!("SELECT COUNT(*) FROM pages WHERE {ROUGH}");
+        Ok(self.conn.query_row(&count, [], |r| r.get(0))?)
     }
 
     pub fn page_count(&self) -> Result<i64> {

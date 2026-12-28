@@ -475,7 +475,7 @@ fn state() -> Result<Value> {
             "signed_in": drive::is_signed_in(&cfg.data_dir) && db.kept(db::SIGNED_OUT)?.is_none(),
             "folders": d.folders.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
         },
-        "counts": { "pages": db.page_count()?, "handwritten": handwritten, "unread": unread },
+        "counts": { "pages": db.page_count()?, "handwritten": handwritten, "unread": unread, "rough": db.rough_count()? },
         "index": index_state(),
         "read_now": db.kept(db::READ_NOW)?.is_some(),
         "ai_readings": db.ai_readings()?,
@@ -561,7 +561,8 @@ fn calendar() -> Result<Value> {
 
 /// Pages to practise now.
 fn practise_round(notebook: &str) -> Result<Value> {
-    cards(practise::round(&Db::open(&config()?.db_path())?, notebook)?)
+    let db = Db::open(&config()?.db_path())?;
+    cards(&db, practise::round(&db, notebook)?)
 }
 
 /// A test over one area, or over everything that is studied now.
@@ -577,10 +578,15 @@ fn practice_test(area: &str) -> Result<Value> {
         .filter(|i| area.is_empty() || i.area.to_lowercase() == area)
         .map(|i| i.notebook)
         .collect();
-    cards(practise::test(&db, &notebooks)?)
+    cards(&db, practise::test(&db, &notebooks)?)
 }
 
-fn cards(mut cards: Vec<practise::Card>) -> Result<Value> {
+fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
+    // The student looks at these, so their handwriting is read next. The last one asked for
+    // comes first.
+    for c in cards.iter().rev() {
+        db.ask_for(&c.notebook, c.page)?;
+    }
     for c in &mut cards {
         c.image = image_url(c.image.take());
     }
