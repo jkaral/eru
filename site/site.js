@@ -101,7 +101,7 @@ const grounds = [
   [hero, Blocks.field(roof, { rise: true, cell: () => (small() ? Math.min(9, (innerWidth - 32) / 63) : 10), paint(c, w, h, px) { const [x, y, a, b] = place($('.cell'), roof, px); Blocks.cell(c, Math.round(x + (small() ? (a - 61) / 2 : 0)), Math.round(y + (b - 39) / 2)); } })],
   [$('.patch .ground'), Blocks.field($('.patch canvas'), { cell: () => 11, paint: (c) => Blocks.stamp(c, 'e', 4, 5) })],
   // One letter on each side of the title, as big as the space beside it allows
-  [$('.end'), Blocks.field($('.end canvas'), { wave: true, cell: () => (small() ? 7 : Math.min(10, (innerWidth / 2 - 265) / 38)), paint(c, w, h, px) { if (small()) return; const side = w / 2 - 265 / px, x = Math.round((side - 34) / 2); for (const left of [x, Math.round(w - side) + x]) Blocks.stamp(c, 'e', left, Math.round(h / 2) - 15, 2); } })],
+  [$('.end'), Blocks.field($('.end canvas'), { wave: true, cell: () => (small() ? 7 : Math.min(10, (innerWidth / 2 - 315) / 38)), paint(c, w, h, px) { if (small()) return; const side = w / 2 - 315 / px, x = Math.round((side - 34) / 2); for (const left of [x, Math.round(w - side) + x]) Blocks.stamp(c, 'e', left, Math.round(h / 2) - 15, 2); } })],
 ];
 // A press drops a wave where it lands
 grounds.forEach(([part, field]) => field && part.addEventListener('pointerdown', (e) => { const b = $('canvas', part).getBoundingClientRect(); field.drop(e.clientX - b.left, e.clientY - b.top); }));
