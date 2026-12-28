@@ -169,8 +169,10 @@ const CHAT_GAP: i64 = 30;
 const SAME_SITTING_HOURS: i64 = 3;
 
 /// Did the student write this page (`p`)? Worksheets, exam papers and articles are PDFs with typed
-/// text. Handwriting is the student's own, and so are notes from an app such as Obsidian.
-const OWN: &str = "(p.handwritten = 1 OR p.source_path NOT LIKE '%.pdf')";
+/// text, and slides are the teacher's. Handwriting is the student's own, and so are notes from an
+/// app such as Obsidian or Word.
+const OWN: &str = "(p.handwritten = 1
+    OR (p.source_path NOT LIKE '%.pdf' AND p.source_path NOT LIKE '%.pptx'))";
 /// How much more a match counts on those pages. In the made-up notes in `tests/finding`, the page
 /// someone looked for came first for 38% of the questions with 1.0, for 69% with 1.25 and for 91%
 /// with 1.5. With 2.0, pages that are only printed started to drop.
