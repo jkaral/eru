@@ -381,6 +381,16 @@ fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
 /// AI apps sometimes ask for the file.
 const ENDINGS: [&str; 6] = ["md", "markdown", "txt", "pdf", "docx", "pptx"];
 
+/// Is it in there as whole words? "week 1" is in "week 1 cells", but not in "week 12".
+fn stands_in(name: &str, wanted: &str) -> bool {
+    let ends = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    name.match_indices(wanted).any(|(at, _)| {
+        !wanted.is_empty()
+            && ends(name[..at].chars().next_back())
+            && ends(name[at + wanted.len()..].chars().next())
+    })
+}
+
 /// Find a notebook from what someone calls it: its full name, its short name, part of it, or its
 /// words. Accents, capitals and the ending of the file don't matter.
 pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
@@ -392,9 +402,10 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     if let Some(n) = all.iter().find(|n| *n == name) {
         return Ok(n.clone());
     }
-    let tests: [&dyn Fn(&str) -> bool; 4] = [
+    let tests: [&dyn Fn(&str) -> bool; 5] = [
         &|n| plain(n) == wanted,
         &|n| plain(short(n)) == wanted,
+        &|n| stands_in(&plain(n), wanted),
         &|n| !wanted.is_empty() && plain(n).contains(wanted),
         &|n| has_words(n, wanted),
     ];
@@ -419,6 +430,27 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
 mod tests {
     use super::*;
     use crate::db::PageInput;
+
+    #[test]
+    fn week_1_is_not_week_12() -> Result<()> {
+        let db = Db::open(std::path::Path::new(":memory:"))?;
+        for name in ["Week 1 Cells", "Week 10 Genes", "Week 12 Trees"] {
+            add(&db, &format!("BIO 110/{name}"), 1, "words")?;
+        }
+        add(&db, "BIO 1101/Lab", 1, "words")?;
+        assert_eq!(find_notebook(&db, "week 1")?, "BIO 110/Week 1 Cells");
+        assert_eq!(find_notebook(&db, "week 12")?, "BIO 110/Week 12 Trees");
+        // Part of a word still works when nothing fits better.
+        assert_eq!(find_notebook(&db, "gene")?, "BIO 110/Week 10 Genes");
+        // Only the notebooks of that course are in the answer.
+        let many = find_notebook(&db, "bio 110").unwrap_err().to_string();
+        assert!(
+            many.contains("Week 1 Cells") && !many.contains("Lab"),
+            "{many}"
+        );
+        assert!(find_notebook(&db, "").is_err());
+        Ok(())
+    }
 
     fn add(db: &Db, notebook: &str, page: i64, text: &str) -> Result<()> {
         let source = format!("/n/{notebook}.pdf");
