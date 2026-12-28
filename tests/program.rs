@@ -385,8 +385,16 @@ fn what_an_ai_app_saves_is_there_the_next_time() {
         "save_confidence",
         json!({ "notebook": "Trees", "topic": "Rotations", "confidence": 30 }),
     );
+    // A page that isn't there would stay a weak spot for ever.
+    let wrong = App::connect(&pc).request(
+        "tools/call",
+        json!({ "name": "save_confidence", "arguments":
+            { "notebook": "Trees", "topic": "Heaps", "confidence": 30, "page": 9 } }),
+    );
+    assert_eq!(wrong["isError"], true, "{wrong}");
     let weak = App::connect(&pc).call("get_weak_spots", json!({}));
     assert!(weak.contains("Rotations"), "{weak}");
+    assert!(!weak.contains("Heaps"), "{weak}");
 }
 
 #[test]

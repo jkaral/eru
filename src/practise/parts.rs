@@ -1,0 +1,235 @@
+//! The parts of a typed note. A whole note is one page in eru, however long it is, and "what do you
+//! remember about this?" is only a fair question about a part of it. The headings say where the
+//! parts are. Where there are none, a long text is cut between its paragraphs.
+
+use super::{cut, heading, letters};
+use crate::ingest::is_flagged;
+use crate::typed::without_properties;
+
+/// With fewer letters than this under a heading, there is nothing to remember.
+const EMPTY: usize = 8;
+/// Text without a heading needs more to be worth a question.
+const NO_HEADING: usize = 25;
+/// Parts longer than this are cut, into pieces of about `PIECE`.
+const LONG: usize = 2_400;
+const PIECE: usize = 1_200;
+
+#[derive(Debug, PartialEq)]
+pub struct Part {
+    /// "Krebs cycle: Steps": its heading, behind the one above it.
+    pub name: String,
+    pub text: String,
+    /// The student marked something in it to come back to.
+    pub marked: bool,
+}
+
+/// The parts of a typed note, in order. Empty when it's short enough to be asked about whole.
+pub fn parts(note: &str) -> Vec<Part> {
+    let body = without_properties(note);
+    // A mark in its properties is about the whole note.
+    let all_marked = is_flagged(&note[..note.len() - body.len()]);
+    let mut out = vec![];
+    for section in sections(body) {
+        let least = if section.name.is_empty() {
+            NO_HEADING
+        } else {
+            EMPTY
+        };
+        let marked = section.marked || is_flagged(&section.text);
+        if letters(&section.text) < least && !marked {
+            continue;
+        }
+        for (i, text) in pieces(&section.text).into_iter().enumerate() {
+            let first = heading(&text);
+            let name = match (section.name.as_str(), i) {
+                ("", _) => first,
+                (name, 0) => name.to_string(),
+                (name, _) if first.is_empty() => format!("{name}, part {}", i + 1),
+                (name, _) => format!("{name}: {first}"),
+            };
+            out.push(Part {
+                name: cut(&name),
+                marked: all_marked || (i == 0 && section.marked) || is_flagged(&text),
+                text,
+            });
+        }
+    }
+    if out.len() < 2 {
+        out.clear();
+    }
+    out
+}
+
+struct Section {
+    name: String,
+    marked: bool,
+    text: String,
+}
+
+fn sections(body: &str) -> Vec<Section> {
+    let lines: Vec<(&str, Option<(usize, &str)>)> = marked_up(body)
+        .map(|(line, code)| (line, if code { None } else { title(line) }))
+        .collect();
+    // One heading above all others is the name of the note. It says nothing about a part.
+    let levels = || lines.iter().filter_map(|(_, t)| t.map(|(level, _)| level));
+    let top = levels().min().unwrap_or(0);
+    let named = levels().filter(|l| *l == top).count() == 1;
+
+    let mut out = vec![Section {
+        name: String::new(),
+        marked: false,
+        text: String::new(),
+    }];
+    let mut above: Vec<(usize, String)> = vec![];
+    for (line, title) in lines {
+        let Some((level, words)) = title else {
+            let section = out.last_mut().expect("there is always one");
+            section.text += line;
+            continue;
+        };
+        // "pH" is a name too.
+        let own = match heading(words) {
+            name if name.is_empty() => cut(words.trim()),
+            name => name,
+        };
+        above.retain(|(l, _)| *l < level);
+        let name = match above.last() {
+            Some((l, parent)) if !(named && *l == top) && !parent.is_empty() => {
+                format!("{parent}: {own}")
+            }
+            _ => own.clone(),
+        };
+        above.push((level, own));
+        out.push(Section {
+            name,
+            marked: is_flagged(words),
+            text: String::new(),
+        });
+    }
+    out
+}
+
+/// Every line, and whether it's in a block of code, where "# " starts a comment.
+fn marked_up(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut fence: Option<&str> = None;
+    text.split_inclusive('\n').map(move |line| {
+        let start = line.trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+        match (fence, mark) {
+            (None, Some(_)) => fence = mark,
+            (Some(open), Some(m)) if open == m => {
+                fence = None;
+                return (line, true);
+            }
+            _ => {}
+        }
+        (line, fence.is_some())
+    })
+}
+
+/// "## Mitosis" is a heading of level 2, "#biology" is a tag.
+fn title(line: &str) -> Option<(usize, &str)> {
+    let words = line.trim_start_matches('#');
+    let level = line.len() - words.len();
+    ((1..=6).contains(&level) && words.starts_with([' ', '\t']) && !words.trim().is_empty())
+        .then_some((level, words))
+}
+
+/// A long text in pieces, cut between paragraphs where it can be.
+fn pieces(text: &str) -> Vec<String> {
+    if text.chars().count() <= LONG {
+        return vec![tidy(text)];
+    }
+    let mut out = vec![String::new()];
+    let mut size = 0;
+    for (line, code) in marked_up(text) {
+        let blank = line.trim().is_empty();
+        // Not in a table, or between a point and what belongs to it.
+        let whole = !line.starts_with([' ', '\t', '|']);
+        if !code && (size >= PIECE && blank || size >= PIECE * 3 / 2 && whole) {
+            out.push(String::new());
+            size = 0;
+        }
+        size += line.chars().count();
+        *out.last_mut().expect("there is always one") += line;
+    }
+    // A few lines at the end stay with what comes before them.
+    if size < PIECE / 4
+        && out.len() > 1
+        && let Some(rest) = out.pop()
+        && let Some(last) = out.last_mut()
+    {
+        *last += &rest;
+    }
+    out.iter().map(|p| tidy(p)).collect()
+}
+
+/// Without empty lines around it. The first line keeps the space it starts with.
+fn tidy(text: &str) -> String {
+    let start = text
+        .split_inclusive('\n')
+        .take_while(|l| l.trim().is_empty())
+        .map(str::len)
+        .sum();
+    text[start..].trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(note: &str) -> Vec<String> {
+        parts(note).into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn a_note_has_the_parts_its_headings_say() {
+        let note = "---\ntags: [bio]\n---\n# Cells\nThe smallest thing that lives, says the book.\n\
+                    ## Krebs cycle\n### Steps\n1. Citrate forms from acetyl-CoA\n### Yield ??\n2 ATP\n\
+                    ## Code\n```\n# not a heading\nprint(cells)\n```\n#biology is a tag\n## Later\n";
+        let found = parts(note);
+        let names: Vec<_> = found.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Cells",
+                "Krebs cycle: Steps",
+                "Krebs cycle: Yield ??",
+                "Code"
+            ]
+        );
+        assert_eq!(found[1].text, "1. Citrate forms from acetyl-CoA");
+        assert!(found[3].text.contains("# not a heading") && found[3].text.contains("#biology"));
+        let marked: Vec<_> = found.iter().map(|p| p.marked).collect();
+        assert_eq!(marked, [false, false, true, false]);
+    }
+
+    #[test]
+    fn a_short_note_stays_whole() {
+        assert!(parts("# Osmosis\nWater moves to where there is more salt").is_empty());
+        assert!(parts("Only a few lines\n\nwithout any headings").is_empty());
+        assert!(parts("").is_empty());
+    }
+
+    #[test]
+    fn long_text_is_cut_between_paragraphs() {
+        let about = |what: &str| format!("{what} is first.\n{}\n\n", "More words. ".repeat(60));
+        let kinds = ["Alpha", "Beta", "Gamma", "Delta"].map(about).concat();
+        assert_eq!(names(&kinds), ["Alpha is first.", "Gamma is first."]);
+        let under = format!("# Decay\n## Kinds\n{kinds}## Uses\nCarbon dating, smoke detectors");
+        assert_eq!(names(&under), ["Kinds", "Kinds: Gamma is first.", "Uses"]);
+        // Nothing is lost.
+        let all: String = parts(&kinds).iter().map(|p| p.text.as_str()).collect();
+        let count = |t: &str| t.split_whitespace().count();
+        assert!(count(&all) + 1 >= count(&kinds));
+        // One line of any length can't be cut.
+        assert!(parts(&"word ".repeat(2_000)).is_empty());
+    }
+
+    #[test]
+    fn a_mark_in_the_properties_is_about_every_part() {
+        let note =
+            "---\nstatus: \"#review\"\n---\n# pH\nthe first part of it\n# C4\nthe second part";
+        assert!(parts(note).iter().all(|p| p.marked) && parts(note).len() == 2);
+    }
+}
