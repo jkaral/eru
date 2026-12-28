@@ -269,6 +269,37 @@ fn an_ai_app_finds_and_reads_indexed_notes() {
     assert!(pdf.contains("Hello eru notes"), "{pdf}");
 }
 
+/// Many people keep a whole course in one Markdown file, which is one page to eru.
+#[test]
+fn an_ai_app_reads_a_very_long_note_to_its_end() {
+    let chapter = |n: usize| {
+        let filler = "The lecture went over this slowly, with an example. ".repeat(40);
+        format!("## Chapter {n}\n\nThe answer to exercise {n} is fact{n}é.\n\n{filler}\n\n")
+    };
+    let course: String = (1..=60).map(chapter).collect();
+    let pc = Computer::with_notes(&[("Course.md", &course)]);
+    pc.eru(&["index"]);
+    let mut app = App::connect(&pc);
+
+    let mut read = String::new();
+    let mut part = json!(1);
+    while !part.is_null() {
+        let answer = app.call("read_notes", json!({ "notebook": "Course", "part": part }));
+        assert!(answer.len() < 100_000, "{}", answer.len());
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        read += answer["pages"][0]["text"].as_str().unwrap();
+        assert_ne!(answer["next_part"], part, "it never ends");
+        part = answer["next_part"].clone();
+    }
+    assert_eq!(read.trim(), course.trim());
+
+    // Search says where to read on.
+    let found: Value = serde_json::from_str(&app.search("fact57é")).unwrap();
+    assert_eq!(found[0]["part"], json!(4), "{found}");
+    let args = json!({ "notebook": "Course", "part": found[0]["part"] });
+    assert!(app.call("read_notes", args).contains("fact57é"));
+}
+
 #[test]
 fn an_ai_app_is_offered_every_tool_and_prompt() {
     let pc = Computer::with_notes(&[]);
