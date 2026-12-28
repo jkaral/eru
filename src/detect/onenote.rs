@@ -21,6 +21,7 @@ use super::Found;
 use super::copy::{self, Copy, Note, file_name};
 use super::sheet::{self, Mark, Picture, Stroke};
 use crate::config::Config;
+use crate::office;
 
 pub const APP: &str = "onenote";
 
@@ -304,6 +305,37 @@ fn cells(t: &Table) -> impl Iterator<Item = &OutlineElement> {
         .flat_map(|cell| cell.contents())
 }
 
+/// The text of a paragraph, with a sign for what stands above the line. 10²³ isn't 1023.
+fn with_powers(t: &RichText) -> String {
+    let raised = t.text_run_formatting().iter().map(|f| f.superscript());
+    let length = t.text().encode_utf16().count();
+    let ends = t.text_run_indices().iter().map(|end| *end as usize);
+    marked(t.text(), ends.chain([length]).zip(raised))
+}
+
+/// `runs` says for each part of the text where it ends, in UTF-16, and whether it is raised.
+fn marked(text: &str, runs: impl Iterator<Item = (usize, bool)>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut at, mut before) = (text, 0, false);
+    for (end, raised) in runs {
+        let mut bytes = 0;
+        for c in rest.chars() {
+            if at >= end {
+                break;
+            }
+            at += c.len_utf16();
+            bytes += c.len_utf8();
+        }
+        let (part, behind) = rest.split_at(bytes);
+        if raised && !before && office::is_power(part.trim()) {
+            out.push('^');
+        }
+        out += part;
+        (rest, before) = (behind, raised);
+    }
+    out + rest
+}
+
 /// The words of a paragraph. Links have their address in front, hidden behind a mark, and maths
 /// uses letters that nobody can type into a search box.
 fn clean(text: &str) -> String {
@@ -408,7 +440,7 @@ impl Writer {
         for c in e.contents() {
             match c {
                 Content::RichText(t) => {
-                    let text = clean(t.text());
+                    let text = clean(&with_powers(t));
                     let mark = match (heading(t), e.list_contents().is_empty()) {
                         // One lower, because the page's title is the first.
                         (Some(n), _) => format!("{} ", "#".repeat(n + 1)),
@@ -579,7 +611,7 @@ impl Canvas {
             .font_size()
             .map_or(TEXT_SIZE, |half| half as f32 / 2.0)
             .clamp(6.0, 40.0);
-        let text = clean(t.text());
+        let text = clean(&with_powers(t));
         // Handwriting that OneNote keeps like words in a line.
         let (mut x, mut high) = (pen.x, 0.0_f32);
         for o in t.embedded_objects() {
@@ -826,6 +858,18 @@ mod tests {
             "see here"
         );
         assert_eq!(clean("𝑎=𝑏, 𝛼+𝟙, ℎ"), "a=b, α+1, h");
+    }
+
+    #[test]
+    fn powers_are_not_part_of_the_number() {
+        let text = "𝑁 = 10²3 a mol-1 on the 1st";
+        // "𝑁" counts double in UTF-16.
+        let runs = [(7, false), (8, false), (9, true), (15, false), (17, true)];
+        let runs = runs.into_iter().chain([(26, false), (28, true)]);
+        assert_eq!(marked(text, runs), "𝑁 = 10²^3 a mol^-1 on the 1st");
+        // A file that says something odd.
+        assert_eq!(marked("a2", [(90, false), (3, true)].into_iter()), "a2");
+        assert_eq!(marked("a2", [].into_iter()), "a2");
     }
 
     #[test]
