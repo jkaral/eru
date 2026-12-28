@@ -99,7 +99,7 @@ fn stamp(path: &Path) -> Option<(i64, i64)> {
 }
 
 /// Run a library that reads a file. Those for PDFs panic on some files, and that would stop eru from indexing any others.
-fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
+pub fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("this file is damaged or unusual")))
 }
@@ -159,11 +159,10 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         });
     }
     let bytes = std::fs::read(path)?;
-    let texts = unless_it_panics(|| Ok(pdf_extract::extract_text_from_mem_by_pages(&bytes)?))
+    let texts = unless_it_panics(|| pdftext::pages(&bytes))
         .map_err(|e| warn!(file = %path.display(), error = %e, "no text layer"));
     let no_text = texts.is_err();
-    let mut texts = texts.unwrap_or_default();
-    pdftext::repair(&mut texts);
+    let texts = texts.unwrap_or_default();
     let amounts = unless_it_panics(|| Ok(pdfscan::scan(&bytes))).unwrap_or_default();
     let count = texts.len().max(amounts.len());
     let to_render: Vec<usize> = (0..count)
@@ -1286,6 +1285,53 @@ mod tests {
         assert_eq!(page.text, "");
         assert!(page.handwritten && page.image_path.is_some());
         // Nobody wrote anything.
+        assert!(db.study_times()?.iter().all(|(_, t)| *t == at));
+        Ok(())
+    }
+
+    /// Chrome's PDF of a Hebrew page with English in it, and an Arabic one.
+    #[test]
+    fn text_from_the_right_comes_out_in_reading_order() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Cells.pdf");
+        std::fs::copy("tests/fixtures/right-to-left.pdf", &path)?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        // What eru kept of it until now, letter by letter from left to right.
+        let mut before = PageInput {
+            notebook: "Cells",
+            source_path: &path.to_string_lossy(),
+            page: 1,
+            text: ".(רפסב בותכ ךכ) םייחה תדיחי אוה אתה\n\n.וב רצונ ATP-ו תונרבממ 2  וב שי\n\nThe cell is called את in Hebrew.",
+            image_path: None,
+            flagged: false,
+            handwritten: false,
+            fingerprint: "",
+        };
+        let (size, modified) = stamp(&path).unwrap();
+        let at = chrono::DateTime::from_timestamp_millis(modified).unwrap();
+        db.upsert_page(&before, at)?;
+        (before.page, before.text) = (
+            2,
+            ".(بﺎﺘﻜﻟا ﻲﻓ ءﺎﺟ ﺎﻤﻛ) ةﺎﻴﺤﻠﻟ ﺔﻴﺳﺎﺳﻷا ةﺪﺣﻮﻟا ﻲﻫ ﺔﻴﻠﺨﻟا\n\n.ﺎﻳﻼﺨﻟا ﻲﻓ ATP ءيﺰﺟ 36  ﺞﺘﻨﺗ",
+        );
+        db.upsert_page(&before, at)?;
+        db.mark_file(&path.to_string_lossy(), size, modified, "")?;
+
+        db.repair_pdf_text()?;
+        let repaired = db.read_pages("Cells", 1, 2)?;
+        assert_eq!(
+            repaired[0].text,
+            "התא הוא יחידת החיים (כך כתוב בספר).\n\nיש בו 2 ממברנות ו-ATP נוצר בו.\n\nThe cell is called תא in Hebrew."
+        );
+        assert_eq!(
+            repaired[1].text,
+            "الخلية هي الوحدة الأساسية للحياة (كما جاء في الكتاب).\n\nتنتج 36 جزيء ATP في الخلايا."
+        );
+        // Reading the file again finds the same, and nobody wrote anything.
+        db.mark_file(&path.to_string_lossy(), 0, 0, "")?;
+        index(&cfg, &db)?;
+        assert_eq!(db.read_pages("Cells", 1, 2)?[0].text, repaired[0].text);
         assert!(db.study_times()?.iter().all(|(_, t)| *t == at));
         Ok(())
     }

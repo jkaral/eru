@@ -2,9 +2,43 @@
 //! accent next to its letter, and split words over two lines. Then nobody finds "definition",
 //! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
+mod layout;
+mod rtl;
+mod widths;
+
 use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization;
+
+use anyhow::{Result, bail};
+use lopdf::Document;
+
+use crate::ingest::unless_it_panics;
+pub use rtl::from_right;
+
+/// The text of every page of a PDF. A page that can't be read has none.
+pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
+    let mut doc = Document::load_mem(pdf)?;
+    if doc.is_encrypted() {
+        doc.decrypt("")?;
+    }
+    widths::repair(&mut doc);
+    let read = |n: u32| {
+        unless_it_panics(|| {
+            let mut page = layout::Text::new();
+            pdf_extract::output_doc_page(&doc, &mut page, n)?;
+            Ok(rtl::in_reading_order(&doc, n, page.out)?)
+        })
+    };
+    let numbers: Vec<u32> = doc.get_pages().into_keys().collect();
+    let texts: Vec<Result<String>> = numbers.into_iter().map(read).collect();
+    if !texts.iter().any(Result::is_ok) {
+        bail!("none of its pages have text that can be read");
+    }
+    let mut texts: Vec<String> = texts.into_iter().map(Result::unwrap_or_default).collect();
+    repair(&mut texts);
+    Ok(texts)
+}
 
 /// Put the text of the pages of one PDF back into ordinary words.
 pub fn repair(pages: &mut [String]) {
@@ -28,6 +62,22 @@ pub fn repair(pages: &mut [String]) {
     }
 }
 
+/// Is this the same text, read better? Spaces, new lines and the signs for powers don't count.
+pub fn same_words(a: &str, b: &str) -> bool {
+    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_".contains(*c));
+    words(a).eq(words(b))
+}
+
+/// Do these have the same letters, in whatever order?
+pub fn same_letters(a: &str, b: &str) -> bool {
+    let sorted = |text: &str| {
+        let mut letters: Vec<char> = text.chars().filter(|c| c.is_alphanumeric()).collect();
+        letters.sort_unstable();
+        letters
+    };
+    sorted(a) == sorted(b)
+}
+
 /// Is most of what is printed on a page missing from its text? Then the PDF doesn't say which
 /// letters its signs are, and only a look at the page helps. `printed` counts the bytes of the
 /// signs: one or two for each.
@@ -43,7 +93,12 @@ fn unknown(c: char) -> bool {
 
 /// Letters that `letters` replaces.
 fn printed(c: char) -> bool {
-    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || empty(c) || mark(c).is_some()
+    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || shape(c) || empty(c) || mark(c).is_some()
+}
+
+/// Hebrew and Arabic letters the way they look at one place in a word.
+fn shape(c: char) -> bool {
+    matches!(c, '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
 }
 
 /// Codes that show nothing. The database ends a text at the first one.
@@ -69,7 +124,7 @@ fn letters(text: &str) -> String {
     let mut rest = text.chars().peekable();
     while let Some(c) = rest.next() {
         match c {
-            'ﬀ'..='ﬆ' => out.extend(c.nfkc()),
+            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) => out.extend(c.nfkc()),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
@@ -189,6 +244,16 @@ mod tests {
         ] {
             assert_eq!(repaired(&[printed]), [text]);
         }
+    }
+
+    #[test]
+    fn powers_stay_powers() {
+        let pdf = std::fs::read("tests/fixtures/powers.pdf").unwrap();
+        assert_eq!(
+            pages(&pdf).unwrap()[0].trim(),
+            "One mole is 6.02 × 10^23 particles, on the 1st day.\n\n\
+              SO4^2− and x^2 + 1, at 5 m s^−1 or e^x."
+        );
     }
 
     #[test]
