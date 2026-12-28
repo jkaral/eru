@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
 use crate::watch::settings_time;
-use crate::{db, embed, idle, lessons, office, pdfscan, render, review, typed};
+use crate::{db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -162,7 +162,8 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let texts = unless_it_panics(|| Ok(pdf_extract::extract_text_from_mem_by_pages(&bytes)?))
         .map_err(|e| warn!(file = %path.display(), error = %e, "no text layer"));
     let no_text = texts.is_err();
-    let texts = texts.unwrap_or_default();
+    let mut texts = texts.unwrap_or_default();
+    pdftext::repair(&mut texts);
     let amounts = unless_it_panics(|| Ok(pdfscan::scan(&bytes))).unwrap_or_default();
     let count = texts.len().max(amounts.len());
     let to_render: Vec<usize> = (0..count)
@@ -757,6 +758,9 @@ impl<'a> Job<'a> {
         }
         if let Err(e) = self.db.clean_typed() {
             warn!(error = %e, "could not clean typed notes");
+        }
+        if let Err(e) = self.db.repair_pdf_text() {
+            warn!(error = %e, "could not repair the text of PDFs");
         }
         if !self.reader.is_none() {
             self.db.forget_unread(&self.reader.id())?;

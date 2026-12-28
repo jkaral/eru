@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use crate::added;
 use crate::corrections::{self, CORRECTED};
 use crate::ingest::{is_flagged, settle};
-use crate::{history, practise, typed};
+use crate::{history, pdftext, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -561,6 +561,42 @@ impl Db {
                 "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3",
                 params![text, page_hash(&text, "", false), id],
             )?;
+        }
+        self.keep(DONE, Some("yes"))
+    }
+
+    /// Versions before 0.9 kept the text of PDFs as it was printed. Repair the PDFs that are here
+    /// already, once. Nobody edited them, so it isn't noted as studying.
+    pub fn repair_pdf_text(&self) -> Result<()> {
+        const DONE: &str = "pdf_text_repaired";
+        if self.kept(DONE)?.is_some() {
+            return Ok(());
+        }
+        let sources: Vec<String> = self
+            .conn
+            .prepare("SELECT DISTINCT source_path FROM pages WHERE source_path LIKE '%.pdf'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for source in sources {
+            let pages: Vec<(i64, String)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT id, text FROM pages WHERE source_path = ?1 AND NOT handwritten",
+                )?
+                .query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let (ids, old): (Vec<i64>, Vec<String>) = pages.into_iter().unzip();
+            let mut new = old.clone();
+            pdftext::repair(&mut new);
+            let tx = self.conn.unchecked_transaction()?;
+            for ((id, old), new) in ids.iter().zip(&old).zip(&new).filter(|((_, a), b)| a != b) {
+                // Unless another eru process stored something else since.
+                tx.execute(
+                    "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3 AND text = ?4",
+                    params![new, page_hash(new, "", false), id, old],
+                )?;
+            }
+            tx.commit()?;
         }
         self.keep(DONE, Some("yes"))
     }
@@ -1484,6 +1520,20 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn old_pdf_text_is_repaired_once_and_is_not_studying() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("The deﬁnition of a graph", 1, false), Utc::now())?;
+        db.upsert_page(&page("Nothing to repair", 2, false), Utc::now())?;
+        assert_eq!(db.search("definition", None, 5)?.len(), 0);
+        db.repair_pdf_text()?;
+        assert_eq!(db.search("definition", None, 5)?.len(), 1);
+        // Reading the file again finds nothing new.
+        assert!(!db.upsert_page(&page("The definition of a graph", 1, false), Utc::now())?);
+        assert_eq!(db.study_times()?.len(), 2);
+        Ok(())
     }
 
     #[test]
