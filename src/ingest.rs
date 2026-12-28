@@ -1,4 +1,4 @@
-//! Turning note files into pages: Markdown and PDFs (typed or handwritten).
+//! Turning note files into pages: Markdown, Word, PowerPoint and PDFs (typed or handwritten).
 
 use std::cmp::Reverse;
 use std::collections::{HashSet, VecDeque};
@@ -15,10 +15,16 @@ use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
 use crate::watch::settings_time;
-use crate::{db, embed, idle, lessons, pdfscan, render, review, typed};
+use crate::{db, embed, idle, lessons, office, pdfscan, render, review, typed};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
+    if office::is_office(path) {
+        // While a file is open in Office, "~$" and its name is a small file next to it.
+        return !path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("~$"));
+    }
     matches!(
         path.extension()
             .and_then(|e| e.to_str())
@@ -47,13 +53,19 @@ pub fn is_flagged(text: &str) -> bool {
         })
 }
 
-/// The notebook name: the file's path inside its notes folder, without extension.
+/// The notebook name: the file's path inside its notes folder, without extension. Slides and
+/// documents keep theirs, because the same lecture is often there as a PDF with notes on it too.
 fn notebook_name(cfg: &Config, path: &Path) -> String {
     let rel = cfg
         .root_for(path)
         .and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or(path);
-    rel.with_extension("").to_string_lossy().replace('\\', "/")
+    let name = if office::is_office(path) {
+        rel.to_path_buf()
+    } else {
+        rel.with_extension("")
+    };
+    name.to_string_lossy().replace('\\', "/")
 }
 
 /// One page as read from the file, before handwriting reading.
@@ -70,7 +82,7 @@ struct Extracted {
     raw: Vec<RawPage>,
     /// From before it was read, so that a change during the reading is noticed.
     stamp: Option<(i64, i64)>,
-    /// A PDF that can't be opened properly, perhaps because it is only half there.
+    /// A file that can't be opened properly, perhaps because it is only half there.
     damaged: bool,
 }
 
@@ -86,15 +98,47 @@ fn stamp(path: &Path) -> Option<(i64, i64)> {
     Some((m.len() as i64, modified))
 }
 
-/// Run a PDF library. They panic on some files, and that would stop eru from indexing any others.
+/// Run a library that reads a file. Those for PDFs panic on some files, and that would stop eru from indexing any others.
 fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("this PDF is damaged or unusual")))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("this file is damaged or unusual")))
+}
+
+fn from_the_disk(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|e| e.raw_os_error().is_some())
 }
 
 /// The slow, file-only part: parse text, find handwritten pages, render those pages.
 fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let stamp = stamp(path);
+    if office::is_office(path) {
+        let pages = unless_it_panics(|| office::pages(path));
+        let damaged = pages.is_err();
+        let pages = match pages {
+            // The disk or the cloud drive didn't give the file, so it is tried again.
+            Err(e) if from_the_disk(&e) => return Err(e),
+            Err(e) => {
+                warn!(file = %path.display(), error = %e, "could not read");
+                vec![]
+            }
+            Ok(pages) => pages,
+        };
+        return Ok(Extracted {
+            path: path.to_path_buf(),
+            raw: pages
+                .into_iter()
+                .map(|text| RawPage {
+                    text,
+                    needs_reading: false,
+                    image: None,
+                })
+                .collect(),
+            stamp,
+            damaged,
+        });
+    }
     if !is_pdf(path) {
         let text = typed::without_data(&decode(&std::fs::read(path)?));
         return Ok(Extracted {
@@ -1842,6 +1886,32 @@ mod tests {
     }
 
     /// A backup that is only half there for a moment must not take the pages with it.
+    #[test]
+    fn word_and_powerpoint_files_are_notes_too() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Lecture 3.docx");
+        let words = |t: &str| [office::tests::word(&format!("<w:p><w:t>{t}</w:t></w:p>"))];
+        office::tests::write(&path, &words("Osmosis"))?;
+        // The same lecture with the student's writing on it, and what Word keeps next to it.
+        std::fs::write(dir.path().join("Lecture 3.txt"), "Mine")?;
+        std::fs::write(dir.path().join("~$Lecture 3.docx"), "someone")?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        assert_eq!(index(&cfg, &db)?, 2);
+        assert_eq!(texts(&db, "Lecture 3.docx"), ["Osmosis"]);
+        assert_eq!(texts(&db, "Lecture 3"), ["Mine"]);
+
+        // Half of it, while a cloud drive is still busy.
+        let whole = std::fs::read(&path)?;
+        std::fs::write(&path, &whole[..whole.len() / 2])?;
+        assert_eq!(index(&cfg, &db)?, 0);
+        assert_eq!(texts(&db, "Lecture 3.docx"), ["Osmosis"]);
+        office::tests::write(&path, &words("Osmosis and diffusion"))?;
+        assert_eq!(index(&cfg, &db)?, 1);
+        assert_eq!(texts(&db, "Lecture 3.docx"), ["Osmosis and diffusion"]);
+        Ok(())
+    }
+
     #[test]
     fn a_damaged_pdf_keeps_the_pages_it_had() -> Result<()> {
         let dir = tempfile::tempdir()?;

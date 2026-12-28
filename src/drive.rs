@@ -309,9 +309,15 @@ pub fn plan(
     (plan, next)
 }
 
+fn has_note_ending(name: &str) -> bool {
+    let name = name.to_lowercase();
+    // "~$" is the small file next to one that is open in Office.
+    [".pdf", ".md"].iter().any(|e| name.ends_with(e))
+        || (!name.starts_with("~$") && [".docx", ".pptx"].iter().any(|e| name.ends_with(e)))
+}
+
 fn wanted(f: &RemoteFile) -> bool {
-    let n = f.name.to_lowercase();
-    f.mime_type == "application/pdf" || n.ends_with(".pdf") || n.ends_with(".md")
+    f.mime_type == "application/pdf" || has_note_ending(&f.name)
 }
 
 /// Every wanted file below a folder, with its path relative to that folder.
@@ -326,8 +332,7 @@ fn walk(
         if f.mime_type == FOLDER_MIME {
             walk(drive, &f.id, &prefix.join(name), out)?;
         } else if wanted(&f) {
-            let lower = name.to_lowercase();
-            if !lower.ends_with(".pdf") && !lower.ends_with(".md") {
+            if !has_note_ending(&name) {
                 name.push_str(".pdf"); // or eru wouldn't see that it's a note
             }
             out.push((prefix.join(name), f));
