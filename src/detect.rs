@@ -1,11 +1,43 @@
 //! Finding note folders automatically: Goodnotes and Notability backups in cloud-sync
-//! folders, Obsidian vaults, and Joplin.
+//! folders, Obsidian vaults, Joplin, and OneNote.
 
 use std::path::{Path, PathBuf};
 
+use tracing::{info, warn};
+
 use crate::config::Config;
 
+mod copy;
 pub mod joplin;
+pub mod onenote;
+mod sheet;
+
+/// Did the user add an app that keeps notes in its own files?
+pub fn uses_apps(cfg: &Config) -> bool {
+    [joplin::APP, onenote::APP]
+        .iter()
+        .any(|app| copy::is_added(cfg, app))
+}
+
+/// Bring the copies up to date of notes that are in an app's own files. Returns how many files
+/// changed.
+pub fn sync_apps(cfg: &Config) -> usize {
+    let mut changed = 0;
+    for (app, result) in [
+        ("Joplin", joplin::sync(cfg)),
+        ("OneNote", onenote::sync(cfg)),
+    ] {
+        match result {
+            Ok(0) => {}
+            Ok(n) => {
+                info!(app, files = n, "notes updated");
+                changed += n;
+            }
+            Err(e) => warn!(app, error = %e, "could not read the notes, will retry"),
+        }
+    }
+    changed
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
@@ -82,6 +114,7 @@ pub fn find(home: &Path) -> Vec<Found> {
     let mut found = folders(home);
     if let Ok(cfg) = Config::load_or_new() {
         found.extend(joplin::find(home, &cfg.data_dir));
+        found.extend(onenote::find(home, &cfg.data_dir));
     }
     found
 }

@@ -11,16 +11,16 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::{self, Db};
-use crate::ingest;
 use crate::reader::Reader;
+use crate::{detect, ingest};
 
 /// How long to wait after the last change before indexing (sync apps write files in bursts).
 const SETTLE: Duration = Duration::from_secs(3);
 /// How often to check Google Drive for changed notes.
 const DRIVE_EVERY: Duration = Duration::from_secs(120);
 
-/// How often to look for changed notes in Joplin.
-const JOPLIN_EVERY: Duration = Duration::from_secs(30);
+/// How often to look for changed notes in Joplin and OneNote.
+const APPS_EVERY: Duration = Duration::from_secs(30);
 
 /// How often to look through the folders anyway: some drives never report changes.
 const RESCAN_EVERY: Duration = Duration::from_secs(300);
@@ -65,17 +65,9 @@ pub fn run_if_first(cfg: &Config, settings: Option<SystemTime>) -> Result<bool> 
     Ok(true)
 }
 
-fn sync_joplin(cfg: &Config) {
-    match crate::detect::joplin::sync(cfg) {
-        Ok(0) => {}
-        Ok(n) => info!(files = n, "Joplin updated"),
-        Err(e) => warn!(error = %e, "could not read Joplin's notes, will retry"),
-    }
-}
-
 /// Index, then watch for changes. Returns when the settings file changes.
 fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
-    sync_joplin(cfg);
+    detect::sync_apps(cfg);
     let db = Db::open(&cfg.db_path())?;
     let mut reader = Reader::detect(&cfg.reader, &cfg.data_dir);
     info!(reader = %reader.describe(), "handwriting");
@@ -121,17 +113,17 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
         });
     }
 
-    if crate::detect::joplin::is_added(cfg) {
+    if detect::uses_apps(cfg) {
         // Its files are in a folder that is watched, so changes are read like any others.
         let cfg = cfg.clone();
         std::thread::spawn(move || {
             loop {
-                std::thread::sleep(JOPLIN_EVERY);
-                // The user may have removed Joplin in the meantime.
+                std::thread::sleep(APPS_EVERY);
+                // The user may have removed the app in the meantime.
                 if settings_time() != settings {
                     return;
                 }
-                sync_joplin(&cfg);
+                detect::sync_apps(&cfg);
             }
         });
     }
