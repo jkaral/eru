@@ -1,7 +1,7 @@
 # eru's software factory
 
 A line is one kind of work that agents repeat: find a problem, prove it, fix it, prove the fix.
-The owner decides what gets merged. The idea comes from
+The owner decides which kinds of change merge by themselves ("Merging" below). The idea comes from
 [Gumloop's software factory](https://www.gumloop.com/engineering/software-factory).
 
 | Line | File | Runs |
@@ -57,12 +57,38 @@ Don't build an idea until the owner says yes to it. After that it can be a main 
 4. **Fix.** One problem on one branch, with a test that fails before the fix and passes after it when a test can show it.
 5. **Proof.** Open a pull request that starts with what a student would notice. Then give the numbers before and after, from the
    same test on the same computer, and what wasn't tested. Link the issue with `Closes #N` and add the `factory` label.
-6. **Review.** The owner reviews and merges.
+6. **Merge.** Follow "Merging" below: it merges by itself, or it waits for the owner.
 7. **Record.** The next job labels the last merged pull request (below) before it starts anything new.
+
+## Merging
+
+Most pull requests merge by themselves once the checks pass. Nothing reaches students until the owner publishes a release.
+
+**These wait for the owner.** Give them the label `owner` and say in the first line what to look at:
+
+- what eru stores, sends or promises about privacy, including `site/privacy.html`
+- signing in, keys, and who may ask eru's window or MCP server for something
+- installers, updates and releases: `desktop/`, `.cargo/`, `release.yml`
+- the checks and the rules: `.github/`, a test made easier or removed, `CLAUDE.md`, `AGENTS.md`, `GROK.md`, `DESIGN.md`, `factory/`
+- how eru or the website looks, beyond repairing something broken
+- anything that could lose or overwrite notes, progress or corrections, such as a change to the database's tables
+- a new feature the owner hasn't said yes to, or a new cost
+- anything from outside: a fork, Dependabot, or an account other than the owner's
+
+One such change makes the whole pull request wait. When in doubt, it waits.
+
+**The rest:** once the work is finished and you have read the whole diff again, turn on GitHub's auto-merge with squash. If every check has already
+passed, GitHub refuses that: squash and merge it yourself. When checks run that `main` doesn't require, such as the installers', wait for those too.
+Never merge past a failed or missing check. If you find a problem after turning it on, turn it off first and then fix it.
+
+Two pull requests can pass on their own and break together. So look at the checks on `main` after a merge: if they fail, repairing that comes before any other
+job, and nothing else merges until they pass.
+
+A Grok Build pull request never merges itself. The Claude agent that checked it follows the same list.
 
 ## Rules for every line
 
-- Never merge, publish a release or put the website online. The owner does that, or asks for it.
+- Never publish a release or put the website online. The owner does that, or asks for it. Merge only as "Merging" says.
 - Several pull requests can be open at once, so keep them independent: one problem each, on its own branch from the latest `main`,
   never stacked on another. Don't change files that another open pull request changes; pick another job, or improve that one.
 - Don't open a pull request just to have one. Reproduce the problem first.
