@@ -42,6 +42,26 @@ backend = "none"
 
 const drawn = (page, view) => page.waitForFunction((v) => document.querySelector('#' + v)?.innerText.trim().length > 20, view);
 
+// Notes from Obsidian are shown the way they read, without the signs of Markdown.
+async function tidied(browser) {
+  const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n' }, true);
+  const page = await open(browser, home, 'tidied', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.reload();
+  const hit = page.locator('#search .hit p');
+  for (const [words, text, mark] of [['membranes', 'Membranes The lipid bilayer keeps ions out, see osmosis. Exam Know the sodium pump ??', 'Membranes'], ['bio', 'tags: [bio] Membranes The lipid', 'bio']]) {
+    await page.locator('#q').fill('');
+    await page.locator('#q').fill(words);
+    await page.locator('#search mark', { hasText: mark }).first().waitFor({ timeout: 5000 }).catch(() => {});
+    const seen = (await hit.innerText()).replace(/\s+/g, ' '), marks = await page.locator('#search mark').allInnerTexts();
+    if (!seen.startsWith(text)) problem(`search for “${words}” shows “${seen}”`);
+    if (marks.join() !== mark) problem(`search for “${words}” marks “${marks}”`);
+  }
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#review .weak', { hasText: 'Know the sodium pump ??' }).waitFor({ timeout: 5000 }).catch(() => problem("a weak spot isn't shown the way it reads"));
+}
+
 async function firstRun(browser) {
   const home = await run({}, false), page = await open(browser, home, 'first run', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
@@ -294,7 +314,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
