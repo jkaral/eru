@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::db::{Db, PageInfo, SavedLesson};
 use crate::finding::{has_words, plain};
 
+/// How far a lesson can be.
+pub const STATUSES: [&str; 3] = ["planned", "learning", "learned"];
 /// Pages revised at least this many times count as weak spots.
 pub const WEAK_REVISIONS: i64 = 3;
 /// Where loose notes that aren't in a folder go.
@@ -359,7 +361,7 @@ fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
         bail!("Pages need a notebook to go with them.");
     }
     if let Some(s) = &input.status {
-        if !["planned", "learning", "learned"].contains(&s.as_str()) {
+        if !STATUSES.contains(&s.as_str()) {
             bail!("The status has to be planned, learning or learned.");
         }
         l.status = s.clone();
