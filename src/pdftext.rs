@@ -2,9 +2,13 @@
 //! accent next to its letter, and split words over two lines. Then nobody finds "definition",
 //! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
+mod rtl;
+
 use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization;
+
+pub use rtl::{from_right, repair as repair_from_right};
 
 /// Put the text of the pages of one PDF back into ordinary words.
 pub fn repair(pages: &mut [String]) {
@@ -43,7 +47,12 @@ fn unknown(c: char) -> bool {
 
 /// Letters that `letters` replaces.
 fn printed(c: char) -> bool {
-    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || empty(c) || mark(c).is_some()
+    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || shape(c) || empty(c) || mark(c).is_some()
+}
+
+/// Hebrew and Arabic letters the way they look at one place in a word.
+fn shape(c: char) -> bool {
+    matches!(c, '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
 }
 
 /// Codes that show nothing. The database ends a text at the first one.
@@ -69,7 +78,7 @@ fn letters(text: &str) -> String {
     let mut rest = text.chars().peekable();
     while let Some(c) = rest.next() {
         match c {
-            'ﬀ'..='ﬆ' => out.extend(c.nfkc()),
+            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) => out.extend(c.nfkc()),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}

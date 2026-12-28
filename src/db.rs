@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::ingest::{is_flagged, settle};
+use crate::ingest::{is_flagged, settle, unless_it_panics};
 use crate::{history, pdftext, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -568,9 +568,9 @@ impl Db {
     /// Versions before 0.9 kept the text of PDFs as it was printed. Repair the PDFs that are here
     /// already, once. Nobody edited them, so it isn't noted as studying. They also skipped pages
     /// that have next to no text although something is printed there, so those files are looked at
-    /// again.
+    /// again. Arabic and Hebrew were backwards, and only the file tells how they go.
     pub fn repair_pdf_text(&self) -> Result<()> {
-        const DONE: &str = "pdf_text_repaired_2";
+        const DONE: &str = "pdf_text_repaired_3";
         // Pages with less have a picture already, because eru reads those.
         const LITTLE: usize = 20;
         if self.kept(DONE)?.is_some() {
@@ -582,18 +582,34 @@ impl Db {
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         for source in sources {
-            let pages: Vec<((i64, bool), String)> = self
+            let pages: Vec<((i64, bool, usize), String)> = self
                 .conn
                 .prepare_cached(
-                    "SELECT id, image_path IS NULL, text FROM pages
+                    "SELECT id, image_path IS NULL, page, text FROM pages
                      WHERE source_path = ?1 AND NOT handwritten",
                 )?
-                .query_map(params![source], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
+                .query_map(params![source], |r| {
+                    let page = r.get::<_, i64>(2)? as usize;
+                    Ok(((r.get(0)?, r.get(1)?, page), r.get(3)?))
+                })?
                 .collect::<Result<_, _>>()?;
-            let (ids, old): (Vec<(i64, bool)>, Vec<String>) = pages.into_iter().unzip();
+            let (ids, old): (Vec<(i64, bool, usize)>, Vec<String>) = pages.into_iter().unzip();
             let mut new = old.clone();
+            if new.iter().any(|t| t.contains(pdftext::from_right)) {
+                let mut whole = vec![String::new(); ids.iter().map(|i| i.2).max().unwrap_or(0)];
+                for ((_, _, page), text) in ids.iter().zip(&old) {
+                    whole[page - 1].clone_from(text);
+                }
+                // A file that isn't there now stays as it is until it changes.
+                let turned = std::fs::read(&source).map_err(Into::into).and_then(|pdf| {
+                    unless_it_panics(|| pdftext::repair_from_right(&pdf, &mut whole))
+                });
+                if turned.is_ok() {
+                    new = ids.iter().map(|i| whole[i.2 - 1].trim().into()).collect();
+                }
+            }
             pdftext::repair(&mut new);
-            let lost = ids.iter().zip(&new).any(|((_, unseen), text)| {
+            let lost = ids.iter().zip(&new).any(|((_, unseen, _), text)| {
                 *unseen && text.chars().filter(|c| c.is_alphanumeric()).count() < LITTLE
             });
             if lost {
@@ -601,7 +617,8 @@ impl Db {
                     .execute("DELETE FROM files WHERE source_path = ?1", [&source])?;
             }
             let tx = self.conn.unchecked_transaction()?;
-            for (((id, _), old), new) in ids.iter().zip(&old).zip(&new).filter(|((_, a), b)| a != b)
+            for (((id, _, _), old), new) in
+                ids.iter().zip(&old).zip(&new).filter(|((_, a), b)| a != b)
             {
                 // Unless another eru process stored something else since.
                 tx.execute(
