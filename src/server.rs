@@ -410,7 +410,7 @@ impl Eru {
             .any(|p| p.image_path.is_none() && p.text.contains("[Picture"))
         {
             Some(
-                "[Picture] and [Chart] stand where a slide or document has a picture or chart. eru can't show those. If one matters for the question, say so and ask the student to look at the file.",
+                "[Picture] and [Chart] stand where a slide or document has a picture or chart. \"see page\" says on which page of these notes it is; eru can't show the others. If one of those matters for the question, say so and ask the student to look at the file.",
             )
         } else {
             None

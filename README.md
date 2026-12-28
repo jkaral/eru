@@ -165,7 +165,7 @@ AI apps talk to eru through [MCP](https://modelcontextprotocol.io), so any app t
 note app → Google Drive (or a synced folder) → eru (watch) → SQLite on your computer → eru (serve) → your AI app
 ```
 
-- PowerPoint and Word files are read directly, without Office: headings, text, tables, formulas and speaker notes. A slide is a page, and a document is one long page. Pictures in them aren't read yet; eru writes "[Picture]" where they are. Files with a password can't be read.
+- PowerPoint and Word files are read directly, without Office: headings, text, tables, formulas and speaker notes. A slide is a page, and a document is one long page. What is written on a slide with a pen, and big pictures with words in them, are read like handwriting: on the slide's own page, or on extra pages behind a document. "[Picture]" stands where a picture is. Files with a password can't be read.
 - PDF pages are rendered to images (pure Rust, no extra software). Pages with little or no typed text are treated as handwritten and read by the reader above.
 - Each page's text and image are fingerprinted. When it changes, that is logged with the time, and coming back to a page hours or days later counts as a revision. Pages are recognized by their fingerprint, so they keep their history when you move them or rename a notebook. The review list and weak spots come from that history.
 - Several AI apps can run eru at once: only one of them indexes, the others just answer.

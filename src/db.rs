@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
+use crate::ingest::{is_flagged, settle};
 use crate::{history, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -171,8 +172,11 @@ const SAME_SITTING_HOURS: i64 = 3;
 /// Did the student write this page (`p`)? Worksheets, exam papers and articles are PDFs with typed
 /// text, and slides are the teacher's. Handwriting is the student's own, and so are notes from an
 /// app such as Obsidian or Word.
-const OWN: &str = "(p.handwritten = 1
+/// A slide with only pictures from someone else on it isn't (see `office::IN_PICTURES`).
+const OWN: &str = "((p.handwritten = 1 AND instr(p.text, 'In the pictures:') = 0)
     OR (p.source_path NOT LIKE '%.pdf' AND p.source_path NOT LIKE '%.pptx'))";
+/// Is this page (`p`) in handwriting, as far as the student is told?
+const BY_HAND: &str = "(p.handwritten = 1 AND instr(p.text, 'In the pictures:') = 0)";
 /// How much more a match counts on those pages. In the made-up notes in `tests/finding`, the page
 /// someone looked for came first for 38% of the questions with 1.0, for 69% with 1.25 and for 91%
 /// with 1.5. With 2.0, pages that are only printed started to drop.
@@ -759,7 +763,14 @@ impl Db {
             "UPDATE last_read SET reader = ?2, text = ?3 WHERE shown = 'image:' || ?1",
             params![p.hash, reader, text],
         )?;
-        self.store_reading(&p.source_path, page, &p.hash, text, flagged)?;
+        let text = &settle(&p.text, text.to_string());
+        self.store_reading(
+            &p.source_path,
+            page,
+            &p.hash,
+            text,
+            flagged || is_flagged(text),
+        )?;
         self.conn.execute(
             "DELETE FROM asked WHERE notebook = ?1 AND page = ?2",
             params![notebook, page],
@@ -916,7 +927,9 @@ impl Db {
     /// How many indexed pages are handwritten, and how many of those have no text yet.
     pub fn handwriting_counts(&self) -> Result<(i64, i64)> {
         Ok(self.conn.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(trim(text) = ''), 0) FROM pages WHERE handwritten = 1",
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(trim(text) = ''), 0) FROM pages p WHERE {BY_HAND}"
+            ),
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
@@ -941,7 +954,7 @@ impl Db {
         }
         let mut stmt = self.conn.prepare(&format!(
             "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path,
-                    p.handwritten
+                    {BY_HAND}
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND (?3 IS NULL OR p.notebook = ?3)
              ORDER BY bm25(pages_fts) * iif({OWN}, ?4, 1.0) LIMIT ?2",
@@ -1031,12 +1044,12 @@ impl Db {
 
     /// Every notebook, most recently changed first.
     pub fn notebooks(&self) -> Result<Vec<Notebook>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT notebook, COUNT(*), SUM(handwritten), SUM(revisions), MAX(last_changed),
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT notebook, COUNT(*), SUM({BY_HAND}), SUM(revisions), MAX(last_changed),
                     (SELECT image_path FROM pages i WHERE i.notebook = p.notebook
                      AND image_path IS NOT NULL ORDER BY revisions DESC, page LIMIT 1)
-             FROM pages p GROUP BY notebook ORDER BY MAX(last_changed) DESC, notebook",
-        )?;
+             FROM pages p GROUP BY notebook ORDER BY MAX(last_changed) DESC, notebook"
+        ))?;
         let rows = stmt.query_map([], |r| {
             Ok(Notebook {
                 notebook: r.get(0)?,
@@ -1361,10 +1374,10 @@ impl Db {
         }
         let mut best: Vec<(f32, i64)> = best.into_values().collect();
         best.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut hit = self.conn.prepare(
-            "SELECT p.notebook, p.page, m.text, p.image_path, p.handwritten
-             FROM meanings m JOIN pages p ON p.id = m.page_id WHERE m.rowid = ?1",
-        )?;
+        let mut hit = self.conn.prepare(&format!(
+            "SELECT p.notebook, p.page, m.text, p.image_path, {BY_HAND}
+             FROM meanings m JOIN pages p ON p.id = m.page_id WHERE m.rowid = ?1"
+        ))?;
         best.iter()
             .take(limit)
             .filter_map(|(_, id)| {

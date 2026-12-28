@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, Recall};
 use crate::ingest::is_flagged;
+use crate::office;
 use crate::review::{SHAKY, SOLID};
 
 /// How many pages one round has. Short enough to finish.
@@ -156,7 +157,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                     .as_ref()
                     .map_or(name.clone(), |q| q.question.clone()),
                 topic: question.as_ref().map_or(topic, |q| short(&q.question)),
-                text: if p.image_path.is_some() {
+                // The picture of a slide has only what isn't in its text.
+                text: if p.image_path.is_some() && !office::has_pictures(&p.text) {
                     String::new()
                 } else {
                     p.text
