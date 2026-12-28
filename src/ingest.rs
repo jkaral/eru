@@ -116,23 +116,29 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     if office::is_office(path) {
         let pages = unless_it_panics(|| office::pages(path));
         let damaged = pages.is_err();
-        let pages = match pages {
+        let office::Pages { texts, drawn } = match pages {
             // The disk or the cloud drive didn't give the file, so it is tried again.
             Err(e) if from_the_disk(&e) => return Err(e),
             Err(e) => {
                 warn!(file = %path.display(), error = %e, "could not read");
-                vec![]
+                office::Pages {
+                    texts: vec![],
+                    drawn: None,
+                }
             }
             Ok(pages) => pages,
         };
+        let mut images = drawn.map_or(vec![], |(pdf, on)| draw(cfg, path, pdf, &on));
+        images.resize_with(texts.len(), || None);
         return Ok(Extracted {
             path: path.to_path_buf(),
-            raw: pages
+            raw: texts
                 .into_iter()
-                .map(|text| RawPage {
+                .zip(images)
+                .map(|(text, image)| RawPage {
                     text,
-                    needs_reading: false,
-                    image: None,
+                    needs_reading: image.is_some(),
+                    image,
                 })
                 .collect(),
             stamp,
@@ -163,14 +169,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         .filter(|&i| no_text || amounts.get(i).is_none_or(|a| a.needs_reading()))
         .collect();
 
-    // One image folder per file, named by a hash of its path.
-    let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
-    let folder = cfg.images_dir().join(key);
-    let mut images = unless_it_panics(|| render::render_pages(bytes, &folder, Some(&to_render)))
-        .unwrap_or_else(|e| {
-            warn!(file = %path.display(), error = %e, "could not render pages");
-            vec![]
-        });
+    let mut images = draw(cfg, path, bytes, &to_render);
     let count = count.max(images.len());
     images.resize_with(count, || None);
     let raw = images
@@ -190,6 +189,22 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         raw,
         stamp,
         damaged: no_text && amounts.is_empty(),
+    })
+}
+
+/// Pictures of these pages (from 0) of a PDF, which has the pages of the file at `path`.
+fn draw(
+    cfg: &Config,
+    path: &Path,
+    pdf: Vec<u8>,
+    pages: &[usize],
+) -> Vec<Option<render::RenderedPage>> {
+    // One image folder per file, named by a hash of its path.
+    let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
+    let folder = cfg.images_dir().join(key);
+    unless_it_panics(|| render::render_pages(pdf, &folder, Some(pages))).unwrap_or_else(|e| {
+        warn!(file = %path.display(), error = %e, "could not render pages");
+        vec![]
     })
 }
 
@@ -252,9 +267,39 @@ fn length(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
 
+/// What was read on a page of this file. Pictures in slides and documents are often photos.
+fn in_file(path: &Path, read: String) -> String {
+    if !office::is_office(path) {
+        return read;
+    }
+    let words = office::only_words(&read);
+    if words.is_empty()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+    {
+        // The page is there for this picture, and looks unread without any text.
+        return "[Picture without words]".into();
+    }
+    words
+}
+
+/// What a page says when the student or an AI app read its picture. An AI app gives what is in the
+/// pictures of a slide, and a student who corrects a slide sees all of its text.
+pub fn settle(own: &str, read: String) -> String {
+    if office::beside(&read, "").is_some() {
+        return read;
+    }
+    office::beside(own, &read).unwrap_or(read)
+}
+
 /// Prefer eru's reading; keep the file's own text when there is nothing better.
 fn combine(reader: &Reader, own: &str, read: &str) -> String {
-    if read.trim().is_empty() || (reader.is_rough() && length(own) > BARE) {
+    if reader.is_rough() && length(office::own_words(own)) > BARE {
+        own.to_string()
+    } else if let Some(text) = office::beside(own, read) {
+        text
+    } else if read.trim().is_empty() {
         own.to_string()
     } else if length(own) > 200 {
         format!("{own}\n{read}")
@@ -306,20 +351,21 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
             db.settled(&hash)?
         };
         if let Some(read) = settled {
-            text = read;
+            text = settle(&text, read);
         } else if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
             // A better reader may have read this same picture before, and be off right now.
             let better = match reader {
                 Reader::None | Reader::Apple | Reader::Windows => db.cached_better(&hash)?,
                 _ => None,
             };
-            let better = better.map(|read| combine(&Reader::None, &text, &read));
+            let better = better.map(|read| combine(&Reader::None, &text, &in_file(&path, read)));
             let known = better.is_some();
             // Until there is a better reading, the page keeps the one it has.
             let before = match better {
                 Some(t) => Some(t),
                 None => db
                     .text_of_picture(&source, page, &hash)?
+                    .map(|t| office::beside(&text, &t).unwrap_or(t))
                     .filter(|t| !t.trim().is_empty() && *t != text),
             };
             // A page with more writing below keeps the text of what was there, until that is read.
@@ -333,26 +379,27 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
             // The rough reader never replaces text.
             let done = reader.is_none()
                 || known
-                || (reader.is_rough() && (before.is_some() || length(&text) > BARE));
+                || (reader.is_rough()
+                    && (before.is_some() || length(office::own_words(&text)) > BARE));
             let cached = if done {
                 None
             } else {
                 db.cached_read(&hash, &reader.id())?
             };
             if let Some(read) = cached {
-                text = combine(reader, &text, &read);
+                text = combine(reader, &text, &in_file(&path, read));
             } else {
                 let own = text;
                 text = before.unwrap_or_else(|| own.clone());
                 if !done {
                     // The rest waits until someone opens the page (`Job::opened`).
-                    if !(reader.is_slow() && readable(&own)) {
+                    if !reader.is_slow() || !readable(&own) || office::matters(&own) {
                         pages.push_back(ToRead {
                             page,
                             image: img.path.clone(),
                             hash: hash.clone(),
                             own,
-                            bare: length(&text) <= BARE,
+                            bare: length(office::own_words(&text)) <= BARE,
                         });
                     }
                 }
@@ -967,6 +1014,7 @@ fn read_page(
     let id = reader.id();
     let source = file.path.to_string_lossy();
     if let Some(text) = db.settled(&page.hash)? {
+        let text = settle(&page.own, text);
         db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
         return Ok(None);
     }
@@ -1009,7 +1057,7 @@ fn read_page(
             t
         }
     };
-    let text = combine(reader, &page.own, &text);
+    let text = combine(reader, &page.own, &in_file(&file.path, text));
     db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
     Ok(took)
 }

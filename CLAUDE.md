@@ -27,7 +27,9 @@ commits, issues or pull requests: say what a student would notice and how it was
   their memory when the user comes back (`Pace` in `ingest.rs`). The owner complained about eru slowing their laptop down, so keep it light.
   "Read handwriting now" and `eru index` don't wait
 - `office.rs`: text of .docx and .pptx (zip and XML). A slide is a page with its speaker notes, a document is one page.
-  Their notebooks keep the file ending in the name, so slides and the same lecture as a PDF stay apart
+  Their notebooks keep the file ending in the name, so slides and the same lecture as a PDF stay apart.
+  `office/pictures.rs` draws ink and big pictures on sheets for the handwriting reader (not the slide's own text). What is read goes
+  behind the slide's text and the line `IN_PICTURES` or `BY_HAND`; the reader's descriptions of photos are thrown away
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)

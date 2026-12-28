@@ -661,6 +661,8 @@ impl Canvas {
                 width,
                 height,
                 picture,
+                turn: 0.0,
+                crop: [0.0; 4],
                 says,
             }),
             // A kind of picture eru can't show. What is in it can still be found.
