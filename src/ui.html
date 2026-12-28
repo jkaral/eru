@@ -436,9 +436,9 @@ function lay() {
   $('#ground').style.height = `${Math.round(end)}px`;
   if (ground && earth.clientHeight !== deep) ground.redraw();
   deep = earth.clientHeight;
-  ground ||= Blocks.field(earth, { cell: () => 10, paint() {} }) || { redraw() {}, drop() {} };
+  ground ||= Blocks.field(earth, { cell: () => 10, paint() {} }) || { redraw() {}, burst() {} };
 }
-addEventListener('pointerdown', (e) => { if (ground && !$('#welcome').contains(e.target) && e.pageY < deep) ground.drop(e.pageX, e.pageY); });
+addEventListener('pointerdown', (e) => { if (ground && !$('#welcome').contains(e.target) && e.pageY < deep) ground.burst(e.pageX, e.pageY); });
 addEventListener('resize', () => state && air()); document.fonts.ready.then(() => state && lay());
 // Pieces that lie still are built once and copied. A number is the picture of a subject; its cover is white, pale or deep blue
 const SKINS = [Blocks.WHITE, [[84, 106, 226], [169, 185, 255], [255, 255, 255]], [[3, 10, 70], [9, 26, 140], [147, 166, 255]]];
