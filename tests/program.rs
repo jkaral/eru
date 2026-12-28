@@ -1,7 +1,7 @@
 //! Runs the real `eru` program the way people and AI apps do, on made-up notes in a temporary folder.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -58,6 +58,8 @@ impl Computer {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_eru"));
         command.args(args).env("ERU_HOME", self.home());
+        // Tests never ask GitHub for the newest version.
+        command.env("ERU_LATEST", "http://127.0.0.1:1");
         command
     }
 
@@ -178,8 +180,11 @@ struct Window {
 
 impl Window {
     fn open(pc: &Computer) -> Self {
-        let mut eru = pc
-            .command(&["ui", "--app"])
+        Self::start(pc.command(&["ui", "--app"]))
+    }
+
+    fn start(mut command: Command) -> Self {
+        let mut eru = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -439,5 +444,51 @@ fn the_desktop_app_can_follow_the_window_and_stop_it() {
     drop(window.eru.0.stdin.take());
     eventually("eru stops with the app", || {
         window.eru.0.try_wait().unwrap().is_some()
+    });
+}
+
+#[test]
+fn the_desktop_app_installs_a_newer_version_when_asked() {
+    // Answers like GitHub's page of the latest release.
+    let github = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", github.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in github.incoming().map_while(Result::ok) {
+            let _ = stream.read(&mut [0; 2048]);
+            let to = "https://github.com/jkaral/eru/releases/tag/v99.1.0";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    let pc = Computer::with_notes(&[]);
+    let mut command = pc.command(&["ui", "--app"]);
+    for proxy in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        command.env_remove(proxy).env_remove(proxy.to_lowercase());
+    }
+    command.env("ERU_LATEST", address);
+    let mut window = Window::start(command);
+    let update = |window: &Window| window.json("/api/state")["update"].clone();
+    eventually("eru finds the newer version", || {
+        update(&window)["newer"] == "99.1.0"
+    });
+    assert_eq!(update(&window)["installs"], false);
+
+    let mut app = window.eru.0.stdin.take().unwrap();
+    writeln!(app, "updates yes").unwrap();
+    eventually("the app can install it", || {
+        update(&window)["installs"] == true
+    });
+    window.press("/api/update");
+    while window.said.recv_timeout(PATIENCE).expect("no update") != "update now" {}
+    writeln!(app, "update 40").unwrap();
+    eventually("the page shows how far it is", || {
+        update(&window)["progress"] == 40
+    });
+    writeln!(app, "update-failed no internet").unwrap();
+    eventually("the page says what went wrong", || {
+        let u = update(&window);
+        u["problem"] == "no internet" && u["progress"].is_null()
     });
 }

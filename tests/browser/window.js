@@ -8,6 +8,9 @@ const eru = path.resolve(process.argv[2]);
 const SCREENS = ['dash', 'review', 'agents', 'setup'];
 const running = [], folders = [];
 
+// Stands for GitHub's page of the latest release, so every screen is also checked with an update to install.
+const github = require('http').createServer((_, answer) => answer.writeHead(302, { Location: 'https://github.com/jkaral/eru/releases/tag/v99.0.0' }).end());
+
 // Start eru with its own settings and notes. Never touches the ones of whoever runs this.
 async function run(notes, plan) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eru-window-'));
@@ -25,7 +28,10 @@ onboarded = ${plan}
 [reader]
 backend = "none"
 `);
-  const child = spawn(eru, ['ui', '--no-open'], { env: { ...process.env, ERU_HOME: path.join(dir, 'eru'), HOME: dir }, stdio: ['ignore', 'pipe', 'ignore'] });
+  if (!github.listening) await new Promise((done) => github.listen(0, '127.0.0.1', done));
+  const latest = `http://127.0.0.1:${github.address().port}`;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all)_proxy$/i.test(name)));
+  const child = spawn(eru, ['ui', '--no-open'], { env: { ...env, ERU_LATEST: latest, ERU_HOME: path.join(dir, 'eru'), HOME: dir }, stdio: ['ignore', 'pipe', 'ignore'] });
   running.push(child);
   return new Promise((done, fail) => {
     child.stdout.once('data', (d) => done(String(d).match(/http:\/\/[\d.:]+/)[0]));
@@ -93,6 +99,15 @@ async function everyScreen(browser) {
       await fits(page, `${view} screen at ${width}`);
     }
   }
+  // A newer version is offered, until the user doesn't want to hear about it.
+  await page.locator('nav [data-view=dash]').click();
+  const newer = page.locator('#newer', { hasText: 'eru 99.0.0 is out' });
+  await newer.waitFor({ timeout: 5000 }).catch(() => problem("the newer version isn't shown"));
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('[data-look]').click();
+  await page.locator('#setup', { hasText: 'doesn’t look for newer versions' }).waitFor({ timeout: 5000 }).catch(() => problem("looking for updates can't be turned off"));
+  await page.locator('nav [data-view=dash]').click();
+  if (await newer.isVisible()) problem('the newer version is still shown after turning that off');
   for (const [words, expected] of [['mitochondria', 'most of the ATP'], ['pictures', '<img src="/injected"'], ['zebra', 'Nothing matched']]) {
     await page.locator('#q').fill(words);
     await page.waitForFunction((t) => document.querySelector('#search').innerText.includes(t), expected).catch(() => problem(`search for “${words}” didn't show “${expected}”`));
@@ -226,6 +241,7 @@ async function exam(browser) {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
     await Promise.all(running.map((c) => c.exitCode ?? c.signalCode ?? new Promise((r) => c.once('exit', r))));
+    github.close();
     for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true });
   }
   report("eru's window works");
