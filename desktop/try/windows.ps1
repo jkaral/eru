@@ -111,6 +111,9 @@ if (-not (Starts-With-Windows)) { throw 'the update turned off starting with Win
 # An update from inside the app: the page's button fetches it, and the new eru opens by itself.
 if (Test-Path update) {
     $files = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1' -WorkingDirectory "$PWD\update" -PassThru
+    # On a busy machine it can take seconds to answer, and eru tries only once per click.
+    curl.exe -fsS --retry 30 --retry-delay 1 --retry-connrefused -o NUL http://127.0.0.1:8123/eru-update.json
+    if ($LASTEXITCODE) { throw 'the test update is not being served' }
     # The installer writes its version here. Anything else shows that it ran.
     $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\eru'
     Set-ItemProperty $entry DisplayVersion 'old'

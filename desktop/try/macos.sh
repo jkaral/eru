@@ -61,6 +61,8 @@ if kill -0 "$server" 2>/dev/null; then echo "eru kept running"; exit 1; fi
 [ -d update ] || exit 0
 (cd update && exec python3 -m http.server 8123 --bind 127.0.0.1) &
 files=$!
+# On a busy machine it can take seconds to answer, and eru tries only once per click.
+curl -fsS --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8123/eru-update.json
 touch /Applications/eru.app/Contents/old
 open /Applications/eru.app
 find_port
