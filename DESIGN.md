@@ -8,7 +8,8 @@ The owner found the shelf "a little too safe", turned down twelve bold direction
 and chose this one from four whole pages. The other three were a gold mosaic, a building with its lights on, and knitting. Knitting was built first by mistake; the owner said
 "no, I wanted this one" to the picture of the blue blocks. This section wins over the rest of the file, for the website and the app.
 - **Every pixel is a block.** The ground is a field of small blocks with one light and real shadows. Pictures stand up out of it: a brain in seven colours at the top of the website, the "e".
-  The blocks ripple under the cursor and a press sends a wave through them. They are still for people who ask for less motion, and cost nothing while nobody touches them, except the two letters at the end.
+  Single blocks pop up around the cursor, each at its own moment, like popcorn, and a press makes many jump at once. The owner chose this from eight ways, over the round waves
+  that were there before (28 Dec 2026). They are still for people who ask for less motion, and cost nothing while nobody touches them, except the two letters at the end.
 - **One blue and white, nothing else**: `#1230e0` everywhere, `#0b22b4` for panels, `#061584` for hard shadows, `#edf0ff`, `#cdd6ff` and `#93a6ff` as pale blues, `#0a1c9a` for words on white.
   Notes are shown in grey ink. Red only when something went wrong or was marked. The rainbow in the "e", the brain at the top of the website and the logos of other apps are the only other colours.
 - **Every box with words or pictures has round corners** (the owner asked for it after seeing them square). What belongs to the ground stays square: the blocks, the title letters, the bars.

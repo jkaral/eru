@@ -25,18 +25,53 @@ const SCREENS = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' },
 };
 
-// Waves run through the two big letters at the end. The test turns the clock itself, so it doesn't matter how fast this computer draws.
-async function waves(browser, home) {
-  const page = await open(browser, home, 'the big letters', SCREENS.computer);
+// The test turns the clock itself, so it doesn't matter how fast this computer draws.
+async function clocked(browser, home, name) {
+  const page = await open(browser, home, name, SCREENS.computer);
   await page.addInitScript(() => {
     let waiting = [], now = 0, last = 0;
+    performance.now = () => now;
     window.requestAnimationFrame = (f) => { waiting.push([++last, f]); return last; };
     window.cancelAnimationFrame = (id) => { waiting = waiting.filter((w) => w[0] !== id); };
     window.turn = (ms, times = 1) => { while (times--) { now += ms; const due = waiting; waiting = []; due.forEach((w) => w[1](now)); } };
   });
+  return page;
+}
+async function show(page, part) {
+  await page.locator(part).evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.evaluate((part) => new Promise((done) => new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); setTimeout(done, 100); } }).observe(document.querySelector(`${part} canvas`))), part);
+}
+
+// Blocks pop up around the cursor and where someone presses, and all lie down again.
+async function popcorn(browser, home) {
+  const page = await clocked(browser, home, 'the popping blocks'), part = '.patch .ground';
+  const look = () => page.locator(part).screenshot(), turn = (ms, times) => page.evaluate(([ms, times]) => window.turn(ms, times), [ms, times]);
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    const calm = reducedMotion === 'reduce';
+    await page.emulateMedia({ reducedMotion });
+    await page.mouse.move(0, 0);
+    await page.goto(`${home}/eru/`);
+    await show(page, part);
+    await turn(40, 5);
+    const rest = await look(), box = await page.locator(part).boundingBox(), x = box.x + box.width * .8, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await turn(40, 8);
+    if (rest.equals(await look()) !== calm) problem(calm ? 'blocks pop up although motion is turned off' : 'no blocks pop up around the cursor');
+    await turn(40, 60);
+    if (!rest.equals(await look())) problem('the blocks around the cursor don\'t lie down again');
+    await page.mouse.down(); await page.mouse.up();
+    await turn(40, 8);
+    if (rest.equals(await look()) !== calm) problem(calm ? 'a press moves the blocks although motion is turned off' : 'a press makes no blocks pop up');
+    await turn(40, 40);
+    if (!rest.equals(await look())) problem('the blocks don\'t lie down again after a press');
+  }
+}
+
+// Waves run through the two big letters at the end.
+async function waves(browser, home) {
+  const page = await clocked(browser, home, 'the big letters');
   await page.goto(`${home}/eru/`);
-  await page.locator('.end').evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  await page.evaluate(() => new Promise((done) => new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); setTimeout(done, 100); } }).observe(document.querySelector('.end canvas'))));
+  await show(page, '.end');
   const moves = async () => { const one = await page.locator('.end').screenshot(); await page.evaluate(() => turn(100, 6)); return !one.equals(await page.locator('.end').screenshot()); };
   await page.evaluate(() => turn(100, 3));
   if (!await moves()) problem('the big letters stand still');
@@ -91,7 +126,7 @@ async function waves(browser, home) {
       for (const link of await page.evaluate(() => [...document.querySelectorAll('a[href]:not([href^="#"])')].map((a) => a.href))) links.set(link, file);
       for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].map((a) => a.hash.slice(1)).filter((id) => id && !document.getElementById(id)))) problem(`${name}: the link #${id} goes nowhere`);
     })));
-    await waves(browser, home);
+    await Promise.all([waves(browser, home), popcorn(browser, home)]);
   } finally {
     await browser.close();
     server.close();

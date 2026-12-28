@@ -1,6 +1,6 @@
 // Blocks: every pixel is a block that can stand up. The website and eru's window (ui.rs serves this file) draw their ground with it.
-// Someone draws a small black picture, one pixel for each block; the lighter a pixel, the higher its block. The blocks ripple
-// under the cursor, and a press drops a wave into them. It only works while something moves; blocks at rest cost nothing.
+// Someone draws a small black picture, one pixel for each block; the lighter a pixel, the higher its block. Single
+// blocks pop up around the cursor, and a press makes many jump at once. It only works while something moves; blocks at rest cost nothing.
 'use strict';
 const Blocks = (() => {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -56,20 +56,23 @@ const Blocks = (() => {
 
   // ---- The ground ----
   // Each pixel looks along a slanted line until it meets a block, then towards the light to see if another block is in the way
-  const FRAGMENT = `precision highp float;uniform vec2 R,M,G,P;uniform float C,S,A,K,W,F;uniform sampler2D T;
+  const FRAGMENT = `precision highp float;uniform vec2 R,G;uniform float C,K,W,F;uniform sampler2D T,V;
 float n1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float pic(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?0.:texture2D(T,(c+.5)/vec2(G.x,G.y*2.)).r;}
 // The colours lie under the heights in the same picture. Black is no colour: those blocks are blue
 vec3 ink(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?vec3(0):texture2D(T,(c+.5+vec2(0.,G.y))/vec2(G.x,G.y*2.)).rgb;}
 // F sends waves through the picture: its blocks go up and down, one column after the other
 float swell(vec2 c){return F*sin(c.x*.24+c.y*.09-W*2.8);}
-float H(vec2 c){float d=length(c+.5-M),q=length(c+.5-P)-A*46.;
-return max(0.,pic(c)*(5.+swell(c)*2.5)*smoothstep(0.,.45,K*1.45-n1(c+3.)*.45)+n1(c)*.2+.6+S*sin(d*.55-W*2.6)*exp(-d*.085)*1.5+(1.-A)*2.6*exp(-q*q/9.));}
+// V says how far each block has popped up. Rays start at a height of 10.5, so no block may be higher
+float pop(vec2 c){return c.x<0.||c.y<0.||c.x>=G.x||c.y>=G.y?0.:texture2D(V,(c+.5)/G).r*5.;}
+float H(vec2 c){return min(10.3,pic(c)*(5.+swell(c)*2.5)*smoothstep(0.,.45,K*1.45-n1(c+3.)*.45)+n1(c)*.2+.6+pop(c));}
 void main(){vec2 p=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)/C;vec3 rd=normalize(vec3(.34,-.62,-1.05)),o=vec3(p,0.)-rd*10.5;vec2 c=floor(o.xy),st=sign(rd.xy),tm=((c+max(st,0.))-o.xy)/rd.xy,td=abs(1./rd.xy);float t=0.;vec3 n=vec3(0,0,1);
 for(int i=0;i<26;i++){float h=H(c);if(o.z+rd.z*t<=h)break;float u=(h-o.z)/rd.z;if(u<=min(tm.x,tm.y)){t=u;n=vec3(0,0,1);break;}if(tm.x<tm.y){t=tm.x;tm.x+=td.x;c.x+=st.x;n=vec3(-st.x,0,0);}else{t=tm.y;tm.y+=td.y;c.y+=st.y;n=vec3(0,-st.y,0);}}
 vec3 q=o+rd*t,L=normalize(vec3(-.75,-.42,.62)),s=q+n*.02;vec2 e=floor(s.xy),g=sign(L.xy),a=((e+max(g,0.))-s.xy)/L.xy,b=abs(1./L.xy);float lit=1.;
 for(int i=0;i<12;i++){float u;if(a.x<a.y){u=a.x;a.x+=b.x;e.x+=g.x;}else{u=a.y;a.y+=b.y;e.y+=g.y;}if(s.z+L.z*u>8.7)break;if(s.z+L.z*u<H(e)){lit=0.;break;}}
 float l=max(dot(n,L),0.)*lit;vec3 k=mix(vec3(.012,.05,.42),vec3(.07,.19,.88),clamp(l*1.55+.16+.25*n.z,0.,1.));k=mix(k,vec3(.36,.5,1.)*(1.+swell(c)*.22),smoothstep(.1,.8,pic(c))*n.z*(.35+.65*lit)*.8*min(1.,K*1.2));
+// Popped blocks catch more light
+k=mix(k,vec3(.42,.56,1.),smoothstep(.9,3.2,pop(c))*n.z*(.4+.6*lit)*.8);
 vec3 z=ink(c);if(z.r+z.g+z.b>.02)k=mix(k,z*(n.z>.5?.62+.38*lit:n.y>.5?.42:.55),min(1.,K*1.2));
 vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec4(k,1);}`;
   const at = { x: -9999, y: -9999, when: -9999 }, living = new Set();
@@ -79,7 +82,7 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
   // waves running through it for as long as it is on the screen.
   function field(canvas, { cell: size, paint, rise = false, wave = false }) {
     const picture = document.createElement('canvas'), c = picture.getContext('2d', { willReadFrequently: true }), colours = document.createElement('canvas'), inks = colours.getContext('2d'), both = document.createElement('canvas'), all = both.getContext('2d', { willReadFrequently: true });
-    let gl, u, run = 0, seen = false, ready = false, born = 0, drop = null, x = -999, y = -999, soft = 0, clock = 0, last = 0, slow = 0, stuck = 0, drawn = false, w = 0, h = 0, px = 10;
+    let gl, u, run = 0, seen = false, ready = false, born = 0, pops = [], owed = 0, popped = new Uint8Array(1), x = -999, y = -999, near = false, clock = 0, last = 0, slow = 0, stuck = 0, drawn = false, w = 0, h = 0, px = 10;
     const start = () => {
       gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
       if (!gl) return false;
@@ -89,35 +92,53 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
       if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return false;
       gl.useProgram(p); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-      u = Object.fromEntries([...'RMGPCSAKWF'].map((n) => [n, gl.getUniformLocation(p, n)]));
+      for (const unit of [1, 0]) {
+        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      }
+      gl.uniform1i(gl.getUniformLocation(p, 'V'), 1);
+      u = Object.fromEntries([...'RGCKWF'].map((n) => [n, gl.getUniformLocation(p, n)]));
       return true;
     };
+    // One block, somewhere less than `far` blocks from X, Y, that jumps up and falls back
+    const pop = (X, Y, far) => {
+      const turn = Math.random() * 6.283, d = Math.sqrt(Math.random()) * far, i = Math.floor(X + Math.cos(turn) * d), j = Math.floor(Y + Math.sin(turn) * d);
+      if (i >= 0 && j >= 0 && i < picture.width && j < picture.height) pops.push({ i, j, age: 0, life: .4 + Math.random() * .5, high: 1.8 + Math.random() * 3 });
+    };
+    function lift(step) {
+      popped.fill(0);
+      pops = pops.filter((p) => (p.age += step) < p.life && p.i < picture.width && p.j < picture.height);
+      for (const p of pops) { const n = p.j * picture.width + p.i; popped[n] = Math.max(popped[n], p.high * Math.sin(p.age / p.life * Math.PI) * 51); }
+      gl.activeTexture(gl.TEXTURE1); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, picture.width, picture.height, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, popped);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     function draw(now, force) {
       run = 0;
       if (!ready || !seen) return;
       const flow = wave && !calm.matches && stuck < 5;
       if (!force && now - last < (slow < 6 ? 30 : 140)) return wake(); // about 30 pictures a second are enough for blocks
-      const box = canvas.getBoundingClientRect(), tx = (at.x - box.x) / px, ty = (at.y - box.y) / px, step = Math.min(.1, (now - last) / 1000);
-      // The ripples die down a moment after the cursor stops
+      const box = canvas.getBoundingClientRect(), tx = (at.x - box.x) / px, ty = (at.y - box.y) / px, busy = pops.length > 0;
+      // No new blocks pop up a moment after the cursor stops
       const over = !calm.matches && slow < 6 && now - at.when < 1100 && tx > -4 && ty > -4 && tx < w / px + 4 && ty < h / px + 4;
       // Nothing moves and it is drawn already: nothing to do
-      if (!force && drawn && !over && !soft && !drop && !flow && !(rise && !calm.matches && now - born < 1300)) return;
+      if (!force && drawn && !over && !busy && !flow && !(rise && !calm.matches && now - born < 1300)) return;
       // Without a graphics card a picture can take half a second. The waves stop there
       if (flow && !force) stuck = now - last > 450 ? stuck + 1 : Math.max(0, stuck - 1);
       // A computer that can't keep up gets blocks that lie still, and slower waves, instead of a slow window
-      if ((soft || drop || flow) && !force) slow = now - last > 90 ? slow + 1 : Math.max(0, slow - 1);
+      if ((busy || flow) && !force) slow = now - last > 90 ? slow + 1 : Math.max(0, slow - 1);
+      // After a rest the first step is a small one
+      const step = busy || flow ? Math.min(.1, (now - last) / 1000) : .03;
       last = now; clock = (clock + step) % 1000;
-      if (over && soft < .02) { x = tx; y = ty; }
-      if (over) { x += (tx - x) * .3; y += (ty - y) * .3; }
-      soft = Math.min(1, Math.max(0, soft + (over ? 4 : -2) * Math.max(.03, step)));
-      const age = drop ? (now - drop.t) / 1300 : 1, up = rise && !calm.matches ? Math.min(1, (now - (born ||= now)) / 1100) : 1;
-      if (age >= 1) drop = null;
-      gl.uniform2f(u.R, canvas.width, canvas.height); gl.uniform2f(u.G, picture.width, picture.height); gl.uniform2f(u.M, x, y);
-      gl.uniform2f(u.P, drop ? drop.x : -999, drop ? drop.y : -999); gl.uniform1f(u.A, Math.min(1, age)); gl.uniform1f(u.S, soft * soft * (3 - 2 * soft)); gl.uniform1f(u.K, 1 - (1 - up) ** 3); gl.uniform1f(u.W, clock); gl.uniform1f(u.C, px); gl.uniform1f(u.F, flow ? 1 : 0);
+      if (over && !near) { x = tx; y = ty; }
+      near = over;
+      if (over) { x += (tx - x) * .3; y += (ty - y) * .3; for (owed += step * 110; owed >= 1; owed--) pop(x, y, 7); }
+      if (busy || pops.length || force) lift(step);
+      const up = rise && !calm.matches ? Math.min(1, (now - (born ||= now)) / 1100) : 1;
+      gl.uniform2f(u.R, canvas.width, canvas.height); gl.uniform2f(u.G, picture.width, picture.height);
+      gl.uniform1f(u.K, 1 - (1 - up) ** 3); gl.uniform1f(u.W, clock); gl.uniform1f(u.C, px); gl.uniform1f(u.F, flow ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3); drawn = true;
-      if (drop || up < 1 || soft || flow) wake();
+      if (pops.length || over || up < 1 || flow) wake();
     }
     const wake = () => { if (!run && seen && ready) run = requestAnimationFrame(draw); };
     function redraw() {
@@ -125,6 +146,7 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
       if (!w || !h || !gl || gl.isContextLost()) return;
       px = size(); canvas.width = w; canvas.height = h;
       picture.width = colours.width = both.width = Math.ceil(w / px); picture.height = colours.height = Math.ceil(h / px); both.height = picture.height * 2;
+      popped = new Uint8Array(picture.width * picture.height);
       dot(c, 0, 0, picture.width, picture.height, '#000'); paint(c, picture.width, picture.height, px, inks);
       dot(all, 0, 0, both.width, both.height, '#000'); all.drawImage(picture, 0, 0); all.drawImage(colours, 0, picture.height);
       gl.viewport(0, 0, w, h); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, both);
@@ -138,13 +160,13 @@ vec2 f=abs(fract(q.xy)-.5);k*=1.-.16*step(.44,max(f.x,f.y))*n.z;gl_FragColor=vec
     new IntersectionObserver(([e]) => { seen = e.isIntersecting; wake(); }).observe(canvas);
     new ResizeObserver(() => { if (canvas.clientWidth !== w || canvas.clientHeight !== h) redraw(); }).observe(canvas);
     calm.addEventListener('change', wake);
-    const me = { redraw, wake, drop(X, Y) { if (calm.matches || slow >= 6) return; drop = { x: X / px, y: Y / px, t: performance.now() }; wake(); } };
+    const me = { redraw, wake, burst(X, Y) { if (calm.matches || slow >= 6 || !ready) return; for (let n = 0; n < 170; n++) pop(X / px, Y / px, 15); wake(); } };
     living.add(me); redraw();
     return me;
   }
 
   // ---- A small piece that never moves, as a picture ----
-  // The same drawing without the ripples. `inks` are the shade, the ground and the blocks that stand up.
+  // The same drawing without the popping. `inks` are the shade, the ground and the blocks that stand up.
   const chance = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
   const WHITE = [[118, 138, 240], [240, 243, 255], [18, 48, 224]], BLUE = [[3, 13, 107], [18, 48, 224], [92, 128, 255]], DEEP = [[4, 14, 92], [11, 34, 180], [70, 100, 240]];
   function piece(cols, rows, size, paint, inks = WHITE) {
