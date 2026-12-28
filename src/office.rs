@@ -1,5 +1,8 @@
 //! Word documents and PowerPoint slides as text. Both are zip files with XML inside, so Office
-//! isn't needed. Pictures and drawings are left out, with a sign where they were.
+//! isn't needed. The pictures and pen strokes that can have writing on them are drawn for the
+//! handwriting reader (`pictures.rs`). The others are left out, with a sign where they were.
+
+mod pictures;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -7,25 +10,117 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeId};
 use zip::ZipArchive;
 
 use crate::detect::onenote::plain_letter;
+use crate::detect::sheet::{self, Sheet};
 
 /// More XML than this isn't text someone wrote. A long textbook has about 10 MB.
 const MOST_IN_A_PART: u64 = 40_000_000;
 const MOST_IN_A_FILE: u64 = 200_000_000;
+/// The same for pictures.
+const MOST_IN_A_PICTURE: u64 = 40_000_000;
+const MOST_PICTURES: u64 = 400_000_000;
 /// Text inside more boxes than this is left out, because each one takes room on the stack.
 const DEEPEST: usize = 200;
 
-/// The pages of a file: a slide is a page, and a document is one long page, like a Markdown note.
-pub fn pages(path: &Path) -> Result<Vec<String>> {
+/// What was read in the pictures of a slide comes behind the slide's own text and this line, or the
+/// next one if something was written on it.
+pub const IN_PICTURES: &str = "In the pictures:";
+const BY_HAND: &str = "Written on the slide:";
+const NOT_YET: &str = "(eru hasn't read this yet)";
+/// Slides with less text than this say most of it in their pictures.
+const LITTLE: usize = 200;
+
+/// The pages of a file: a slide is a page, and a document is one long page, like a Markdown note,
+/// with its pictures behind it.
+pub struct Pages {
+    pub texts: Vec<String>,
+    /// A PDF file with a sheet for every page, and which of them (from 0) have something on them.
+    pub drawn: Option<(Vec<u8>, Vec<usize>)>,
+}
+
+pub fn pages(path: &Path) -> Result<Pages> {
     let mut file = Parts::open(path)?;
-    if is_slides(path) {
-        slides(&mut file)
+    let (texts, sheets) = if is_slides(path) {
+        slides(&mut file)?
     } else {
-        Ok(vec![document(&mut file)?])
+        document(&mut file)?
+    };
+    let filled: Vec<usize> = (0..sheets.len())
+        .filter(|&i| !sheets[i].marks.is_empty())
+        .collect();
+    let drawn = if filled.is_empty() {
+        None
+    } else {
+        // The text is worth having without them too.
+        sheet::draw_all(&sheets).ok().map(|pdf| (pdf, filled))
+    };
+    Ok(Pages { texts, drawn })
+}
+
+/// The text of a slide up to and with the line before what was read, and what was read.
+fn parts(text: &str) -> Option<(&str, &str)> {
+    let at = [IN_PICTURES, BY_HAND]
+        .iter()
+        .filter_map(|line| Some(text.rfind(&format!("{line}\n"))? + line.len()))
+        .max()?;
+    Some((&text[..at], text[at..].trim()))
+}
+
+/// Put what was read in a slide's pictures behind its own text. `None` when `own` isn't a slide
+/// with pictures. `read` can also be such a text, from before.
+pub fn beside(own: &str, read: &str) -> Option<String> {
+    let (own, _) = parts(own)?;
+    let read = parts(read).map_or(read, |(_, read)| read).trim();
+    if read.is_empty() {
+        let own = own.rsplit_once('\n').map_or("", |(own, _)| own);
+        return Some(own.trim_end().to_string());
     }
+    Some(format!("{own}\n{read}"))
+}
+
+/// What the reader says without its guesses. It describes photos and diagrams in its own words,
+/// sometimes in another language, and gets things wrong. Only what it quotes is in the picture.
+pub fn only_words(read: &str) -> String {
+    let mut out = String::new();
+    let mut rest = read;
+    while let Some((before, after)) = rest.split_once("<figure>") {
+        let (figure, behind) = after.split_once("</figure>").unwrap_or((after, ""));
+        out += before;
+        if figure.contains("Type:") {
+            let quoted = figure.split(['"', '“', '”']).skip(1).step_by(2);
+            for words in quoted.map(|q| q.trim_matches([' ', ',', '.'])) {
+                if !words.is_empty() && !out.lines().any(|l| l == words) {
+                    out += &format!("{words}\n");
+                }
+            }
+        } else {
+            out += figure;
+        }
+        rest = behind;
+    }
+    out += rest;
+    let lines = out.lines().filter(|l| !l.trim().starts_with("![image]("));
+    lines.collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+pub fn has_pictures(text: &str) -> bool {
+    parts(text).is_some()
+}
+
+/// Does this text say something, or only that a picture hasn't been read yet?
+pub fn own_words(text: &str) -> &str {
+    match parts(text) {
+        Some((own, NOT_YET)) => own.rsplit_once('\n').map_or("", |(own, _)| own).trim_end(),
+        _ => text,
+    }
+}
+
+/// Should the pictures of this slide be read before someone opens it?
+pub fn matters(text: &str) -> bool {
+    parts(text).is_some_and(|(own, _)| own.ends_with(BY_HAND) || own.len() < LITTLE)
 }
 
 pub fn is_office(path: &Path) -> bool {
@@ -44,6 +139,7 @@ fn has_extension(path: &Path, wanted: &str) -> bool {
 struct Parts {
     zip: ZipArchive<BufReader<File>>,
     left: u64,
+    pictures_left: u64,
 }
 
 /// A link from one part of the file to another.
@@ -59,6 +155,7 @@ impl Parts {
         Ok(Self {
             zip,
             left: MOST_IN_A_FILE,
+            pictures_left: MOST_PICTURES,
         })
     }
 
@@ -77,6 +174,19 @@ impl Parts {
         self.left -= bytes.len() as u64;
         let text = String::from_utf8(bytes)?;
         Ok(text.trim_start_matches('\u{feff}').to_string())
+    }
+
+    /// A picture.
+    fn bytes(&mut self, name: &str) -> Result<Vec<u8>> {
+        let most = self.pictures_left.min(MOST_IN_A_PICTURE);
+        let mut bytes = vec![];
+        let part = self.zip.by_name(name)?;
+        part.take(most + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > most {
+            bail!("{name} is too big");
+        }
+        self.pictures_left -= bytes.len() as u64;
+        Ok(bytes)
     }
 
     /// The links of a part, by their id.
@@ -155,7 +265,7 @@ fn value<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
         .map(|a| a.value())
 }
 
-fn document(file: &mut Parts) -> Result<String> {
+fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let main = "word/document.xml";
     let xml = file.read(main)?;
     let doc = Document::parse(&xml)?;
@@ -165,14 +275,19 @@ fn document(file: &mut Parts) -> Result<String> {
         HashMap::new()
     };
     let links = file.links(main)?;
-    let mut text = Writer { styles }.text_of(doc.root_element());
+    let (mut sheets, places) = pictures::in_document(file, &doc, &links);
+    let mut text = Writer { styles, places }.text_of(doc.root_element());
     for line in file.diagrams(&links)? {
         text += &format!("\n{line}");
     }
-    Ok(text)
+    let mut texts = vec![text];
+    texts.resize(sheets.len() + 1, String::new());
+    // The text itself has nothing drawn.
+    sheets.insert(0, Sheet::empty());
+    Ok((texts, sheets))
 }
 
-fn slides(file: &mut Parts) -> Result<Vec<String>> {
+fn slides(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let main = "ppt/presentation.xml";
     let xml = file.read(main)?;
     let doc = Document::parse(&xml)?;
@@ -188,10 +303,33 @@ fn slides(file: &mut Parts) -> Result<Vec<String>> {
             Some(links.get(id.value())?.to.as_str())
         })
         .collect();
-    order.into_iter().map(|name| slide(file, name)).collect()
+    let size = inside(doc.root_element(), "sldSz")
+        .and_then(|s| {
+            let side = |name| Some(value(s, name)?.parse::<f32>().ok()? / 12_700.0);
+            Some((side("cx")?, side("cy")?))
+        })
+        .filter(|(w, h)| (100.0..10_000.0).contains(w) && (100.0..10_000.0).contains(h))
+        .unwrap_or((960.0, 540.0));
+    let mut used = HashMap::new();
+    for name in &order {
+        let (xml, links) = (file.read(name)?, file.links(name)?);
+        pictures::count(&xml, &links, &mut used);
+    }
+    let (mut texts, mut sheets) = (vec![], vec![]);
+    for name in order {
+        let (text, sheet) = slide(file, name, size, &used)?;
+        texts.push(text);
+        sheets.push(sheet);
+    }
+    Ok((texts, sheets))
 }
 
-fn slide(file: &mut Parts, name: &str) -> Result<String> {
+fn slide(
+    file: &mut Parts,
+    name: &str,
+    size: (f32, f32),
+    used: &HashMap<String, usize>,
+) -> Result<(String, Sheet)> {
     let xml = file.read(name)?;
     let links = file.links(name)?;
     let doc = Document::parse(&xml)?;
@@ -222,8 +360,17 @@ fn slide(file: &mut Parts, name: &str) -> Result<String> {
             parts.push(format!("Speaker notes:\n{}", said.join("\n")));
         }
     }
+    let drawn = pictures::on_slide(file, &doc, &links, size, used);
+    let sheet = match drawn {
+        Some((sheet, by_hand)) => {
+            let line = if by_hand { BY_HAND } else { IN_PICTURES };
+            parts.push(format!("{line}\n{NOT_YET}"));
+            sheet
+        }
+        None => Sheet::empty(),
+    };
     parts.retain(|p| !p.is_empty());
-    Ok(parts.join("\n\n"))
+    Ok((parts.join("\n\n"), sheet))
 }
 
 /// Everything on a slide, without its number, date and footer.
@@ -306,6 +453,8 @@ fn outline(node: Node) -> Option<usize> {
 #[derive(Default)]
 struct Writer {
     styles: HashMap<String, Style>,
+    /// The pictures and pen strokes that are on a sheet behind the text, counted from 0.
+    places: HashMap<NodeId, usize>,
 }
 
 impl Writer {
@@ -346,7 +495,15 @@ impl Writer {
             "br" | "cr" => out.push('\n'),
             "noBreakHyphen" => out.push('-'),
             "oMath" => out.push_str(&formula(node, 0)),
-            "pic" => picture(node, out),
+            "pic" => picture(node, self.places.get(&node.id()), out),
+            "contentPart" => {
+                if let Some(sheet) = self.places.get(&node.id()) {
+                    let sign = format!("[Handwriting: see page {}]", sheet + 2);
+                    if !out.ends_with(&sign) {
+                        out.push_str(&sign);
+                    }
+                }
+            }
             "chart" => out.push_str("[Chart]"),
             // The same thing twice, for new and for old versions of Office.
             "AlternateContent" => {
@@ -433,7 +590,7 @@ fn unwrapped<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Vec<Node<'a, 'i>> {
 }
 
 /// A picture as "[Picture: what its maker wrote about it]".
-fn picture(node: Node, out: &mut String) {
+fn picture(node: Node, sheet: Option<&usize>, out: &mut String) {
     // Word writes the description on the drawing around the picture.
     let around = node.ancestors().find(|n| named(n, "drawing"));
     let about = around
@@ -452,11 +609,15 @@ fn picture(node: Node, out: &mut String) {
             "png", "jpg", "jpeg", "gif", "bmp", "wmf", "emf", "svg", "tif", "tiff",
         ]
         .contains(&end.as_str());
-    if about.is_empty() || is_file {
-        out.push_str("[Picture]");
-    } else {
-        *out += &format!("[Picture: {about}]");
+    *out += "[Picture";
+    if !about.is_empty() && !is_file {
+        *out += &format!(": {about}");
     }
+    if let Some(sheet) = sheet {
+        // The text is page 1.
+        *out += &format!(", see page {}", sheet + 2);
+    }
+    out.push(']');
 }
 
 fn one_line(text: &str) -> String {
@@ -569,11 +730,11 @@ pub mod tests {
 
     const LINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-    pub fn write(path: &Path, parts: &[(&str, String)]) -> Result<()> {
+    pub fn write(path: &Path, parts: &[(&str, impl AsRef<[u8]>)]) -> Result<()> {
         let mut zip = zip::ZipWriter::new(File::create(path)?);
         for (name, xml) in parts {
             zip.start_file(*name, zip::write::SimpleFileOptions::default())?;
-            zip.write_all(xml.as_bytes())?;
+            zip.write_all(xml.as_ref())?;
         }
         zip.finish()?;
         Ok(())
@@ -586,7 +747,7 @@ pub mod tests {
         ("word/document.xml", xml)
     }
 
-    fn links(list: &[(&str, &str, &str)]) -> String {
+    pub fn links(list: &[(&str, &str, &str)]) -> String {
         let list: String = list
             .iter()
             .map(|(id, kind, to)| {
@@ -602,9 +763,9 @@ pub mod tests {
         )
     }
 
-    fn sheet(shapes: &str) -> String {
+    pub fn sheet(shapes: &str) -> String {
         format!(
-            r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:m="m" xmlns:mc="mc" xmlns:c="c"><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"#
+            r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:m="m" xmlns:mc="mc" xmlns:c="c" xmlns:r="r"><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"#
         )
     }
 
@@ -612,7 +773,7 @@ pub mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join(name);
         write(&path, parts)?;
-        pages(&path)
+        Ok(pages(&path)?.texts)
     }
 
     #[test]
@@ -737,5 +898,36 @@ pub mod tests {
         std::fs::write(&path, b"PK\x03\x04 and no more")?;
         assert!(pages(&path).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn what_is_read_in_pictures_comes_behind_the_slide() {
+        let own = format!("# Cells\n\n{IN_PICTURES}\n{NOT_YET}");
+        assert_eq!(own_words(&own), "# Cells");
+        let read = beside(&own, "nucleus").unwrap();
+        assert_eq!(read, "# Cells\n\nIn the pictures:\nnucleus");
+        assert_eq!(own_words(&read), read);
+        // Read again, or the slide got other text.
+        let newer = format!("# Plant cells\n\n{IN_PICTURES}\n{NOT_YET}");
+        assert_eq!(
+            beside(&newer, &read).unwrap(),
+            "# Plant cells\n\nIn the pictures:\nnucleus"
+        );
+        assert_eq!(beside(&own, "").unwrap(), "# Cells");
+        assert_eq!(beside("# Cells", "nucleus"), None);
+        // Little text, much text, and much text with something written on it.
+        assert!(matters(&own));
+        let long = "Words ".repeat(50);
+        assert!(!matters(&format!("{long}\n\n{IN_PICTURES}\n{NOT_YET}")));
+        assert!(matters(&format!("{long}\n\n{BY_HAND}\n{NOT_YET}")));
+    }
+
+    #[test]
+    fn only_the_words_in_a_picture_are_kept() {
+        let photo = "Bus stop\n<figure>\n### Bus\n*Type: photo*\n\nL'image montre un bus.\n</figure>\n![image](image_1.png)";
+        assert_eq!(only_words(photo), "Bus stop");
+        let diagram = "<figure>\n### Figure – Cell\n*Type: diagram*\n\nIt shows a cell. The labels are \"wall,\" \"nucleus\" and \"wall\".\n</figure>";
+        assert_eq!(only_words(diagram), "wall\nnucleus");
+        assert_eq!(only_words("<figure>Time (s)</figure>"), "Time (s)");
     }
 }

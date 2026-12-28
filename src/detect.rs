@@ -10,7 +10,7 @@ use crate::config::Config;
 mod copy;
 pub mod joplin;
 pub mod onenote;
-mod sheet;
+pub mod sheet;
 
 /// Did the user add an app that keeps notes in its own files?
 pub fn uses_apps(cfg: &Config) -> bool {

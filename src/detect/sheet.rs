@@ -37,6 +37,10 @@ pub enum Mark {
         width: f32,
         height: f32,
         picture: Picture,
+        /// Degrees it was turned to the right, around its middle.
+        turn: f32,
+        /// How much of the picture was cut off: left, top, right and bottom, from 0 to 1.
+        crop: [f32; 4],
         /// What the app read in it.
         says: String,
     },
@@ -103,7 +107,9 @@ impl Picture {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(file));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         let mut reader = decoder.read_info().ok()?;
-        let mut raw = vec![0; reader.output_buffer_size()?];
+        // No screen or camera makes more than this, but a small file can ask for it.
+        let size = reader.output_buffer_size().filter(|s| *s < 400_000_000)?;
+        let mut raw = vec![0; size];
         let info = reader.next_frame(&mut raw).ok()?;
         raw.truncate(info.buffer_size());
         let on_white = |c: u8, a: u8| (c as u32 * a as u32 / 255 + 255 - a as u32) as u8;
@@ -365,11 +371,7 @@ pub fn draw(marks: &[Mark]) -> anyhow::Result<Vec<u8>> {
     let width = (edge[2] - left + MARGIN).max(WIDTH);
     let height = width * HEIGHT / WIDTH;
 
-    let mut doc = Document::with_version("1.5");
-    let pages = doc.new_object_id();
-    let mut fonts = Fonts::default();
-    let mut sheets: Vec<(ObjectId, Dictionary)> = vec![];
-    let font_list = doc.new_object_id();
+    let mut pdf = Pdf::new();
     for (top, bottom) in cuts(marks, above, edge[3] + MARGIN, height) {
         let inside = |m: &&Mark| {
             let b = m.bounds();
@@ -380,41 +382,98 @@ pub fn draw(marks: &[Mark]) -> anyhow::Result<Vec<u8>> {
             }
         };
         let on: Vec<&Mark> = marks.iter().filter(inside).collect();
-        if on.is_empty() {
-            continue;
+        if !on.is_empty() {
+            pdf.add(&on, (left, top), (width, bottom - top))?;
         }
-        let tall = bottom - top;
-        let place = |x: f32, y: f32| (x - left, tall - (y - top));
-        let (ops, own) = sheet(&on, &mut doc, &mut fonts, place);
-        let content = doc.add_object(Stream::new(
+    }
+    pdf.finish()
+}
+
+/// Sheets that already have a size and their marks.
+pub fn draw_all(sheets: &[Sheet]) -> anyhow::Result<Vec<u8>> {
+    let mut pdf = Pdf::new();
+    for s in sheets {
+        let marks: Vec<&Mark> = s.marks.iter().collect();
+        pdf.add(&marks, (0.0, 0.0), (s.width, s.height))?;
+    }
+    pdf.finish()
+}
+
+pub struct Sheet {
+    pub width: f32,
+    pub height: f32,
+    pub marks: Vec<Mark>,
+}
+
+impl Sheet {
+    pub fn empty() -> Self {
+        Sheet {
+            width: WIDTH,
+            height: HEIGHT,
+            marks: vec![],
+        }
+    }
+}
+
+/// A PDF file in the making.
+struct Pdf {
+    doc: Document,
+    pages: ObjectId,
+    fonts: Fonts,
+    font_list: ObjectId,
+    sheets: Vec<(ObjectId, Dictionary)>,
+}
+
+impl Pdf {
+    fn new() -> Self {
+        let mut doc = Document::with_version("1.5");
+        Pdf {
+            pages: doc.new_object_id(),
+            font_list: doc.new_object_id(),
+            fonts: Fonts::default(),
+            sheets: vec![],
+            doc,
+        }
+    }
+
+    fn add(&mut self, marks: &[&Mark], from: (f32, f32), size: (f32, f32)) -> anyhow::Result<()> {
+        let (width, tall) = size;
+        let place = |x: f32, y: f32| (x - from.0, tall - (y - from.1));
+        let (ops, own) = sheet(marks, &mut self.doc, &mut self.fonts, place);
+        let content = self.doc.add_object(Stream::new(
             Dictionary::new(),
             Content { operations: ops }.encode()?,
         ));
         let mut resources = own;
-        resources.set("Font", font_list);
+        resources.set("Font", self.font_list);
         let page = dictionary! {
-            "Type" => "Page", "Parent" => pages, "Contents" => content, "Resources" => resources,
+            "Type" => "Page", "Parent" => self.pages, "Contents" => content, "Resources" => resources,
             "MediaBox" => vec![0.into(), 0.into(), Object::Real(width), Object::Real(tall)],
         };
-        sheets.push((doc.new_object_id(), page));
+        self.sheets.push((self.doc.new_object_id(), page));
+        Ok(())
     }
-    let list = fonts.save(&mut doc);
-    doc.objects.insert(font_list, list.into());
-    let kids: Vec<Object> = sheets.iter().map(|(id, _)| (*id).into()).collect();
-    let count = kids.len() as i64;
-    for (id, page) in sheets {
-        doc.objects.insert(id, page.into());
+
+    fn finish(mut self) -> anyhow::Result<Vec<u8>> {
+        let doc = &mut self.doc;
+        let list = self.fonts.save(doc);
+        doc.objects.insert(self.font_list, list.into());
+        let kids: Vec<Object> = self.sheets.iter().map(|(id, _)| (*id).into()).collect();
+        let count = kids.len() as i64;
+        for (id, page) in self.sheets {
+            doc.objects.insert(id, page.into());
+        }
+        doc.objects.insert(
+            self.pages,
+            dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => self.pages });
+        doc.trailer.set("Root", root);
+        doc.compress();
+        let mut out = vec![];
+        doc.save_to(&mut out)?;
+        Ok(out)
     }
-    doc.objects.insert(
-        pages,
-        dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }.into(),
-    );
-    let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
-    doc.trailer.set("Root", root);
-    doc.compress();
-    let mut out = vec![];
-    doc.save_to(&mut out)?;
-    Ok(out)
 }
 
 /// What to draw for these marks, and the pictures and see-through inks it needs.
@@ -439,6 +498,8 @@ fn sheet(
             width,
             height,
             picture,
+            turn,
+            crop: [left, top, right, bottom],
             says,
         } = m
         else {
@@ -446,9 +507,27 @@ fn sheet(
         };
         let name = format!("I{}", images.len());
         images.set(name.as_bytes(), doc.add_object(picture.stream()));
-        let (px, py) = place(*x, y + height);
         ops.push(op("q", vec![]));
-        let matrix = [*width, 0.0, 0.0, *height, px, py];
+        let (px, py) = place(x + width / 2.0, y + height / 2.0);
+        let (sin, cos) = (-turn).to_radians().sin_cos();
+        let matrix = [cos, sin, -sin, cos, px, py];
+        ops.push(op("cm", matrix.map(real).to_vec()));
+        let frame = [-width / 2.0, -height / 2.0, *width, *height];
+        ops.push(op("re", frame.map(real).to_vec()));
+        ops.push(op("W", vec![]));
+        ops.push(op("n", vec![]));
+        let whole = (
+            width / (1.0 - left - right).max(0.01),
+            height / (1.0 - top - bottom).max(0.01),
+        );
+        let matrix = [
+            whole.0,
+            0.0,
+            0.0,
+            whole.1,
+            -width / 2.0 - left * whole.0,
+            -height / 2.0 - bottom * whole.1,
+        ];
         ops.push(op("cm", matrix.map(real).to_vec()));
         ops.push(op("Do", vec![Object::Name(name.into_bytes())]));
         ops.push(op("Q", vec![]));

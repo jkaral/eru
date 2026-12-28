@@ -27,7 +27,9 @@ commits, issues or pull requests: say what a student would notice and how it was
   their memory when the user comes back (`Pace` in `ingest.rs`). The owner complained about eru slowing their laptop down, so keep it light.
   "Read handwriting now" and `eru index` don't wait
 - `office.rs`: text of .docx and .pptx (zip and XML). A slide is a page with its speaker notes, a document is one page.
-  Their notebooks keep the file ending in the name, so slides and the same lecture as a PDF stay apart
+  Their notebooks keep the file ending in the name, so slides and the same lecture as a PDF stay apart.
+  `office/pictures.rs` draws ink and big pictures on sheets for the handwriting reader (not the slide's own text). What is read goes
+  behind the slide's text and the line `IN_PICTURES` or `BY_HAND`; the reader's descriptions of photos are thrown away
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
 - `render.rs`: PDF pages to PNG (hayro, pure Rust)
@@ -124,6 +126,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 - `main` can't be changed until `test (ubuntu-latest)`, `test (macos-latest)` and `test (windows-latest)` pass, so keep those names in `ci.yml` and never
   skip them for some files. Actions are pinned to a commit with the version behind it; Dependabot proposes newer ones once a month.
   The guide for all of this is GitHub's [effective CI](https://learn.github.com/well-architected/productivity/recommendations/effective-ci/).
+- Finished pull requests from Claude agents merge by themselves (auto-merge, squash), except the kinds that wait for the owner: see "Merging" in `factory/README.md`.
 - Releases: publishing a GitHub release (tag `vX.Y.Z`) builds, tries out and attaches downloads (`.github/workflows/release.yml`). Pull requests that touch packaging run the same steps without publishing.
   Until its downloads are attached a release counts as a pre-release, so the website keeps offering the one before it.
   If only its last step fails, `attach.yml` puts the files it built on the release.
