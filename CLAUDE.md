@@ -90,7 +90,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 - The look is blue blocks (see `DESIGN.md`). `site/blocks.js` turns a small picture into blocks that stand up, one pixel for each: `Blocks.field` for the big grounds (WebGL, ripples under
   the cursor, draws only while something moves; with `wave` it keeps moving while it is on the screen), `Blocks.piece` for small ones that lie still, `Blocks.logo` for the moving "e" at the top. eru's window uses the same file. Words, pictures and examples are eru's own.
   No invented reviews or users. `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
-- The cell stands where `.cell` keeps a place for it. Without WebGL or JavaScript the ground is plain blue.
+- The brain at the top (`Blocks.brain`) stands where `.brain` keeps a place for it. It is the only picture whose blocks have colours of their own. Without WebGL or JavaScript the ground is plain blue.
 - `img/app.webp` and `img/app-phone.webp` are pictures of the real window with made-up notes. Take them again when the dashboard changes.
 - The top bar is liquid glass (`site/glass.js`, a port of github.com/stormaref/LiquidGlassSkill; keep its licence header). It bends the page in Chromium
   and is frosted elsewhere. It is there from the very top of the page. `.dim` turns its letters light over dark sections: add new dark sections there, and white boxes inside them to `white`.

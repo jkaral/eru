@@ -69,14 +69,14 @@ async function waves(browser, home) {
       if (options.reducedMotion ? first || !await page.locator('.brand svg').isVisible() : !first) problem(`${name}: the logo is missing, or moves when it shouldn't`);
       else if (first) await page.waitForFunction((f) => document.querySelector('.brand canvas').toDataURL() !== f, first, { timeout: 5000 }).catch(() => problem(`${name}: the logo stands still`));
       if (options.reducedMotion && await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length)) problem(`${name}: something moves although motion is turned off`);
-      // The top of the home page: the blocks are there, and the cell stays clear of the words and buttons. Then try the parts people can press.
+      // The top of the home page: the blocks are there, and the brain stays clear of the words and buttons. Then try the parts people can press.
       if (file === 'index.html') {
         await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
         // The glass bar is there before anyone scrolls
         if (await page.locator('.nav > div').evaluate((e) => { const c = getComputedStyle(e); return c.backdropFilter === 'none' || c.boxShadow === 'none'; })) problem(`${name}: the glass bar is missing at the top`);
         if (await page.evaluate(() => [...document.querySelectorAll('.ground > canvas')].filter((c) => c.width === c.clientWidth && c.height === c.clientHeight).length) !== 3) problem(`${name}: a ground has no blocks`);
-        const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.cell'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
-        if (hit) problem(`${name}: the cell covers the words or the window`);
+        const hit = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), words = document.createRange(), c = box('.brain'); words.selectNodeContents(document.querySelector('.hero h1')); return [...words.getClientRects(), box('.lead'), box('.cta')].some((a) => a.left < c.right && c.left < a.right && a.top < c.bottom && c.top < a.bottom) || c.bottom > box('.win').top; });
+        if (hit) problem(`${name}: the brain covers the words or the window`);
         if (await page.evaluate(() => [...document.querySelectorAll('.bars i')].filter((i) => parseFloat(getComputedStyle(i, '::before').width) >= 60).length) !== 8) problem(`${name}: the bars are missing`);
         await page.locator('#qs button').nth(1).click();
         await page.waitForFunction(() => document.querySelector('.ai').textContent.endsWith('on this page.') && document.querySelectorAll('.sheet i').length === 2, null, { timeout: 5000 }).catch(() => problem(`${name}: a question gets no answer, or its place isn't marked`));
