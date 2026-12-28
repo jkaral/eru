@@ -622,7 +622,7 @@ pub fn index_files(
         return Ok(0);
     }
     let mut todo = vec![];
-    for path in paths {
+    for path in with_their_files(cfg, db, paths)? {
         let hidden = cfg.root_for(&path).is_none_or(|r| is_hidden(&path, r));
         if hidden || !is_supported(&path) {
             continue;
@@ -687,21 +687,50 @@ fn changed_on_disk(db: &Db, path: &Path) -> Result<bool> {
 fn changed_files(cfg: &Config, db: &Db) -> Result<Vec<PathBuf>> {
     let mut found = vec![];
     for root in &cfg.folders {
-        for entry in walkdir::WalkDir::new(root)
-            .into_iter()
-            .filter_map(|e| e.ok())
-        {
-            let path = entry.path();
-            if entry.file_type().is_file()
-                && is_supported(path)
-                && !is_hidden(path, root)
-                && changed_on_disk(db, path)?
-            {
-                found.push(path.to_path_buf());
+        for path in notes_in(root).filter(|p| !is_hidden(p, root)) {
+            if changed_on_disk(db, &path)? {
+                found.push(path);
             }
         }
     }
     Ok(found)
+}
+
+fn notes_in(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    walkdir::WalkDir::new(folder)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file() && is_supported(e.path()))
+        .map(|e| e.into_path())
+}
+
+/// When a whole folder is moved, renamed or deleted, only the folder is reported. This puts the
+/// notes in it in its place.
+fn with_their_files(
+    cfg: &Config,
+    db: &Db,
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> Result<HashSet<PathBuf>> {
+    let (mut files, mut gone) = (HashSet::new(), vec![]);
+    for path in paths {
+        if path.is_dir() {
+            files.extend(notes_in(&path));
+        } else if is_supported(&path) {
+            files.insert(path);
+        } else if !path.exists() && cfg.root_for(&path).is_some_and(is_there) {
+            gone.push(path);
+        }
+    }
+    if !gone.is_empty() {
+        let known = db.sources()?.into_iter().map(PathBuf::from);
+        files.extend(known.filter(|k| gone.iter().any(|g| k.starts_with(g))));
+    }
+    Ok(files)
+}
+
+/// A folder on a drive that isn't connected right now looks empty or missing.
+fn is_there(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 /// One run of indexing.
@@ -1068,18 +1097,21 @@ fn read_page(
 
 /// Forget files the user deleted, and files outside the folders they chose.
 pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
-    // A folder on a drive that isn't connected right now looks empty or missing. Its notes stay.
+    // The notes of a drive that isn't connected stay.
     let present: Vec<&Path> = cfg
         .folders
         .iter()
         .map(|f| f.as_path())
-        .filter(|f| std::fs::read_dir(f).is_ok_and(|mut entries| entries.next().is_some()))
+        .filter(|f| is_there(f))
         .collect();
     for source in db.sources()? {
         let path = Path::new(&source);
         let gone = match cfg.root_for(path) {
             None => true,
-            Some(root) => present.contains(&root) && matches!(path.try_exists(), Ok(false)),
+            Some(root) => {
+                is_hidden(path, root)
+                    || (present.contains(&root) && matches!(path.try_exists(), Ok(false)))
+            }
         };
         if gone {
             db.remove_file(&source)?;
@@ -1136,12 +1168,15 @@ pub fn forget_outside(cfg: &Config, db: &Db) -> Result<()> {
 
 /// Skip dot-folders such as `.obsidian` and `.trash`.
 pub fn is_hidden(path: &Path, root: &Path) -> bool {
-    path.strip_prefix(root)
-        .map(|rel| {
-            rel.components()
-                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-        })
-        .unwrap_or(false)
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let names: Vec<_> = rel.iter().map(|n| n.to_string_lossy()).collect();
+    names.iter().any(|n| n.starts_with('.'))
+        // Logseq keeps old versions of every page here, as ordinary notes.
+        || names
+            .windows(2)
+            .any(|n| n[0] == "logseq" && (n[1] == "bak" || n[1] == "version-files"))
 }
 
 #[cfg(test)]
@@ -1892,6 +1927,47 @@ mod tests {
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
         assert_eq!(db.recalls()?[0].notebook, "Maths");
         Ok(())
+    }
+
+    #[test]
+    fn follows_a_folder_that_is_moved() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let notes = dir.path().join("notes");
+        let cfg = Config {
+            folders: vec![notes.clone()],
+            data_dir: dir.path().join("data"),
+            ..test_cfg(dir.path())
+        };
+        let db = Db::open_in_memory()?;
+        std::fs::create_dir_all(notes.join("CS 201"))?;
+        std::fs::write(notes.join("CS 201/Trees.md"), "Red-black trees")?;
+        std::fs::write(notes.join("Todo.md"), "Buy a pen")?;
+        let index = |names: &[&str]| -> Result<Vec<String>> {
+            let paths = names.iter().map(|n| notes.join(n));
+            index_files(&cfg, &db, &Reader::None, settings_time(), paths)?;
+            let mut names: Vec<_> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
+            names.sort();
+            Ok(names)
+        };
+        // Only the folder is reported, not what is in it.
+        assert_eq!(index(&["CS 201", "Todo.md"])?, ["CS 201/Trees", "Todo"]);
+        std::fs::rename(notes.join("CS 201"), notes.join("CS 202"))?;
+        assert_eq!(index(&["CS 201", "CS 202"])?, ["CS 202/Trees", "Todo"]);
+        std::fs::remove_dir_all(notes.join("CS 202"))?;
+        assert_eq!(index(&["CS 202"])?, ["Todo"]);
+        // The drive went away, which looks the same.
+        std::fs::remove_file(notes.join("Todo.md"))?;
+        assert_eq!(index(&["Somewhere"])?, ["Todo"]);
+        Ok(())
+    }
+
+    #[test]
+    fn leaves_out_old_versions_that_logseq_keeps() {
+        let root = Path::new("/notes");
+        let hidden = |p: &str| is_hidden(&root.join(p), root);
+        assert!(hidden("logseq/bak/pages/Ethics/2026-12-18.md"));
+        assert!(hidden("Graph/logseq/version-files/local/a.md"));
+        assert!(!hidden("pages/logseq.md") && !hidden("Graph/pages/bak/a.md"));
     }
 
     #[test]
