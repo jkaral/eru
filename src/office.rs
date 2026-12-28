@@ -10,6 +10,8 @@ use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node};
 use zip::ZipArchive;
 
+use crate::detect::onenote::plain_letter;
+
 /// More XML than this isn't text someone wrote. A long textbook has about 10 MB.
 const MOST_IN_A_PART: u64 = 40_000_000;
 const MOST_IN_A_FILE: u64 = 200_000_000;
@@ -497,7 +499,12 @@ fn formula(node: Node, depth: usize) -> String {
         }
     };
     match node.tag_name().name() {
-        "t" => node.text().unwrap_or_default().chars().map(plain).collect(),
+        "t" => node
+            .text()
+            .unwrap_or_default()
+            .chars()
+            .map(plain_letter)
+            .collect(),
         "f" => format!("{}/{}", group("num"), group("den")),
         "sSup" => part("e") + &with("^", "sup"),
         "sSub" => part("e") + &with("_", "sub"),
@@ -552,24 +559,6 @@ fn formula(node: Node, depth: usize) -> String {
         name if name.ends_with("Pr") => String::new(),
         _ => all(),
     }
-}
-
-/// PowerPoint writes the x in a formula as "𝑥", a letter that a search for "x" doesn't find.
-fn plain(letter: char) -> char {
-    const GREEK: &str = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΘΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂ϵϑϰϕϱϖ";
-    let code = letter as u32;
-    let from = |first: char, place: u32| char::from_u32(first as u32 + place);
-    let found = match code {
-        0x210E => Some('h'),
-        0x1D400..=0x1D6A3 => match (code - 0x1D400) % 52 {
-            place @ 0..26 => from('A', place),
-            place => from('a', place - 26),
-        },
-        0x1D6A8..=0x1D7C9 => GREEK.chars().nth(((code - 0x1D6A8) % 58) as usize),
-        0x1D7CE..=0x1D7FF => from('0', (code - 0x1D7CE) % 10),
-        _ => None,
-    };
-    found.unwrap_or(letter)
 }
 
 #[cfg(test)]

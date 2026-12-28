@@ -25,7 +25,7 @@ use crate::config::Config;
 pub const APP: &str = "onenote";
 
 /// Raise this when pages come out differently, so that they are all made again.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// OneNote measures places on a page in half inches, and ink in hundredths of a millimetre.
 const HALF_INCH: f32 = 36.0;
 const INK: f32 = 72.0 / 2540.0;
@@ -251,8 +251,8 @@ fn read(s: &Section, copy: &mut Copy) -> Result<()> {
             }
         }
         // Slides and handouts that were attached to the page.
-        for (name, content) in writer.files {
-            put(&format!("{title}, {name}"), "pdf", content);
+        for (name, extension, content) in writer.files {
+            put(&format!("{title}, {name}"), extension, content);
         }
     }
     Ok(())
@@ -326,8 +326,8 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-/// "𝑎" is an "a" for this.
-fn plain_letter(c: char) -> char {
+/// Formulas say "𝑎", a letter that a search for "a" doesn't find.
+pub fn plain_letter(c: char) -> char {
     let n = c as u32;
     let nth = |letters: &str, i: u32| letters.chars().nth(i as usize).unwrap_or(c);
     match n {
@@ -351,12 +351,24 @@ fn heading(t: &RichText) -> Option<usize> {
     (1..=6).contains(&level).then_some(level)
 }
 
+/// For a file on a page that eru can read: its name, its extension and how its content starts.
+fn attached(name: &str) -> Option<(&str, &'static str, &'static [u8])> {
+    let (stem, end) = name.rsplit_once('.')?;
+    let (extension, start): (_, &[u8]) = match end.to_ascii_lowercase().as_str() {
+        "pdf" => ("pdf", b"%PDF"),
+        "docx" => ("docx", b"PK"),
+        "pptx" => ("pptx", b"PK"),
+        _ => return None,
+    };
+    Some((stem, extension, start))
+}
+
 /// Turns a typed page into Markdown.
 #[derive(Default)]
 struct Writer {
     text: String,
-    /// The PDF files on the page, by name.
-    files: Vec<(String, Vec<u8>)>,
+    /// The PDF, Word and PowerPoint files on the page: name, extension and content.
+    files: Vec<(String, &'static str, Vec<u8>)>,
 }
 
 impl Writer {
@@ -374,17 +386,12 @@ impl Writer {
     }
 
     fn file(&mut self, f: &onenote_parser::contents::EmbeddedFile) {
-        let name = f.filename();
-        let stem = name
-            .len()
-            .checked_sub(4)
-            .and_then(|i| name.split_at_checked(i));
-        let Some((stem, _)) = stem.filter(|(_, e)| e.eq_ignore_ascii_case(".pdf")) else {
+        let Some((stem, extension, start)) = attached(f.filename()) else {
             return;
         };
         let mut content = vec![];
-        if f.read().read_to_end(&mut content).is_ok() && content.starts_with(b"%PDF") {
-            self.files.push((stem.to_string(), content));
+        if f.read().read_to_end(&mut content).is_ok() && content.starts_with(start) {
+            self.files.push((stem.to_string(), extension, content));
         }
     }
 
@@ -817,5 +824,15 @@ mod tests {
             "see here"
         );
         assert_eq!(clean("𝑎=𝑏, 𝛼+𝟙, ℎ"), "a=b, α+1, h");
+    }
+
+    #[test]
+    fn files_on_a_page_come_along_when_eru_can_read_them() {
+        let kind = |name| attached(name).map(|(stem, extension, _)| (stem, extension));
+        assert_eq!(kind("Week 1.2.PPTX"), Some(("Week 1.2", "pptx")));
+        assert_eq!(kind("Essay.docx"), Some(("Essay", "docx")));
+        assert_eq!(kind("Handout.pdf"), Some(("Handout", "pdf")));
+        assert_eq!(kind("Marks.xlsx"), None);
+        assert_eq!(kind("pdf"), None);
     }
 }
