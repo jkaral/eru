@@ -167,7 +167,13 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let amounts = unless_it_panics(|| Ok(pdfscan::scan(&bytes))).unwrap_or_default();
     let count = texts.len().max(amounts.len());
     let to_render: Vec<usize> = (0..count)
-        .filter(|&i| no_text || amounts.get(i).is_none_or(|a| a.needs_reading()))
+        .filter(|&i| {
+            no_text
+                || amounts.get(i).is_none_or(|a| {
+                    let text = texts.get(i).map_or("", |t| t.as_str());
+                    a.needs_reading() || pdftext::is_lost(text, a.visible)
+                })
+        })
         .collect();
 
     let mut images = draw(cfg, path, bytes, &to_render);
@@ -1247,6 +1253,40 @@ mod tests {
         // Its text can't be taken out, so the page is read from its picture.
         let odd = &db.read_pages("odd", 1, 1)?[0];
         assert!(odd.handwritten && odd.image_path.is_some());
+        Ok(())
+    }
+
+    /// Some PDFs show words, but don't say which letters they are.
+    #[test]
+    fn a_page_without_letters_in_its_text_is_read_from_its_picture() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Osmosis.pdf");
+        std::fs::copy("tests/fixtures/no-letters.pdf", &path)?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        // What versions before 0.9 kept of it.
+        let before = PageInput {
+            notebook: "Osmosis",
+            source_path: &path.to_string_lossy(),
+            page: 1,
+            text: "\0\u{1}\u{2} \0",
+            image_path: None,
+            flagged: false,
+            handwritten: false,
+            fingerprint: "",
+        };
+        let (size, modified) = stamp(&path).unwrap();
+        let at = chrono::DateTime::from_timestamp_millis(modified).unwrap();
+        db.upsert_page(&before, at)?;
+        db.mark_file(&path.to_string_lossy(), size, modified, "")?;
+
+        db.repair_pdf_text()?;
+        index(&cfg, &db)?;
+        let page = &db.read_pages("Osmosis", 1, 1)?[0];
+        assert_eq!(page.text, "");
+        assert!(page.handwritten && page.image_path.is_some());
+        // Nobody wrote anything.
+        assert!(db.study_times()?.iter().all(|(_, t)| *t == at));
         Ok(())
     }
 
