@@ -566,9 +566,13 @@ impl Db {
     }
 
     /// Versions before 0.9 kept the text of PDFs as it was printed. Repair the PDFs that are here
-    /// already, once. Nobody edited them, so it isn't noted as studying.
+    /// already, once. Nobody edited them, so it isn't noted as studying. They also skipped pages
+    /// that have next to no text although something is printed there, so those files are looked at
+    /// again.
     pub fn repair_pdf_text(&self) -> Result<()> {
-        const DONE: &str = "pdf_text_repaired";
+        const DONE: &str = "pdf_text_repaired_2";
+        // Pages with less have a picture already, because eru reads those.
+        const LITTLE: usize = 20;
         if self.kept(DONE)?.is_some() {
             return Ok(());
         }
@@ -578,18 +582,27 @@ impl Db {
             .query_map([], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         for source in sources {
-            let pages: Vec<(i64, String)> = self
+            let pages: Vec<((i64, bool), String)> = self
                 .conn
                 .prepare_cached(
-                    "SELECT id, text FROM pages WHERE source_path = ?1 AND NOT handwritten",
+                    "SELECT id, image_path IS NULL, text FROM pages
+                     WHERE source_path = ?1 AND NOT handwritten",
                 )?
-                .query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map(params![source], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
                 .collect::<Result<_, _>>()?;
-            let (ids, old): (Vec<i64>, Vec<String>) = pages.into_iter().unzip();
+            let (ids, old): (Vec<(i64, bool)>, Vec<String>) = pages.into_iter().unzip();
             let mut new = old.clone();
             pdftext::repair(&mut new);
+            let lost = ids.iter().zip(&new).any(|((_, unseen), text)| {
+                *unseen && text.chars().filter(|c| c.is_alphanumeric()).count() < LITTLE
+            });
+            if lost {
+                self.conn
+                    .execute("DELETE FROM files WHERE source_path = ?1", [&source])?;
+            }
             let tx = self.conn.unchecked_transaction()?;
-            for ((id, old), new) in ids.iter().zip(&old).zip(&new).filter(|((_, a), b)| a != b) {
+            for (((id, _), old), new) in ids.iter().zip(&old).zip(&new).filter(|((_, a), b)| a != b)
+            {
                 // Unless another eru process stored something else since.
                 tx.execute(
                     "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3 AND text = ?4",

@@ -1,6 +1,6 @@
 //! PDFs store text the way it was printed. Many made with LaTeX have "fi" as one letter, put an
 //! accent next to its letter, and split words over two lines. Then nobody finds "definition",
-//! "Schrödinger" or "information" on the page.
+//! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
 use std::collections::HashSet;
 
@@ -28,9 +28,27 @@ pub fn repair(pages: &mut [String]) {
     }
 }
 
+/// Is most of what is printed on a page missing from its text? Then the PDF doesn't say which
+/// letters its signs are, and only a look at the page helps. `printed` counts the bytes of the
+/// signs: one or two for each.
+pub fn is_lost(text: &str, printed: usize) -> bool {
+    let known = |c: &char| !c.is_whitespace() && !unknown(*c);
+    text.chars().filter(known).count() * 8 < printed
+}
+
+/// Signs that a PDF doesn't give a letter for.
+fn unknown(c: char) -> bool {
+    matches!(c, '\u{fffd}' | '\u{e000}'..='\u{f8ff}') || c.is_control()
+}
+
 /// Letters that `letters` replaces.
 fn printed(c: char) -> bool {
-    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || mark(c).is_some()
+    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || empty(c) || mark(c).is_some()
+}
+
+/// Codes that show nothing. The database ends a text at the first one.
+fn empty(c: char) -> bool {
+    c.is_control() && !c.is_whitespace()
 }
 
 /// The accent that goes on top of a letter, for one that stands next to it.
@@ -54,6 +72,7 @@ fn letters(text: &str) -> String {
             'ﬀ'..='ﬆ' => out.extend(c.nfkc()),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
+            _ if empty(c) => {}
             _ => {
                 // "it´s" has an apostrophe there.
                 let fits = |l: &&char| c != '´' || "aeiouyAEIOUY".contains(**l);
@@ -170,6 +189,15 @@ mod tests {
         ] {
             assert_eq!(repaired(&[printed]), [text]);
         }
+    }
+
+    #[test]
+    fn knows_when_the_letters_are_missing() {
+        assert_eq!(repaired(&["Lecture 1\n\0\0\u{1}\n"]), ["Lecture 1\n\n"]);
+        // Two bytes for each sign.
+        assert!(is_lost("Lecture 1\n\n", 1_900) && is_lost("\u{e001}\u{fffd} \u{e002}", 60));
+        assert!(!is_lost("Water moves to where the salt is", 64) && !is_lost("", 0));
+        assert!(!is_lost("Contents ........ 4", 38));
     }
 
     #[test]
