@@ -120,6 +120,27 @@ impl Db {
                     params![id, to.get(&page)],
                 )?;
             }
+            // A question about a page that was taken out has nothing to show with its answer.
+            let questions: Vec<(i64, i64)> = tx
+                .prepare("SELECT id, page FROM questions WHERE notebook = ?1")?
+                .query_map(params![notebook], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (id, page) in &questions {
+                // Out of each other's way, like the pages above.
+                tx.execute(
+                    "UPDATE questions SET page = -?2 WHERE id = ?1",
+                    params![id, page],
+                )?;
+            }
+            for (id, page) in questions {
+                match to.get(&page) {
+                    Some(page) => tx.execute(
+                        "UPDATE questions SET page = ?2 WHERE id = ?1",
+                        params![id, page],
+                    )?,
+                    None => tx.execute("DELETE FROM questions WHERE id = ?1", params![id])?,
+                };
+            }
             let lessons: Vec<(i64, i64, i64)> = tx
                 .prepare(
                     "SELECT id, first_page, last_page FROM lessons
@@ -152,6 +173,11 @@ impl Db {
         self.conn.execute(
             "DELETE FROM gone WHERE since < ?1",
             params![before.to_rfc3339()],
+        )?;
+        self.conn.execute(
+            "DELETE FROM questions WHERE notebook NOT IN (SELECT notebook FROM pages)
+             AND notebook NOT IN (SELECT notebook FROM gone)",
+            [],
         )?;
         // Versions before 0.5 identified handwritten pages another way. Those are brought up to
         // date when their file is read, so wait for that.
@@ -350,9 +376,9 @@ fn rename_notebook(conn: &Connection, gone: &str, new: &str) -> Result<()> {
     )?;
     conn.execute("DELETE FROM gone WHERE source_path = ?1", params![gone])?;
     if old != new && !others_named(conn, &old, gone)? {
-        for table in ["reviews", "recalls", "lessons"] {
+        for table in ["reviews", "recalls", "lessons", "questions"] {
             conn.execute(
-                &format!("UPDATE {table} SET notebook = ?2 WHERE notebook = ?1"),
+                &format!("UPDATE OR REPLACE {table} SET notebook = ?2 WHERE notebook = ?1"),
                 params![old, new],
             )?;
         }

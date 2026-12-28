@@ -99,10 +99,129 @@ async function everyScreen(browser) {
   }
 }
 
+// A PDF of one page with writing on it: a few strokes, as a note app saves them.
+function handwriting() {
+  const strokes = '3 w 1 0 0 1 60 700 cm ' + Array.from({ length: 40 }, (_, i) => `${i * 11} ${(i * 37) % 30} m ${i * 11 + 8} ${(i * 53) % 34} l S`).join(' ');
+  const parts = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Contents 4 0 R >>', `<< /Length ${strokes.length} >>\nstream\n${strokes}\nendstream`];
+  let pdf = '%PDF-1.5\n';
+  const places = parts.map((p, i) => { const at = pdf.length; pdf += `${i + 1} 0 obj\n${p}\nendobj\n`; return at; });
+  const table = pdf.length;
+  return pdf + `xref\n0 5\n0000000000 65535 f \n${places.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+}
+
+async function correcting(browser) {
+  const home = await run({ 'BIO 110/Cells.pdf': handwriting() }, true);
+  const page = await open(browser, home, 'correcting', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.handwritten === 1);
+  await page.reload();
+  const text = page.locator('#says textarea'), says = (words) => page.locator('#saysDone', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`correcting: it never said “${words}”`));
+  const see = async () => { await page.locator('#bookRows [data-img]').click(); await text.waitFor(); };
+  const shut = () => page.locator('#photo .round').click();
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('#books summary').click();
+  await see();
+  await text.fill('The mitochondna[?] make ATP');
+  await page.locator('#fix').click();
+  await says('Saved');
+  // The unsure word is selected with its mark, so that typing replaces both.
+  await page.locator('#unsure').click();
+  await page.keyboard.type('mitochondria');
+  // What isn't saved yet is still there when the page is opened again.
+  await shut();
+  await see();
+  if (await text.inputValue() !== 'The mitochondria make ATP') problem(`correcting: the page says “${await text.inputValue()}”`);
+  await page.locator('#fix').click();
+  await says('Saved');
+  for (const [width, height] of [[1200, 800], [700, 800], [390, 700]]) {
+    await page.setViewportSize({ width, height });
+    await fits(page, `correcting at ${width}`);
+    const over = await page.evaluate(() => { const d = document.querySelector('#photo'); return d.scrollWidth - d.clientWidth; });
+    if (over > 1) problem(`correcting at ${width}: ${over} pixels wider than its box`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await shut();
+  const found = async (words) => { await page.locator('#q').fill(''); await page.locator('#q').fill(words); return page.locator('#search .hit').waitFor({ timeout: 5000 }).then(() => true, () => false); };
+  if (!await found('mitochondria')) problem("correcting: search doesn't find the corrected word");
+  await page.locator('#search [data-img]').click();
+  await page.locator('#unfix').click();
+  await says('This is what eru read');
+  if (await text.inputValue() !== '') problem('correcting: going back to eru’s reading kept the correction');
+}
+
+// Practising: the page stays covered until it is asked for, and how it went is saved.
+async function practising(browser) {
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n' }, true);
+  const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`practising: it never said “${words}”`));
+  const begin = (name) => page.locator(`.rank [data-practise="${name}"]`).click();
+  await begin('BIO 110/Empty');
+  await says('Nothing to practise yet');
+  await page.locator('#enough').click();
+  await begin('BIO 110/Cells');
+  await says('What do you remember');
+  if ((await page.locator('#round').innerText()).includes('ATP')) problem('practising: the answer shows before it is asked for');
+  await page.locator('#look').click();
+  await says('most of the ATP');
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits(page, `practising at ${width}`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.locator('[data-answer=not]').click();
+  await says('You knew 0 of 1');
+  await page.locator('#enough').click();
+  await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: 5000 }).catch(() => problem("practising: the review screen doesn't show how it went"));
+}
+
+// An exam date: the days before it are filled, and they can go to a calendar.
+async function exam(browser) {
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'CS 201/Trees.md': '# Trees\n\nRed-black trees stay balanced.\n' }, true);
+  const page = await open(browser, home, 'exam', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#editPlan').click();
+  await page.locator('.choose', { hasText: 'BIO 110' }).locator('label').first().click();
+  const date = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 6); return d.toLocaleDateString('sv'); });
+  await page.locator('[data-exam]').fill(date);
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await fits(page, `exam date at ${width}`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const next = page.locator('#welcome .foot .btn:not(.light)');
+  await next.click();
+  await next.click();
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  await page.locator('[data-test="BIO 110"]').click();
+  await page.locator('#look').click();
+  await page.locator('[data-answer=partly]').click();
+  await page.locator('#round', { hasText: 'Go over these pages' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the practice test has no end'));
+  if (!(await page.locator('#round .item').innerText()).includes('page 1')) problem('exam: the test does not say which page to go over');
+  await fits(page, 'the end of a test');
+  await page.locator('#enough').click();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('#toCal').click()]);
+  const text = fs.readFileSync(await file.path(), 'utf8');
+  if (!text.includes(`DTSTART;VALUE=DATE:${date.replaceAll('-', '')}`) || !text.includes('SUMMARY:Go over Cells')) problem('exam: the calendar file misses the exam or the notebook');
+  // Choosing another area as well keeps the date.
+  await page.locator('[data-area]', { hasText: 'CS 201' }).click();
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).plan.areas.length === 2);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after choosing another area'));
+}
+
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser)]);
+    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

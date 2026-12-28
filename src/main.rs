@@ -3,10 +3,12 @@
 mod added;
 mod config;
 mod connect;
+mod corrections;
 mod db;
 mod detect;
 mod drive;
 mod embed;
+mod exams;
 mod history;
 mod http;
 mod idle;
@@ -15,6 +17,7 @@ mod lessons;
 #[cfg(feature = "builtin-reader")]
 mod llama;
 mod pdfscan;
+mod practise;
 #[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
 mod prep;
 mod reader;
@@ -23,6 +26,7 @@ mod review;
 mod server;
 mod setup;
 mod store;
+mod typed;
 mod ui;
 #[cfg(feature = "builtin-reader")]
 mod vlm;

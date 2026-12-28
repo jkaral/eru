@@ -288,6 +288,7 @@ fn an_ai_app_is_offered_every_tool_and_prompt() {
             "read_notes",
             "save_confidence",
             "save_lessons",
+            "save_questions",
             "save_reading",
             "search_notes",
         ]
@@ -350,6 +351,26 @@ fn what_an_ai_app_saves_is_there_the_next_time() {
     );
     let weak = App::connect(&pc).call("get_weak_spots", json!({}));
     assert!(weak.contains("Rotations"), "{weak}");
+}
+
+#[test]
+fn a_question_from_an_ai_app_waits_in_the_window() {
+    let pc = Computer::with_notes(&[("Trees.md", "Red-black trees stay balanced.")]);
+    pc.eru(&["index"]);
+    let ask = |page| {
+        App::connect(&pc).call(
+            "save_questions",
+            json!({ "notebook": "Trees", "questions": [
+                { "page": page, "question": "Why colours?", "answer": "To stay balanced" }] }),
+        )
+    };
+    assert!(ask(7).contains("no page 7"));
+    assert!(ask(1).contains("\"saved\":1"));
+    let window = Window::open(&pc);
+    let (_, round) = window.get("/api/practise?notebook=Trees", "");
+    let round: Value = serde_json::from_str(&round).unwrap();
+    assert_eq!(round["cards"][0]["heading"], "Why colours?");
+    assert_eq!(round["cards"][0]["question"]["answer"], "To stay balanced");
 }
 
 #[test]

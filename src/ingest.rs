@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::reader::Reader;
 use crate::watch::settings_time;
-use crate::{db, embed, idle, lessons, pdfscan, render, review};
+use crate::{db, embed, idle, lessons, pdfscan, render, review, typed};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -96,7 +96,7 @@ fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
 fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let stamp = stamp(path);
     if !is_pdf(path) {
-        let text = decode(&std::fs::read(path)?);
+        let text = typed::without_data(&decode(&std::fs::read(path)?));
         return Ok(Extracted {
             path: path.to_path_buf(),
             raw: vec![RawPage {
@@ -256,12 +256,12 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
     let mut pages = VecDeque::new();
     for ((page, raw), hash) in (1..).zip(raw).zip(pictures) {
         let mut text = raw.text;
-        let by_ai = if hash.is_empty() {
+        let settled = if hash.is_empty() {
             None
         } else {
-            db.read_by_ai(&hash)?
+            db.settled(&hash)?
         };
-        if let Some(read) = by_ai {
+        if let Some(read) = settled {
             text = read;
         } else if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
             // A better reader may have read this same picture before, and be off right now.
@@ -664,6 +664,9 @@ impl<'a> Job<'a> {
         if let Err(e) = remove_old_pictures(self.cfg, self.db) {
             warn!(error = %e, "could not remove old pictures");
         }
+        if let Err(e) = self.db.clean_typed() {
+            warn!(error = %e, "could not clean typed notes");
+        }
         if !self.reader.is_none() {
             self.db.forget_unread(&self.reader.id())?;
         }
@@ -919,7 +922,7 @@ fn read_page(
 ) -> Result<Option<Duration>> {
     let id = reader.id();
     let source = file.path.to_string_lossy();
-    if let Some(text) = db.read_by_ai(&page.hash)? {
+    if let Some(text) = db.settled(&page.hash)? {
         db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
         return Ok(None);
     }
@@ -987,7 +990,8 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
         }
     }
     db.forget_old_last_reads()?;
-    db.forget_long_gone()
+    db.forget_long_gone()?;
+    db.forget_old_corrections()
 }
 
 /// Delete the pictures of pages that aren't in the index any more. Only while holding the index
@@ -1312,6 +1316,7 @@ mod tests {
         cfg.plan.areas = vec![Area {
             name: "Bio".into(),
             emphasis: Emphasis::Most,
+            exam: None,
         }];
         let file = |name: &str| dir.path().join(name);
         write_drawing(&file("art/old.pdf"), &[10])?;
@@ -1529,6 +1534,47 @@ mod tests {
     }
 
     #[test]
+    fn what_the_student_corrected_stays() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let file = dir.path().join("cells.pdf");
+        write_drawing(&file, &[20, 50])?;
+        let read = |_: &[u8]| Ok("mitosls[?]".to_string());
+        Job::new(&cfg, &db, &model("a"), &read).all()?;
+        let picture = db.image_paths()?.swap_remove(0);
+        let page = db.reading(&picture)?.unwrap();
+        db.correct(&picture, &page.picture, "Mitosis", false)?;
+
+        // Neither a new version of the file nor a better reader changes that.
+        write_drawing(&file, &[20, 80])?;
+        Job::new(&cfg, &db, &model("a"), &read).all()?;
+        write_drawing(&file, &[20, 80, 90])?;
+        let better = |_: &[u8]| Ok("a better guess".to_string());
+        Job::new(&cfg, &db, &model("b"), &better).all()?;
+        assert_eq!(texts(&db, "cells")[0], "Mitosis");
+        assert_eq!(db.search("mitosis", None, 5)?.len(), 1);
+
+        // The better reading comes once the correction is undone.
+        let picture = db.image_paths()?.swap_remove(0);
+        db.undo_correction(&picture, &is_flagged)?;
+        Job::new(&cfg, &db, &model("b"), &better).all()?;
+        assert_eq!(texts(&db, "cells"), ["a better guess"; 3]);
+
+        // Writing more on the page has it read again, and the correction is still there.
+        let picture = db.image_paths()?.swap_remove(0);
+        let page = db.reading(&picture)?.unwrap();
+        db.correct(&picture, &page.picture, "Mitosis", false)?;
+        write_drawing(&file, &[25, 80, 90])?;
+        Job::new(&cfg, &db, &model("b"), &better).all()?;
+        assert_eq!(texts(&db, "cells")[0], "a better guess");
+        let picture = db.image_paths()?.swap_remove(0);
+        let page = db.reading(&picture)?.unwrap();
+        assert_eq!(page.earlier.as_deref(), Some("Mitosis"));
+        Ok(())
+    }
+
+    #[test]
     fn reads_only_what_was_added_below() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let cfg = test_cfg(dir.path());
@@ -1587,10 +1633,30 @@ mod tests {
         read_all("a")?;
         assert_eq!(texts(&db, "cells"), ["living cells were read here 5"]);
 
+        // What the student corrected isn't lost when they write on.
+        write(&[90, 70])?;
+        read_all("a")?;
+        let picture = db.image_paths()?.swap_remove(0);
+        let page = db.reading(&picture)?.unwrap();
+        db.correct(
+            &picture,
+            &page.picture,
+            "cells are living things here",
+            false,
+        )?;
+        write(&[90, 70, 40])?;
+        read_all("a")?;
+        assert_eq!(
+            texts(&db, "cells"),
+            ["cells are living things here\n\nliving cells were read here 7"]
+        );
+        let picture = db.image_paths()?.swap_remove(0);
+        assert_eq!(db.reading(&picture)?.unwrap().earlier, None);
+
         // A better reader doesn't build on what another one read.
-        write(&[90, 60, 40, 10, 2])?;
+        write(&[90, 70, 40, 10])?;
         read_all("b")?;
-        assert_eq!(texts(&db, "cells"), ["living cells were read here 6"]);
+        assert_eq!(texts(&db, "cells"), ["living cells were read here 8"]);
         Ok(())
     }
 
@@ -1659,6 +1725,13 @@ mod tests {
         set_age(&path, 60 * 24 * 10)?;
         assert_eq!(index(&cfg, &db)?, 4);
         quiz(&db, "Maths", 2)?;
+        for (page, question) in [(1, "One?"), (2, "Two?")] {
+            db.save_question("Maths", page, question, "Yes")?.unwrap();
+        }
+        let asked = |db: &Db| -> Vec<(i64, String)> {
+            let cards = crate::practise::round(db, "Maths").unwrap().into_iter();
+            cards.map(|c| (c.page, c.heading)).collect()
+        };
         db.save_lesson(&db::SavedLesson {
             course: "Maths".into(),
             title: "Waves".into(),
@@ -1678,12 +1751,14 @@ mod tests {
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 1), (4, 2), (5, 1)]);
         assert_eq!(db.recalls()?[0].page, Some(3));
         assert_eq!(lesson(&db), (Some(2), Some(4)));
+        assert_eq!(asked(&db), [(2, "One?".into()), (3, "Two?".into())]);
         // The page that shows 20 is taken out.
         write_drawing(&path, &[10, 30, 45, 50])?;
         assert_eq!(index(&cfg, &db)?, 0);
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2), (4, 1)]);
         assert_eq!(db.recalls()?[0].page, Some(2));
         assert_eq!(lesson(&db), (Some(2), Some(3)));
+        assert_eq!(asked(&db), [(2, "Two?".into())]);
         Ok(())
     }
 
