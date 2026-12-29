@@ -696,7 +696,9 @@ impl Writer {
         match outline(node).map(Style::Heading).or(style) {
             Some(Style::Contents) => return,
             Some(Style::Heading(n)) if !words.trim().is_empty() => {
-                *out += &format!("\n{} {}\n", "#".repeat(n.min(6)), one_line(words));
+                let number = number.map_or_else(String::new, |n| format!("{n} "));
+                let sign = "#".repeat(n.min(6));
+                *out += &format!("\n{sign} {number}{}\n", one_line(words));
                 return;
             }
             Some(Style::Heading(_)) => {}
@@ -993,7 +995,14 @@ pub mod tests {
             )
         };
         let row = |cells: &[String]| format!("<w:tr>{}</w:tr>", cells.concat());
+        let heading = |words: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="H2"/></w:pPr><w:r><w:t>{words}</w:t></w:r></w:p>"#
+            )
+        };
         let body = [
+            heading("Membranes"),
+            heading("Transport"),
             line(0, "Name the phases"),
             line(1, "of mitosis"),
             line(1, "of meiosis"),
@@ -1007,15 +1016,23 @@ pub mod tests {
         let lists = r#"<w:numbering xmlns:w="w"><w:abstractNum w:abstractNumId="0">
             <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
             <w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/></w:lvl></w:abstractNum>
-            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#;
+            <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="1"><w:lvlText w:val="%1.%2"/></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+            <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#;
+        let styles = r#"<w:styles xmlns:w="w"><w:style w:styleId="H2"><w:name w:val="heading 2"/>
+            <w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="2"/></w:numPr></w:pPr></w:style></w:styles>"#;
         let pages = read(
             "Quiz.docx",
-            &[word(&body), ("word/numbering.xml", lists.to_string())],
+            &[
+                word(&body),
+                ("word/numbering.xml", lists.to_string()),
+                ("word/styles.xml", styles.to_string()),
+            ],
         )?;
         assert_eq!(
             pages,
             [
-                "1. Name the phases\n  a) of mitosis\n  b) of meiosis\n2. Draw a cell\n\n\
+                "## 1.1 Membranes\n\n## 1.2 Transport\n1. Name the phases\n  a) of mitosis\n  b) of meiosis\n2. Draw a cell\n\n\
               | Morning |  |  |\n| --- | --- | --- |\n| Mon | Bio | Lab |"
             ]
         );
