@@ -17,6 +17,7 @@ use zip::ZipArchive;
 
 use crate::detect::onenote::plain_letter;
 use crate::detect::sheet::{self, Sheet};
+use crate::pdfscan::added::COMMENT;
 
 /// More XML than this isn't text someone wrote. A long textbook has about 10 MB.
 const MOST_IN_A_PART: u64 = 40_000_000;
@@ -286,6 +287,10 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     };
     let mut text = writer.text_of(doc.root_element());
     text += &footnotes(file, &writer.notes)?;
+    let said = comments(file, &links, &commented(&doc))?;
+    if !said.is_empty() {
+        text += &format!("\n\n{}", said.join("\n"));
+    }
     for line in file.diagrams(&links)? {
         text += &format!("\n{line}");
     }
@@ -320,6 +325,88 @@ fn footnotes(file: &mut Parts, notes: &[(&str, String)]) -> Result<String> {
     } else {
         format!("\n\nFootnotes:{lines}")
     })
+}
+
+/// What someone wrote in the margin of a document or slide, such as a teacher, in lines like the
+/// ones for comments in a PDF. `about` has the words that some comments belong to, by their id.
+fn comments(
+    file: &mut Parts,
+    links: &HashMap<String, Link>,
+    about: &HashMap<String, String>,
+) -> Result<Vec<String>> {
+    let mut lists: Vec<&str> = links
+        .values()
+        .filter(|l| l.kind == "comments" && file.has(&l.to))
+        .map(|l| l.to.as_str())
+        .collect();
+    lists.sort_unstable();
+    let mut out = vec![];
+    for list in lists {
+        let xml = file.read(list)?;
+        let doc = Document::parse(&xml)?;
+        // Word calls them "comment", PowerPoint "cm", with the answers as "reply" inside it.
+        let all = doc
+            .descendants()
+            .filter(|n| named(n, "comment") || named(n, "cm"))
+            .flat_map(|n| {
+                [n].into_iter()
+                    .chain(n.descendants().filter(|c| named(c, "reply")))
+            });
+        for node in all {
+            let words = if named(&node, "comment") {
+                Writer::default().text_of(node)
+            } else if let Some(body) = child(node, "txBody") {
+                Writer::default().text_of(body)
+            } else {
+                let text = child(node, "text").and_then(|t| t.text());
+                text.unwrap_or_default().to_string()
+            };
+            let words = one_line(&words);
+            if words.is_empty() {
+                continue;
+            }
+            let about = value(node, "id").and_then(|id| about.get(id));
+            out.push(match about {
+                Some(about) => format!("Comment on \"{about}\": {words}"),
+                None => format!("{COMMENT}{words}"),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The words each comment in a document belongs to, by the id of the comment.
+fn commented(doc: &Document) -> HashMap<String, String> {
+    /// A comment can be about a whole page. Its start is enough to find the place.
+    const MOST: usize = 60;
+    let mut open: Vec<(String, String)> = vec![];
+    let mut done = HashMap::new();
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        match node.tag_name().name() {
+            "commentRangeStart" => open.extend(value(node, "id").map(|i| (i.into(), "".into()))),
+            "commentRangeEnd" => {
+                let id = value(node, "id").unwrap_or_default();
+                if let Some(at) = open.iter().position(|(i, _)| i == id) {
+                    let (id, words) = open.remove(at);
+                    let words = one_line(&words);
+                    let mut short: String = words.chars().take(MOST).collect();
+                    if short.len() < words.len() {
+                        short.push('…');
+                    }
+                    if !short.is_empty() {
+                        done.insert(id, short);
+                    }
+                }
+            }
+            "p" | "tab" | "br" => open.iter_mut().for_each(|(_, words)| words.push(' ')),
+            "t" if !open.is_empty() => {
+                let text = signs::text(node);
+                open.iter_mut().for_each(|(_, words)| words.push_str(&text));
+            }
+            _ => {}
+        }
+    }
+    done
 }
 
 fn slides(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
@@ -395,6 +482,7 @@ fn slide(
             parts.push(format!("Speaker notes:\n{}", said.join("\n")));
         }
     }
+    parts.push(comments(file, &links, &HashMap::new())?.join("\n"));
     let drawn = pictures::on_slide(file, &doc, &links, size, used);
     let sheet = match drawn {
         Some((sheet, by_hand)) => {
@@ -1004,6 +1092,66 @@ pub mod tests {
             read("Maths.docx", &[word(&body)])?,
             ["So (-b±√(b^2-4ac))/(2a)\n∑_(i=1)^9 α"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn comments_in_the_margin_are_read() -> Result<()> {
+        let links = |target: &str, id: &str| {
+            format!(
+                r#"<Relationships><Relationship Id="{id}" Type="http://x/relationships/comments" Target="{target}"/></Relationships>"#
+            )
+        };
+        let long = "Osmosis ".repeat(20);
+        let body = format!(
+            r#"<w:p><w:r><w:t>The </w:t></w:r><w:commentRangeStart w:id="0"/><w:r><w:t>cell </w:t></w:r><w:r><w:t>wall</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>
+            <w:commentRangeStart w:id="1"/><w:p><w:r><w:t>{long}</w:t></w:r></w:p><w:commentRangeEnd w:id="1"/>"#
+        );
+        let said = r#"<w:comments xmlns:w="w"><w:comment w:id="0" w:author="Ms Lee"><w:p><w:r><w:t>Animal cells have none.</w:t></w:r></w:p><w:p><w:r><w:t>Look again</w:t></w:r></w:p></w:comment><w:comment w:id="1"><w:p><w:r><w:t>Too long</w:t></w:r></w:p></w:comment><w:comment w:id="7"><w:p><w:r><w:t>Good work</w:t></w:r></w:p></w:comment><w:comment w:id="8"><w:p/></w:comment></w:comments>"#;
+        let pages = read(
+            "Essay.docx",
+            &[
+                word(&body),
+                (
+                    "word/_rels/document.xml.rels",
+                    links("comments.xml", "rId1"),
+                ),
+                ("word/comments.xml", said.into()),
+            ],
+        )?;
+        let start = "Osmosis ".repeat(8)[..60].to_string();
+        assert_eq!(
+            pages,
+            [format!(
+                "The cell wall\n{}\n\nComment on \"cell wall\": Animal cells have none. Look again\n\
+                 Comment on \"{start}…\": Too long\nComment: Good work",
+                long.trim_end()
+            )]
+        );
+
+        let main = r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        for said in [
+            r#"<p:cmLst xmlns:p="p"><p:cm authorId="0"><p:pos x="1" y="1"/><p:text>Which cell?</p:text></p:cm><p:cm><p:text>A plant's</p:text></p:cm></p:cmLst>"#,
+            r#"<c:cmLst xmlns:c="c" xmlns:a="a"><c:cm id="{1}"><c:replyLst><c:reply id="{2}"><c:txBody><a:p><a:r><a:t>A plant's</a:t></a:r></a:p></c:txBody></c:reply></c:replyLst><c:txBody><a:p><a:r><a:t>Which cell?</a:t></a:r></a:p></c:txBody></c:cm></c:cmLst>"#,
+        ] {
+            let pages = read(
+                "Cells.pptx",
+                &[
+                    ("ppt/presentation.xml", main.to_string()),
+                    (
+                        "ppt/_rels/presentation.xml.rels",
+                        r#"<Relationships><Relationship Id="rId1" Type="x/slide" Target="slides/slide1.xml"/></Relationships>"#.into(),
+                    ),
+                    ("ppt/slides/slide1.xml", sheet(&shape("title", "<a:p><a:r><a:t>Cells</a:t></a:r></a:p>"))),
+                    ("ppt/slides/_rels/slide1.xml.rels", links("../comments/comment1.xml", "rId2")),
+                    ("ppt/comments/comment1.xml", said.into()),
+                ],
+            )?;
+            assert_eq!(
+                pages,
+                ["# Cells\n\nComment: Which cell?\nComment: A plant's"]
+            );
+        }
         Ok(())
     }
 
