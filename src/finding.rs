@@ -109,7 +109,7 @@ impl Piece {
 
     fn is_in(&self, text: &str, squeezed: &str) -> bool {
         match self {
-            Piece::Formula(f) => find_formula(squeezed, f).is_some(),
+            Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
@@ -128,8 +128,7 @@ impl Piece {
                     short.push(c);
                     from.resize(short.len(), at);
                 });
-                (short, from) = without_charge_marks(short, from);
-                let at = find_formula(&short, f)?;
+                let at = find_formula_or_ion(&short, f)?;
                 let last = from[at.1 - 1];
                 Some((from[at.0], last + text[last..].chars().next()?.len_utf8()))
             }
@@ -319,46 +318,7 @@ fn without_spaces(c: char) -> bool {
 fn squeezed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     squeeze(text, |_, c| out.push(c));
-    without_charge_marks(out, vec![]).0
-}
-
-/// Fe^3+ and Ca^2+ are the charges people type as Fe3+ and Ca2+. A power, 10^23 or x^2, keeps
-/// the ^.
-fn without_charge_marks(short: String, from: Vec<usize>) -> (String, Vec<usize>) {
-    let mut out = String::with_capacity(short.len());
-    let mut kept = Vec::with_capacity(from.len());
-    let chars: Vec<(usize, char)> = short.char_indices().collect();
-    let mut i = 0;
-    let mut byte = 0;
-    while i < chars.len() {
-        let (_, c) = chars[i];
-        let len = c.len_utf8();
-        // SO_4^{2-} stays so4^2-, so a search for SO4 still sees the 4 on its own.
-        if c == '^'
-            && charge_follows(&chars[i + 1..])
-            && !out.ends_with(|c: char| c.is_ascii_digit())
-        {
-            byte += len;
-            i += 1;
-            continue;
-        }
-        out.push(c);
-        if !from.is_empty() {
-            kept.extend_from_slice(&from[byte..byte + len]);
-        }
-        byte += len;
-        i += 1;
-    }
-    (out, kept)
-}
-
-/// Digits and then a + or - , so ^3+ is a charge and ^23 is a power.
-fn charge_follows(rest: &[(usize, char)]) -> bool {
-    let mut j = 0;
-    while j < rest.len() && rest[j].1.is_ascii_digit() {
-        j += 1;
-    }
-    j > 0 && rest.get(j).is_some_and(|(_, c)| matches!(c, '+' | '-'))
+    out
 }
 
 /// Calls `add` with each letter that stays, and where it comes from.
@@ -412,6 +372,27 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
 /// "10²³" has two of them, and is 10^23.
 fn is_raised(c: char) -> bool {
     matches!(c, '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '⁺' | '⁻')
+}
+
+/// "Fe3+" and Fe^3+ are the same ion. The charge is one digit with a sign, and nothing goes on
+/// behind it: the x^2+3 of an equation has a power.
+fn find_formula_or_ion(text: &str, formula: &str) -> Option<(usize, usize)> {
+    let raised = |formula: &str| -> Option<(usize, usize)> {
+        let (atoms, charge) = formula.split_at_checked(formula.len().checked_sub(1)?)?;
+        let is_digit = charge.starts_with(|c: char| c.is_ascii_digit());
+        (is_digit && !atoms.contains('^')).then_some(())?;
+        ['+', '-']
+            .iter()
+            .find_map(|sign| find_formula(text, &format!("{atoms}^{charge}{sign}")))
+    };
+    let typed = || -> Option<(usize, usize)> {
+        let ion = formula.strip_suffix(['+', '-'])?;
+        ion.ends_with(|c: char| c.is_ascii_digit()).then_some(())?;
+        find_formula(text, &formula.replacen('^', "", 1))
+    };
+    find_formula(text, formula)
+        .or_else(|| raised(formula))
+        .or_else(typed)
 }
 
 /// Where a formula stands on its own: "co2" is in "3co2", but not in "co23" or "hco2".
@@ -607,6 +588,26 @@ mod tests {
         row(&[("colour", "Al3+ has no colour")], "Al³⁺", "colour");
         row(&[("lower", "Fe²⁺ only")], "Fe3+", "");
         row(&[("area", "x²")], "x2", "");
+        row(&[("sulfate", "SO₄²⁻ in rain")], "SO42-", "sulfate");
+    }
+
+    /// The + in an equation is no charge.
+    #[test]
+    fn finds_a_power_with_a_plus_behind_it() {
+        for (page, query, found) in [
+            ("$x^2+3x$", "x²", true),
+            ("$a^2+b^2=c^2$", "a²", true),
+            ("x²+3x+2=0", "x^2", true),
+            ("solve x² + 3x + 2 = 0", "x²", true),
+            ("x²+3", "x2", false),
+        ] {
+            let name = if found { "n" } else { "" };
+            assert_eq!(
+                first(&notes(&[("n", page)]), query),
+                name,
+                "{query} in {page}"
+            );
+        }
     }
 
     #[test]
