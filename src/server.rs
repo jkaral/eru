@@ -1,5 +1,7 @@
 //! The MCP server: the tools Claude, ChatGPT, Cursor and other AI apps call.
 
+mod arguments;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
@@ -8,11 +10,12 @@ use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     handler::server::{
         router::{prompt::PromptRouter, tool::ToolRouter},
+        tool::ToolCallContext,
         wrapper::Parameters,
     },
     model::{
-        CallToolResult, ContentBlock, Implementation, PromptMessage, Role, ServerCapabilities,
-        ServerConfig,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        PromptMessage, Role, ServerCapabilities, ServerConfig,
     },
     prompt, prompt_handler, prompt_router, schemars,
     service::{NotificationContext, RequestContext},
@@ -1090,6 +1093,19 @@ impl ServerHandler for Eru {
         )
         .with_server_info(Implementation::new("eru", env!("CARGO_PKG_VERSION")))
         .with_instructions([INSTRUCTIONS, &self.whats_new()].concat())
+    }
+
+    async fn call_tool(
+        &self,
+        mut request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let tool = self.tool_router.get(&request.name);
+        if let (Some(tool), Some(given)) = (tool, &mut request.arguments) {
+            arguments::repair(&tool.input_schema, given);
+        }
+        let call = ToolCallContext::new(self, request, context);
+        self.tool_router.call(call).await
     }
 
     async fn on_initialized(&self, ctx: NotificationContext<RoleServer>) {
