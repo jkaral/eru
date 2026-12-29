@@ -1652,7 +1652,19 @@ fn gist(text: &str) -> String {
         .collect();
     let marked = lines.iter().position(|l| crate::ingest::is_flagged(l));
     let from = marked.unwrap_or(0);
-    lines[from..].join("\n").chars().take(240).collect()
+    // "Why??" says little without the heading it is under.
+    let heading = lines[..from].iter().rev().find_map(|l| {
+        let name = l.trim_start_matches('#');
+        let is_heading = name.len() < l.len() && name.starts_with(' ');
+        is_heading.then(|| name.trim().trim_end_matches(':'))
+    });
+    let heading = heading.filter(|_| !lines[from].starts_with('#'));
+    let mut text = lines[from..].join("\n");
+    if let Some(heading) = heading {
+        // A quote starts at the start of a line.
+        text = format!("{heading}: {}", text.trim_start_matches(['>', ' ']));
+    }
+    text.chars().take(240).collect()
 }
 
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
@@ -2075,6 +2087,10 @@ mod tests {
             "Ionic bonds"
         );
         assert_eq!(gist(&blank), "");
+        // With the heading it is under, unless it is one.
+        let note = "# Cells\n## Osmosis\nWater moves.\n> But why??\n## Mitosis";
+        assert_eq!(gist(note), "Osmosis: But why??\n## Mitosis");
+        assert_eq!(gist("# Cells\n## Osmosis??\nWater"), "## Osmosis??\nWater");
         assert_eq!(
             gist("---\ntags: [bio]\ncreated: today\n---\n# Cells"),
             "# Cells"
