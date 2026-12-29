@@ -5,6 +5,7 @@
 //! other notes folder. Only PDF, Word, PowerPoint and Markdown files are downloaded, and only when
 //! they change. Google Docs and Slides aren't files, so Google makes a Word or PowerPoint file.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -511,7 +512,7 @@ pub fn sync(cfg: &DriveConfig, data_dir: &Path, go_on: &dyn Fn() -> bool) -> Res
         });
     }
     let google = Google {
-        token: access_token(cfg, data_dir)?,
+        token: Token::new(|| access_token(cfg, data_dir))?,
     };
     let mut synced = mirror(&google, &cfg.folders, data_dir, go_on)?;
     synced.changed += removed;
@@ -608,22 +609,51 @@ trait Drive {
     fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()>;
 }
 
-struct Google {
-    token: String,
+/// Google's keys work for an hour, and the first download can take longer.
+const KEY_LASTS: Duration = Duration::from_secs(45 * 60);
+
+/// A key for Google, and how to get the next one.
+struct Token<F> {
+    ask: F,
+    lasts: Duration,
+    now: RefCell<(String, Instant)>,
 }
 
-impl Drive for Google {
+impl<F: Fn() -> Result<String>> Token<F> {
+    fn new(ask: F) -> Result<Self> {
+        let now = RefCell::new((ask()?, Instant::now()));
+        Ok(Self {
+            ask,
+            lasts: KEY_LASTS,
+            now,
+        })
+    }
+
+    fn get(&self) -> Result<String> {
+        let mut now = self.now.borrow_mut();
+        if now.1.elapsed() >= self.lasts {
+            *now = ((self.ask)()?, Instant::now());
+        }
+        Ok(now.0.clone())
+    }
+}
+
+struct Google<F> {
+    token: Token<F>,
+}
+
+impl<F: Fn() -> Result<String>> Drive for Google<F> {
     fn find(&self, folder_id: &str) -> Result<()> {
-        find(FILES_URL, &self.token, folder_id)
+        find(FILES_URL, &self.token.get()?, folder_id)
     }
 
     fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>> {
         let q = format!("'{folder_id}' in parents and trashed = false");
-        list(&self.token, &q)
+        list(&self.token.get()?, &q)
     }
 
     fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()> {
-        download(FILES_URL, &self.token, file, dest)
+        download(FILES_URL, &self.token.get()?, file, dest)
     }
 }
 
@@ -1383,6 +1413,22 @@ mod tests {
         mirror(&drive, &folders, dir.path(), &|| true)?;
         let both = [("Notes (2)/Cells.pdf", "b"), ("Notes/Cells.pdf", "a")];
         assert_eq!(copied(dir.path()), pairs(&both));
+        Ok(())
+    }
+
+    #[test]
+    fn asks_for_a_new_key_before_the_old_one_ends() -> Result<()> {
+        let asked = std::cell::Cell::new(0);
+        let mut token = Token::new(|| {
+            asked.set(asked.get() + 1);
+            Ok(format!("key {}", asked.get()))
+        })?;
+        assert_eq!(
+            (token.get()?, token.get()?),
+            ("key 1".into(), "key 1".into())
+        );
+        token.lasts = Duration::ZERO;
+        assert_eq!(token.get()?, "key 2");
         Ok(())
     }
 
