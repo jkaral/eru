@@ -1048,20 +1048,33 @@ impl Db {
         }
         let in_names = self.words_in_names(query)?;
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT p.id, p.notebook, bm25(pages_fts) * iif({OWN}, ?3, 1.0)
+            "SELECT p.id, p.notebook, bm25(pages_fts), {OWN}
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND (?2 IS NULL OR p.notebook = ?2)",
         ))?;
-        let rows = stmt.query_map(params![fts_query, notebook, OWN_WORDS], |r| {
-            let (id, name, score): (i64, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?);
-            let words = in_names.iter().filter(|w| w.notebooks.contains(&name));
-            // On the page itself, the word counts already.
-            let missing = words.filter(|w| !w.pages.contains(&id));
-            let says: f64 = missing.map(|w| w.says).sum();
-            Ok((score * (1.0 + IN_NAME * says), id))
+        let rows = stmt.query_map(params![fts_query, notebook], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
+        let rows = rows.collect::<Result<Vec<(i64, String, f64, bool)>, _>>()?;
+        // "Worksheet" in a search asks for something printed, when it is in such a name and nowhere
+        // in their own notes.
+        let mut printed: Vec<&InNames> = in_names.iter().collect();
+        for (id, name, ..) in rows.iter().filter(|r| r.3) {
+            printed.retain(|w| !w.notebooks.contains(name) && !w.pages.contains(id));
+        }
         // The best scores are the lowest.
-        let mut found = rows.collect::<Result<Vec<(f64, i64)>, _>>()?;
+        let mut found: Vec<(f64, i64)> = rows
+            .iter()
+            .map(|(id, name, score, own)| {
+                let words = in_names.iter().filter(|w| w.notebooks.contains(name));
+                // On the page itself, the word counts already.
+                let missing = words.filter(|w| !w.pages.contains(id));
+                let says: f64 = missing.map(|w| w.says).sum();
+                let asked = *own || printed.iter().any(|w| w.notebooks.contains(name));
+                let first = if asked { OWN_WORDS } else { 1.0 };
+                (score * first * (1.0 + IN_NAME * says), *id)
+            })
+            .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found.truncate(limit.max(0) as usize);
         let mut stmt = self.conn.prepare_cached(&format!(
