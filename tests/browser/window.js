@@ -187,7 +187,7 @@ async function correcting(browser) {
 
 // Practising: the page stays covered until it is asked for, and how it went is saved.
 async function practising(browser) {
-  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n\n1 + 1\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
   const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
