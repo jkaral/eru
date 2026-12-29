@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::config::{Emphasis, Plan, Style};
 use crate::db::{Db, Recall, WeakSpot};
 use crate::exams::{self, Schedule};
-use crate::lessons::{self, Course, WEAK_REVISIONS};
+use crate::lessons::{self, Course, WEAK_REVISIONS, in_order};
 
 /// Notebooks untouched for longer than this are finished courses, not overdue reviews, unless the
 /// user says they are studying them.
@@ -146,7 +146,7 @@ impl Overview {
             .iter()
             .filter(|i| i.overdue >= 0 && (anything_chosen || i.days_ago <= FORGOTTEN_AFTER))
             .collect();
-        due.sort_by(|a, b| (b.overdue, &a.notebook).cmp(&(a.overdue, &b.notebook)));
+        due.sort_by_cached_key(|i| (Reverse(i.overdue), in_order(&i.notebook)));
         due
     }
 
@@ -327,11 +327,9 @@ pub fn overview<Tz: TimeZone>(
 
     items.retain(|i| wanted(&i.notebook));
     let step = |i: &Item| STEPS.iter().filter(|&&s| i.days_ago >= s).count();
-    items.sort_by(|a, b| {
-        let order = |i: &Item| Reverse((step(i), i.emphasis, i.days_ago));
-        order(a)
-            .cmp(&order(b))
-            .then_with(|| a.notebook.cmp(&b.notebook))
+    items.sort_by_cached_key(|i| {
+        let first = Reverse((step(i), i.emphasis, i.days_ago));
+        (first, in_order(&i.notebook))
     });
     weak.retain(|w| wanted(&w.spot.notebook));
     Ok(Overview {
@@ -526,6 +524,18 @@ mod tests {
         })?;
         assert_eq!(look(&db, &plan)?.items[0].confidence, Some(90));
         assert!(look(&db, &plan)?.weak_spots[0].is_solid());
+        Ok(())
+    }
+
+    #[test]
+    fn lectures_of_the_same_day_are_due_in_order() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for notebook in ["Bio/Lecture 10", "Bio/Lecture 2", "Bio/Lecture 1"] {
+            add(&db, notebook, 20)?;
+        }
+        let review = look(&db, &Plan::default())?;
+        let due: Vec<&str> = review.due().iter().map(|i| &*i.notebook).collect();
+        assert_eq!(due, ["Bio/Lecture 1", "Bio/Lecture 2", "Bio/Lecture 10"]);
         Ok(())
     }
 
