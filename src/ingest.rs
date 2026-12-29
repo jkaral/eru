@@ -13,6 +13,7 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::{Db, PageInput};
+use crate::pdfscan::added::COMMENT;
 use crate::reader::Reader;
 use crate::watch::settings_time;
 use crate::{db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
@@ -73,6 +74,8 @@ struct RawPage {
     /// All text in the file for this page (typed text plus any hidden recognition text).
     text: String,
     needs_reading: bool,
+    /// Its text says nothing about the handwriting on it.
+    unspelled: bool,
     image: Option<render::RenderedPage>,
 }
 
@@ -138,6 +141,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
                 .map(|(text, image)| RawPage {
                     text,
                     needs_reading: image.is_some(),
+                    unspelled: false,
                     image,
                 })
                 .collect(),
@@ -152,6 +156,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
             raw: vec![RawPage {
                 text,
                 needs_reading: false,
+                unspelled: false,
                 image: None,
             }],
             stamp,
@@ -162,18 +167,33 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     let texts = unless_it_panics(|| pdftext::pages(&bytes))
         .map_err(|e| warn!(file = %path.display(), error = %e, "no text layer"));
     let no_text = texts.is_err();
-    let texts = texts.unwrap_or_default();
-    let amounts = unless_it_panics(|| Ok(pdfscan::scan(&bytes))).unwrap_or_default();
+    let mut texts = texts.unwrap_or_default();
+    let (amounts, added): (Vec<_>, Vec<_>) = unless_it_panics(|| Ok(pdfscan::scan(&bytes)))
+        .unwrap_or_default()
+        .into_iter()
+        .unzip();
     let count = texts.len().max(amounts.len());
     let to_render: Vec<usize> = (0..count)
         .filter(|&i| {
             no_text
                 || amounts.get(i).is_none_or(|a| {
                     let text = texts.get(i).map_or("", |t| t.as_str());
-                    a.needs_reading() || pdftext::is_lost(text, a.visible)
+                    a.needs_reading() || pdftext::is_lost(text, a.visible) || added[i].by_hand
                 })
         })
         .collect();
+
+    // Only now, so that a comment on an empty page doesn't hide that it's empty.
+    texts.resize_with(count, String::new);
+    for (text, added) in texts.iter_mut().zip(&added) {
+        for line in &added.text {
+            // Some apps put the marked words in the comment.
+            let words = line.strip_prefix(COMMENT).unwrap_or(line);
+            if !one_line(text).contains(words) {
+                *text = format!("{}\n{line}", text.trim_end());
+            }
+        }
+    }
 
     let mut images = draw(cfg, path, bytes, &to_render);
     let count = count.max(images.len());
@@ -187,6 +207,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
                 .map(|t| t.trim().to_string())
                 .unwrap_or_default(),
             needs_reading: to_render.contains(&i),
+            unspelled: added.get(i).is_some_and(|a| a.by_hand),
             image,
         })
         .collect();
@@ -310,8 +331,20 @@ fn combine(reader: &Reader, own: &str, read: &str) -> String {
     } else if length(own) > 200 {
         format!("{own}\n{read}")
     } else {
-        read.to_string()
+        with_comments(read, own)
     }
+}
+
+/// Comments in a PDF aren't in the picture of the page. Take them from the file's own text.
+fn with_comments(text: &str, own: &str) -> String {
+    let missing = |l: &&str| l.starts_with(COMMENT) && !text.lines().any(|t| t == *l);
+    let mut all = vec![text];
+    all.extend(own.lines().filter(missing));
+    all.join("\n")
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Save every page of a file with the text there is right now. Returns how many pages changed,
@@ -396,10 +429,11 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
                 text = combine(reader, &text, &in_file(&path, read));
             } else {
                 let own = text;
-                text = before.unwrap_or_else(|| own.clone());
+                text = before.map_or_else(|| own.clone(), |t| with_comments(&t, &own));
                 if !done {
                     // The rest waits until someone opens the page (`Job::opened`).
-                    if !reader.is_slow() || !readable(&own) || office::matters(&own) {
+                    let unspelled = raw.unspelled || !readable(&own) || office::matters(&own);
+                    if !reader.is_slow() || unspelled {
                         pages.push_back(ToRead {
                             page,
                             image: img.path.clone(),
@@ -795,6 +829,9 @@ impl<'a> Job<'a> {
         }
         if let Err(e) = self.db.repair_pdf_text() {
             warn!(error = %e, "could not repair the text of PDFs");
+        }
+        if let Err(e) = self.db.look_for_comments() {
+            warn!(error = %e, "could not look for comments in PDFs");
         }
         if !self.reader.is_none() {
             self.db.forget_unread(&self.reader.id())?;
@@ -1289,6 +1326,73 @@ mod tests {
         Ok(())
     }
 
+    /// Slides someone wrote on in Preview, Acrobat or Edge.
+    #[test]
+    fn what_someone_adds_to_a_pdf_is_read() -> Result<()> {
+        use lopdf::{Object, dictionary, text_string};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Slides.pdf");
+        std::fs::copy("tests/fixtures/powers.pdf", &path)?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        index(&cfg, &db)?;
+        let before = db.read_pages("Slides", 1, 1)?.remove(0);
+        assert!(!before.handwritten);
+
+        let mut doc = lopdf::Document::load(&path)?;
+        let page = doc.get_pages()[&1];
+        let mut notes: Vec<Object> = vec![
+            dictionary! { "Subtype" => "FreeText", "Contents" => text_string("Krebs cycle!") }.into(),
+            dictionary! { "Subtype" => "Text", "Contents" => text_string("On the exam ??") }.into(),
+            // Acrobat can put the marked words here.
+            dictionary! { "Subtype" => "Highlight", "Contents" => text_string(&one_line(&before.text)) }
+                .into(),
+        ];
+        doc.get_dictionary_mut(page)?.set("Annots", notes.clone());
+        doc.save(&path)?;
+        index(&cfg, &db)?;
+        let typed = db.read_pages("Slides", 1, 1)?.remove(0);
+        let text = format!("{}\nKrebs cycle!\nComment: On the exam ??", before.text);
+        assert_eq!(typed.text, text);
+        assert!(!typed.handwritten);
+        assert_eq!(db.weak_spots(3, 10)?.len(), 1);
+
+        // Handwriting, which nothing in the file spells out.
+        let stroke: Object = vec![10.into(), 10.into(), 30.into(), 40.into()].into();
+        notes.push(
+            dictionary! { "Subtype" => "Ink", "AP" => Object::Null, "InkList" => vec![stroke; 9] }
+                .into(),
+        );
+        doc.get_dictionary_mut(page)?.set("Annots", notes);
+        doc.save(&path)?;
+        index(&cfg, &db)?;
+        let inked = db.read_pages("Slides", 1, 1)?.remove(0);
+        assert!(inked.handwritten && inked.image_path.is_some());
+        assert_eq!(inked.text, text);
+        assert!(extract(&cfg, &path)?.raw[0].unspelled);
+
+        // A library from before gets the same without the file changing.
+        db.conn.execute(
+            "UPDATE pages SET text = ?1, handwritten = 0, hash = ''",
+            [&before.text],
+        )?;
+        db.keep("pdf_comments", None)?;
+        db.look_for_comments()?;
+        assert!(db.kept("pdf_comments")?.is_some());
+        index(&cfg, &db)?;
+        assert_eq!(db.read_pages("Slides", 1, 1)?[0].text, text);
+        assert_eq!(db.read_pages("Slides", 1, 9)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn comments_stay_when_a_page_is_read() {
+        let own = "short\nComment: ask ??";
+        let read = combine(&model("a"), own, "what the page says");
+        assert_eq!(read, "what the page says\nComment: ask ??");
+        assert_eq!(with_comments(&read, own), read);
+    }
+
     /// Chrome's PDF of a Hebrew page with English in it, and an Arabic one.
     #[test]
     fn text_from_the_right_comes_out_in_reading_order() -> Result<()> {
@@ -1349,6 +1453,7 @@ mod tests {
             let raw = vec![RawPage {
                 text: "hidden text the note app wrote".into(),
                 needs_reading: true,
+                unspelled: false,
                 image: Some(render::RenderedPage {
                     png: png.clone(),
                     path: dir.path().join("1.png"),
@@ -1637,6 +1742,7 @@ mod tests {
             RawPage {
                 text: text.into(),
                 needs_reading: true,
+                unspelled: false,
                 image: Some(render::RenderedPage { png, path }),
             }
         };

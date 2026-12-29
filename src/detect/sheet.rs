@@ -641,7 +641,7 @@ mod tests {
         for words in ["Café, 5 µm", "ΔG → 0, α ≤ β", "細胞", "Клетка"] {
             assert!(text.contains(words), "{words} in {text}");
         }
-        assert!(!pdfscan::scan(&pdf)[0].needs_reading());
+        assert!(!pdfscan::scan(&pdf)[0].0.needs_reading());
         Ok(())
     }
 
@@ -649,7 +649,7 @@ mod tests {
     fn ink_is_read_however_much_is_typed() -> anyhow::Result<()> {
         let long = "Typed words that go on for quite a while, more than enough for a page.";
         let pdf = draw(&[line(40.0, long), ink(100.0)])?;
-        assert!(pdfscan::scan(&pdf)[0].needs_reading());
+        assert!(pdfscan::scan(&pdf)[0].0.needs_reading());
         // The same notes give the same file, or eru would read them again each time.
         assert_eq!(pdf, draw(&[line(40.0, long), ink(100.0)])?);
         Ok(())

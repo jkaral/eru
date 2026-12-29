@@ -635,6 +635,18 @@ impl Db {
         self.keep(DONE, Some("yes"))
     }
 
+    /// Versions before 0.9 didn't see what someone adds to a PDF: text boxes, comments and pen
+    /// strokes. Look at every PDF again, once.
+    pub fn look_for_comments(&self) -> Result<()> {
+        const DONE: &str = "pdf_comments";
+        if self.kept(DONE)?.is_none() {
+            self.conn
+                .execute("DELETE FROM files WHERE source_path LIKE '%.pdf'", [])?;
+            self.keep(DONE, Some("yes"))?;
+        }
+        Ok(())
+    }
+
     /// The text a handwritten page has now, if it still shows the same picture.
     pub fn text_of_picture(
         &self,
