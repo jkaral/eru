@@ -32,7 +32,7 @@ pub struct PageInput<'a> {
     pub fingerprint: &'a str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SearchHit {
     pub notebook: String,
     pub page: i64,
@@ -1086,6 +1086,16 @@ impl Db {
         Ok(hits)
     }
 
+    /// The same for two pages when they say the same, or show the same writing.
+    pub fn content_id(&self, notebook: &str, page: i64) -> Result<Option<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT hash FROM pages WHERE notebook = ?1 AND page = ?2")?;
+        Ok(stmt
+            .query_row(params![notebook, page], |r| r.get(0))
+            .optional()?)
+    }
+
     /// The words of a search that are in the names of notebooks or their courses.
     fn words_in_names(&self, query: &str) -> Result<Vec<InNames>> {
         let mut stmt = self.conn.prepare("SELECT DISTINCT notebook FROM pages")?;
@@ -1259,6 +1269,34 @@ impl Db {
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
         let empty = rows.into_iter().filter(|(_, text)| typed::is_empty(text));
         Ok(empty.map(|(notebook, _)| notebook).collect())
+    }
+
+    /// Notebooks with exactly the same pages, together. Two with next to nothing in them, such as
+    /// days started from the same template, aren't copies.
+    pub fn copies(&self) -> Result<Vec<Vec<String>>> {
+        const LITTLE: i64 = 40;
+        let mut stmt = self.conn.prepare(
+            "SELECT notebook, hash, length(text) + iif(image_path IS NULL, 0, ?1) FROM pages
+             ORDER BY notebook, page",
+        )?;
+        let mut rows = stmt.query([LITTLE])?;
+        let mut content: Vec<(String, String, i64)> = vec![];
+        while let Some(row) = rows.next()? {
+            let (notebook, hash) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
+            if content.last().is_none_or(|(n, ..)| n != notebook) {
+                content.push((notebook.to_string(), String::new(), 0));
+            }
+            if let Some((_, all, length)) = content.last_mut() {
+                all.push_str(hash);
+                all.push(' ');
+                *length += row.get::<_, i64>(2)?;
+            }
+        }
+        let mut same: HashMap<String, Vec<String>> = HashMap::new();
+        for (notebook, all, _) in content.into_iter().filter(|c| c.2 >= LITTLE) {
+            same.entry(all).or_default().push(notebook);
+        }
+        Ok(same.into_values().filter(|n| n.len() > 1).collect())
     }
 
     /// Everything the lesson and progress trackers count from.

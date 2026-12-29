@@ -89,7 +89,7 @@ pub fn search(
         found.push(db.named(query)?);
     }
     if !is_installed(data_dir) || query.trim().is_empty() {
-        return each_slide_once(db, merge(found), limit as usize);
+        return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
     }
     // The question goes in with the words the model was trained to expect.
     let question: String = query.chars().take(PIECE).collect();
@@ -100,13 +100,13 @@ pub fn search(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(error = %e, "searching by words only");
-            return each_slide_once(db, merge(found), limit as usize);
+            return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
         }
     };
     found.push(db.closest(MODEL, notebook, many, ALIKE, &|stored| {
         alike(&wanted, stored)
     })?);
-    each_slide_once(db, merge(found), limit as usize)
+    each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize)
 }
 
 /// Merge rankings: what is high in one of them, or in more than one, comes first.
@@ -126,6 +126,32 @@ fn merge(rankings: Vec<Vec<SearchHit>>) -> Vec<SearchHit> {
     }
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.into_iter().map(|(_, h)| h).collect()
+}
+
+/// The same lecture is often in two folders, or there as "Lecture 5 (1)" too. Of pages that are
+/// the same, only one stays, in the place of the best one: from the notebook with the shortest name.
+fn each_copy_once(db: &Db, hits: Vec<SearchHit>) -> Result<Vec<SearchHit>> {
+    let mut out: Vec<(Option<String>, SearchHit)> = vec![];
+    for hit in &hits {
+        // Copies have their pages in the same places.
+        let alone = !hits
+            .iter()
+            .any(|h| h.page == hit.page && h.notebook != hit.notebook);
+        let content = if alone {
+            None
+        } else {
+            db.content_id(&hit.notebook, hit.page)?
+        };
+        let copy = out.iter_mut().find(|(id, h)| {
+            id.is_some() && *id == content && h.page == hit.page && h.notebook != hit.notebook
+        });
+        match copy {
+            Some((_, h)) if hit.notebook.len() < h.notebook.len() => *h = hit.clone(),
+            Some(_) => {}
+            None => out.push((content, hit.clone())),
+        }
+    }
+    Ok(out.into_iter().map(|(_, hit)| hit).collect())
 }
 
 /// More steps than this for one slide aren't looked for.
@@ -183,7 +209,9 @@ fn shows_more(page: &str, next: &str) -> bool {
     let ends = |lines: &[String], i: usize| i == 0 || i + 1 == lines.len();
     let no_digits = |l: &str| l.replace(|c: char| c.is_ascii_digit(), "");
     let mut rest = next.iter().enumerate();
-    page.iter().any(|l| l.chars().any(char::is_alphabetic))
+    // Two with the same words can have different pictures.
+    next.len() > page.len()
+        && page.iter().any(|l| l.chars().any(char::is_alphabetic))
         && page.iter().enumerate().all(|(i, line)| {
             rest.any(|(j, l)| {
                 l == line || ends(&page, i) && ends(&next, j) && no_digits(l) == no_digits(line)
@@ -358,6 +386,58 @@ mod tests {
         let slides = [3, 4, 5, 6].map(|n| ("slides".to_string(), n));
         assert_eq!(found(8), [&[("mine".to_string(), 1)][..], &slides].concat());
         assert_eq!(found(3).len(), 3);
+    }
+
+    #[test]
+    fn a_lecture_that_is_there_twice_is_found_once() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let text = "Osmosis: water moves to where the salt is";
+        for (notebook, page, text) in [
+            ("Bio/Lecture 5 (1)", 1, text),
+            ("Bio/Lecture 5", 1, text),
+            ("Downloads/Lecture 5", 1, text),
+            // The student wrote something on this one.
+            (
+                "Bio/Lecture 5 mine",
+                1,
+                "Osmosis: water moves to where the salt is. Exam!",
+            ),
+            // The same words under another picture.
+            ("Bio/Figures", 1, "Osmosis figure"),
+            ("Bio/Figures", 2, "Osmosis figure"),
+        ] {
+            let new = crate::db::PageInput {
+                notebook,
+                source_path: notebook,
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&new, chrono::Utc::now()).unwrap();
+        }
+        let found = |notebook| {
+            let hits = search(Path::new("/no"), &db, "osmosis", notebook, 8).unwrap();
+            let mut all: Vec<_> = hits.into_iter().map(|h| (h.notebook, h.page)).collect();
+            all.sort();
+            all
+        };
+        let page = |notebook: &str, page| (notebook.to_string(), page);
+        assert_eq!(
+            found(None),
+            [
+                page("Bio/Figures", 1),
+                page("Bio/Figures", 2),
+                page("Bio/Lecture 5", 1),
+                page("Bio/Lecture 5 mine", 1),
+            ]
+        );
+        assert_eq!(
+            found(Some("Downloads/Lecture 5")),
+            [page("Downloads/Lecture 5", 1)]
+        );
     }
 
     #[test]
