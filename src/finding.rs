@@ -608,7 +608,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< Updated upstream
     fn a_note_found_by_its_name_shows_what_it_says() {
         let db = notes(&[(
             "Krebs",
@@ -616,7 +615,9 @@ mod tests {
         )]);
         let hits = db.named("krebs").unwrap();
         assert_eq!(hits[0].snippet, "# In short\nIt runs twice");
-=======
+    }
+
+    #[test]
     fn bold_words_are_marked_once() {
         let db = notes(&[(
             "n",
@@ -639,7 +640,6 @@ mod tests {
             let hits = embed::search(Path::new("/no/model"), &db, query, None, 8).unwrap();
             assert_eq!(hits[0].snippet, excerpt, "{query}");
         }
->>>>>>> Stashed changes
     }
 
     #[test]
