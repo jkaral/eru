@@ -189,7 +189,9 @@ pub fn run(yes: bool) -> Result<()> {
     println!("\n== 4. First index ==\n");
     if let Some(d) = &cfg.drive {
         match drive::sync(d, &cfg.data_dir, &|| true) {
-            Ok(n) if n > 0 => println!("Downloaded {n} files from Google Drive."),
+            Ok(s) if s.changed > 0 => {
+                println!("Downloaded {} files from Google Drive.", s.changed)
+            }
             Ok(_) => {}
             Err(e) => println!("Google Drive: {e}"),
         }

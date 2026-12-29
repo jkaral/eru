@@ -228,8 +228,11 @@ fn main() -> Result<()> {
                     println!("Signed in to Google Drive.");
                 }
                 DriveAction::Sync => {
-                    let n = drive::sync(&d, &cfg.data_dir, &|| true)?;
-                    println!("{n} files changed.");
+                    let synced = drive::sync(&d, &cfg.data_dir, &|| true)?;
+                    println!("{} files changed.", synced.changed);
+                    for f in d.folders.iter().filter(|f| synced.gone.contains(&f.id)) {
+                        println!("eru can't find \"{}\" in Google Drive any more.", f.name);
+                    }
                 }
             }
         }

@@ -162,6 +162,8 @@ pub struct Recall {
 pub const READ_NOW: &str = "read_now";
 /// Kept while Google no longer accepts eru's sign-in.
 pub const SIGNED_OUT: &str = "drive_signed_out";
+/// The ids of the Google Drive folders that Google can't find any more, separated by spaces.
+const GONE_FOLDERS: &str = "drive_gone";
 
 /// How many of the AI apps' look-ups to remember.
 const KEEP_CALLS: i64 = 20_000;
@@ -963,6 +965,18 @@ impl Db {
                 .execute("DELETE FROM kept WHERE name = ?1", params![name])?,
         };
         Ok(())
+    }
+
+    pub fn keep_gone_folders(&self, ids: &[String]) -> Result<()> {
+        self.keep(
+            GONE_FOLDERS,
+            (!ids.is_empty()).then(|| ids.join(" ")).as_deref(),
+        )
+    }
+
+    pub fn gone_folders(&self) -> Result<Vec<String>> {
+        let ids = self.kept(GONE_FOLDERS)?.unwrap_or_default();
+        Ok(ids.split_whitespace().map(String::from).collect())
     }
 
     /// When a note last changed, as far as eru has seen.

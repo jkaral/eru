@@ -105,7 +105,13 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
                 {
                     warn!(error = %e, "could not note the Google sign-in");
                 }
-                match result {
+                if let Ok(synced) = &result
+                    && let Err(e) =
+                        Db::open(&db_path).and_then(|db| db.keep_gone_folders(&synced.gone))
+                {
+                    warn!(error = %e, "could not note the Google Drive folders that are gone");
+                }
+                match result.map(|s| s.changed) {
                     Ok(0) => {}
                     Ok(n) => info!(files = n, "Google Drive updated"),
                     Err(e) => warn!(error = %e, "Google Drive sync failed, will retry"),
