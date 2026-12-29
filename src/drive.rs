@@ -259,6 +259,11 @@ pub fn is_signed_out(e: &anyhow::Error) -> bool {
     })
 }
 
+/// Did Google say that a folder doesn't exist, at least not for this user?
+fn is_gone(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref(), Some(ureq::Error::StatusCode(404)))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FileList {
@@ -475,9 +480,17 @@ pub fn mirror_root(data_dir: &Path) -> PathBuf {
     data_dir.join("drive")
 }
 
-/// Download new and changed files from every configured Drive folder, for as long as `go_on` says
-/// so. Returns files changed.
-pub fn sync(cfg: &DriveConfig, data_dir: &Path, go_on: &dyn Fn() -> bool) -> Result<usize> {
+/// What a sync did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Synced {
+    /// Files that changed on this computer.
+    pub changed: usize,
+    /// The ids of folders that Google can't find: deleted, or no longer shared. Their notes stay here.
+    pub gone: Vec<String>,
+}
+
+/// Download new and changed files from every configured Drive folder, for as long as `go_on` says so.
+pub fn sync(cfg: &DriveConfig, data_dir: &Path, go_on: &dyn Fn() -> bool) -> Result<Synced> {
     // Two at once would download everything twice.
     static BUSY: Mutex<()> = Mutex::new(());
     let _busy = loop {
@@ -487,17 +500,22 @@ pub fn sync(cfg: &DriveConfig, data_dir: &Path, go_on: &dyn Fn() -> bool) -> Res
             Err(TryLockError::WouldBlock) if go_on() => {
                 std::thread::sleep(Duration::from_millis(500));
             }
-            Err(TryLockError::WouldBlock) => return Ok(0),
+            Err(TryLockError::WouldBlock) => return Ok(Synced::default()),
         }
     };
     let removed = remove_others(&cfg.folders, data_dir)?;
     if cfg.folders.is_empty() || !is_signed_in(data_dir) {
-        return Ok(removed);
+        return Ok(Synced {
+            changed: removed,
+            gone: vec![],
+        });
     }
     let google = Google {
         token: access_token(cfg, data_dir)?,
     };
-    Ok(removed + mirror(&google, &cfg.folders, data_dir, go_on)?)
+    let mut synced = mirror(&google, &cfg.folders, data_dir, go_on)?;
+    synced.changed += removed;
+    Ok(synced)
 }
 
 /// What was downloaded: for each folder in Drive, its files and their versions.
@@ -608,12 +626,12 @@ fn mirror(
     folders: &[DriveFolder],
     data_dir: &Path,
     go_on: &dyn Fn() -> bool,
-) -> Result<usize> {
+) -> Result<Synced> {
     let root = mirror_root(data_dir);
     let state_path = state_path(data_dir);
     let mut state = load_state(data_dir);
     let names = local_names(folders);
-    let mut changed = 0;
+    let mut synced = Synced::default();
     // A folder can be inside another one. Its notes are needed only once.
     let mut seen = HashSet::new();
     let mut used = HashMap::new();
@@ -623,7 +641,23 @@ fn mirror(
         }
         let local = root.join(name);
         let mut remote = vec![];
-        walk(drive, &folder.id, Path::new(""), &mut remote)?;
+        if let Err(e) = walk(drive, &folder.id, Path::new(""), &mut remote) {
+            if !is_gone(&e) {
+                // What arrived from the folders before this one must not be downloaded again.
+                save_state(&state_path, &state)?;
+                return Err(e);
+            }
+            // The other folders still get their notes.
+            warn!(folder = %folder.name, "Google Drive can't find this folder");
+            synced.gone.push(folder.id.clone());
+            used.extend(state.get(&folder.id).into_iter().flat_map(|files| {
+                files.keys().map(|rel| {
+                    let path = local.join(rel);
+                    (path.to_string_lossy().to_lowercase(), path)
+                })
+            }));
+            continue;
+        }
         remote.retain(|(_, f)| seen.insert(f.id.clone()));
         tell_apart(&mut remote);
         // What is here now. A file that disappeared from this computer is downloaded again.
@@ -670,7 +704,7 @@ fn mirror(
                 }
                 continue;
             }
-            changed += 1;
+            synced.changed += 1;
             here.insert(key.clone(), next[&key].clone());
             // The first time can take hours. Don't start over when it's interrupted.
             if saved.elapsed() > Duration::from_secs(10) {
@@ -682,12 +716,12 @@ fn mirror(
         for rel in &plan.delete {
             let _ = std::fs::remove_file(local.join(rel));
             here.remove(&*rel.to_string_lossy());
-            changed += 1;
+            synced.changed += 1;
         }
         state.insert(folder.id.clone(), here);
     }
     save_state(&state_path, &state)?;
-    Ok(changed)
+    Ok(synced)
 }
 
 /// Rename files whose name only got other capitals. To Windows and Mac they are the same file, so
@@ -909,11 +943,16 @@ mod tests {
     struct Fake {
         files: Vec<(&'static str, &'static str, &'static str, &'static str)>,
         broken: &'static str,
+        /// Folders that Google answers with this instead.
+        refused: Vec<(&'static str, u16)>,
         downloaded: std::cell::RefCell<Vec<String>>,
     }
 
     impl Drive for Fake {
         fn files_in(&self, folder: &str) -> Result<Vec<RemoteFile>> {
+            if let Some((_, status)) = self.refused.iter().find(|r| r.0 == folder) {
+                return Err(ureq::Error::StatusCode(*status).into());
+            }
             let inside = self.files.iter().filter(|f| f.0 == folder);
             Ok(inside
                 .map(|(_, id, name, content)| RemoteFile {
@@ -998,7 +1037,7 @@ mod tests {
             ])
         );
         // Nothing changed in Drive, so nothing is downloaded again.
-        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
         assert_eq!(drive.downloaded.borrow().len(), 3);
         Ok(())
     }
@@ -1028,7 +1067,7 @@ mod tests {
             ("Goodnotes (2)/Physics.pdf", "old"),
         ];
         assert_eq!(copied(dir.path()), pairs(&all));
-        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
         // Deleting a note in one folder leaves the other's alone.
         drive.files.remove(2);
         mirror(&drive, &folders, dir.path(), &|| true)?;
@@ -1069,7 +1108,7 @@ mod tests {
         };
         let sync = |folders: &[DriveFolder]| -> Result<usize> {
             let removed = remove_others(folders, dir.path())?;
-            Ok(removed + mirror(&drive, folders, dir.path(), &|| true)?)
+            Ok(removed + mirror(&drive, folders, dir.path(), &|| true)?.changed)
         };
         let (a, b) = (folder("a", "English"), folder("b", "English"));
         assert_eq!(sync(&[a.clone(), b.clone()])?, 3);
@@ -1112,8 +1151,8 @@ mod tests {
         };
         let asked = std::cell::Cell::new(0);
         let once = || asked.replace(asked.get() + 1) < 2;
-        assert_eq!(mirror(&drive, &folders, dir.path(), &once)?, 1);
-        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 1);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &once)?.changed, 1);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 1);
         assert_eq!(copied(dir.path()).len(), 2);
         Ok(())
     }
@@ -1129,7 +1168,7 @@ mod tests {
         mirror(&drive, &folders, dir.path(), &|| true)?;
         drive.files[0].2 = "Physics.pdf";
         for _ in 0..2 {
-            assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
+            assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
             assert_eq!(
                 copied(dir.path()),
                 pairs(&[("Goodnotes/Physics.pdf", "waves")])
@@ -1193,6 +1232,68 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_is_gone_does_not_hold_up_the_others() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("b", "Biology"), folder("g", "Goodnotes")];
+        let mut drive = Fake {
+            files: vec![("b", "1", "Cells.pdf", "cells")],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path(), &|| true)?;
+        // The teacher stopped sharing Biology.
+        drive.files.push(("g", "2", "Physics.pdf", "waves"));
+        drive.refused = vec![("b", 404)];
+        let synced = mirror(&drive, &folders, dir.path(), &|| true)?;
+        assert_eq!((synced.changed, synced.gone), (1, vec!["b".to_string()]));
+        let both = pairs(&[
+            ("Biology/Cells.pdf", "cells"),
+            ("Goodnotes/Physics.pdf", "waves"),
+        ]);
+        assert_eq!(copied(dir.path()), both);
+        // It's shared again.
+        drive.refused.clear();
+        assert_eq!(
+            mirror(&drive, &folders, dir.path(), &|| true)?,
+            Synced::default()
+        );
+        assert_eq!(copied(dir.path()), both);
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_that_fails_does_not_make_the_others_start_over() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "Goodnotes"), folder("b", "Biology")];
+        let drive = Fake {
+            files: vec![("g", "1", "Physics.pdf", "waves")],
+            refused: vec![("b", 503)],
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            assert!(mirror(&drive, &folders, dir.path(), &|| true).is_err());
+        }
+        assert_eq!(*drive.downloaded.borrow(), ["1"]);
+        Ok(())
+    }
+
+    /// Two folders with one name used to share a folder here, and what is left of that is cleaned up.
+    #[test]
+    fn cleaning_up_spares_the_notes_of_a_folder_that_is_gone() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("a", "Notes"), folder("b", "Notes")];
+        let mut drive = Fake {
+            files: vec![("a", "1", "Cells.pdf", "a"), ("b", "2", "Cells.pdf", "b")],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path(), &|| true)?;
+        drive.refused = vec![("a", 404)];
+        mirror(&drive, &folders, dir.path(), &|| true)?;
+        let both = [("Notes (2)/Cells.pdf", "b"), ("Notes/Cells.pdf", "a")];
+        assert_eq!(copied(dir.path()), pairs(&both));
+        Ok(())
+    }
+
+    #[test]
     fn odd_names_become_notes_inside_the_folder() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let drive = Fake {
@@ -1232,13 +1333,13 @@ mod tests {
         };
         // Google can't make these files. eru asks once, until they change.
         for _ in 0..2 {
-            assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
+            assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
             assert_eq!(drive.downloaded.borrow().len(), 2);
         }
         drive.broken = "";
         drive.files[0].3 = "fewer words";
         drive.files[1].3 = "fewer slides";
-        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 2);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 2);
         assert_eq!(
             copied(dir.path()),
             pairs(&[
@@ -1246,7 +1347,7 @@ mod tests {
                 ("School/Essay 1.2.docx", "fewer words"),
             ])
         );
-        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
         Ok(())
     }
 

@@ -221,6 +221,22 @@ fn problems(cfg: &Config, db: &Db) -> Result<Vec<(String, String)>> {
             "New notes don't arrive until you do. It's in Settings.".into(),
         ));
     }
+    let gone = db.gone_folders()?;
+    for f in cfg.drive.iter().flat_map(|d| &d.folders) {
+        // It may have been removed in Settings since.
+        if gone.contains(&f.id) {
+            list.push((
+                // The desktop app gets this as one line, and a name in Drive can have several.
+                format!(
+                    "eru can't find \"{}\" in Google Drive",
+                    f.name.split_whitespace().collect::<Vec<_>>().join(" ")
+                ),
+                "It was deleted there, or isn't shared with you any more. The notes that eru has stay. \
+                 If you don't need them, remove the folder in Settings."
+                    .into(),
+            ));
+        }
+    }
     for f in slow().map(|s| s.missing).unwrap_or_default() {
         if cfg.folders.contains(&f) {
             list.push((
@@ -1093,6 +1109,32 @@ fn download_reader(_: &std::path::Path, _: &dyn Fn(u64, u64)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_which_google_drive_folder_is_gone() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(&dir.path().join("eru.db"))?;
+        db.keep_gone_folders(&["b".into(), "removed-since".into()])?;
+        let folder = |id: &str, name: &str| drive::DriveFolder {
+            id: id.into(),
+            name: name.into(),
+        };
+        let mut cfg: Config = serde_json::from_str(r#"{"folders": [], "data_dir": ""}"#)?;
+        cfg.drive = Some(drive::DriveConfig {
+            folders: vec![folder("g", "Goodnotes"), folder("b", "Biology\n1")],
+            ..Default::default()
+        });
+        let titles = |list: Vec<(String, String)>| -> Vec<String> {
+            list.into_iter().map(|(title, _)| title).collect()
+        };
+        assert_eq!(
+            titles(problems(&cfg, &db)?),
+            ["eru can't find \"Biology 1\" in Google Drive"]
+        );
+        db.keep_gone_folders(&[])?;
+        assert!(problems(&cfg, &db)?.is_empty());
+        Ok(())
+    }
 
     /// Merging two changes once dropped the line that makes a button work.
     #[test]
