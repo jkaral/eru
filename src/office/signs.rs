@@ -1,0 +1,144 @@
+//! Signs that Office keeps in its own way. Typing "-->" gives an arrow that is really the letter
+//! "à" in the font Wingdings, a Greek letter can be an "a" in the font Symbol, and only its style
+//! makes the 23 in 10²³ small.
+
+use roxmltree::Node;
+
+use super::{child, named, value};
+
+/// The text of a run, the way it looks.
+pub fn text(node: Node) -> String {
+    let text = node.text().unwrap_or_default();
+    let run = node.parent().filter(|p| named(p, "r"));
+    let Some(style) = run.and_then(|r| child(r, "rPr")) else {
+        return text.to_string();
+    };
+    let text = match font(style) {
+        Some((font, only_signs)) => in_font(text, font, only_signs),
+        None => text.to_string(),
+    };
+    let power = is_raised(style) && is_power(&text) && !run.is_some_and(follows_raised);
+    if power { format!("^{text}") } else { text }
+}
+
+/// Does this mean something else when it stands above the line? "1st" and "2e" read well without a
+/// sign for it, "x^n" doesn't.
+pub fn is_power(raised: &str) -> bool {
+    raised.starts_with(|c: char| c.is_ascii_digit() || "+-−–".contains(c))
+        || ["n", "m", "k", "i", "j", "x", "t"].contains(&raised)
+}
+
+/// Word's "Insert symbol", as in `<w:sym w:font="Symbol" w:char="F061"/>`.
+pub fn symbol(node: Node) -> Option<char> {
+    let code = u32::from_str_radix(value(node, "char")?, 16).ok()?;
+    let c = char::from_u32(code)?;
+    match sign(c, value(node, "font")?) {
+        Some(sign) => Some(sign),
+        // Other fonts have ordinary letters there.
+        None => Some(c).filter(|c| !is_private(*c)),
+    }
+}
+
+/// The font of a run if it has signs in place of letters. PowerPoint also names it for the words
+/// that were typed behind the sign, so there it counts only for signs that stand alone.
+fn font<'a>(style: Node<'a, '_>) -> Option<(&'a str, bool)> {
+    let known = |f: &&str| matches!(*f, "Symbol" | "Wingdings");
+    if let Some(font) = child(style, "sym").and_then(|s| value(s, "typeface")) {
+        return Some((font, true)).filter(|(f, _)| known(f));
+    }
+    let word = child(style, "rFonts").and_then(|f| value(f, "ascii"));
+    let slide = || child(style, "latin").and_then(|f| value(f, "typeface"));
+    word.or_else(slide).filter(known).map(|f| (f, false))
+}
+
+fn in_font(text: &str, font: &str, only_signs: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    let mut before = ' ';
+    while let Some(c) = rest.next() {
+        let alone = !before.is_alphanumeric() && !rest.peek().is_some_and(|c| c.is_alphanumeric());
+        let is_sign = is_private(c) || !only_signs || (!c.is_ascii() && alone);
+        out.push(sign(c, font).filter(|_| is_sign).unwrap_or(c));
+        before = c;
+    }
+    out
+}
+
+/// Where Office puts the letters of such a font.
+fn is_private(c: char) -> bool {
+    ('\u{f000}'..='\u{f0ff}').contains(&c)
+}
+
+/// What a letter looks like in one of these fonts.
+fn sign(c: char, font: &str) -> Option<char> {
+    let code = match c as u32 {
+        n @ 0xf000..=0xf0ff => n - 0xf000,
+        n if n < 0x100 => n,
+        _ => return None,
+    };
+    let at = |signs: &str, from: u32| signs.chars().nth((code - from) as usize);
+    match (font, code) {
+        ("Symbol", 0x20..=0x7e) => at(
+            " !∀#∃%&∍()*+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_\u{203e}αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼",
+            0x20,
+        ),
+        ("Symbol", 0xa1..=0xbe) => at("ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯", 0xa1),
+        ("Symbol", 0xc0..=0xd9) => at("ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧", 0xc0),
+        ("Symbol", 0xda..=0xe5) => at("∨⇔⇐⇑⇒⇓◊〈®©™∑", 0xda),
+        ("Symbol", 0xf1) => Some('〉'),
+        ("Symbol", 0xf2) => Some('∫'),
+        ("Wingdings", 0x4a) => Some('☺'),
+        ("Wingdings", 0x4c) => Some('☹'),
+        ("Wingdings", 0xdf | 0xe7) => Some('←'),
+        ("Wingdings", 0xe0 | 0xe8) => Some('→'),
+        ("Wingdings", 0xe1 | 0xe9) => Some('↑'),
+        ("Wingdings", 0xe2 | 0xea) => Some('↓'),
+        ("Wingdings", 0xef) => Some('⇐'),
+        ("Wingdings", 0xf0) => Some('⇒'),
+        ("Wingdings", 0xf3) => Some('⇔'),
+        ("Wingdings", 0xfb) => Some('✗'),
+        ("Wingdings", 0xfc) => Some('✓'),
+        _ => None,
+    }
+}
+
+fn is_raised(style: Node) -> bool {
+    let word = child(style, "vertAlign").and_then(|v| value(v, "val")) == Some("superscript");
+    let slide = value(style, "baseline").is_some_and(|b| b.parse().is_ok_and(|b: i32| b > 0));
+    // Some programs move the text up instead, by half points.
+    let moved = child(style, "position").and_then(|p| value(p, "val")?.parse().ok());
+    word || slide || moved.is_some_and(|up: i32| up > 3)
+}
+
+/// Does this run go on with the small text of the one before?
+fn follows_raised(run: Node) -> bool {
+    run.prev_sibling_element()
+        .filter(|before| named(before, "r"))
+        .and_then(|before| child(before, "rPr"))
+        .is_some_and(is_raised)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_look_the_way_they_do_in_their_font() {
+        for (letter, font, looks) in [
+            ('a', "Symbol", Some('α')),
+            ('\u{f06d}', "Symbol", Some('μ')),
+            ('D', "Symbol", Some('Δ')),
+            ('\u{f0ae}', "Symbol", Some('→')),
+            ('\u{f0b3}', "Symbol", Some('≥')),
+            ('\u{f0b9}', "Symbol", Some('≠')),
+            ('\u{f0ce}', "Symbol", Some('∈')),
+            ('\u{f0d6}', "Symbol", Some('√')),
+            ('\u{f0de}', "Symbol", Some('⇒')),
+            ('\u{f0e5}', "Symbol", Some('∑')),
+            ('à', "Wingdings", Some('→')),
+            ('x', "Arial", None),
+        ] {
+            assert_eq!(sign(letter, font), looks, "{letter:?} in {font}");
+        }
+    }
+}

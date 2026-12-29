@@ -100,7 +100,7 @@ commits, issues or pull requests: say what a student would notice and how it was
 ## Website (site/)
 
 - Plain HTML, CSS and JS, no build step, nothing loaded from other sites. To preview: `python3 -m http.server -d site`.
-- The look is blue blocks (see `DESIGN.md`). `site/blocks.js` turns a small picture into blocks that stand up, one pixel for each: `Blocks.field` for the big grounds (WebGL, ripples under
+- The look is blue blocks (see `DESIGN.md`). `site/blocks.js` turns a small picture into blocks that stand up, one pixel for each: `Blocks.field` for the big grounds (WebGL, blocks pop up around
   the cursor, draws only while something moves; with `wave` it keeps moving while it is on the screen), `Blocks.piece` for small ones that lie still, `Blocks.logo` for the moving "e" at the top. eru's window uses the same file. Words, pictures and examples are eru's own.
   No invented reviews or users. `site/img/logos/` holds the real logos of apps eru works with, unchanged. Talk about AI agents in general, not one brand.
 - The brain at the top (`Blocks.brain`) stands where `.brain` keeps a place for it. It is the only picture whose blocks have colours of their own. Without WebGL or JavaScript the ground is plain blue.

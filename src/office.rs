@@ -3,6 +3,8 @@
 //! handwriting reader (`pictures.rs`). The others are left out, with a sign where they were.
 
 mod pictures;
+mod signs;
+pub use signs::is_power;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -276,7 +278,14 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     };
     let links = file.links(main)?;
     let (mut sheets, places) = pictures::in_document(file, &doc, &links);
-    let mut text = Writer { styles, places }.text_of(doc.root_element());
+    let notes = doc.descendants().filter_map(note).collect();
+    let writer = Writer {
+        styles,
+        places,
+        notes,
+    };
+    let mut text = writer.text_of(doc.root_element());
+    text += &footnotes(file, &writer.notes)?;
     for line in file.diagrams(&links)? {
         text += &format!("\n{line}");
     }
@@ -285,6 +294,32 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     // The text itself has nothing drawn.
     sheets.insert(0, Sheet::empty());
     Ok((texts, sheets))
+}
+
+/// The footnotes and endnotes, behind the text.
+fn footnotes(file: &mut Parts, notes: &[(&str, String)]) -> Result<String> {
+    let mut said = vec![String::new(); notes.len()];
+    for list in ["footnote", "endnote"] {
+        let part = format!("word/{list}s.xml");
+        if !notes.iter().any(|n| n.0 == list) || !file.has(&part) {
+            continue;
+        }
+        let xml = file.read(&part)?;
+        let doc = Document::parse(&xml)?;
+        for node in doc.descendants().filter(|n| named(n, list)) {
+            let id = value(node, "id").unwrap_or_default();
+            if let Some(n) = notes.iter().position(|n| n.0 == list && n.1 == id) {
+                said[n] = one_line(&Writer::default().text_of(node));
+            }
+        }
+    }
+    let lines = (1..).zip(&said).filter(|(_, words)| !words.is_empty());
+    let lines: String = lines.map(|(n, words)| format!("\n[{n}] {words}")).collect();
+    Ok(if lines.is_empty() {
+        lines
+    } else {
+        format!("\n\nFootnotes:{lines}")
+    })
 }
 
 fn slides(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
@@ -455,6 +490,18 @@ struct Writer {
     styles: HashMap<String, Style>,
     /// The pictures and pen strokes that are on a sheet behind the text, counted from 0.
     places: HashMap<NodeId, usize>,
+    /// The footnotes in the order of the text: which list they are in, and their id there.
+    notes: Vec<(&'static str, String)>,
+}
+
+/// The footnote or endnote that a sign in the text stands for.
+fn note(node: Node) -> Option<(&'static str, String)> {
+    let list = match node.tag_name().name() {
+        "footnoteReference" => "footnote",
+        "endnoteReference" => "endnote",
+        _ => return None,
+    };
+    Some((list, value(node, "id")?.to_string()))
 }
 
 impl Writer {
@@ -489,7 +536,13 @@ impl Writer {
             }
             "tbl" => self.table(node, depth, out),
             "t" if node.first_element_child().is_none() => {
-                out.push_str(node.text().unwrap_or_default());
+                out.push_str(&signs::text(node));
+            }
+            "sym" => out.extend(signs::symbol(node)),
+            "footnoteReference" | "endnoteReference" => {
+                if let Some(n) = note(node).and_then(|n| self.notes.iter().position(|o| *o == n)) {
+                    *out += &format!("[{}]", n + 1);
+                }
             }
             "tab" => out.push(' '),
             "br" | "cr" => out.push('\n'),
@@ -856,6 +909,76 @@ pub mod tests {
                 ""
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn arrows_greek_letters_powers_and_footnotes_stay() -> Result<()> {
+        let run =
+            |style: &str, text: &str| format!("<w:r><w:rPr>{style}</w:rPr><w:t>{text}</w:t></w:r>");
+        let raised = r#"<w:vertAlign w:val="superscript"/>"#;
+        let greek = r#"<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>"#;
+        let body = [
+            "<w:p>".to_string(),
+            run("", "Heat "),
+            r#"<w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>"#.into(),
+            run("", " more "),
+            run(greek, "DG"),
+            r#"<w:r><w:footnoteReference w:id="2"/></w:r></w:p><w:p>"#.into(),
+            run("", "6.02 × 10"),
+            run(raised, "2") + &run(raised, "3"),
+            run("", " Ca"),
+            run(raised, "2+"),
+            run("", " on the 1"),
+            run(raised, "st"),
+            run("", " day, H"),
+            run(r#"<w:vertAlign w:val="subscript"/>"#, "2"),
+            run("", "O, x"),
+            run(r#"<w:position w:val="8"/>"#, "n"),
+            r#"<w:r><w:endnoteReference w:id="2"/></w:r></w:p>"#.into(),
+        ];
+        let notes = |list: &str, text: &str| {
+            format!(
+                r#"<w:{list}s xmlns:w="w"><w:{list} w:id="0"><w:p/></w:{list}><w:{list} w:id="2"><w:p><w:r><w:{list}Ref/></w:r>{}</w:p></w:{list}></w:{list}s>"#,
+                run("", text)
+            )
+        };
+        let pages = read(
+            "Energy.docx",
+            &[
+                word(&body.concat()),
+                ("word/footnotes.xml", notes("footnote", " At 298 K")),
+                ("word/endnotes.xml", notes("endnote", "Atkins, p. 12")),
+            ],
+        )?;
+        assert_eq!(
+            pages,
+            [
+                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n[2]\n\n\
+              Footnotes:\n[1] At 298 K\n[2] Atkins, p. 12"
+            ]
+        );
+
+        let arrow = r#"<a:sym typeface="Wingdings"/>"#;
+        let slide = shape(
+            "body",
+            &format!(
+                r#"<a:p><a:r><a:t>Glucose </a:t></a:r><a:r><a:rPr>{arrow}</a:rPr><a:t>à 2 pyruvate, déjà vu</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>-1</a:t></a:r></a:p>"#
+            ),
+        );
+        let main = r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        let pages = read(
+            "Glycolysis.pptx",
+            &[
+                ("ppt/presentation.xml", main.to_string()),
+                (
+                    "ppt/_rels/presentation.xml.rels",
+                    links(&[("rId1", "slide", "slides/slide1.xml")]),
+                ),
+                ("ppt/slides/slide1.xml", sheet(&slide)),
+            ],
+        )?;
+        assert_eq!(pages, ["Glucose → 2 pyruvate, déjà vu^-1"]);
         Ok(())
     }
 

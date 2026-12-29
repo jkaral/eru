@@ -1,19 +1,22 @@
 //! Practising in eru's own window: a page from the student's notes with its writing covered. They
-//! say what they remember, uncover it, and say how it went. That is saved like the scores AI apps
+//! say what they remember, uncover it, and say how it went. A long typed note is asked about in parts. That is saved like the scores AI apps
 //! give, so it decides what comes back sooner. AI apps can leave questions here, which are asked
 //! without them later.
 
-use std::collections::HashMap;
+mod parts;
+
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{Db, Recall};
+use crate::db::{Db, PageText, Recall};
 use crate::ingest::is_flagged;
 use crate::office;
 use crate::review::{SHAKY, SOLID};
 use crate::typed::without_properties;
+use parts::Part;
 
 /// How many pages one round has. Short enough to finish.
 const ROUND: usize = 5;
@@ -97,9 +100,10 @@ pub fn test(db: &Db, notebooks: &[String]) -> Result<Vec<Card>> {
     Ok(cards.map(|(_, (.., card))| card).collect())
 }
 
-/// Every page of a notebook that can be practised, with how soon it should be: first what the student marked or was shaky on, then what they
-/// never practised, then what they practised longest ago. A page with questions is asked about with
-/// one of them.
+/// Everything in a notebook that can be practised, with how soon it should be: first what the
+/// student marked or was shaky on, then what they never practised, then what they practised longest
+/// ago. A page with questions is asked about with one of them. A long typed note is asked about
+/// part by part, and with each of its questions.
 fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut by_topic: HashMap<(i64, String), (DateTime<Utc>, i64)> = HashMap::new();
     for r in db.recalls()? {
@@ -119,58 +123,124 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         None => 1,
         Some(_) => 2,
     };
+    let seen_of = |page: i64, topic: &str| by_topic.get(&(page, topic.to_lowercase()));
     let mut questions: HashMap<i64, Vec<Question>> = HashMap::new();
     for q in db.questions(notebook)? {
         questions.entry(q.page).or_default().push(q);
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
-    pages.retain(|p| {
-        questions.contains_key(&p.page)
-            || p.text.chars().filter(|c| c.is_alphanumeric()).count() >= ALMOST_EMPTY
-    });
+    pages.retain(|p| questions.contains_key(&p.page) || letters(&p.text) >= ALMOST_EMPTY);
     pages.dedup_by_key(|p| p.page);
-    let headings: Vec<String> = pages.iter().map(|p| heading(&p.text)).collect();
-    let mut cards = vec![];
-    for (p, name) in pages.into_iter().zip(&headings) {
-        let marked = is_flagged(&p.text);
-        let same = headings.iter().filter(|h| *h == name).count() > 1;
-        let topic = match name.as_str() {
-            "" => format!("Page {}", p.page),
-            name if same => format!("{name}, page {}", p.page),
-            name => name.to_string(),
+    // The parts of each page. Most have one: the whole page.
+    let mut split: Vec<(PageText, Vec<Part>)> = vec![];
+    for p in pages {
+        // Handwriting has its picture, and that shows the whole page.
+        let mut parts = if p.image_path.is_some() {
+            vec![]
+        } else {
+            parts::parts(&p.text)
         };
-        let seen_of = |q: &Question| by_topic.get(&(p.page, short(&q.question).to_lowercase()));
-        // The question whose turn it is.
-        let question = questions.remove(&p.page).and_then(|all| {
-            all.into_iter().min_by_key(|q| {
-                let seen = seen_of(q);
+        if parts.is_empty() {
+            parts.push(Part {
+                name: heading(&p.text),
+                marked: is_flagged(&p.text),
+                text: String::new(),
+            });
+        }
+        split.push((p, parts));
+    }
+    let mut named: HashMap<String, usize> = HashMap::new();
+    for part in split.iter().flat_map(|(_, parts)| parts) {
+        *named.entry(part.name.clone()).or_default() += 1;
+    }
+    let mut cards = vec![];
+    for (p, parts) in split {
+        let mut asked = questions.remove(&p.page).unwrap_or_default();
+        let mut add = |seen: Option<&(DateTime<Utc>, i64)>, marked: bool, card: Card| {
+            cards.push((order(seen, marked), seen.map(|s| s.0), card));
+        };
+        let card = |heading: String, topic: String, text: String, question| Card {
+            notebook: notebook.into(),
+            page: p.page,
+            heading,
+            topic,
+            text,
+            image: p.image_path.clone(),
+            question,
+        };
+        let whole = parts.len() == 1;
+        // The picture of a slide has only what isn't in its text.
+        let text = if p.image_path.is_some() && !office::has_pictures(&p.text) {
+            ""
+        } else {
+            p.text.as_str()
+        };
+        if whole {
+            // The question whose turn it is.
+            asked.sort_by_key(|q| {
+                let seen = seen_of(p.page, &short(&q.question));
                 (order(seen, false), seen.map(|s| s.0), q.id)
-            })
-        });
-        let seen = question.as_ref().map_or(by_page.get(&p.page), seen_of);
-        cards.push((
-            order(seen, marked),
-            seen.map(|s| s.0),
-            Card {
-                notebook: notebook.into(),
-                page: p.page,
-                heading: question
-                    .as_ref()
-                    .map_or(name.clone(), |q| q.question.clone()),
-                topic: question.as_ref().map_or(topic, |q| short(&q.question)),
-                // The picture of a slide has only what isn't in its text.
-                text: if p.image_path.is_some() && !office::has_pictures(&p.text) {
-                    String::new()
-                } else {
-                    p.text
-                },
-                image: p.image_path,
-                question,
-            },
-        ));
+            });
+            asked.truncate(1);
+        }
+        let has_question = !asked.is_empty();
+        for q in asked {
+            let topic = short(&q.question);
+            let text = match closest(&parts, &q) {
+                Some(part) if !whole => format!("{}\n\n{}", part.name, part.text),
+                _ => text.to_string(),
+            };
+            let seen = seen_of(p.page, &topic);
+            let marked = whole && parts[0].marked;
+            add(seen, marked, card(q.question.clone(), topic, text, Some(q)));
+        }
+        if whole && has_question {
+            continue;
+        }
+        let mut before: HashMap<&str, usize> = HashMap::new();
+        for part in &parts {
+            let turn = before.entry(&part.name).or_default();
+            *turn += 1;
+            let topic = match part.name.as_str() {
+                "" => format!("Page {}", p.page),
+                name if *turn > 1 => format!("{name}, page {}, part {turn}", p.page),
+                name if named[name] > 1 => format!("{name}, page {}", p.page),
+                name => name.to_string(),
+            };
+            let (seen, text) = if whole {
+                (by_page.get(&p.page), text)
+            } else {
+                (seen_of(p.page, &topic), part.text.as_str())
+            };
+            let card = card(part.name.clone(), topic, text.to_string(), None);
+            add(seen, part.marked, card);
+        }
     }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
     Ok(cards)
+}
+
+/// The part of a note a question is about: the one that shares most words with it and its answer.
+fn closest<'a>(parts: &'a [Part], q: &Question) -> Option<&'a Part> {
+    let words = |text: &str| -> HashSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() > 3)
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let wanted = words(&format!("{} {}", q.question, q.answer));
+    let shared = |p: &Part| {
+        let has = words(&format!("{} {}", p.name, p.text));
+        wanted.intersection(&has).count()
+    };
+    // The first one wins when several share as many.
+    let best = parts.iter().rev().max_by_key(|p| shared(p))?;
+    (shared(best) > 0).then_some(best)
+}
+
+/// How many letters and digits a text has.
+fn letters(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
 /// How soon a page should be practised, when it last was, and the page.
@@ -233,12 +303,18 @@ impl Db {
 
     /// A page is scored under its first line, which changes when its handwriting is read better or
     /// the student rewrites it. Its earlier scores move along, or they would stay shaky forever.
+    /// The other parts of a long note keep theirs.
     fn rename_page_scores(&self, notebook: &str, page: i64, topic: &str) -> Result<()> {
         let asked: Vec<String> = self
             .questions(notebook)?
             .iter()
             .filter(|q| q.page == page)
             .map(|q| short(&q.question).to_lowercase())
+            .collect();
+        let now: HashSet<String> = deck(self, notebook)?
+            .into_iter()
+            .filter(|(.., card)| card.page == page)
+            .map(|(.., card)| card.topic.to_lowercase())
             .collect();
         if asked.contains(&topic.to_lowercase()) {
             return Ok(());
@@ -249,7 +325,10 @@ impl Db {
         let before: Vec<String> = stmt
             .query_map(rusqlite::params![notebook, page], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        for old in before.iter().filter(|t| !asked.contains(&t.to_lowercase())) {
+        for old in before.iter().filter(|t| {
+            let t = t.to_lowercase();
+            !asked.contains(&t) && !now.contains(&t)
+        }) {
             self.conn.execute(
                 "UPDATE recalls SET topic = ?4
                  WHERE app = 'eru' AND notebook = ?1 AND page = ?2 AND topic = ?3",
@@ -290,13 +369,74 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
     })
 }
 
-/// The first line that says something, without Markdown and LaTeX around it.
+/// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
     let line = without_properties(text)
         .lines()
         .map(plain_line)
+        .map(|line| plain(&line))
+        .map(|line| marks_off(&line))
+        .map(|l| {
+            l.trim_matches(|c: char| c.is_whitespace() || "#*_$>-•=".contains(c))
+                .to_string()
+        })
         .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3)
         .unwrap_or_default();
+    cut(&line)
+}
+
+/// A line of a note as it reads: "**[[Krebs cycle|The cycle]]**" is "The cycle".
+fn plain(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(['[', '!', '<', '*', '`']) {
+        out += &rest[..at];
+        rest = &rest[at..];
+        // Pictures have a name, but it's not what the student wrote.
+        let picture = rest.starts_with("![");
+        let link = if picture { &rest[1..] } else { rest };
+        if let Some((name, after)) = wiki_link(link).or_else(|| web_link(link)) {
+            out += if picture { "" } else { name };
+            rest = after;
+        } else if let Some(after) = tag(rest) {
+            rest = after;
+        } else if let Some(after) = ["**", "`"].iter().find_map(|m| rest.strip_prefix(m)) {
+            rest = after;
+        } else {
+            out += &rest[..1];
+            rest = &rest[1..];
+        }
+    }
+    out + rest
+}
+
+/// "[[note|name]]" or "[[note]]", and what comes behind it.
+fn wiki_link(text: &str) -> Option<(&str, &str)> {
+    let (link, after) = text.strip_prefix("[[")?.split_once("]]")?;
+    Some((link.rsplit_once('|').map_or(link, |(_, name)| name), after))
+}
+
+/// "[name](https://…)". In maths, "f[x](y)" isn't one.
+fn web_link(text: &str) -> Option<(&str, &str)> {
+    let (name, after) = text.strip_prefix('[')?.split_once("](")?;
+    let (to, after) = after.split_once(')')?;
+    (to.contains(['.', '/', '#']) && !name.contains('[')).then_some((name, after))
+}
+
+/// What comes behind an HTML tag. "a < b" has none.
+fn tag(text: &str) -> Option<&str> {
+    const TAGS: [&str; 14] = [
+        "b", "i", "u", "em", "strong", "mark", "span", "font", "br", "p", "div", "img", "details",
+        "summary",
+    ];
+    let (inside, after) = text.strip_prefix('<')?.split_once('>')?;
+    let name = inside.trim_start_matches('/');
+    let name = name.split([' ', '/']).next()?;
+    TAGS.contains(&name).then_some(after)
+}
+
+/// A name no longer than a heading can be.
+fn cut(line: &str) -> String {
     let mut short: String = line.chars().take(LONGEST_HEADING).collect();
     if short.len() < line.len() {
         // Not in the middle of a word.
@@ -308,7 +448,7 @@ fn heading(text: &str) -> String {
     short
 }
 
-/// One line of a note, with pictures, links and marks taken off. Empty when the line is only a picture.
+/// Remove list markers and skip lines that are only pictures.
 fn plain_line(line: &str) -> String {
     let mut s = line.trim().to_string();
     loop {
@@ -348,9 +488,7 @@ fn plain_line(line: &str) -> String {
     if picture_line(s.trim()) {
         return String::new();
     }
-    s = marks_off(&s);
-    s.trim_matches(|c: char| c.is_whitespace() || "#*_$>-•=".contains(c))
-        .to_string()
+    s.trim().to_string()
 }
 
 /// A line that is only an embedded picture, not a sentence that mentions one.
@@ -401,7 +539,7 @@ fn marks_off(line: &str) -> String {
                 && let Some(close) = chars[open + 1..].iter().position(|c| *c == ')')
             {
                 let url: String = chars[open + 1..open + 1 + close].iter().collect();
-                if !text.contains('[') && !url.contains('(') {
+                if !text.contains('[') && !url.contains('(') && url.contains(['.', '/', '#']) {
                     out.push_str(&text);
                     i = open + 1 + close + 1;
                     continue;
@@ -564,6 +702,76 @@ mod tests {
         Ok(())
     }
 
+    const LECTURE: &str = "# Cell biology\nWhat every cell has, and what only plants have.\n\
+        ## Membranes\nTwo layers of lipids keep the water out.\n\
+        ## Mitochondria\nThey make most of the ATP a cell uses.\n\
+        ## Ribosomes ??\nThey build proteins from mRNA.\n";
+
+    #[test]
+    fn a_long_note_is_asked_about_in_parts() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, 1, LECTURE, 9)?;
+        let asked = || -> Vec<String> {
+            let cards = round(&db, "Bio").unwrap().into_iter();
+            cards.map(|c| c.heading).collect()
+        };
+        let all = ["Ribosomes ??", "Cell biology", "Membranes", "Mitochondria"];
+        assert_eq!(asked(), all);
+        let first = &round(&db, "Bio")?[0];
+        assert_eq!(first.text, "They build proteins from mRNA.");
+
+        // Each part has its own score, and comes back by it.
+        save(&db, "Bio", 1, "Ribosomes ??", Answer::Knew)?;
+        save(&db, "Bio", 1, "Membranes", Answer::Not)?;
+        let next = ["Membranes", "Cell biology", "Mitochondria", "Ribosomes ??"];
+        assert_eq!(asked(), next);
+
+        // A part with a new name takes the score of the old one along. The others keep theirs.
+        add(&db, 1, &LECTURE.replace("Membranes", "The membrane"), 1)?;
+        save(&db, "Bio", 1, "The membrane", Answer::Knew)?;
+        let topics: Vec<_> = db.recalls()?.into_iter().map(|r| r.topic).collect();
+        assert_eq!(topics, ["Ribosomes ??", "The membrane", "The membrane"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_note_asks_all_its_questions_and_shows_the_part_they_are_about() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, 1, LECTURE, 9)?;
+        for (q, a) in [
+            ("Where is most ATP made?", "In the mitochondria"),
+            ("What are membranes made of?", "Lipids, in two layers"),
+        ] {
+            db.save_question("Bio", 1, q, a)?.unwrap();
+        }
+        let cards = round(&db, "Bio")?;
+        let shown: Vec<_> = cards.iter().map(|c| (&*c.heading, &*c.text)).collect();
+        assert_eq!(shown[0], ("Ribosomes ??", "They build proteins from mRNA."));
+        let atp = "Mitochondria\n\nThey make most of the ATP a cell uses.";
+        assert_eq!(shown[1], ("Where is most ATP made?", atp));
+        assert_eq!(shown[2].0, "What are membranes made of?");
+        assert!(shown[2].1.starts_with("Membranes\n\nTwo layers"));
+        Ok(())
+    }
+
+    #[test]
+    fn parts_with_the_same_name_have_their_own_scores() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let summary = "# Summary\nWater moves through it\n# Summary\nSalt does not move";
+        add(&db, 1, summary, 9)?;
+        add(&db, 2, "# Summary\nEverything about living cells", 9)?;
+        let topics: Vec<_> = round(&db, "Bio")?.into_iter().map(|c| c.topic).collect();
+        assert_eq!(
+            topics,
+            [
+                "Summary, page 1",
+                "Summary, page 1, part 2",
+                "Summary, page 2"
+            ]
+        );
+        Ok(())
+    }
+
     #[test]
     fn asks_about_the_note_and_not_its_properties() {
         let note = "---\ntags: [history, exam]\naliases: [Versailles]\n---\n# Treaty of Versailles";
@@ -647,6 +855,26 @@ mod tests {
     fn the_heading_is_the_first_line_that_says_something() {
         assert_eq!(heading("12\n\n## **Cell division**\nmore"), "Cell division");
         assert_eq!(heading("$$\n= 3\n$$"), "");
+        for (line, says) in [
+            (
+                "## [[Krebs cycle|Citric acid cycle]] ??",
+                "Citric acid cycle ??",
+            ),
+            ("- **ATP** from [[Glycolysis]]", "ATP from Glycolysis"),
+            ("[Lecture 4](https://uni.edu/bio)", "Lecture 4"),
+            ("![[cell.png]]\nThe cell", "The cell"),
+            ("![A cell](cell.png)\nThe cell", "The cell"),
+            (
+                "<details>\n<summary><b>Parsing</b> it</summary>",
+                "Parsing it",
+            ),
+            (
+                "When a < b and f[x](y) > c, 5! is [big]",
+                "When a < b and f[x](y) > c, 5! is [big]",
+            ),
+        ] {
+            assert_eq!(heading(line), says, "{line}");
+        }
         let long = heading(&"mitosis ".repeat(20));
         assert!(long.ends_with("mitosis…") && long.chars().count() <= LONGEST_HEADING + 1);
     }

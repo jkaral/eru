@@ -42,6 +42,26 @@ backend = "none"
 
 const drawn = (page, view) => page.waitForFunction((v) => document.querySelector('#' + v)?.innerText.trim().length > 20, view);
 
+// Notes from Obsidian are shown the way they read, without the signs of Markdown.
+async function tidied(browser) {
+  const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n' }, true);
+  const page = await open(browser, home, 'tidied', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.reload();
+  const hit = page.locator('#search .hit p');
+  for (const [words, text, mark] of [['membranes', 'Membranes The lipid bilayer keeps ions out, see osmosis. Exam Know the sodium pump ??', 'Membranes'], ['bio', 'tags: [bio] Membranes The lipid', 'bio']]) {
+    await page.locator('#q').fill('');
+    await page.locator('#q').fill(words);
+    await page.locator('#search mark', { hasText: mark }).first().waitFor({ timeout: 5000 }).catch(() => {});
+    const seen = (await hit.innerText()).replace(/\s+/g, ' '), marks = await page.locator('#search mark').allInnerTexts();
+    if (!seen.startsWith(text)) problem(`search for “${words}” shows “${seen}”`);
+    if (marks.join() !== mark) problem(`search for “${words}” marks “${marks}”`);
+  }
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#review .weak', { hasText: 'Know the sodium pump ??' }).waitFor({ timeout: 5000 }).catch(() => problem("a weak spot isn't shown the way it reads"));
+}
+
 async function firstRun(browser) {
   const home = await run({}, false), page = await open(browser, home, 'first run', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
@@ -167,10 +187,10 @@ async function correcting(browser) {
 
 // Practising: the page stays covered until it is asked for, and how it went is saved.
 async function practising(browser) {
-  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n' }, true);
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
   const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`practising: it never said “${words}”`));
@@ -178,6 +198,16 @@ async function practising(browser) {
   await begin('BIO 110/Empty');
   await says('Nothing to practise yet');
   await page.locator('#enough').click();
+  await begin('BIO 110/Hebrew');
+  await page.locator('#look').click();
+  // Hebrew starts on the right, and a line in English on the left.
+  const starts = await page.evaluate(() => {
+    const box = document.querySelector('#round .typed'), text = box.firstChild, all = box.getBoundingClientRect(), pad = parseFloat(getComputedStyle(box).paddingLeft);
+    const at = (words) => { const r = document.createRange(), i = text.data.indexOf(words); r.setStart(text, i); r.setEnd(text, i + words.length); return r.getBoundingClientRect(); };
+    return Math.abs(at('התא הוא').right - all.right + pad) < 20 && Math.abs(at('The cell').left - all.left - pad) < 3;
+  });
+  if (!starts) problem('practising: Hebrew and English start on the wrong side');
+  await page.locator('#practise [aria-label=Close]').click();
   await begin('BIO 110/Cells');
   await says('What do you remember');
   if ((await page.locator('#round').innerText()).includes('ATP')) problem('practising: the answer shows before it is asked for');
@@ -284,7 +314,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

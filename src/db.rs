@@ -6,8 +6,8 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::ingest::{is_flagged, settle};
-use crate::{history, practise, typed};
+use crate::ingest::{is_flagged, settle, unless_it_panics};
+use crate::{history, pdftext, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -466,20 +466,25 @@ impl Db {
         let hash = page_hash(p.text, p.fingerprint, p.handwritten);
         let now = at.to_rfc3339();
         // Versions before 0.5 made pictures of typed pages too, which is part of their hash.
-        let existing: Option<(i64, String, bool, String)> = self
+        let existing: Option<(i64, String, Option<String>, String)> = self
             .conn
             .query_row(
-                "SELECT id, hash, NOT handwritten AND text = ?3, last_changed FROM pages
+                "SELECT id, hash, CASE WHEN NOT handwritten THEN text END, last_changed FROM pages
                  WHERE source_path = ?1 AND page = ?2",
-                params![p.source_path, p.page, p.text],
+                params![p.source_path, p.page],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
 
+        // Nobody studied when eru got better at reading a PDF.
+        let pdf = p.source_path.to_lowercase().ends_with(".pdf");
+        let same_typed = |text: &Option<String>| {
+            let same = |t: &String| t == p.text || (pdf && pdftext::same_words(t, p.text));
+            !p.handwritten && text.as_ref().is_some_and(same)
+        };
+
         let id = match existing {
-            Some((id, old, same_typed, _))
-                if old == hash || old == with_text || (same_typed && !p.handwritten) =>
-            {
+            Some((id, old, typed, _)) if old == hash || old == with_text || same_typed(&typed) => {
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4, handwritten=?5
                      WHERE id=?6 AND (text != ?1 OR hash != ?2 OR image_path IS NOT ?3
@@ -561,6 +566,71 @@ impl Db {
                 "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3",
                 params![text, page_hash(&text, "", false), id],
             )?;
+        }
+        self.keep(DONE, Some("yes"))
+    }
+
+    /// Versions before 0.9 kept the text of PDFs as it was printed. Repair the PDFs that are here
+    /// already, once. Nobody edited them, so it isn't noted as studying. They also skipped pages
+    /// that have next to no text although something is printed there, so those files are looked at
+    /// again. Arabic and Hebrew were backwards, and only the file tells how they go.
+    pub fn repair_pdf_text(&self) -> Result<()> {
+        const DONE: &str = "pdf_text_repaired_3";
+        // Pages with less have a picture already, because eru reads those.
+        const LITTLE: usize = 20;
+        if self.kept(DONE)?.is_some() {
+            return Ok(());
+        }
+        let sources: Vec<String> = self
+            .conn
+            .prepare("SELECT DISTINCT source_path FROM pages WHERE source_path LIKE '%.pdf'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for source in sources {
+            let pages: Vec<((i64, bool, usize), String)> = self
+                .conn
+                .prepare_cached(
+                    "SELECT id, image_path IS NULL, page, text FROM pages
+                     WHERE source_path = ?1 AND NOT handwritten",
+                )?
+                .query_map(params![source], |r| {
+                    let page = r.get::<_, i64>(2)? as usize;
+                    Ok(((r.get(0)?, r.get(1)?, page), r.get(3)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            let (ids, old): (Vec<(i64, bool, usize)>, Vec<String>) = pages.into_iter().unzip();
+            let mut new = old.clone();
+            pdftext::repair(&mut new);
+            if new.iter().any(|t| t.contains(pdftext::from_right)) {
+                // A file that isn't there now stays as it is until it changes.
+                let read = std::fs::read(&source).map_err(Into::into);
+                let read = read.and_then(|pdf| unless_it_panics(|| pdftext::pages(&pdf)));
+                for ((_, _, page), text) in ids.iter().zip(&mut new) {
+                    let turned = read.as_ref().ok().and_then(|all| all.get(page - 1));
+                    // Not a page that someone corrected, or that is different by now.
+                    if let Some(turned) = turned.filter(|t| pdftext::same_letters(t, text)) {
+                        *text = turned.trim().to_string();
+                    }
+                }
+            }
+            let lost = ids.iter().zip(&new).any(|((_, unseen, _), text)| {
+                *unseen && text.chars().filter(|c| c.is_alphanumeric()).count() < LITTLE
+            });
+            if lost {
+                self.conn
+                    .execute("DELETE FROM files WHERE source_path = ?1", [&source])?;
+            }
+            let tx = self.conn.unchecked_transaction()?;
+            for (((id, _, _), old), new) in
+                ids.iter().zip(&old).zip(&new).filter(|((_, a), b)| a != b)
+            {
+                // Unless another eru process stored something else since.
+                tx.execute(
+                    "UPDATE pages SET text = ?1, hash = ?2 WHERE id = ?3 AND text = ?4",
+                    params![new, page_hash(new, "", false), id, old],
+                )?;
+            }
+            tx.commit()?;
         }
         self.keep(DONE, Some("yes"))
     }
@@ -1490,6 +1560,31 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn old_pdf_text_is_repaired_once_and_is_not_studying() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("The deﬁnition of a graph", 1, false), Utc::now())?;
+        db.upsert_page(&page("Nothing to repair", 2, false), Utc::now())?;
+        assert_eq!(db.search("definition", None, 5)?.len(), 0);
+        db.repair_pdf_text()?;
+        assert_eq!(db.search("definition", None, 5)?.len(), 1);
+        // Reading the file again finds nothing new.
+        assert!(!db.upsert_page(&page("The definition of a graph", 1, false), Utc::now())?);
+        assert_eq!(db.study_times()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn reading_a_pdf_better_is_not_studying() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.upsert_page(&page("6.02 × 1023 per\nmole", 1, false), Utc::now())?;
+        let better = "6.02 × 10^23 per mole";
+        assert!(!db.upsert_page(&page(better, 1, false), Utc::now())?);
+        assert_eq!(db.read_pages("Algorithms", 1, 1)?[0].text, better);
+        assert!(db.upsert_page(&page("6.02 × 10^23 per mole!", 1, false), Utc::now())?);
+        Ok(())
     }
 
     #[test]

@@ -1,0 +1,290 @@
+//! PDFs store text the way it was printed. Many made with LaTeX have "fi" as one letter, put an
+//! accent next to its letter, and split words over two lines. Then nobody finds "definition",
+//! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
+
+mod layout;
+mod rtl;
+mod widths;
+
+use std::collections::HashSet;
+
+use unicode_normalization::UnicodeNormalization;
+
+use anyhow::{Result, bail};
+use lopdf::Document;
+
+use crate::ingest::unless_it_panics;
+pub use rtl::from_right;
+
+/// The text of every page of a PDF. A page that can't be read has none.
+pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
+    let mut doc = Document::load_mem(pdf)?;
+    if doc.is_encrypted() {
+        doc.decrypt("")?;
+    }
+    widths::repair(&mut doc);
+    let read = |n: u32| {
+        unless_it_panics(|| {
+            let mut page = layout::Text::new();
+            pdf_extract::output_doc_page(&doc, &mut page, n)?;
+            Ok(rtl::in_reading_order(&doc, n, page.out)?)
+        })
+    };
+    let numbers: Vec<u32> = doc.get_pages().into_keys().collect();
+    let texts: Vec<Result<String>> = numbers.into_iter().map(read).collect();
+    if !texts.iter().any(Result::is_ok) {
+        bail!("none of its pages have text that can be read");
+    }
+    let mut texts: Vec<String> = texts.into_iter().map(Result::unwrap_or_default).collect();
+    repair(&mut texts);
+    Ok(texts)
+}
+
+/// Put the text of the pages of one PDF back into ordinary words.
+pub fn repair(pages: &mut [String]) {
+    for page in pages.iter_mut() {
+        if page.contains(printed) {
+            *page = letters(page);
+        }
+    }
+    if !pages.iter().any(|p| p.contains("-\n")) {
+        return;
+    }
+    // Whether "in-" and "deed" are one word, the rest of the document says best.
+    let mut known = HashSet::new();
+    for page in pages.iter() {
+        known.extend(whole_lines(page).flat_map(words));
+    }
+    for page in pages {
+        if page.contains("-\n") {
+            *page = whole_words(page, &known);
+        }
+    }
+}
+
+/// Is this the same text, read better? Spaces, new lines and the signs for powers don't count.
+pub fn same_words(a: &str, b: &str) -> bool {
+    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_".contains(*c));
+    words(a).eq(words(b))
+}
+
+/// Do these have the same letters, in whatever order?
+pub fn same_letters(a: &str, b: &str) -> bool {
+    let sorted = |text: &str| {
+        let mut letters: Vec<char> = text.chars().filter(|c| c.is_alphanumeric()).collect();
+        letters.sort_unstable();
+        letters
+    };
+    sorted(a) == sorted(b)
+}
+
+/// Is most of what is printed on a page missing from its text? Then the PDF doesn't say which
+/// letters its signs are, and only a look at the page helps. `printed` counts the bytes of the
+/// signs: one or two for each.
+pub fn is_lost(text: &str, printed: usize) -> bool {
+    let known = |c: &char| !c.is_whitespace() && !unknown(*c);
+    text.chars().filter(known).count() * 8 < printed
+}
+
+/// Signs that a PDF doesn't give a letter for.
+fn unknown(c: char) -> bool {
+    matches!(c, '\u{fffd}' | '\u{e000}'..='\u{f8ff}') || c.is_control()
+}
+
+/// Letters that `letters` replaces.
+fn printed(c: char) -> bool {
+    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || shape(c) || empty(c) || mark(c).is_some()
+}
+
+/// Hebrew and Arabic letters the way they look at one place in a word.
+fn shape(c: char) -> bool {
+    matches!(c, '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+}
+
+/// Codes that show nothing. The database ends a text at the first one.
+fn empty(c: char) -> bool {
+    c.is_control() && !c.is_whitespace()
+}
+
+/// The accent that goes on top of a letter, for one that stands next to it.
+fn mark(c: char) -> Option<char> {
+    Some(match c {
+        '¨' => '\u{308}',
+        '´' => '\u{301}',
+        'ˆ' => '\u{302}',
+        '˜' => '\u{303}',
+        'ˇ' => '\u{30c}',
+        '˚' => '\u{30a}',
+        _ => return None,
+    })
+}
+
+fn letters(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) => out.extend(c.nfkc()),
+            // Marks where a word may be split. It isn't printed.
+            '\u{ad}' => {}
+            _ if empty(c) => {}
+            _ => {
+                // "it´s" has an apostrophe there.
+                let fits = |l: &&char| c != '´' || "aeiouyAEIOUY".contains(**l);
+                let whole = mark(c)
+                    .zip(rest.peek().filter(fits))
+                    .and_then(|(mark, letter)| unicode_normalization::char::compose(*letter, mark));
+                if whole.is_some() {
+                    rest.next();
+                }
+                out.push(whole.unwrap_or(c));
+            }
+        }
+    }
+    out
+}
+
+/// The text without the halves of split words, which would count as words.
+fn whole_lines(text: &str) -> impl Iterator<Item = &str> {
+    let letter = |c: char| c.is_alphabetic();
+    let splits = text.matches("-\n").count();
+    text.split("-\n").enumerate().map(move |(i, piece)| {
+        let piece = piece.trim_start_matches('\n');
+        let piece = if i > 0 {
+            piece.trim_start_matches(letter)
+        } else {
+            piece
+        };
+        if i < splits {
+            piece.trim_end_matches(letter)
+        } else {
+            piece
+        }
+    })
+}
+
+/// All words, in small letters. "mixed-mode" is one, and so are "mixed" and "mode".
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split(|c: char| !c.is_alphabetic() && c != '-')
+        .flat_map(|w| {
+            let parts = w.contains('-').then(|| w.split('-')).into_iter().flatten();
+            std::iter::once(w).chain(parts)
+        })
+        .filter(|w| !w.is_empty() && !w.ends_with('-'))
+        .map(str::to_lowercase)
+}
+
+/// Join the words that were split at the end of a line.
+fn whole_words(text: &str, known: &HashSet<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("-\n") {
+        let (before, after) = (&rest[..at], rest[at + 1..].trim_start_matches('\n'));
+        out += before;
+        let start = before.rfind(|c: char| !c.is_alphabetic());
+        let start = start.map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let end = after
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(after.len());
+        let (first, second) = (&before[start..], &after[..end]);
+        if one_word(first, second, known) {
+            out += second;
+            // The line ends after the word.
+            let left = after[end..].trim_start_matches(' ');
+            let sign = left.find(|c: char| c.is_whitespace() || c.is_alphanumeric());
+            let sign = sign.unwrap_or(left.len());
+            out += &left[..sign];
+            out.push('\n');
+            rest = left[sign..].trim_start_matches([' ', '\n']);
+        } else {
+            out += "-\n";
+            rest = &rest[at + 2..];
+        }
+    }
+    out + rest
+}
+
+fn one_word(first: &str, second: &str, known: &HashSet<String>) -> bool {
+    if first.chars().count() < 2
+        || second.chars().count() < 2
+        || !second.starts_with(char::is_lowercase)
+    {
+        return false;
+    }
+    let (first, second) = (first.to_lowercase(), second.to_lowercase());
+    // The second half of "discov-ered" is no word, and the one of "mixed-mode" is.
+    known.contains(&format!("{first}{second}"))
+        || !(known.contains(&format!("{first}-{second}")) || known.contains(&second))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repaired(pages: &[&str]) -> Vec<String> {
+        let mut pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
+        repair(&mut pages);
+        pages
+    }
+
+    #[test]
+    fn puts_printed_letters_back() {
+        for (printed, text) in [
+            (
+                "The deﬁnition of a ﬂow, eﬃcient",
+                "The definition of a flow, efficient",
+            ),
+            ("Schr¨odinger and Poincar´e", "Schrödinger and Poincaré"),
+            ("soft\u{ad}ware", "software"),
+            // Maths, and accents that stand alone.
+            ("x² ≤ ½ on ˜M, at 20 ˚C", "x² ≤ ½ on ˜M, at 20 ˚C"),
+            ("5´ to 3´ end, and it´s", "5´ to 3´ end, and it´s"),
+        ] {
+            assert_eq!(repaired(&[printed]), [text]);
+        }
+    }
+
+    #[test]
+    fn powers_stay_powers() {
+        let pdf = std::fs::read("tests/fixtures/powers.pdf").unwrap();
+        assert_eq!(
+            pages(&pdf).unwrap()[0].trim(),
+            "One mole is 6.02 × 10^23 particles, on the 1st day.\n\n\
+              SO4^2− and x^2 + 1, at 5 m s^−1 or e^x."
+        );
+    }
+
+    #[test]
+    fn knows_when_the_letters_are_missing() {
+        assert_eq!(repaired(&["Lecture 1\n\0\0\u{1}\n"]), ["Lecture 1\n\n"]);
+        // Two bytes for each sign.
+        assert!(is_lost("Lecture 1\n\n", 1_900) && is_lost("\u{e001}\u{fffd} \u{e002}", 60));
+        assert!(!is_lost("Water moves to where the salt is", 64) && !is_lost("", 0));
+        assert!(!is_lost("Contents ........ 4", 38));
+    }
+
+    #[test]
+    fn joins_words_split_over_two_lines() {
+        let pages = [
+            "The infor-\nmation in a time-\ndependent field, and in-\n\ndeed, a point-\nlike charge.",
+            "A time-dependent wave. Information like this is a point of discussion.",
+        ];
+        assert_eq!(
+            repaired(&pages)[0],
+            "The information\nin a time-\ndependent field, and indeed,\na point-\nlike charge."
+        );
+        // Lists, sums and names.
+        for text in [
+            "-\nitem",
+            "a -\nb",
+            "2-\n3",
+            "Anti-\nSemitism",
+            "x-\ny",
+            "-\n-\n",
+        ] {
+            assert_eq!(repaired(&[text]), [text]);
+        }
+    }
+}

@@ -92,5 +92,5 @@ const grounds = [
   // One letter on each side of the title, as big as the space beside it allows
   [$('.end'), Blocks.field($('.end canvas'), { wave: true, cell: () => (small() ? 7 : Math.min(10, (innerWidth / 2 - 315) / 38)), paint(c, w, h, px) { if (small()) return; const side = w / 2 - 315 / px, x = Math.round((side - 34) / 2); for (const left of [x, Math.round(w - side) + x]) Blocks.stamp(c, 'e', left, Math.round(h / 2) - 15, 2); } })],
 ];
-// A press drops a wave where it lands
-grounds.forEach(([part, field]) => field && part.addEventListener('pointerdown', (e) => { const b = $('canvas', part).getBoundingClientRect(); field.drop(e.clientX - b.left, e.clientY - b.top); }));
+// A press makes many blocks pop where it lands
+grounds.forEach(([part, field]) => field && part.addEventListener('pointerdown', (e) => { const b = $('canvas', part).getBoundingClientRect(); field.burst(e.clientX - b.left, e.clientY - b.top); }));

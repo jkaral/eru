@@ -160,7 +160,7 @@
   .bed { flex: none; display: flex; flex-direction: column; align-items: center; } .bed small { margin-top: 12px; padding: 1px 10px; background: var(--shade); font-size: 15px; font-weight: 600; white-space: nowrap; }
   .cover { position: relative; width: 170px; height: 224px; overflow: hidden; color: var(--text); box-shadow: 9px 9px 0 var(--shade); transition: rotate .5s var(--spring), translate .5s var(--spring); } .garden:not(.now) .cover { width: 136px; height: 188px; } @media (hover: hover) { .bed:hover .cover { rotate: 0deg; translate: 0 -5px; } }
   /* The name stands on its own strip, in the colour the cover isn't */
-  .cover { display: flex; flex-direction: column; } .cover > span { flex: 1; min-height: 0; overflow: hidden; } .cover b { flex: none; padding: 9px 12px 10px; background: var(--blue); color: #fff; font-size: 16px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .cover.k1 b, .cover.k2 b { background: #fff; color: var(--text); } .garden:not(.now) .cover b { font-size: 14.5px; } .cover.long b, .garden:not(.now) .cover.long b { font-size: 12.5px; padding-inline: 8px; }
+  .cover { display: flex; flex-direction: column; } .cover > span { flex: 1; min-height: 0; overflow: hidden; } .cover b { flex: none; padding: 9px 12px 10px; background: var(--blue); color: #fff; font-size: 16px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; } .cover b span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .cover.k1 b, .cover.k2 b { background: #fff; color: var(--text); } .garden:not(.now) .cover b { font-size: 14.5px; } .cover.long b, .garden:not(.now) .cover.long b { font-size: 12.5px; padding-inline: 8px; }
   .spine { display: block; width: 40px; height: 40px; margin: auto; overflow: hidden; }
   .first { display: flex; align-items: flex-end; gap: 40px; } .first ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; font-size: 18px; } .first li { display: flex; align-items: center; gap: 12px; } .first li i, .first li .i { width: 18px; height: 18px; flex: none; } .first li i { border: 2px solid #fff; } .first .cur { font-weight: 700; } .first .cur i { background: #fff; }
   /* The first steps: the e stands up a piece further with each one */
@@ -215,6 +215,8 @@
   /* Practising: a page that stays covered until you said what you remember */
   #practise h3 { font-size: 26px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; outline: 0; } #practise .said { margin-top: 10px; }
   #practise img { display: block; max-width: 100%; max-height: 50vh; margin: 18px auto 0; } #practise .typed { margin-top: 18px; padding: 18px; max-height: 46vh; overflow: auto; background: var(--soft); font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* Arabic and Hebrew notes start on the right, line by line. */
+  .hit p, #practise h3, #practise .ans, #practise .typed, #says textarea { unicode-bidi: plaintext; text-align: start; }
   #practise .ans { font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; } #round { margin-top: 18px; }
   @media (max-width: 960px) { #photo .sheet { flex-direction: column; } #photo .sheet:has(#says:not([hidden])) img { max-width: 100%; max-height: 42vh; align-self: center; } #says { width: auto; padding: 0 4px 4px; } }
 
@@ -308,6 +310,18 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const icon = (n) => `<svg class="i" aria-hidden="true"><use href="#${n}-i"/></svg>`;
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 // Notion puts 32 letters and numbers behind the name of every page it exports.
+// A piece of a typed note without the signs of Markdown: tags at the top, links, headings, quotes.
+const tidy = (text) => text.replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
+  .replace(/!?\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g, '$1').replace(/!?\[([^\[\]]+)\]\(<?(?:https?:|[\w./%-]+\.\w+)[^()\s]*\)/g, '$1')
+  .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '').trim();
+const words = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
+// What was found comes between stars, but so does what is bold in the note.
+const marked = (text, q) => {
+  const starts = words(q).map((w) => w.slice(0, 3)), wanted = (s) => words(s).some((w) => starts.some((a) => w.startsWith(a)));
+  const bits = [...text.matchAll(/\*\*(.+?)\*\*/g)].map((m) => m[1]), some = bits.some(wanted);
+  return esc(text.replace(/\*\*(.+?)\*\*/g, (_, s) => !some || wanted(s) ? `\u0001${s}\u0002` : s)).replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
+};
+const gist = (text) => tidy(text).replace(/\*\*(.+?)\*\*/g, '$1').replace(/\s+/g, ' ').trim();
 const short = (nb) => String(nb).split('/').pop().replace(/ [0-9a-f]{32}$/, '');
 const parent = (nb) => String(nb).split('/').slice(0, -1).pop() || '';
 const date = (d, o) => new Date(d).toLocaleDateString(undefined, o);
@@ -436,9 +450,9 @@ function lay() {
   $('#ground').style.height = `${Math.round(end)}px`;
   if (ground && earth.clientHeight !== deep) ground.redraw();
   deep = earth.clientHeight;
-  ground ||= Blocks.field(earth, { cell: () => 10, paint() {} }) || { redraw() {}, drop() {} };
+  ground ||= Blocks.field(earth, { cell: () => 10, paint() {} }) || { redraw() {}, burst() {} };
 }
-addEventListener('pointerdown', (e) => { if (ground && !$('#welcome').contains(e.target) && e.pageY < deep) ground.drop(e.pageX, e.pageY); });
+addEventListener('pointerdown', (e) => { if (ground && !$('#welcome').contains(e.target) && e.pageY < deep) ground.burst(e.pageX, e.pageY); });
 addEventListener('resize', () => state && air()); document.fonts.ready.then(() => state && lay());
 // Pieces that lie still are built once and copied. A number is the picture of a subject; its cover is white, pale or deep blue
 const SKINS = [Blocks.WHITE, [[84, 106, 226], [169, 185, 255], [255, 255, 255]], [[3, 10, 70], [9, 26, 140], [147, 166, 255]]];
@@ -644,7 +658,7 @@ function mix() {
 }
 const inkOf = (i) => (stats.review.areas.length > 1 && i.area in inks ? inks[i.area] : wants(i.notebook ? short(i.notebook) : i.name));
 const swatch = (n, more = '') => `<canvas class="blocks" data-n="${n}" ${more} aria-hidden="true"></canvas>`;
-const cover = (name, n) => `<div class="cover k${skin(n)} ${/\S{13}/.test(name) ? 'long' : ''}" title="${esc(name)}"><span>${swatch(n)}</span><b>${esc(name)}</b></div>`;
+const cover = (name, n) => `<div class="cover k${skin(n)} ${/\S{13}/.test(name) ? 'long' : ''}" title="${esc(name)}"><span>${swatch(n)}</span><b><span>${esc(name)}</span></b></div>`;
 const spine = (n) => `<i class="spine">${swatch(n)}</i>`;
 
 // ---- Dashboard ----
@@ -770,7 +784,7 @@ function drawReview() {
     <div class="bars" style="margin-top:14px"><div class="seg" role="group" aria-label="Not opened for at least">${[[0, 'Any time'], [3, '3 days'], [7, '1 week'], [14, '2 weeks'], [30, '1 month'], [60, '2 months']].map(([d, n]) => `<button data-since="${d}" class="${d === since ? 'on' : ''}" aria-pressed="${d === since}">${n}${d ? '+' : ''} <span style="opacity:.75">${left(d)}</span></button>`).join('')}</div></div>
     ${STEPS.map(([from, name, tint], k) => { const mine = shown.filter((i) => stepOf(i.days_ago) === k); return mine.length ? `<section class="step2" style="--tint:${tint};--on:${k < 3 ? '#fff' : 'var(--text)'}"><header>${from ? 'Not opened for ' + name.toLowerCase() : 'Opened in the last 3 days'}<span>${plural(mine.length, 'notebook')}</span></header><div class="in">${mine.map((i) => `<div class="rank">${spine(inkOf(i))}<div><div class="cut" title="${esc(i.notebook)}"><b>${esc(short(i.notebook))}</b></div><div class="muted small cut">${esc(facts(i))}</div></div><div class="amt">${Ago(i.days_ago)}</div><div class="btns"><button class="btn sm" data-practise="${esc(i.notebook)}" aria-label="Practise ${esc(short(i.notebook))}">Practise</button><button class="btn light sm" data-seen="${esc(i.notebook)}" aria-label="Mark ${esc(short(i.notebook))} as reviewed">${icon('check')}Reviewed</button></div></div>`).join('')}</div></section>` : ''; }).join('') || `<div class="panel empty" style="margin-bottom:var(--gap)"><p class="muted">${items.length ? 'You opened everything more recently than that.' : 'Nothing here yet.'}</p></div>`}
     <div class="two"><div class="panel"><h2>Weak spots</h2><p class="muted">Pages you marked with ?? or #review, or rewrote at least 3 times.</p><div class="rows weak">
-      ${stats.weak_spots.map((w) => { const name = `${short(w.notebook)}, page ${w.page}`; return `<div class="item"><div><div class="cut" title="${esc(w.notebook)}">${esc(name)}</div><div class="muted small cut">${esc(w.snippet.trim().replace(/\s+/g, ' '))}</div></div>${w.confidence != null ? `<span class="small">${w.confidence}% sure</span>` : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}${w.image ? `<button class="btn light sm" data-img="${esc(w.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('') || '<p class="muted">None yet.</p>'}</div></div>${surePanel()}</div>`;
+      ${stats.weak_spots.map((w) => { const name = `${short(w.notebook)}, page ${w.page}`; return `<div class="item"><div><div class="cut" title="${esc(w.notebook)}">${esc(name)}</div><div class="muted small cut">${esc(gist(w.snippet))}</div></div>${w.confidence != null ? `<span class="small">${w.confidence}% sure</span>` : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}${w.image ? `<button class="btn light sm" data-img="${esc(w.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('') || '<p class="muted">None yet.</p>'}</div></div>${surePanel()}</div>`;
   air();
   $$('[data-since]').forEach((b) => b.onclick = () => { since = +b.dataset.since; drawReview(); flow(); $(`[data-since="${since}"]`).focus(); });
   if ($('#toCal')) $('#toCal').onclick = async () => { try { save('eru-study-plan.ics', (await api('/api/calendar')).ics, 'text/calendar'); $('#calSaid').textContent = 'Saved. Open the file to add it to your calendar.'; } catch (e) { $('#calSaid').textContent = e.message; } };
@@ -842,7 +856,7 @@ function studyReport(most = Infinity) {
   const list = (title, items) => items.length ? `\n## ${title}\n\n${items.slice(0, most).map((x) => '- ' + x).join('\n')}\n${items.length > most ? `- and ${items.length - most} more\n` : ''}` : '';
   return `# Study report, ${date(new Date(), { month: 'long', day: 'numeric', year: 'numeric' })}\n`
     + list('Due for review', s.due.map((d) => `${d.notebook}: last opened ${plural(d.days_ago, 'day')} ago`))
-    + list('Weak spots', s.weak_spots.map((w) => `${w.notebook}, page ${w.page} (${w.flagged ? 'marked for review' : w.revisions + ' versions'})${w.snippet ? ': ' + w.snippet.trim().replace(/\s+/g, ' ') : ''}`))
+    + list('Weak spots', s.weak_spots.map((w) => `${w.notebook}, page ${w.page} (${w.flagged ? 'marked for review' : w.revisions + ' versions'})${w.snippet ? ': ' + gist(w.snippet) : ''}`))
     + list('How well you knew it', s.topics.map((t) => `${t.topic} (${t.notebook}): ${t.confidence}%${t.note ? '. ' + t.note : ''}`))
     + list('Not opened in a while', s.neglected.map((n) => `${n.notebook}: ${plural(n.days_ago, 'day')} ago`));
 }
@@ -885,7 +899,7 @@ async function search() {
   const { hits } = await api('/api/search?q=' + encodeURIComponent(q));
   if ($('#q').value.trim() !== q) return;
   $('#search').innerHTML = hits.map((h) => `<div class="panel hit">${h.image_path ? `<button class="thumb" data-img="${esc(h.image_path)}" data-name="${esc(short(h.notebook))}, page ${h.page}" aria-label="See the page"><img src="${esc(h.image_path)}" alt=""></button>` : ''}
-      <div><div class="muted small">${esc(h.notebook)}, page ${h.page}${h.handwritten ? ', handwritten' : ''}</div><p>${esc(h.snippet).replace(/\*\*(.+?)\*\*/g, '<mark>$1</mark>')}</p></div></div>`).join('')
+      <div><div class="muted small">${esc(h.notebook)}, page ${h.page}${h.handwritten ? ', handwritten' : ''}</div><p>${marked(tidy(h.snippet), q)}</p></div></div>`).join('')
     || `<div class="panel empty"><h2>Nothing matched “${esc(q)}”</h2><p class="muted">Try fewer or simpler words.</p></div>`;
   if (view !== 'search') show('search');
 }
