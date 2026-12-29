@@ -1,5 +1,7 @@
 //! `eru connect`: register eru with an AI app, by adding it to the app's own settings file.
 
+mod comments;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -361,7 +363,7 @@ fn command_in(file: &Path, format: Format) -> Option<Start> {
     let text = std::fs::read_to_string(file).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     let (settings, key) = match format {
-        Format::Json(key) => (serde_json::from_str::<Value>(text).ok()?, key),
+        Format::Json(key) => (parse_with_comments(text).ok()?, key),
         Format::Muse => {
             let settings = serde_json::from_str::<Value>(text).ok()?;
             let old = settings["mcpServers"].is_null();
@@ -431,6 +433,10 @@ fn muse_settings(text: &str) -> Result<String> {
     Ok(root.to_string())
 }
 
+fn parse_with_comments(text: &str) -> Result<Value> {
+    parse_json(&comments::blanked(text))
+}
+
 fn parse_json(text: &str) -> Result<Value> {
     if text.trim().is_empty() {
         return Ok(json!({}));
@@ -441,7 +447,7 @@ fn parse_json(text: &str) -> Result<Value> {
 }
 
 fn edit_json(text: &str, key: &str, exe: Option<&str>) -> Result<String> {
-    let mut root = parse_json(text)?;
+    let mut root = parse_with_comments(text)?;
     let mut servers = root
         .as_object_mut()
         .context("the settings are not a JSON object")?;
@@ -471,7 +477,20 @@ fn edit_json(text: &str, key: &str, exe: Option<&str>) -> Result<String> {
             servers.remove("eru");
         }
     }
-    Ok(serde_json::to_string_pretty(&root)? + "\n")
+    if text.trim().is_empty() || serde_json::from_str::<Value>(text).is_ok() {
+        return Ok(serde_json::to_string_pretty(&root)? + "\n");
+    }
+    // It has comments, so only the part about eru changes.
+    let keys: Vec<&str> = key.split('.').collect();
+    let entry = keys.iter().fold(&root, |v, name| &v[*name]).get("eru");
+    let same = |new: &String| {
+        let new = parse_with_comments(new).unwrap_or_default();
+        let servers = keys.iter().fold(&new, |v, name| &v[*name]);
+        new == root || (exe.is_none() && servers.is_null())
+    };
+    comments::change(text, &keys, "eru", entry)
+        .filter(same)
+        .context("eru can't change its settings file, and left it alone. Add eru by hand instead")
 }
 
 fn edit_toml(text: &str, exe: Option<&str>) -> Result<String> {
@@ -685,9 +704,29 @@ mod tests {
     fn leaves_a_broken_settings_file_alone() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mcp.json");
-        std::fs::write(&path, "{ // my servers\n}")?;
-        assert!(edit(&path, Format::Json("servers"), Some("/bin/eru")).is_err());
-        assert_eq!(std::fs::read_to_string(&path)?, "{ // my servers\n}");
+        for broken in ["{ // my servers\n", "{ servers: {} }", "[1]", "{} {}"] {
+            std::fs::write(&path, broken)?;
+            assert!(edit(&path, Format::Json("servers"), Some("/bin/eru")).is_err());
+            assert_eq!(std::fs::read_to_string(&path)?, broken);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adds_to_json_settings_without_losing_comments() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mcp.json");
+        let old = "{\n  // my servers\n  \"servers\": {\n    \"git\": { \"command\": \"git\" },\n  },\n}\n";
+        std::fs::write(&path, old)?;
+        let format = Format::Json("servers");
+        edit(&path, format, Some("/bin/eru"))?;
+        let text = std::fs::read_to_string(&path)?;
+        assert!(text.contains("// my servers") && text.contains("\"git\""));
+        let start = command_in(&path, format);
+        assert_eq!(start, Some(("/bin/eru".into(), vec!["serve".into()])));
+        edit(&path, format, None)?;
+        assert_eq!(command_in(&path, format), None);
+        assert!(std::fs::read_to_string(&path)?.contains("// my servers"));
         Ok(())
     }
 
