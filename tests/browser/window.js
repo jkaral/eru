@@ -14,12 +14,13 @@ const github = require('http').createServer((_, answer) => answer.writeHead(302,
 let listening;
 
 // Start eru with its own settings and notes. Never touches the ones of whoever runs this.
-async function run(notes, plan, drive = '') {
+async function run(notes, plan, drive = '', written) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eru-window-'));
   folders.push(dir);
   for (const [name, text] of Object.entries(notes)) {
     fs.mkdirSync(path.join(dir, 'notes', path.dirname(name)), { recursive: true });
     fs.writeFileSync(path.join(dir, 'notes', name), text);
+    if (written) fs.utimesSync(path.join(dir, 'notes', name), written, written);
   }
   fs.mkdirSync(path.join(dir, 'eru/config'), { recursive: true });
   const text = JSON.stringify; // these strings read the same in TOML
@@ -61,6 +62,18 @@ async function formulas(browser) {
   if (await page.locator('#search mark').count() !== 1) problem('search marks more than the formula with what was found');
   await page.locator('nav [data-view=review]').click();
   await page.locator('#review .weak mfrac').waitFor({ timeout: 5000 }).catch(() => problem("a weak spot doesn't draw a formula"));
+}
+
+// Settings says what is wrong, and stays whole: here nothing was written for half a year.
+async function withProblem(browser) {
+  const home = await run({ 'BIO/Cells.md': '# Cells\nThe smallest unit of life.\n' }, true, '', new Date(Date.now() - 180 * 864e5));
+  const page = await open(browser, home, 'with a problem', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).problems.length === 1);
+  await page.reload();
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('#setup', { hasText: 'No changes to your notes' }).waitFor({ timeout: 5000 }).catch(() => problem("Settings doesn't say what is wrong"));
+  await page.locator('#setup #newpath').waitFor({ timeout: 5000 }).catch(() => problem('Settings is empty when something is wrong'));
 }
 
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
@@ -387,7 +400,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

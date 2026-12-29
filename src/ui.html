@@ -361,6 +361,7 @@ addEventListener('unhandledrejection', (e) => { $('#oops').textContent = e.reaso
 // Each picture is rows of letters, one letter a pixel. A dot is see-through.
 const INK = { k: '#0a1c9a', n: '#0a1c9a', b: '#1230e0', s: '#a9b6ff', i: '#cdd6ff', w: '#ffffff', y: '#93a6ff', o: '#5f7cff', r: '#1230e0', e: '#4557b5', m: '#7d8ac9', h: '#dfe5ff' };
 const PIX = {
+  weak: '................|.......yy.......|......yyyy......|......yyyy......|.....yykkyy.....|.....yykkyy.....|....yyykkyyy....|....yyykkyyy....|...yyyykkyyyy...|...yyyyyyyyyy...|..yyyyykkyyyyy..|..yyyyykkyyyyy..|.yyyyyyyyyyyyyy.|.oooooooooooooo.|................|................',
   cal: '................|...n......n.....|..nnn....nnn....|.bbbbbbbbbbbbb..|.bbbbbbbbbbbbb..|.bwwwwwwwwwwwb..|.bwsswsswsswwb..|.bwsswsswsswwb..|.bwwwwwwwwwwwb..|.bwsswrrwsswwb..|.bwsswrrwsswwb..|.bwwwwwwwwwwwb..|.bbbbbbbbbbbbb..|................|................|................',
   pen: '................|............rr..|...........rrrr.|..........hrrrr.|.........yyhrr..|........yyyyh...|.......yyyyo....|......yyyyo.....|.....yyyyo......|....yyyyo.......|...eyyyo........|...eeyo.........|..keee..........|..kk............|................|.bbbbbbbbbb.....',
   book: '................|................|.nnnnnn.nnnnnnn.|.nwwwwwnwwwwwwn.|.nwsssswnwssswn.|.nwwwwwwnwwwwwn.|.nwssswwnwssswn.|.nwwwwwwnwwwwwn.|.nwsssswnwssswn.|.nwwwwwwnwwwwwn.|.nwwwwwwnwwwwwn.|.nnnnnnnnnnnnnn.|..bbbbbbnbbbbb..|................|................|................',
@@ -376,7 +377,8 @@ const drawn = {};
 function px(name, size = 32) {
   drawn[name] ??= (() => {
     const runs = {};
-    PIX[name].split('|').forEach((row, y) => { for (let x = 0; x < row.length;) { const c = row[x]; let n = 1; while (row[x + n] === c) n++; if (c !== '.') runs[c] = (runs[c] || '') + `M${x} ${y}h${n}v1h-${n}z`; x += n; } });
+    // A screen is worth more than its picture.
+    (PIX[name] || '').split('|').forEach((row, y) => { for (let x = 0; x < row.length;) { const c = row[x]; let n = 1; while (row[x + n] === c) n++; if (c !== '.') runs[c] = (runs[c] || '') + `M${x} ${y}h${n}v1h-${n}z`; x += n; } });
     return Object.entries(runs).map(([c, d]) => `<path fill="${INK[c]}" d="${d}"/>`).join('');
   })();
   return `<svg class="px" width="${size}" height="${size}" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">${drawn[name]}</svg>`;
