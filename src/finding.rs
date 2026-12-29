@@ -28,7 +28,18 @@ enum Piece {
     Letters(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
     Glued(String),
+    /// A Greek letter, its capital, or its English name. `museum` is not μ.
+    Greek(&'static str),
 }
+
+/// English name, then the letter and its capital.
+const GREEK: &[(&str, &[char])] = &[
+    ("beta", &['β', 'Β']),
+    ("delta", &['δ', 'Δ']),
+    ("theta", &['θ', 'Θ']),
+    ("lambda", &['λ', 'Λ']),
+    ("mu", &['μ', 'Μ']),
+];
 
 impl Piece {
     fn all_in(query: &str) -> Vec<Piece> {
@@ -65,6 +76,16 @@ impl Piece {
             }
         }
         glued::words(query).for_each(|word| add(Piece::Glued(word)));
+        for word in query.split(|c: char| !c.is_ascii_alphabetic()) {
+            if let Some((name, _)) = GREEK.iter().find(|(n, _)| word.eq_ignore_ascii_case(n)) {
+                add(Piece::Greek(name));
+            }
+        }
+        for (name, chars) in GREEK {
+            if query.chars().any(|c| chars.contains(&c)) {
+                add(Piece::Greek(name));
+            }
+        }
         out
     }
 
@@ -73,6 +94,7 @@ impl Piece {
             Piece::Formula(f) => find_formula(squeezed, f).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Glued(word) => glued::find(text, word).is_some(),
+            Piece::Greek(name) => greek_at(text, name).is_some(),
         }
     }
 
@@ -81,6 +103,7 @@ impl Piece {
         match self {
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
+            Piece::Greek(name) => greek_at(text, name),
             Piece::Formula(f) => {
                 let (mut short, mut from) = (String::new(), vec![]);
                 squeeze(text, |at, c| {
@@ -93,6 +116,38 @@ impl Piece {
             }
         }
     }
+}
+
+/// Where a Greek letter stands: the character, `\lambda` / `\Delta`, or the whole English word.
+fn greek_at(text: &str, name: &str) -> Option<(usize, usize)> {
+    let chars = GREEK.iter().find(|(n, _)| *n == name)?.1;
+    if let Some(at) = text.find(|c: char| chars.contains(&c)) {
+        let len = text[at..].chars().next()?.len_utf8();
+        return Some((at, at + len));
+    }
+    let cmd = format!("\\{name}");
+    if let Some(at) = text.to_ascii_lowercase().find(&cmd) {
+        return Some((at, at + cmd.len()));
+    }
+    let mut word = String::new();
+    let mut from = 0;
+    let mut inside = false;
+    for (i, c) in text.char_indices() {
+        if c.is_ascii_alphabetic() {
+            if !inside {
+                from = i;
+                word.clear();
+                inside = true;
+            }
+            word.push(c.to_ascii_lowercase());
+        } else if inside {
+            if word == name {
+                return Some((from, i));
+            }
+            inside = false;
+        }
+    }
+    (inside && word == name).then_some((from, text.len()))
 }
 
 impl Db {
@@ -413,6 +468,46 @@ mod tests {
         ] {
             assert_eq!(first(&db, query), notebook, "{query}");
         }
+    }
+
+    #[test]
+    fn finds_a_greek_letter_however_it_is_written() {
+        let row = |pages: &[(&str, &str)], query: &str, notebook: &str| {
+            assert_eq!(first(&notes(pages), query), notebook, "{query}");
+        };
+        row(&[("wave", r"$\lambda = h/p$ for a particle")], "λ", "wave");
+        row(
+            &[("wave", "E = hν and λ is the wavelength")],
+            "lambda",
+            "wave",
+        );
+        row(
+            &[("thermo", r"$\Delta G = \Delta H - T\Delta S$")],
+            "ΔG",
+            "thermo",
+        );
+        row(
+            &[("thermo", "ΔH is negative when heat leaves")],
+            "delta H",
+            "thermo",
+        );
+        row(&[("torque", "torque is rFsinθ")], "θ", "torque");
+        row(
+            &[
+                ("blockers", "beta blockers for the heart"),
+                ("symbol", "β is an angle"),
+            ],
+            "beta blockers",
+            "blockers",
+        );
+        row(
+            &[
+                ("museum", "the museum opens at nine"),
+                ("symbol", "μ is a prefix"),
+            ],
+            "museum",
+            "museum",
+        );
     }
 
     #[test]
