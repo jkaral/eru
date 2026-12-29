@@ -521,7 +521,7 @@ mod tests {
             misspelled.0 >= 75 && misspelled.1 >= 95,
             "misspelled {misspelled:?}"
         );
-        assert!(course.0 >= 75 && course.1 == 100, "course {course:?}");
+        assert!(course.0 >= 85 && course.1 == 100, "course {course:?}");
     }
 
     /// The same with search by meaning. ERU_TEST_DATA is a data folder that has its model:
