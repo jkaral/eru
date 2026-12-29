@@ -64,8 +64,21 @@ fn in_font(text: &str, font: &str, only_signs: bool) -> String {
     out
 }
 
+/// The same for a PDF, which doesn't name the font. At the start of a line some of them are the dots
+/// and squares of a list, in the middle of one the same code is a Greek letter.
+pub fn in_pdf(c: char, starts_line: bool) -> Option<char> {
+    if !is_private(c) {
+        return None;
+    }
+    let listed = "lnoqruv\u{9f}\u{a7}\u{a8}\u{b7}\u{d8}";
+    if starts_line && listed.chars().any(|l| l as u32 + 0xf000 == c as u32) {
+        return Some('•');
+    }
+    sign(c, "Wingdings").or_else(|| sign(c, "Symbol"))
+}
+
 /// Where Office puts the letters of such a font.
-fn is_private(c: char) -> bool {
+pub fn is_private(c: char) -> bool {
     ('\u{f000}'..='\u{f0ff}').contains(&c)
 }
 
