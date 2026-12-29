@@ -45,6 +45,22 @@ const FORMS: &[(&str, &str)] = &[
     ("tooth", "teeth"),
     ("foot", "feet"),
     ("leaf", "leaves"),
+    ("sulphur", "sulfur"),
+    ("oestrogen", "estrogen"),
+    ("oedema", "edema"),
+    ("oesophagus", "esophagus"),
+    ("grey", "gray"),
+    ("colour", "color"),
+    ("haemoglobin", "hemoglobin"),
+    ("anaemia", "anemia"),
+    ("foetus", "fetus"),
+    ("tumour", "tumor"),
+    ("fibre", "fiber"),
+    ("litre", "liter"),
+    ("metre", "meter"),
+    ("aluminium", "aluminum"),
+    ("caesium", "cesium"),
+    ("sulphate", "sulfate"),
 ];
 
 struct Missing {
@@ -339,6 +355,31 @@ mod tests {
                 assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
             }
         }
+    }
+
+    #[test]
+    fn finds_the_other_spelling() {
+        let pairs = [
+            ("sulphur", "sulfur dioxide"),
+            ("sulfur", "sulphur dioxide"),
+            ("oestrogen", "estrogen level"),
+            ("estrogen", "oestrogen level"),
+            ("oedema", "edema of the lung"),
+            ("oesophagus", "the esophagus wall"),
+            ("esophagus", "the oesophagus wall"),
+            ("grey", "gray matter"),
+            ("gray", "grey matter"),
+            ("colour", "color wheel"),
+        ];
+        for (asked, written) in pairs {
+            let db = notes(&[written]);
+            let q = db.with_close_words(asked).unwrap();
+            let hits = db.search(&q, None, 5).unwrap();
+            assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
+        }
+        let db = notes(&["the colour of it", "the color wheel"]);
+        let q = db.with_close_words("colour").unwrap();
+        assert_eq!(db.search(&q, None, 5).unwrap().len(), 2, "{q}");
     }
 
     #[test]
