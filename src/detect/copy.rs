@@ -24,6 +24,27 @@ pub struct Note {
     pub changed: SystemTime,
 }
 
+/// A file that belongs to a note, such as the slides of a lecture.
+pub struct Attachment {
+    pub folder: PathBuf,
+    pub title: String,
+    pub extension: &'static str,
+    pub source: PathBuf,
+    pub changed: SystemTime,
+}
+
+/// For a file in a note that eru can read: its name, its extension and how its content starts.
+pub fn attached(name: &str) -> Option<(&str, &'static str, &'static [u8])> {
+    let (stem, end) = name.rsplit_once('.')?;
+    let (extension, start): (_, &[u8]) = match end.to_ascii_lowercase().as_str() {
+        "pdf" => ("pdf", b"%PDF"),
+        "docx" => ("docx", b"PK"),
+        "pptx" => ("pptx", b"PK"),
+        _ => return None,
+    };
+    Some((stem, extension, start))
+}
+
 /// Where the copies of an app's notes are.
 pub fn root(data_dir: &Path, app: &str) -> PathBuf {
     data_dir.join(app)
@@ -66,21 +87,57 @@ impl Copy {
 
     /// Write a note, unless its file already says the same.
     pub fn put(&mut self, n: &Note) {
-        let name = file_name(&n.title).to_string_lossy().to_string();
-        let ext = n.extension;
+        let path = self.place(&n.folder, &n.title, n.extension);
+        if !std::fs::read(&path).is_ok_and(|old| old == n.content) {
+            self.write(&path, n.changed, |new| std::fs::write(new, &n.content));
+        }
+    }
+
+    /// Copy a file that belongs to a note, unless that was done already. Slides can be large, so
+    /// its size and date say whether it changed.
+    pub fn put_file(&mut self, f: &Attachment) {
+        let path = self.place(&f.folder, &f.title, f.extension);
+        let same = std::fs::metadata(&path).is_ok_and(|copy| {
+            let date = copy.modified().is_ok_and(|date| {
+                // Some drives round dates to 2 seconds.
+                let apart = date.duration_since(f.changed);
+                apart.unwrap_or_else(|e| e.duration()).as_secs() <= 2
+            });
+            date && std::fs::metadata(&f.source).is_ok_and(|m| m.len() == copy.len())
+        });
+        if !same {
+            self.write(&path, f.changed, |new| {
+                // Not `fs::copy`, which also takes over that a file is read-only.
+                std::io::copy(
+                    &mut std::fs::File::open(&f.source)?,
+                    &mut std::fs::File::create(new)?,
+                )?;
+                Ok(())
+            });
+        }
+    }
+
+    /// The file for a note. No other note gets the same one.
+    fn place(&mut self, folder: &Path, title: &str, ext: &str) -> PathBuf {
+        let name = file_name(title).to_string_lossy().to_string();
         let rel = free_name(&mut self.taken, |i| match i {
-            1 => n.folder.join(format!("{name}.{ext}")),
-            i => n.folder.join(format!("{name} ({i}).{ext}")),
+            1 => folder.join(format!("{name}.{ext}")),
+            i => folder.join(format!("{name} ({i}).{ext}")),
         });
         // Windows and Mac don't tell capitals apart.
         self.keep.insert(rel.to_string_lossy().to_lowercase());
-        let path = self.root.join(&rel);
-        if std::fs::read(&path).is_ok_and(|old| old == n.content) {
-            return;
-        }
-        match write(&path, n) {
+        self.root.join(&rel)
+    }
+
+    fn write(
+        &mut self,
+        path: &Path,
+        changed: SystemTime,
+        fill: impl Fn(&Path) -> std::io::Result<()>,
+    ) {
+        match write(path, changed, fill) {
             Ok(()) => self.changed += 1,
-            Err(e) => warn!(note = %rel.display(), error = %e, "could not copy a note"),
+            Err(e) => warn!(note = %path.display(), error = %e, "could not copy a note"),
         }
     }
 
@@ -126,14 +183,18 @@ pub fn file_name(title: &str) -> PathBuf {
 }
 
 /// The file gets the date of the note, because that is when the user studied.
-fn write(path: &Path, n: &Note) -> Result<()> {
+fn write(
+    path: &Path,
+    changed: SystemTime,
+    fill: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("no folder")?)?;
     // Under another name first, so that eru never reads half a note.
     let new = path.with_extension("new");
-    std::fs::write(&new, &n.content)?;
+    fill(&new)?;
     std::fs::File::options()
         .write(true)
         .open(&new)?
-        .set_modified(n.changed)?;
+        .set_modified(changed)?;
     Ok(std::fs::rename(&new, path)?)
 }

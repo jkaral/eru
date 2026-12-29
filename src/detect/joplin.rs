@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, Row};
 
 use super::Found;
-use super::copy::{self, Copy, Note, file_name};
+use super::copy::{self, Attachment, Copy, Note, attached, file_name};
 use crate::config::Config;
 
 pub const APP: &str = "joplin";
@@ -53,9 +53,18 @@ pub fn sync(cfg: &Config) -> Result<usize> {
     Ok(copy(&root, &everything(&profile)?))
 }
 
+/// What eru copies from Joplin.
+#[derive(Default)]
+struct Notes {
+    notes: Vec<Note>,
+    /// The PDF, Word and PowerPoint files in them.
+    files: Vec<Attachment>,
+}
+
 /// The notes of every profile. Those beyond the first are in a folder with the profile's name.
-fn everything(profile: &Path) -> Result<Vec<Note>> {
-    let mut all = notes(&profile.join("database.sqlite"), Path::new(""))?;
+fn everything(profile: &Path) -> Result<Notes> {
+    let mut all = Notes::default();
+    add(&mut all, profile, Path::new(""))?;
     let list: serde_json::Value = std::fs::read_to_string(profile.join("profiles.json"))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -64,15 +73,17 @@ fn everything(profile: &Path) -> Result<Vec<Note>> {
         let (Some(id), Some(name)) = (p["id"].as_str(), p["name"].as_str()) else {
             continue;
         };
-        let database = profile.join(format!("profile-{id}/database.sqlite"));
-        if database.is_file() {
-            all.extend(notes(&database, &file_name(name))?);
+        let profile = profile.join(format!("profile-{id}"));
+        if profile.join("database.sqlite").is_file() {
+            add(&mut all, &profile, &file_name(name))?;
         }
     }
     Ok(all)
 }
 
-fn notes(database: &Path, below: &Path) -> Result<Vec<Note>> {
+/// Add the notes of one profile.
+fn add(all: &mut Notes, profile: &Path, below: &Path) -> Result<()> {
+    let database = profile.join("database.sqlite");
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // Joplin may be writing.
     db.busy_timeout(Duration::from_secs(5))?;
@@ -85,9 +96,9 @@ fn notes(database: &Path, below: &Path) -> Result<Vec<Note>> {
             folders.insert(r.get("id")?, (r.get("title")?, r.get("parent_id")?));
         }
     }
+    let files = readable_files(&db, &profile.join("resources"))?;
     let mut stmt = db.prepare("SELECT * FROM notes ORDER BY created_time, id")?;
     let mut rows = stmt.query([])?;
-    let mut out = vec![];
     while let Some(r) = rows.next()? {
         // In the bin, a second version from syncing, not decrypted yet, or locked by the user.
         let skip = [
@@ -105,20 +116,95 @@ fn notes(database: &Path, below: &Path) -> Result<Vec<Note>> {
             continue;
         }
         let (title, body): (String, String) = (r.get("title")?, r.get("body")?);
+        let folder = below.join(place(&folders, &parent));
+        for id in ids(&body) {
+            if let Some(file) = files.get(id) {
+                all.files.push(Attachment {
+                    folder: folder.clone(),
+                    title: format!("{title}, {}", file.name),
+                    extension: file.extension,
+                    source: file.path.clone(),
+                    changed: file.changed,
+                });
+            }
+        }
         let body = match number(r, "markup_language") {
             HTML => plain(&body),
             _ => without_ids(&body),
         };
-        let millis = number(r, "user_updated_time").max(number(r, "updated_time"));
-        out.push(Note {
-            folder: below.join(place(&folders, &parent)),
+        all.notes.push(Note {
+            folder,
             extension: "md",
             content: format!("# {title}\n\n{}\n", body.trim()).into_bytes(),
             title,
-            changed: SystemTime::UNIX_EPOCH + Duration::from_millis(millis.max(0) as u64),
+            changed: changed(r),
         });
     }
+    Ok(())
+}
+
+struct File {
+    name: String,
+    extension: &'static str,
+    path: PathBuf,
+    changed: SystemTime,
+}
+
+/// The files Joplin keeps for its notes that eru can read, by their number.
+fn readable_files(db: &Connection, folder: &Path) -> Result<HashMap<String, File>> {
+    let mut out = HashMap::new();
+    let mut stmt = db.prepare("SELECT * FROM resources")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let skip = [
+            "encryption_applied",
+            "encryption_blob_encrypted",
+            "is_locked",
+        ];
+        if skip.iter().any(|c| number(r, c) != 0) {
+            continue;
+        }
+        let (id, title): (String, String) = (r.get("id")?, r.get("title")?);
+        let ending: String = r.get("file_extension").unwrap_or_default();
+        let on_disk = format!("{id}.{ending}");
+        let Some((_, extension, _)) = attached(&on_disk) else {
+            continue;
+        };
+        let path = folder.join(&on_disk);
+        // Joplin may not have downloaded it yet.
+        if path.is_file() {
+            let name = attached(&title).map_or(title.as_str(), |(name, ..)| name);
+            let file = File {
+                name: name.to_string(),
+                extension,
+                path,
+                changed: changed(r),
+            };
+            out.insert(id, file);
+        }
+    }
     Ok(out)
+}
+
+/// When the user last changed a note or a file.
+fn changed(r: &Row) -> SystemTime {
+    let times = ["user_updated_time", "updated_time", "blob_updated_time"];
+    let millis = times.map(|c| number(r, c)).into_iter().max().unwrap_or(0);
+    SystemTime::UNIX_EPOCH + Duration::from_millis(millis.max(0) as u64)
+}
+
+/// The numbers of the files and notes that a note points to with `:/0123…`, each once.
+fn ids(body: &str) -> Vec<&str> {
+    let mut out = vec![];
+    for part in body.split(":/").skip(1) {
+        let end = part
+            .find(|c: char| !c.is_ascii_hexdigit())
+            .unwrap_or(part.len());
+        if end == 32 && !out.contains(&&part[..end]) {
+            out.push(&part[..end]);
+        }
+    }
+    out
 }
 
 /// 0 for a column that this version of Joplin doesn't have.
@@ -192,9 +278,10 @@ fn plain(html: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-fn copy(root: &Path, notes: &[Note]) -> usize {
+fn copy(root: &Path, all: &Notes) -> usize {
     let mut copy = Copy::new(root);
-    notes.iter().for_each(|n| copy.put(n));
+    all.notes.iter().for_each(|n| copy.put(n));
+    all.files.iter().for_each(|f| copy.put_file(f));
     copy.finish()
 }
 
@@ -209,6 +296,9 @@ mod tests {
         let db = Connection::open(dir.join("database.sqlite")).unwrap();
         db.execute_batch(
             "CREATE TABLE folders (id TEXT, title TEXT, parent_id TEXT, deleted_time INT DEFAULT 0);
+             CREATE TABLE resources (id TEXT, title TEXT, mime TEXT, file_extension TEXT DEFAULT '',
+                updated_time INT DEFAULT 1700000000000, blob_updated_time INT DEFAULT 0,
+                encryption_applied INT DEFAULT 0, encryption_blob_encrypted INT DEFAULT 0);
              CREATE TABLE notes (id TEXT, parent_id TEXT, title TEXT, body TEXT, created_time INT DEFAULT 0,
                 updated_time INT DEFAULT 0, user_updated_time INT DEFAULT 1700000000000,
                 is_conflict INT DEFAULT 0, encryption_applied INT DEFAULT 0, is_locked INT DEFAULT 0,
@@ -280,6 +370,53 @@ mod tests {
     }
 
     #[test]
+    fn copies_slides_that_are_in_a_note() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (home, root) = (dir.path().join("home"), dir.path().join("data/joplin"));
+        let db = joplin(&home);
+        let resources = home.join(".config/joplin-desktop/resources");
+        std::fs::create_dir(&resources)?;
+        let id = |n: u8| format!("{n:032x}");
+        let add = |n: u8, title: &str, ending: &str| {
+            let sql =
+                "INSERT INTO resources (id, title, mime, file_extension) VALUES (?1, ?2, '', ?3)";
+            db.execute(sql, [id(n).as_str(), title, ending]).unwrap();
+        };
+        add(1, "Lecture 4.pdf", "pdf");
+        add(2, "board.png", "png");
+        add(3, "Not downloaded.pdf", "pdf");
+        add(4, "In no note.pdf", "pdf");
+        for file in ["1.pdf", "2.png", "4.pdf"] {
+            let (n, ending) = file.split_once('.').unwrap();
+            let name = format!("{}.{ending}", id(n.parse()?));
+            std::fs::write(resources.join(name), "%PDF old")?;
+        }
+        let body = format!(
+            "[Lecture 4.pdf](:/{0}) again [here](:/{0}#page=2) ![](:/{1}) [x](:/{2})",
+            id(1),
+            id(2),
+            id(3)
+        );
+        db.execute("UPDATE notes SET body = ?1 WHERE id = '1'", [&body])?;
+        let copy = || anyhow::Ok(copy(&root, &everything(&profile(&home).unwrap())?));
+        assert_eq!(copy()?, 4);
+        let slides = root.join("Biology/Week 1_2/Cells, Lecture 4.pdf");
+        assert_eq!(files(&root).len(), 4);
+        assert_eq!(std::fs::read_to_string(&slides)?, "%PDF old");
+        assert_eq!(copy()?, 0);
+
+        // The same size, but Joplin says it changed.
+        std::fs::write(resources.join(format!("{}.pdf", id(1))), "%PDF new")?;
+        db.execute_batch("UPDATE resources SET blob_updated_time = 1800000000000")?;
+        assert_eq!(copy()?, 1);
+        assert_eq!(std::fs::read_to_string(&slides)?, "%PDF new");
+        db.execute_batch("UPDATE resources SET encryption_blob_encrypted = 1")?;
+        copy()?;
+        assert!(!slides.exists());
+        Ok(())
+    }
+
+    #[test]
     fn leaves_out_what_the_user_cannot_see() -> Result<()> {
         let home = tempfile::tempdir()?;
         let db = joplin(home.path());
@@ -291,7 +428,7 @@ mod tests {
         ] {
             db.execute_batch(&format!("UPDATE notes SET {column} = 1 WHERE id = '1'"))?;
             assert_eq!(
-                everything(&profile(home.path()).unwrap())?.len(),
+                everything(&profile(home.path()).unwrap())?.notes.len(),
                 2,
                 "{column}"
             );
@@ -299,10 +436,10 @@ mod tests {
         }
         // A folder in the bin takes its notes along.
         db.execute_batch("UPDATE folders SET deleted_time = 1 WHERE id = 'w'")?;
-        assert_eq!(everything(&profile(home.path()).unwrap())?.len(), 1);
+        assert_eq!(everything(&profile(home.path()).unwrap())?.notes.len(), 1);
         // Older versions have no bin and no locks.
         db.execute_batch("ALTER TABLE notes DROP COLUMN is_locked; ALTER TABLE notes DROP COLUMN deleted_time; ALTER TABLE folders DROP COLUMN deleted_time")?;
-        assert_eq!(everything(&profile(home.path()).unwrap())?.len(), 3);
+        assert_eq!(everything(&profile(home.path()).unwrap())?.notes.len(), 3);
         Ok(())
     }
 
@@ -319,7 +456,7 @@ mod tests {
         let list =
             r#"{"profiles": [{"name": "Default", "id": "default"}, {"name": "Work", "id": "x1"}]}"#;
         std::fs::write(dir.join("profiles.json"), list)?;
-        let all = everything(&dir)?;
+        let all = everything(&dir)?.notes;
         assert_eq!(all.len(), 6);
         assert!(all[3].folder.starts_with("Work/Biology"));
         Ok(())
