@@ -330,9 +330,9 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
                         l.due.is_none(),
                         l.due.clone(),
                         l.notebook.is_none(),
-                        l.notebook.clone(),
+                        l.notebook.as_deref().map(in_order),
                         l.first_page,
-                        l.title.to_lowercase(),
+                        in_order(&l.title),
                     )
                 };
                 order(a).cmp(&order(b))
@@ -357,6 +357,22 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
             .then_with(|| a.course.cmp(&b.course))
     });
     Ok(out)
+}
+
+/// To sort names the way people count: "Lecture 2" comes before "Lecture 10".
+pub fn in_order(name: &str) -> String {
+    const DIGITS: usize = 12;
+    let name = name.to_lowercase();
+    let mut out = String::with_capacity(name.len() + DIGITS);
+    let mut rest = name.as_str();
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        let number = rest[at..].trim_start_matches(|c: char| c.is_ascii_digit());
+        let (digits, after) = rest[at..].split_at(rest.len() - at - number.len());
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("{:0>DIGITS$}", digits.trim_start_matches('0')));
+        rest = after;
+    }
+    out + rest
 }
 
 /// Count a lesson's pages, weak spots and when it was last worked on.
@@ -557,6 +573,26 @@ mod tests {
             title: title.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn lecture_10_comes_after_lecture_2() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let names = [
+            "Week 01 Cells",
+            "week 2",
+            "Week 3.2",
+            "Week 3.10",
+            "Week 10",
+            "Week 20261229",
+        ];
+        for name in names.iter().rev() {
+            add(&db, &format!("Bio/{name}"), 1, "Cells")?;
+        }
+        let courses = courses(&db, day())?;
+        let titles: Vec<&str> = courses[0].lessons.iter().map(|l| &*l.title).collect();
+        assert_eq!(titles, names);
+        Ok(())
     }
 
     #[test]
