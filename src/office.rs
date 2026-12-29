@@ -3,6 +3,7 @@
 //! handwriting reader (`pictures.rs`). The others are left out, with a sign where they were.
 
 mod charts;
+mod numbers;
 mod pictures;
 mod signs;
 pub use signs::{in_pdf, is_power, is_private};
@@ -15,6 +16,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node, NodeId};
 use zip::ZipArchive;
+
+use numbers::Numbers;
 
 use crate::detect::onenote::plain_letter;
 use crate::detect::sheet::{self, Sheet};
@@ -273,16 +276,20 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let main = "word/document.xml";
     let xml = file.read(main)?;
     let doc = Document::parse(&xml)?;
-    let styles = if file.has("word/styles.xml") {
-        styles(&file.read("word/styles.xml")?)?
-    } else {
-        HashMap::new()
-    };
+    let mut part = |name: &str| file.has(name).then(|| file.read(name)).transpose();
+    let named = part("word/styles.xml")?;
+    let numbers = Numbers::new(part("word/numbering.xml")?.as_deref(), named.as_deref())?;
+    let styles = named
+        .as_deref()
+        .map(styles)
+        .transpose()?
+        .unwrap_or_default();
     let links = file.links(main)?;
     let (mut sheets, places) = pictures::in_document(file, &doc, &links);
     let notes = doc.descendants().filter_map(note).collect();
     let writer = Writer {
         styles,
+        numbers,
         places,
         notes,
         charts: charts::all(file, &links),
@@ -581,6 +588,7 @@ fn outline(node: Node) -> Option<usize> {
 #[derive(Default)]
 struct Writer {
     styles: HashMap<String, Style>,
+    numbers: Numbers,
     /// The pictures and pen strokes that are on a sheet behind the text, counted from 0.
     places: HashMap<NodeId, usize>,
     /// The footnotes in the order of the text: which list they are in, and their id there.
@@ -673,13 +681,14 @@ impl Writer {
         let style = about
             .and_then(|p| child(p, "pStyle"))
             .and_then(|s| self.styles.get(value(s, "val")?).copied());
-        let numbered = about.and_then(|p| child(p, "numPr"));
-        let level = match (numbered, about) {
-            (Some(n), _) => child(n, "ilvl").and_then(|l| value(l, "val")),
-            (None, Some(p)) => p.attribute("lvl"),
-            _ => None,
-        };
-        let level: usize = level.and_then(|l| l.parse().ok()).unwrap_or(0).min(8);
+        let numbered = about.and_then(|p| self.numbers.next(p));
+        let slide = about.and_then(|p| p.attribute("lvl")?.parse::<usize>().ok());
+        let level = numbered.as_ref().map(|n| n.0).or(slide);
+        let level = level.unwrap_or(0).min(8);
+        let is_listed = numbered.is_some();
+        let number = numbered
+            .and_then(|(_, number)| number)
+            .or_else(|| numbers::on_slide(node));
         // A text box stands inside a paragraph and has paragraphs of its own.
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
@@ -692,9 +701,10 @@ impl Writer {
             }
             Some(Style::Heading(_)) => {}
             style => {
-                let listed = style.is_some() || numbered.is_some() || level > 0;
+                let listed = style.is_some() || is_listed || number.is_some() || level > 0;
                 if listed && !words.trim().is_empty() {
-                    *out += &format!("{}- ", "  ".repeat(level));
+                    let sign = number.as_deref().unwrap_or("-");
+                    *out += &format!("{}{sign} ", "  ".repeat(level));
                 }
             }
         }
@@ -706,28 +716,37 @@ impl Writer {
         if !out.is_empty() {
             out.push_str("\n\n");
         }
-        let mut first = true;
+        let mut rows: Vec<Vec<String>> = vec![];
         for row in unwrapped(node, "tr") {
-            let cells: Vec<String> = unwrapped(row, "tc")
-                .into_iter()
-                .map(|cell| {
-                    let mut words = String::new();
-                    self.write(cell, depth + 1, &mut words);
-                    one_line(&words).replace('|', "\\|")
-                })
-                .collect();
-            if cells.iter().all(String::is_empty) {
-                continue;
+            let mut cells = vec![];
+            for cell in unwrapped(row, "tc") {
+                let mut words = String::new();
+                self.write(cell, depth + 1, &mut words);
+                cells.push(one_line(&words).replace('|', "\\|"));
+                // A cell over several columns. On a slide, the others are there too.
+                let wide = child(cell, "tcPr").and_then(|p| child(p, "gridSpan"));
+                let wide = wide.and_then(|w| value(w, "val")?.parse().ok());
+                let more = wide.unwrap_or(1usize).clamp(1, WIDEST) - 1;
+                cells.extend(std::iter::repeat_n(String::new(), more));
             }
+            if !cells.iter().all(String::is_empty) {
+                rows.push(cells);
+            }
+        }
+        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+        for (i, cells) in rows.iter_mut().enumerate() {
+            cells.resize(columns, String::new());
             *out += &format!("| {} |\n", cells.join(" | "));
-            if first {
-                *out += &format!("|{}\n", " --- |".repeat(cells.len()));
-                first = false;
+            if i == 0 {
+                *out += &format!("|{}\n", " --- |".repeat(columns));
             }
         }
         out.push('\n');
     }
 }
+
+/// Word's tables have at most 63 columns.
+const WIDEST: usize = 63;
 
 /// The rows of a table or the cells of a row, also when they are in a box to fill in (`sdt`).
 fn unwrapped<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Vec<Node<'a, 'i>> {
@@ -956,6 +975,48 @@ pub mod tests {
             [
                 "# Cell division\n\n## Mitosis\n\nOne cell becomes\ntwo.\n  - Prophase\n\n\
               | Phase | a\\|b |\n| --- | --- |\n| Ana phase |  |\n\nIn a box"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_document_keeps_its_numbers_and_wide_cells() -> Result<()> {
+        let line = |level: usize, words: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>{words}</w:t></w:r></w:p>"#
+            )
+        };
+        let cell = |wide: usize, words: &str| {
+            format!(
+                r#"<w:tc><w:tcPr><w:gridSpan w:val="{wide}"/></w:tcPr><w:p><w:r><w:t>{words}</w:t></w:r></w:p></w:tc>"#
+            )
+        };
+        let row = |cells: &[String]| format!("<w:tr>{}</w:tr>", cells.concat());
+        let body = [
+            line(0, "Name the phases"),
+            line(1, "of mitosis"),
+            line(1, "of meiosis"),
+            line(0, "Draw a cell"),
+            "<w:tbl>".into(),
+            row(&[cell(2, "Morning")]),
+            row(&[cell(1, "Mon"), cell(1, "Bio"), cell(1, "Lab")]),
+            "</w:tbl>".into(),
+        ]
+        .concat();
+        let lists = r#"<w:numbering xmlns:w="w"><w:abstractNum w:abstractNumId="0">
+            <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+            <w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#;
+        let pages = read(
+            "Quiz.docx",
+            &[word(&body), ("word/numbering.xml", lists.to_string())],
+        )?;
+        assert_eq!(
+            pages,
+            [
+                "1. Name the phases\n  a) of mitosis\n  b) of meiosis\n2. Draw a cell\n\n\
+              | Morning |  |  |\n| --- | --- | --- |\n| Mon | Bio | Lab |"
             ]
         );
         Ok(())
