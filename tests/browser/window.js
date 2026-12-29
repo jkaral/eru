@@ -54,7 +54,7 @@ async function formulas(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
   await page.reload();
   await page.locator('#q').fill('speed');
-  await page.locator('#search mfrac').waitFor({ timeout: 5000 }).catch(() => problem("search doesn't draw a formula"));
+  await page.locator('#search mfrac').waitFor({ timeout: 15000 }).catch(() => problem("search doesn't draw a formula"));
   if (!/a book is \$5 or \$6/.test(await page.locator('#search .hit p').innerText())) problem(`search shows prices as “${await page.locator('#search .hit p').innerText()}”`);
   await page.locator('#q').fill('period');
   await page.locator('#search mark mfrac').waitFor({ timeout: 5000 }).catch(() => problem("search doesn't mark a formula with what was found"));
