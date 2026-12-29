@@ -22,8 +22,10 @@ hayro = "0.10.0"
 lopdf = "0.42"
 notify = "9.0.1"
 num_cpus = { version = "1.17", optional = true }
+math-core = "0.9.1"
 pdf-extract = "0.12.1"
 png = "0.18"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rayon = "1.12.0"
 rmcp = { version = "3.16.0", features = ["server", "macros", "transport-io", "schemars"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }

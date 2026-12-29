@@ -186,6 +186,29 @@ async function correcting(browser) {
 }
 
 // Practising: the page stays covered until it is asked for, and how it went is saved.
+// A typed note is practised the way it reads, with its formulas, tables and lists drawn.
+async function asItReads(browser) {
+  const note = '# Energy $E = mc^2$\n\nThe **mass** is ==everything==, see [[Einstein|him]]. Avogadro: 10^23.\n\n$$\\frac{1}{2} m v^2$$\n\n- kinetic\n- potential\n\n| form | unit |\n|---|---|\n| heat | J |\n\n> [!tip] Exam\n> Know the units <b onclick="throw Error(1)">well</b> <img src="/injected">\n';
+  const home = await run({ 'PHY/Energy.md': note }, true), page = await open(browser, home, 'a note as it reads', { viewport: { width: 1200, height: 900 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('.rank [data-practise="PHY/Energy"]').click();
+  await page.locator('#round h3 msup').waitFor({ timeout: 5000 }).catch(() => problem('practising: a formula in a heading is not drawn'));
+  await page.locator('#look').click();
+  const typed = page.locator('#round .typed');
+  for (const part of ['mfrac', 'td', 'li', 'strong', 'mark', 'sup', 'blockquote']) if (!await typed.locator(part).count()) problem(`practising: the note has no ${part}`);
+  const seen = await typed.innerText(), signs = ['**', '==', '[[', '$', '|', '[!', '<', '\\'].filter((s) => seen.includes(s));
+  if (signs.length) problem(`practising: the note still shows ${signs.join(' ')}`);
+  if (await typed.locator('img, [onclick]').count()) problem('practising: HTML from a note is in the page');
+  for (const width of [1200, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fits(page, `a note as it reads at ${width}`);
+  }
+  if (process.env.SHOT) { await page.setViewportSize({ width: 1200, height: 900 }); await page.screenshot({ path: process.env.SHOT }); }
+}
+
 async function practising(browser) {
   const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
   const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
@@ -202,8 +225,8 @@ async function practising(browser) {
   await page.locator('#look').click();
   // Hebrew starts on the right, and a line in English on the left.
   const starts = await page.evaluate(() => {
-    const box = document.querySelector('#round .typed'), text = box.firstChild, all = box.getBoundingClientRect(), pad = parseFloat(getComputedStyle(box).paddingLeft);
-    const at = (words) => { const r = document.createRange(), i = text.data.indexOf(words); r.setStart(text, i); r.setEnd(text, i + words.length); return r.getBoundingClientRect(); };
+    const box = document.querySelector('#round .typed'), texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT), all = box.getBoundingClientRect(), pad = parseFloat(getComputedStyle(box).paddingLeft);
+    const at = (words) => { const r = document.createRange(); let text = texts.currentNode = box; do text = texts.nextNode(); while (!text.data.includes(words)); const i = text.data.indexOf(words); r.setStart(text, i); r.setEnd(text, i + words.length); return r.getBoundingClientRect(); };
     return Math.abs(at('התא הוא').right - all.right + pad) < 20 && Math.abs(at('The cell').left - all.left - pad) < 3;
   });
   if (!starts) problem('practising: Hebrew and English start on the wrong side');
@@ -314,7 +337,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), exam(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

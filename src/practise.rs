@@ -4,6 +4,7 @@
 //! without them later.
 
 mod parts;
+pub mod shown;
 
 use std::collections::{HashMap, HashSet};
 
@@ -377,8 +378,17 @@ fn heading(text: &str) -> String {
         .map(|line| plain(&line))
         .map(|line| marks_off(&line))
         .map(|l| {
-            l.trim_matches(|c: char| c.is_whitespace() || "#*_$>-•=".contains(c))
-                .to_string()
+            let around = |c: char| c.is_whitespace() || "#*_>-•=".contains(c);
+            let line = l.trim_matches(around);
+            // One formula is a heading without its "$". In "Energy $E$" they belong to a part.
+            let inside = line.trim_matches('$');
+            let whole = !inside.contains('$') && (line.starts_with('$') || !line.ends_with('$'));
+            let line = if whole || line.matches('$').count() % 2 == 1 {
+                inside
+            } else {
+                line
+            };
+            line.trim_matches(around).to_string()
         })
         .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3)
         .unwrap_or_default();
@@ -425,14 +435,15 @@ fn web_link(text: &str) -> Option<(&str, &str)> {
 
 /// What comes behind an HTML tag. "a < b" has none.
 fn tag(text: &str) -> Option<&str> {
-    const TAGS: [&str; 14] = [
+    const TAGS: [&str; 18] = [
         "b", "i", "u", "em", "strong", "mark", "span", "font", "br", "p", "div", "img", "details",
-        "summary",
+        "summary", "sub", "sup", "aside", "center",
     ];
     let (inside, after) = text.strip_prefix('<')?.split_once('>')?;
     let name = inside.trim_start_matches('/');
     let name = name.split([' ', '/']).next()?;
-    TAGS.contains(&name).then_some(after)
+    let link = name == "a" && (inside.starts_with('/') || inside.contains("href"));
+    (link || TAGS.contains(&name)).then_some(after)
 }
 
 /// A name no longer than a heading can be.
@@ -855,6 +866,9 @@ mod tests {
     fn the_heading_is_the_first_line_that_says_something() {
         assert_eq!(heading("12\n\n## **Cell division**\nmore"), "Cell division");
         assert_eq!(heading("$$\n= 3\n$$"), "");
+        assert_eq!(heading("$$F = ma$$"), "F = ma");
+        assert_eq!(heading("# Energy $E = mc^2$"), "Energy $E = mc^2$");
+        assert_eq!(heading("$x^2$ and $y^2$"), "$x^2$ and $y^2$");
         for (line, says) in [
             (
                 "## [[Krebs cycle|Citric acid cycle]] ??",
