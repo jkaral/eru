@@ -122,6 +122,16 @@ pub fn without_properties(text: &str) -> &str {
     text
 }
 
+/// Nothing is in the note yet but its properties and title, as when a link to it made it.
+pub fn is_empty(text: &str) -> bool {
+    let mut lines = without_properties(text)
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.chars().any(char::is_alphanumeric));
+    let title = |l: &str| l.trim_start_matches('#').starts_with(' ') && l.starts_with('#');
+    lines.next().is_none_or(title) && lines.next().is_none()
+}
+
 pub fn has_data(text: &str) -> bool {
     text.contains("```compressed-json") || runs(text).any(is_data)
 }
@@ -203,6 +213,30 @@ mod tests {
             "a <!--SR: open\n<!-- mine -->\n\n",
         ] {
             assert_eq!(without_data(text), text);
+        }
+    }
+
+    #[test]
+    fn knows_a_note_without_anything_in_it() {
+        for text in [
+            "",
+            " \n\n",
+            "# Mitosis\n",
+            "---\ntags: [biology]\ncreated: 2026-12-01\n---\n",
+            "---\ntags: [biology]\n---\n# Mitosis\n\n- \n---\n",
+        ] {
+            assert!(is_empty(text), "{text:?}");
+        }
+        for text in [
+            "Cells divide",
+            "#biology",
+            "![[cell.png]]",
+            "# Mitosis\nprophase",
+            "# Mitosis\n## Prophase\n",
+            "---\ntags: [biology]\n---\nx = 2",
+            "細胞",
+        ] {
+            assert!(!is_empty(text), "{text:?}");
         }
     }
 
