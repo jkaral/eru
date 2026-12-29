@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::config::{Emphasis, Plan, Style};
 use crate::db::{Db, Recall, WeakSpot};
 use crate::exams::{self, Schedule};
-use crate::lessons::{Course, WEAK_REVISIONS};
+use crate::lessons::{self, Course, WEAK_REVISIONS};
 
 /// Notebooks untouched for longer than this are finished courses, not overdue reviews, unless the
 /// user says they are studying them.
@@ -180,7 +180,7 @@ fn area_of(courses: &[Course], wanted: impl Fn(&str) -> bool) -> HashMap<&str, &
 
 /// The notebooks in the areas that matter most to the user.
 pub fn matter_most(plan: &Plan, courses: &[Course]) -> HashSet<String> {
-    let key = |s: &str| s.trim().to_lowercase();
+    let key = |s: &str| lessons::without_id(s.trim()).to_lowercase();
     let most: HashSet<String> = plan
         .areas
         .iter()
@@ -202,7 +202,7 @@ pub fn overview<Tz: TimeZone>(
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Result<Overview> {
-    let key = |s: &str| s.trim().to_lowercase();
+    let key = |s: &str| lessons::without_id(s.trim()).to_lowercase();
     let today = now.with_timezone(tz).date_naive();
     let days_since = |at: DateTime<Utc>| (today - at.with_timezone(tz).date_naive()).num_days();
     let chosen: HashMap<String, Emphasis> = plan
