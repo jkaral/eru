@@ -1236,7 +1236,7 @@ pub fn forget_outside(cfg: &Config, db: &Db) -> Result<()> {
     Ok(())
 }
 
-/// Skip dot-folders such as `.obsidian` and `.trash`.
+/// Skip dot-folders such as `.obsidian` and `.trash`, and the empty notes a student starts from.
 pub fn is_hidden(path: &Path, root: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
         return false;
@@ -1247,6 +1247,40 @@ pub fn is_hidden(path: &Path, root: &Path) -> bool {
         || names
             .windows(2)
             .any(|n| n[0] == "logseq" && (n[1] == "bak" || n[1] == "version-files"))
+        || is_template(path, root)
+}
+
+/// Is this note in the folder Obsidian takes its templates from? The settings of the vault name
+/// that folder. It also has to be called something like "Templates": some students keep their
+/// templates between their notes, and those notes must never go missing.
+fn is_template(path: &Path, root: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != root)
+        .filter(|folder| {
+            let name = folder.file_name().unwrap_or_default();
+            name.to_string_lossy().to_lowercase().contains("templat")
+        })
+        .any(|folder| {
+            let mut vaults = folder.ancestors().skip(1);
+            vaults.any(|vault| template_folders(vault).contains(&folder.to_path_buf()))
+        })
+}
+
+/// The folders that Obsidian's own templates and the Templater plugin use in this vault.
+fn template_folders(vault: &Path) -> Vec<PathBuf> {
+    [
+        ("templates.json", "folder"),
+        ("plugins/templater-obsidian/data.json", "templates_folder"),
+    ]
+    .iter()
+    .filter_map(|(file, name)| {
+        let text = std::fs::read(vault.join(".obsidian").join(file)).ok()?;
+        let settings: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        let folder = settings[name].as_str()?.trim_matches('/');
+        Some(vault.join(folder))
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -1313,6 +1347,48 @@ mod tests {
         assert_eq!(index(&cfg, &db)?, 1);
         let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
+        Ok(())
+    }
+
+    #[test]
+    fn templates_of_obsidian_are_not_notes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let vault = dir.path().join("Vault");
+        let settings = vault.join(".obsidian/plugins/templater-obsidian");
+        std::fs::create_dir_all(&settings)?;
+        std::fs::create_dir_all(vault.join("Extra/Templates/Daily"))?;
+        std::fs::create_dir_all(vault.join("Law/Contract templates"))?;
+        for note in [
+            "Extra/Templates/Daily/Lecture",
+            "Extra/Real",
+            "Law/Contract templates/Lease",
+        ] {
+            std::fs::write(vault.join(note).with_extension("md"), "energy")?;
+        }
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let notebooks = || -> Result<Vec<String>> {
+            index(&cfg, &db)?;
+            let mut all: Vec<_> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
+            all.sort();
+            Ok(all)
+        };
+        let all = notebooks()?;
+        assert_eq!(all.len(), 3);
+        // Notes stay when the folder is the whole vault, or has another name.
+        for folder in ["", "/", "Extra"] {
+            let text = format!("{{\"folder\": \"{folder}\"}}");
+            std::fs::write(vault.join(".obsidian/templates.json"), text)?;
+            assert_eq!(notebooks()?, all, "{folder}");
+        }
+        std::fs::write(
+            settings.join("data.json"),
+            r#"{"templates_folder": "Extra/Templates"}"#,
+        )?;
+        let notes = ["Vault/Extra/Real", "Vault/Law/Contract templates/Lease"];
+        assert_eq!(notebooks()?, notes);
+        std::fs::remove_file(settings.join("data.json"))?;
+        assert_eq!(notebooks()?, all);
         Ok(())
     }
 
