@@ -11,6 +11,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use crate::db::{Db, SearchHit};
 use crate::office::IN_PICTURES;
+use crate::typed::without_properties;
 
 /// AI apps sometimes send whole paragraphs. The first things in them say enough.
 const MOST: usize = 32;
@@ -264,7 +265,7 @@ impl Db {
             hits.extend(pages.into_iter().next().map(|p| SearchHit {
                 notebook: n.notebook,
                 page: p.page,
-                snippet: excerpt(&p.text, (0, 0)),
+                snippet: excerpt(without_properties(&p.text).trim_start(), (0, 0)),
                 image_path: p.image_path,
                 handwritten: p.handwritten && !p.text.contains(IN_PICTURES),
             }));
@@ -574,6 +575,16 @@ mod tests {
         ] {
             row(&[("page", text)], query, "");
         }
+    }
+
+    #[test]
+    fn a_note_found_by_its_name_shows_what_it_says() {
+        let db = notes(&[(
+            "Krebs",
+            "---\ntags: [bio]\naliases: [TCA]\n---\n\n# In short\nIt runs twice",
+        )]);
+        let hits = db.named("krebs").unwrap();
+        assert_eq!(hits[0].snippet, "# In short\nIt runs twice");
     }
 
     #[test]

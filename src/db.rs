@@ -8,6 +8,7 @@ use crate::added;
 use crate::corrections::{self, CORRECTED};
 use crate::finding::plain;
 use crate::ingest::{is_flagged, settle, unless_it_panics};
+use crate::typed::without_properties;
 use crate::{history, pdftext, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -1586,7 +1587,7 @@ impl Db {
                 // Another eru process may have replaced the page since: then it is left out.
                 let found = hit.query_row(params![id], |r| {
                     let text: String = r.get(2)?;
-                    let words: Vec<&str> = text.split_whitespace().collect();
+                    let words: Vec<&str> = without_properties(&text).split_whitespace().collect();
                     let more = if words.len() > 32 { " …" } else { "" };
                     Ok(SearchHit {
                         notebook: r.get(0)?,
@@ -1644,7 +1645,7 @@ impl Db {
 /// Lines to write on, page numbers and rules say nothing, so they are left out.
 fn gist(text: &str) -> String {
     let says_something = |l: &&str| l.chars().filter(|c| c.is_alphabetic()).count() >= 3;
-    let lines: Vec<&str> = text
+    let lines: Vec<&str> = without_properties(text)
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "._-".contains(c)))
         .filter(says_something)
@@ -2074,6 +2075,10 @@ mod tests {
             "Ionic bonds"
         );
         assert_eq!(gist(&blank), "");
+        assert_eq!(
+            gist("---\ntags: [bio]\ncreated: today\n---\n# Cells"),
+            "# Cells"
+        );
     }
 
     #[test]
