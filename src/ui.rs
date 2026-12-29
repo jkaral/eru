@@ -524,6 +524,7 @@ fn stats() -> Result<Value> {
         .map(|w| {
             let mut spot = json!(w);
             spot["image"] = json!(image_url(w.spot.image_path.clone()));
+            spot["formulas"] = json!(practise::shown::formulas(&w.spot.snippet));
             spot
         })
         .collect();
@@ -681,7 +682,11 @@ fn search(q: &str) -> Result<Value> {
     for h in &mut hits {
         h.image_path = image_url(h.image_path.take());
     }
-    Ok(json!({ "hits": hits }))
+    let formulas: Vec<_> = hits
+        .iter()
+        .map(|h| practise::shown::formulas(&h.snippet))
+        .collect();
+    Ok(json!({ "hits": hits, "formulas": formulas }))
 }
 
 #[derive(Deserialize)]

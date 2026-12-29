@@ -11,6 +11,8 @@ const running = [], folders = [];
 // Stands for GitHub's page of the latest release, so every screen is also checked with an update to install.
 const github = require('http').createServer((_, answer) => answer.writeHead(302, { Location: 'https://github.com/jkaral/eru/releases/tag/v99.0.0' }).end());
 
+let listening;
+
 // Start eru with its own settings and notes. Never touches the ones of whoever runs this.
 async function run(notes, plan, drive = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eru-window-'));
@@ -30,7 +32,7 @@ backend = "none"
 ${drive}`);
   // A sign-in that can't be read, so that nothing asks Google.
   if (drive) { fs.mkdirSync(path.join(dir, 'eru/data'), { recursive: true }); fs.writeFileSync(path.join(dir, 'eru/data/google-token.json'), '?'); }
-  if (!github.listening) await new Promise((done) => github.listen(0, '127.0.0.1', done));
+  await (listening ??= new Promise((done) => github.listen(0, '127.0.0.1', done)));
   const latest = `http://127.0.0.1:${github.address().port}`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all)_proxy$/i.test(name)));
   const child = spawn(eru, ['ui', '--no-open'], { env: { ...env, ERU_LATEST: latest, ERU_HOME: path.join(dir, 'eru'), HOME: dir }, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -43,6 +45,23 @@ ${drive}`);
 }
 
 const drawn = (page, view) => page.waitForFunction((v) => document.querySelector('#' + v)?.innerText.trim().length > 20, view);
+
+// Search results and weak spots draw formulas, and leave prices alone.
+async function formulas(browser) {
+  const maths = await run({ 'PHY/Waves.md': 'The speed is $v = \\frac{\\lambda}{T_{period}}$, a book is $5 or $6 ??\n' }, true);
+  const page = await open(browser, maths, 'formulas', { viewport: { width: 1200, height: 800 } });
+  await page.goto(maths);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.reload();
+  await page.locator('#q').fill('speed');
+  await page.locator('#search mfrac').waitFor({ timeout: 15000 }).catch(() => problem("search doesn't draw a formula"));
+  if (!/a book is \$5 or \$6/.test(await page.locator('#search .hit p').innerText())) problem(`search shows prices as “${await page.locator('#search .hit p').innerText()}”`);
+  await page.locator('#q').fill('period');
+  await page.locator('#search mark mfrac').waitFor({ timeout: 5000 }).catch(() => problem("search doesn't mark a formula with what was found"));
+  if (await page.locator('#search mark').count() !== 1) problem('search marks more than the formula with what was found');
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#review .weak mfrac').waitFor({ timeout: 5000 }).catch(() => problem("a weak spot doesn't draw a formula"));
+}
 
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
 async function tidied(browser) {
@@ -368,7 +387,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
