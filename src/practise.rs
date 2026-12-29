@@ -373,20 +373,21 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
 /// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
     let text = without_properties(text);
-    let ready: Vec<(String, bool)> = parts::marked_up(text)
-        .map(|(raw, code)| {
-            let skip = code || only_markup(raw);
-            (shown_line(raw), skip)
-        })
-        .filter(|(line, _)| {
-            line.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !only_a_label(line)
-        })
-        .collect();
-    let line = ready
-        .iter()
-        .find(|(_, skip)| !skip)
-        .or_else(|| ready.first())
-        .map(|(line, _)| line.clone())
+    let says = |raw: &str| {
+        let line = shown_line(raw);
+        let long = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+        (long && !only_words_of(&line, &[LABELS])).then_some(line)
+    };
+    let written = || {
+        parts::marked_up(text)
+            .filter(|(raw, code)| !code && !only_markup(raw))
+            .filter_map(|(raw, _)| says(raw))
+    };
+    // "Lecture 5" is no topic, if there is anything else.
+    let line = written()
+        .find(|line| !only_words_of(line, &[LABELS, PLACES]))
+        .or_else(|| written().next())
+        .or_else(|| text.lines().find_map(says))
         .unwrap_or_default();
     cut(&line)
 }
@@ -427,70 +428,64 @@ fn shown_line(raw: &str) -> String {
     line.trim_matches(around).to_string()
 }
 
-/// A date, a page number or a blank name, once the words that only say that are gone.
-fn only_a_label(line: &str) -> bool {
-    const WORDS: &[&str] = &[
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-        "mon",
-        "tue",
-        "wed",
-        "thu",
-        "fri",
-        "sat",
-        "sun",
-        "january",
-        "february",
-        "march",
-        "april",
-        "may",
-        "june",
-        "july",
-        "august",
-        "september",
-        "october",
-        "november",
-        "december",
-        "jan",
-        "feb",
-        "mar",
-        "apr",
-        "jun",
-        "jul",
-        "aug",
-        "sep",
-        "oct",
-        "nov",
-        "dec",
-        "date",
-        "name",
-        "page",
-        "of",
-    ];
-    let mut word = String::new();
-    let mut left = false;
-    let mut keep = |word: &mut String| {
-        if word.is_empty() {
-            return;
-        }
-        let label = word.chars().all(|c| c.is_ascii_digit()) || WORDS.contains(&word.as_str());
-        left |= !label;
-        word.clear();
-    };
-    for c in line.chars() {
-        if c.is_alphanumeric() {
-            word.extend(c.to_lowercase());
-        } else {
-            keep(&mut word);
-        }
-    }
-    keep(&mut word);
-    !left
+/// The words of a date, a page number or a blank name.
+const LABELS: &[&str] = &[
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "mon",
+    "tue",
+    "wed",
+    "thu",
+    "fri",
+    "sat",
+    "sun",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "oct",
+    "nov",
+    "dec",
+    "date",
+    "name",
+    "page",
+    "of",
+];
+/// The words that say where in a course something is.
+const PLACES: &[&str] = &[
+    "lecture", "lec", "lesson", "week", "day", "class", "chapter", "unit", "module", "part",
+    "section", "session", "seminar", "tutorial", "notes", "slides",
+];
+
+/// Is a line only made of these words, numbers and signs?
+fn only_words_of(line: &str, lists: &[&[&str]]) -> bool {
+    line.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit()))
+        .all(|word| {
+            let word = word.to_lowercase();
+            lists.iter().any(|words| words.contains(&word.as_str()))
+        })
 }
 
 /// A line of a note as it reads: "**[[Krebs cycle|The cycle]]**" is "The cycle".
@@ -937,6 +932,22 @@ mod tests {
             ("Sunday effect\nPrices", "Sunday effect"),
         ];
         for (page, want) in rows {
+            assert_eq!(heading(page), want, "{page}");
+        }
+    }
+
+    #[test]
+    fn the_number_of_a_lecture_is_not_the_topic() {
+        for (page, want) in [
+            ("# Lecture 5\n## Osmosis\nWater moves", "Osmosis"),
+            ("Week 03 - Day 2\nOsmosis", "Osmosis"),
+            ("Lecture notes, March 3\nOsmosis", "Osmosis"),
+            ("# Lecture 5: Osmosis\nWater", "Lecture 5: Osmosis"),
+            ("Unit circle\nsin and cos", "Unit circle"),
+            // It is all there is.
+            ("# Lecture 5\n", "Lecture 5"),
+            ("#bio\n# Lecture 5\n---\n3 March", "Lecture 5"),
+        ] {
             assert_eq!(heading(page), want, "{page}");
         }
     }
