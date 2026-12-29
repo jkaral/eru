@@ -73,18 +73,37 @@ fn numbers(answer: &str, count: usize) -> Option<Vec<usize>> {
 
 /// A path pasted into setup: quotes off, `~` is the home folder, and on a Mac or Linux a
 /// backslash only escapes the space a dragged folder puts in.
+/// A terminal puts \ in front of a space, ~, bracket or apostrophe. The character after it is real.
+fn dropped_backslashes(answer: &str) -> String {
+    let mut out = String::with_capacity(answer.len());
+    let mut chars = answer.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(next) = chars.next()
+        {
+            out.push(next);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn folder_path(answer: &str, home: &Path) -> PathBuf {
     let answer = answer.trim();
-    let answer = answer
+    let (answer, quoted) = match answer
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .or_else(|| answer.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
-        .unwrap_or(answer);
+    {
+        Some(inner) => (inner, true),
+        None => (answer, false),
+    };
     let owned;
-    let answer = if cfg!(windows) {
+    let answer = if cfg!(windows) || quoted {
         answer
     } else {
-        owned = answer.replace("\\ ", " ");
+        owned = dropped_backslashes(answer);
         &owned
     };
     if answer == "~" {
@@ -305,6 +324,22 @@ mod tests {
                 PathBuf::from("/tmp/My Notes")
             );
         }
+    }
+
+    #[test]
+    fn a_dragged_folder_keeps_the_signs_in_its_name() {
+        if cfg!(windows) {
+            return;
+        }
+        let home = Path::new("/home/me");
+        let row = |typed, meant| {
+            assert_eq!(folder_path(typed, home), PathBuf::from(meant), "{typed}");
+        };
+        row(r"/tmp/iCloud\~md\~obsidian", "/tmp/iCloud~md~obsidian");
+        row(r"/tmp/Bio\ \(2026\)", "/tmp/Bio (2026)");
+        row(r"/tmp/Tom\'s\ notes", "/tmp/Tom's notes");
+        row(r"/tmp/a\\b", r"/tmp/a\b");
+        row(r"'/tmp/a\b'", r"/tmp/a\b");
     }
 
     #[test]
