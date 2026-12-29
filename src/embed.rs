@@ -89,7 +89,7 @@ pub fn search(
         found.push(db.named(query)?);
     }
     if !is_installed(data_dir) || query.trim().is_empty() {
-        return Ok(merge(found, limit as usize));
+        return each_slide_once(db, merge(found), limit as usize);
     }
     // The question goes in with the words the model was trained to expect.
     let question: String = query.chars().take(PIECE).collect();
@@ -100,17 +100,17 @@ pub fn search(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(error = %e, "searching by words only");
-            return Ok(merge(found, limit as usize));
+            return each_slide_once(db, merge(found), limit as usize);
         }
     };
     found.push(db.closest(MODEL, notebook, many, ALIKE, &|stored| {
         alike(&wanted, stored)
     })?);
-    Ok(merge(found, limit as usize))
+    each_slide_once(db, merge(found), limit as usize)
 }
 
 /// Merge rankings: what is high in one of them, or in more than one, comes first.
-fn merge(rankings: Vec<Vec<SearchHit>>, limit: usize) -> Vec<SearchHit> {
+fn merge(rankings: Vec<Vec<SearchHit>>) -> Vec<SearchHit> {
     let mut out: Vec<(f32, SearchHit)> = vec![];
     for list in rankings {
         for (i, hit) in list.into_iter().enumerate() {
@@ -125,7 +125,70 @@ fn merge(rankings: Vec<Vec<SearchHit>>, limit: usize) -> Vec<SearchHit> {
         }
     }
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
-    out.into_iter().take(limit).map(|(_, h)| h).collect()
+    out.into_iter().map(|(_, h)| h).collect()
+}
+
+/// More steps than this for one slide aren't looked for.
+const STEPS: i64 = 12;
+
+/// Lecture slides that appear line by line are a page for every line. Of those that were found,
+/// only the last one stays, in the place of the best one: it has everything the others have.
+fn each_slide_once(db: &Db, mut hits: Vec<SearchHit>, limit: usize) -> Result<Vec<SearchHit>> {
+    let mut at = 0;
+    while at < hits.len().min(limit) {
+        let mut others: Vec<usize> = (at + 1..hits.len())
+            .filter(|&i| hits[i].notebook == hits[at].notebook && !hits[i].handwritten)
+            .filter(|&i| (hits[i].page - hits[at].page).abs() <= STEPS)
+            .collect();
+        if hits[at].handwritten || others.is_empty() {
+            at += 1;
+            continue;
+        }
+        let page = hits[at].page;
+        let pages = db.read_pages(&hits[at].notebook, page - STEPS, page + STEPS)?;
+        let is_step = |of: i64| {
+            let text = |n| pages.iter().find(|p| p.page == n).map(|p| p.text.as_str());
+            let (from, to) = (page.min(of), page.max(of));
+            (from..to).all(|n| {
+                text(n)
+                    .zip(text(n + 1))
+                    .is_some_and(|(a, b)| shows_more(a, b))
+            })
+        };
+        others.retain(|&i| is_step(hits[i].page));
+        let last = others.iter().copied().max_by_key(|&i| hits[i].page);
+        if let Some(last) = last.filter(|&i| hits[i].page > page) {
+            hits.swap(at, last);
+        }
+        // From the end, so that the places of the rest stay right.
+        for &i in others.iter().rev() {
+            hits.remove(i);
+        }
+        at += 1;
+    }
+    hits.truncate(limit);
+    Ok(hits)
+}
+
+/// Does the next page have everything on this one? The number of the page, in the first or the last
+/// line, can differ.
+fn shows_more(page: &str, next: &str) -> bool {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+    let (page, next) = (lines(page), lines(next));
+    let ends = |lines: &[String], i: usize| i == 0 || i + 1 == lines.len();
+    let no_digits = |l: &str| l.replace(|c: char| c.is_ascii_digit(), "");
+    let mut rest = next.iter().enumerate();
+    page.iter().any(|l| l.chars().any(char::is_alphabetic))
+        && page.iter().enumerate().all(|(i, line)| {
+            rest.any(|(j, l)| {
+                l == line || ends(&page, i) && ends(&next, j) && no_digits(l) == no_digits(line)
+            })
+        })
 }
 
 pub use model::{download, is_installed};
@@ -237,9 +300,64 @@ mod tests {
             image_path: None,
             handwritten: false,
         };
-        let out = merge(vec![vec![hit("a"), hit("b")], vec![hit("c"), hit("b")]], 2);
+        let out = merge(vec![vec![hit("a"), hit("b")], vec![hit("c"), hit("b")]]);
         let names: Vec<_> = out.iter().map(|h| h.notebook.as_str()).collect();
-        assert_eq!(names, ["b", "a"]);
+        assert_eq!(names, ["b", "a", "c"]);
+    }
+
+    #[test]
+    fn a_slide_that_appears_line_by_line_is_found_once() {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        let add = |notebook: &str, page: i64, text: &str| {
+            let new = crate::db::PageInput {
+                notebook,
+                source_path: notebook,
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&new, chrono::Utc::now()).unwrap();
+        };
+        for (page, text) in [
+            (1, "Dijkstra\nshortest paths\nLecture 5, 1 / 6"),
+            (
+                2,
+                "Dijkstra\nshortest paths\nweights over 0\nLecture 5, 2 / 6",
+            ),
+            (
+                3,
+                "Dijkstra\nshortest paths\nweights over 0\na heap\nLecture 5, 3 / 6",
+            ),
+            // Another slide, and one where something changed.
+            (4, "Dijkstra or A*\nshortest paths\nLecture 5, 4 / 6"),
+            (5, "Dijkstra, step 1\nshortest paths\nd = 1\n5"),
+            (6, "Dijkstra, step 2\nshortest paths\nd = 2\n6"),
+        ] {
+            add("slides", page, text);
+        }
+        add("mine", 1, "Dijkstra by hand, shortest paths");
+        let found = |limit| {
+            let hits = search(
+                Path::new("/no"),
+                &db,
+                "dijkstra shortest paths",
+                None,
+                limit,
+            );
+            let mut pages: Vec<_> = hits
+                .unwrap()
+                .into_iter()
+                .map(|h| (h.notebook, h.page))
+                .collect();
+            pages.sort();
+            pages
+        };
+        let slides = [3, 4, 5, 6].map(|n| ("slides".to_string(), n));
+        assert_eq!(found(8), [&[("mine".to_string(), 1)][..], &slides].concat());
+        assert_eq!(found(3).len(), 3);
     }
 
     #[test]
