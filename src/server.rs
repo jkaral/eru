@@ -1006,7 +1006,7 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
         "today": today,
         "learning_plan": {
             "style": cfg.plan.style,
-            "studying_now": cfg.plan.areas,
+            "studying_now": review::plan_now(db, &cfg.plan, &courses)?.areas,
         },
         // When eru saw a change, not how long the user studied.
         "changed_in_last_7_days": recent.iter().take(20).collect::<Vec<_>>(),

@@ -178,9 +178,41 @@ fn area_of(courses: &[Course], wanted: impl Fn(&str) -> bool) -> HashMap<&str, &
     area_of
 }
 
+/// Makes the names of areas and courses comparable.
+fn key(name: &str) -> String {
+    lessons::without_id(name.trim()).to_lowercase()
+}
+
+/// The study plan with the names that courses have now. The student may have renamed the folder of a
+/// course, and its exam and everything due would be gone from Review.
+pub fn plan_now(db: &Db, plan: &Plan, courses: &[Course]) -> Result<Plan> {
+    // A lesson can still be planned in a course that has no notes any more.
+    let has_notes = |c: &&Course| c.lessons.iter().any(|l| l.pages > 0);
+    let there = courses.iter().filter(has_notes).map(|c| key(&c.course));
+    let there: HashSet<String> = there.collect();
+    let mut plan = plan.clone();
+    for i in 0..plan.areas.len() {
+        let mut name = plan.areas[i].name.clone();
+        // It can have been renamed more than once, and back again.
+        for _ in 0..10 {
+            if there.contains(&key(&name)) {
+                break;
+            }
+            match db.new_name_of(&key(&name))? {
+                Some(new) => name = new,
+                None => break,
+            }
+        }
+        let is_new = !plan.areas.iter().any(|a| key(&a.name) == key(&name));
+        if is_new && there.contains(&key(&name)) {
+            plan.areas[i].name = name;
+        }
+    }
+    Ok(plan)
+}
+
 /// The notebooks in the areas that matter most to the user.
 pub fn matter_most(plan: &Plan, courses: &[Course]) -> HashSet<String> {
-    let key = |s: &str| lessons::without_id(s.trim()).to_lowercase();
     let most: HashSet<String> = plan
         .areas
         .iter()
@@ -202,7 +234,7 @@ pub fn overview<Tz: TimeZone>(
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Result<Overview> {
-    let key = |s: &str| lessons::without_id(s.trim()).to_lowercase();
+    let plan = &plan_now(db, plan, courses)?;
     let today = now.with_timezone(tz).date_naive();
     let days_since = |at: DateTime<Utc>| (today - at.with_timezone(tz).date_naive()).num_days();
     let chosen: HashMap<String, Emphasis> = plan
