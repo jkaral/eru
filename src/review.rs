@@ -225,8 +225,13 @@ pub fn overview<Tz: TimeZone>(
                 .is_some_and(|a| chosen.contains_key(&key(a)))
     };
 
-    let recalls = db.recalls()?;
-    let mut weak = weak_spots(db, &recalls, WEAK_REVISIONS)?;
+    let copies = copies(db, wanted)?;
+    let name = |notebook: &str| copies.get(notebook).map_or(notebook, |n| n).to_string();
+    let mut recalls = db.recalls()?;
+    recalls
+        .iter_mut()
+        .for_each(|r| r.notebook = name(&r.notebook));
+    let mut weak = weak_spots(db, &recalls, WEAK_REVISIONS, &copies)?;
     let weak_pages: HashSet<(String, i64)> = weak
         .iter()
         .map(|w| (w.spot.notebook.clone(), w.spot.page))
@@ -244,7 +249,7 @@ pub fn overview<Tz: TimeZone>(
     let mut studied: HashMap<String, (DateTime<Utc>, BTreeSet<NaiveDate>)> = HashMap::new();
     for (notebook, at) in db.study_times()? {
         let (last, days) = studied
-            .entry(notebook)
+            .entry(name(&notebook))
             .or_insert_with(|| (at, BTreeSet::new()));
         *last = (*last).max(at);
         days.insert(at.with_timezone(tz).date_naive());
@@ -339,22 +344,43 @@ pub fn overview<Tz: TimeZone>(
     })
 }
 
+/// The same lecture can be there more than once, as "Lecture 5 (1)" or in another folder. It is
+/// reviewed as one: this has the name that stands for each of the others. That's one in a wanted
+/// area if there is one, and of those the shortest.
+pub fn copies(db: &Db, wanted: impl Fn(&str) -> bool) -> Result<HashMap<String, String>> {
+    let mut names = HashMap::new();
+    for mut same in db.copies()? {
+        same.sort_by_key(|n| (!wanted(n), n.chars().count(), n.clone()));
+        let kept = same.remove(0);
+        names.extend(same.into_iter().map(|n| (n, kept.clone())));
+    }
+    Ok(names)
+}
+
 /// Weak spots with the latest confidence for each page. The ones that are solid now come last.
-pub fn weak_spots(db: &Db, recalls: &[Recall], min_revisions: i64) -> Result<Vec<Weak>> {
-    let mut latest: HashMap<(&str, i64), i64> = HashMap::new();
+pub fn weak_spots(
+    db: &Db,
+    recalls: &[Recall],
+    min_revisions: i64,
+    copies: &HashMap<String, String>,
+) -> Result<Vec<Weak>> {
+    let name = |notebook: &str| copies.get(notebook).map_or(notebook, |n| n).to_string();
+    let mut latest: HashMap<(String, i64), i64> = HashMap::new();
     for r in recalls {
         if let Some(page) = r.page {
-            latest.insert((&r.notebook, page), r.confidence);
+            latest.insert((name(&r.notebook), page), r.confidence);
         }
     }
-    let mut out: Vec<Weak> = db
-        .weak_spots(min_revisions, 1000)?
-        .into_iter()
-        .map(|spot| Weak {
-            confidence: latest.get(&(spot.notebook.as_str(), spot.page)).copied(),
-            spot,
-        })
-        .collect();
+    let mut out: Vec<Weak> = vec![];
+    let mut seen = HashSet::new();
+    for mut spot in db.weak_spots(min_revisions, 1000)? {
+        spot.notebook = name(&spot.notebook);
+        let place = (spot.notebook.clone(), spot.page);
+        let confidence = latest.get(&place).copied();
+        if seen.insert(place) {
+            out.push(Weak { spot, confidence });
+        }
+    }
     out.sort_by_key(|w| w.is_solid());
     Ok(out)
 }
@@ -445,6 +471,61 @@ mod tests {
             },
             Utc::now() - Duration::days(days_ago),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_lecture_that_is_there_twice_is_reviewed_once() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (notebook, days) in [
+            ("Biology 12/Lecture 5 (1)", 20),
+            ("Biology 12/Lecture 5", 30),
+            ("Old/Lecture 5", 40),
+        ] {
+            db.upsert_page(
+                &PageInput {
+                    notebook,
+                    source_path: notebook,
+                    page: 1,
+                    text: "Osmosis: water moves to where the salt is, but why??",
+                    image_path: None,
+                    flagged: true,
+                    handwritten: false,
+                    fingerprint: "",
+                },
+                Utc::now() - Duration::days(days),
+            )?;
+        }
+        let names = |o: &Overview| -> Vec<String> {
+            let weak = o.weak_spots.iter().map(|w| w.spot.notebook.clone());
+            o.items
+                .iter()
+                .map(|i| i.notebook.clone())
+                .chain(weak)
+                .collect()
+        };
+        let all = look(&db, &Plan::default())?;
+        assert_eq!(names(&all), ["Old/Lecture 5", "Old/Lecture 5"]);
+        assert_eq!((all.items[0].days_ago, all.items[0].times), (20, 3));
+        // Of the course the student chose, not of another one.
+        let plan = Plan {
+            areas: vec![area("Biology 12", Emphasis::Most)],
+            ..Plan::default()
+        };
+        let chosen = look(&db, &plan)?;
+        assert_eq!(names(&chosen), ["Biology 12/Lecture 5"; 2]);
+        // Going over one of them counts for all.
+        db.save_recall(&Recall {
+            at: Utc::now(),
+            app: "Claude Desktop".into(),
+            notebook: "Old/Lecture 5".into(),
+            page: Some(1),
+            topic: "Osmosis".into(),
+            confidence: 90,
+            note: String::new(),
+        })?;
+        assert_eq!(look(&db, &plan)?.items[0].confidence, Some(90));
+        assert!(look(&db, &plan)?.weak_spots[0].is_solid());
         Ok(())
     }
 

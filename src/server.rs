@@ -589,7 +589,7 @@ impl Eru {
             .recalls()
             .and_then(|r| {
                 let min = a.min_revisions.unwrap_or(lessons::WEAK_REVISIONS);
-                review::weak_spots(&db, &r, min)
+                review::weak_spots(&db, &r, min, &review::copies(&db, |_| true)?)
             })
             .map_err(internal)?;
         let o = look(&db, &plan()).map_err(internal)?;
