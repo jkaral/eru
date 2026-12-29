@@ -32,13 +32,31 @@ enum Piece {
     Greek(&'static str),
 }
 
-/// English name, then the letter and its capital.
+/// The English name, then the letter and its capital, and other signs for the same: "µ" on a
+/// keyboard isn't the Greek "μ". Omicron and upsilon look like o and u, so nobody writes them.
 const GREEK: &[(&str, &[char])] = &[
-    ("beta", &['β', 'Β']),
-    ("delta", &['δ', 'Δ']),
-    ("theta", &['θ', 'Θ']),
+    ("alpha", &['α', 'Α']),
+    ("beta", &['β', 'Β', 'ϐ']),
+    ("gamma", &['γ', 'Γ']),
+    ("delta", &['δ', 'Δ', '∆']),
+    ("epsilon", &['ε', 'Ε', 'ϵ']),
+    ("zeta", &['ζ', 'Ζ']),
+    ("eta", &['η', 'Η']),
+    ("theta", &['θ', 'Θ', 'ϑ']),
+    ("iota", &['ι', 'Ι']),
+    ("kappa", &['κ', 'Κ', 'ϰ']),
     ("lambda", &['λ', 'Λ']),
-    ("mu", &['μ', 'Μ']),
+    ("mu", &['μ', 'Μ', 'µ']),
+    ("nu", &['ν', 'Ν']),
+    ("xi", &['ξ', 'Ξ']),
+    ("pi", &['π', 'Π', 'ϖ']),
+    ("rho", &['ρ', 'Ρ', 'ϱ']),
+    ("sigma", &['σ', 'Σ', 'ς']),
+    ("tau", &['τ', 'Τ']),
+    ("phi", &['φ', 'Φ', 'ϕ']),
+    ("chi", &['χ', 'Χ']),
+    ("psi", &['ψ', 'Ψ']),
+    ("omega", &['ω', 'Ω', '\u{2126}']),
 ];
 
 impl Piece {
@@ -81,8 +99,8 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
-        for (name, chars) in GREEK {
-            if query.chars().any(|c| chars.contains(&c)) {
+        for (_, c) in signs(query) {
+            if let Some((name, _)) = GREEK.iter().find(|(_, signs)| signs.contains(&c)) {
                 add(Piece::Greek(name));
             }
         }
@@ -118,36 +136,38 @@ impl Piece {
     }
 }
 
-/// Where a Greek letter stands: the character, `\lambda` / `\Delta`, or the whole English word.
+/// The Greek letters that stand for something, as in "ΔG". The ones in a Greek word don't.
+fn signs(text: &str) -> impl Iterator<Item = (usize, char)> {
+    let is_greek = |c: char| matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}' | 'µ' | '∆' | '\u{2126}');
+    text.split_inclusive(move |c| !is_greek(c))
+        .scan(0, |next, run| {
+            let at = *next;
+            *next += run.len();
+            Some((at, run))
+        })
+        .filter(move |(_, run)| (1..=2).contains(&run.chars().filter(|&c| is_greek(c)).count()))
+        .flat_map(|(at, run)| run.char_indices().map(move |(i, c)| (at + i, c)))
+        .filter(move |&(_, c)| is_greek(c))
+}
+
+/// Where a Greek letter stands: the sign, `\lambda` or `\Delta`, or its English name.
 fn greek_at(text: &str, name: &str) -> Option<(usize, usize)> {
-    let chars = GREEK.iter().find(|(n, _)| *n == name)?.1;
-    if let Some(at) = text.find(|c: char| chars.contains(&c)) {
-        let len = text[at..].chars().next()?.len_utf8();
-        return Some((at, at + len));
+    let known = GREEK.iter().find(|(n, _)| *n == name)?.1;
+    if let Some((at, c)) = signs(text).find(|(_, c)| known.contains(c)) {
+        return Some((at, at + c.len_utf8()));
     }
-    let cmd = format!("\\{name}");
-    if let Some(at) = text.to_ascii_lowercase().find(&cmd) {
-        return Some((at, at + cmd.len()));
-    }
-    let mut word = String::new();
-    let mut from = 0;
-    let mut inside = false;
-    for (i, c) in text.char_indices() {
-        if c.is_ascii_alphabetic() {
-            if !inside {
-                from = i;
-                word.clear();
-                inside = true;
-            }
-            word.push(c.to_ascii_lowercase());
-        } else if inside {
-            if word == name {
-                return Some((from, i));
-            }
-            inside = false;
+    let mut at = 0;
+    for word in text.split_inclusive(|c: char| !c.is_ascii_alphabetic()) {
+        let letters = word.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+        // LaTeX has `\varphi` too.
+        let is_command = text[..at].ends_with('\\');
+        let plain = letters.strip_prefix("var").filter(|_| is_command);
+        if plain.unwrap_or(letters).eq_ignore_ascii_case(name) {
+            return Some((at - usize::from(is_command), at + letters.len()));
         }
+        at += word.len();
     }
-    (inside && word == name).then_some((from, text.len()))
+    None
 }
 
 impl Db {
@@ -508,6 +528,31 @@ mod tests {
             "museum",
             "museum",
         );
+        for (query, text) in [
+            ("σ", r"$\sigma$ is the spread"),
+            ("sigma", "ς or σ"),
+            ("alpha", "α decay loses two protons"),
+            ("π", r"$2\pi r$"),
+            ("ω", "omega is the speed of turning"),
+            ("epsilon", r"$\varepsilon_0$"),
+            ("φ", r"$\varphi = 30$"),
+            ("ϕ", "φ = 30"),
+            ("5 µm", "a cell is 10 μm wide"),
+            ("μ", "a cell is 10 µm wide"),
+            ("∆H", "ΔH is negative"),
+        ] {
+            row(&[("other", "nothing here"), ("page", text)], query, "page");
+        }
+        for (query, text) in [
+            ("mu", r"\multicolumn{2}{c}{Table}"),
+            ("pi", "a pipette and an apple pie"),
+            ("eta", "the beta test"),
+            // Greek words are words.
+            ("μ", "Η βιολογία μελετά τη ζωή"),
+            ("μίτωση", "a cell is 10 μm wide"),
+        ] {
+            row(&[("page", text)], query, "");
+        }
     }
 
     #[test]
