@@ -4,6 +4,7 @@
 
 mod chemistry;
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
@@ -105,27 +106,50 @@ pub fn line(text: &str) -> String {
     }
     let mut out = String::new();
     let mut rest = text;
-    while let Some(at) = rest.find('$') {
-        let (before, from) = rest.split_at(at);
-        out += &styled(before);
-        let mark = if from.starts_with("$$") { "$$" } else { "$" };
-        let inside = &from[mark.len()..];
-        let found = inside.find(mark).and_then(|end| {
-            let (latex, after) = (&inside[..end], &inside[end + mark.len()..]);
-            let spaced = latex.starts_with(' ') || latex.ends_with(' ');
-            let price = after.starts_with(|c: char| c.is_ascii_digit());
-            let is_one = mark == "$$" || !(spaced || price);
-            Some((formula(latex, false).filter(|_| is_one)?, after))
-        });
-        if let Some((math, after)) = found {
-            out += &math;
-            rest = after;
-        } else {
-            out += mark;
-            rest = inside;
-        }
+    while let Some((place, math)) = next_formula(rest) {
+        out += &styled(&rest[..place.start]);
+        out += &math;
+        rest = &rest[place.end..];
     }
     out + &styled(rest)
+}
+
+/// The formulas in an excerpt from search, as they stand there and drawn. What was found stands
+/// between two stars, also in the middle of a formula.
+pub fn formulas(text: &str) -> Vec<(&str, String)> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some((place, math)) = next_formula(rest) {
+        out.push((&rest[place.clone()], math));
+        rest = &rest[place.end..];
+    }
+    out
+}
+
+/// The first formula between dollar signs that can be drawn, and where it is.
+fn next_formula(text: &str) -> Option<(Range<usize>, String)> {
+    let mut from = 0;
+    while let Some(at) = text[from..].find('$') {
+        let start = from + at;
+        let mark = if text[start..].starts_with("$$") {
+            "$$"
+        } else {
+            "$"
+        };
+        from = start + mark.len();
+        let Some(length) = text[from..].find(mark) else {
+            continue;
+        };
+        let (latex, end) = (&text[from..from + length], from + length + mark.len());
+        let spaced = latex.starts_with(' ') || latex.ends_with(' ');
+        let price = text[end..].starts_with(|c: char| c.is_ascii_digit());
+        if (mark == "$$" || !(spaced || price))
+            && let Some(math) = formula(&latex.replace("**", ""), false)
+        {
+            return Some((start..end, math));
+        }
+    }
+    None
 }
 
 /// Markdown that would hide words people wrote: "[ATP]: energy" is a link to nowhere.
@@ -388,6 +412,16 @@ mod tests {
         ] {
             assert_eq!(line(from), to, "{from}");
         }
+    }
+
+    #[test]
+    fn formulas_in_an_excerpt_are_drawn() {
+        let found =
+            formulas(r"the $\frac{**velocity**}{2}$ is $5 or $6, $$ x^2 $$ and $\nosuch{1}$, $x");
+        let places: Vec<&str> = found.iter().map(|(place, _)| *place).collect();
+        assert_eq!(places, [r"$\frac{**velocity**}{2}$", "$$ x^2 $$"]);
+        assert!(!found[0].1.contains('*'), "{}", found[0].1);
+        assert!(found[1].1.contains("<msup>"), "{}", found[1].1);
     }
 
     #[test]

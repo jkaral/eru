@@ -220,7 +220,7 @@
   #practise :is(.typed, .ans) > :is(p, ul, ol, blockquote, table, pre, h4, hr) { margin: 0 0 .7em; } #practise :is(.typed, .ans) > :last-child { margin-bottom: 0; } #practise :is(.typed, .ans) li > p { margin: 0; }
   #practise h4 { font-size: 17px; line-height: 1.3; } #practise :is(ul, ol) { padding-inline-start: 1.5em; } #practise .asis, #practise pre { white-space: pre-wrap; } #practise :is(pre, code) { padding: 0; background: none; font: 14px/1.5 ui-monospace, Consolas, Menlo, monospace; color: inherit; }
   #practise blockquote { padding-inline-start: 14px; border-inline-start: 3px solid var(--blue); } #practise blockquote > p { margin: 0; } #practise table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; } #practise :is(td, th) { padding: 5px 12px; border: 1px solid var(--line); text-align: start; }
-  #practise math { font-size: 1.15em; } #practise math[display=block] { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; } #practise :is(sup, sub) { line-height: 0; }
+  #practise math { font-size: 1.15em; } :is(.hit, .weak) math { font-size: 1.1em; } mark:has(math) { display: inline-block; } #practise math[display=block] { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; } #practise :is(sup, sub) { line-height: 0; }
   /* Arabic and Hebrew notes start on the right, line by line. */
   .hit p, #practise h3, #practise :is(.ans, .typed) :is(p, li, h4, td, th), #says textarea { unicode-bidi: plaintext; text-align: start; }
   #practise .ans { font-size: 18px; overflow-wrap: anywhere; } #round { margin-top: 18px; }
@@ -326,11 +326,17 @@ const tidy = (text) => text.replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/
 const words = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
 // What was found comes between stars, but so does what is bold in the note.
 const marked = (text, q) => {
-  const starts = words(q).map((w) => w.slice(0, 3)), wanted = (s) => words(s).some((w) => starts.some((a) => w.startsWith(a)));
+  const starts = words(q).map((w) => w.slice(0, 3)), wanted = (s) => /[\uE000-\uEFFF]/.test(s) || words(s).some((w) => starts.some((a) => w.startsWith(a)));
   const bits = [...text.matchAll(/\*\*(.+?)\*\*/g)].map((m) => m[1]), some = bits.some(wanted);
   return esc(text.replace(/\*\*(.+?)\*\*/g, (_, s) => !some || wanted(s) ? `\u0001${s}\u0002` : s)).replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
 };
 const gist = (text) => tidy(text).replace(/\*\*(.+?)\*\*/g, '$1').replace(/\s+/g, ' ').trim();
+// Text with its formulas drawn: a sign stands in for each while the rest is made ready. Those with
+// what was found in them (its stars are inside) have a sign that `marked` knows.
+const withFormulas = (text, formulas, ready) => {
+  formulas.forEach(([typed], i) => { text = text.replace(typed, () => typed.includes('**') ? `**${String.fromCharCode(0xE000 + i)}**` : String.fromCharCode(0xF000 + i)); });
+  return ready(text).replace(/[\uE000-\uF8FF]/g, (c) => formulas[c.charCodeAt(0) & 0xFFF]?.[1] ?? c);
+};
 const short = (nb) => String(nb).split('/').pop().replace(/ [0-9a-f]{32}$/, '');
 const parent = (nb) => String(nb).split('/').slice(0, -1).pop() || '';
 const date = (d, o) => new Date(d).toLocaleDateString(undefined, o);
@@ -793,7 +799,7 @@ function drawReview() {
     <div class="bars" style="margin-top:14px"><div class="seg" role="group" aria-label="Not opened for at least">${[[0, 'Any time'], [3, '3 days'], [7, '1 week'], [14, '2 weeks'], [30, '1 month'], [60, '2 months']].map(([d, n]) => `<button data-since="${d}" class="${d === since ? 'on' : ''}" aria-pressed="${d === since}">${n}${d ? '+' : ''} <span style="opacity:.75">${left(d)}</span></button>`).join('')}</div></div>
     ${STEPS.map(([from, name, tint], k) => { const mine = shown.filter((i) => stepOf(i.days_ago) === k); return mine.length ? `<section class="step2" style="--tint:${tint};--on:${k < 3 ? '#fff' : 'var(--text)'}"><header>${from ? 'Not opened for ' + name.toLowerCase() : 'Opened in the last 3 days'}<span>${plural(mine.length, 'notebook')}</span></header><div class="in">${mine.map((i) => `<div class="rank">${spine(inkOf(i))}<div><div class="cut" title="${esc(i.notebook)}"><b>${esc(short(i.notebook))}</b></div><div class="muted small cut">${esc(facts(i))}</div></div><div class="amt">${Ago(i.days_ago)}</div><div class="btns"><button class="btn sm" data-practise="${esc(i.notebook)}" aria-label="Practise ${esc(short(i.notebook))}">Practise</button><button class="btn light sm" data-seen="${esc(i.notebook)}" aria-label="Mark ${esc(short(i.notebook))} as reviewed">${icon('check')}Reviewed</button></div></div>`).join('')}</div></section>` : ''; }).join('') || `<div class="panel empty" style="margin-bottom:var(--gap)"><p class="muted">${items.length ? 'You opened everything more recently than that.' : 'Nothing here yet.'}</p></div>`}
     <div class="two"><div class="panel"><h2>Weak spots</h2><p class="muted">Pages you marked with ?? or #review, or rewrote at least 3 times.</p><div class="rows weak">
-      ${stats.weak_spots.map((w) => { const name = `${short(w.notebook)}, page ${w.page}`; return `<div class="item"><div><div class="cut" title="${esc(w.notebook)}">${esc(name)}</div><div class="muted small cut">${esc(gist(w.snippet))}</div></div>${w.confidence != null ? `<span class="small">${w.confidence}% sure</span>` : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}${w.image ? `<button class="btn light sm" data-img="${esc(w.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('') || '<p class="muted">None yet.</p>'}</div></div>${surePanel()}</div>`;
+      ${stats.weak_spots.map((w) => { const name = `${short(w.notebook)}, page ${w.page}`; return `<div class="item"><div><div class="cut" title="${esc(w.notebook)}">${esc(name)}</div><div class="muted small cut">${withFormulas(w.snippet, w.formulas, (t) => esc(gist(t)))}</div></div>${w.confidence != null ? `<span class="small">${w.confidence}% sure</span>` : `<span class="tag ${w.flagged ? 'bad' : 'wait'}">${w.flagged ? 'Marked' : w.revisions + ' versions'}</span>`}${w.image ? `<button class="btn light sm" data-img="${esc(w.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('') || '<p class="muted">None yet.</p>'}</div></div>${surePanel()}</div>`;
   air();
   $$('[data-since]').forEach((b) => b.onclick = () => { since = +b.dataset.since; drawReview(); flow(); $(`[data-since="${since}"]`).focus(); });
   if ($('#toCal')) $('#toCal').onclick = async () => { try { save('eru-study-plan.ics', (await api('/api/calendar')).ics, 'text/calendar'); $('#calSaid').textContent = 'Saved. Open the file to add it to your calendar.'; } catch (e) { $('#calSaid').textContent = e.message; } };
@@ -905,10 +911,10 @@ document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTA
 async function search() {
   const q = $('#q').value.trim();
   if (!q) { if (view === 'search') show('dash'); return; }
-  const { hits } = await api('/api/search?q=' + encodeURIComponent(q));
+  const { hits, formulas } = await api('/api/search?q=' + encodeURIComponent(q));
   if ($('#q').value.trim() !== q) return;
-  $('#search').innerHTML = hits.map((h) => `<div class="panel hit">${h.image_path ? `<button class="thumb" data-img="${esc(h.image_path)}" data-name="${esc(short(h.notebook))}, page ${h.page}" aria-label="See the page"><img src="${esc(h.image_path)}" alt=""></button>` : ''}
-      <div><div class="muted small">${esc(h.notebook)}, page ${h.page}${h.handwritten ? ', handwritten' : ''}</div><p>${marked(tidy(h.snippet), q)}</p></div></div>`).join('')
+  $('#search').innerHTML = hits.map((h, i) => `<div class="panel hit">${h.image_path ? `<button class="thumb" data-img="${esc(h.image_path)}" data-name="${esc(short(h.notebook))}, page ${h.page}" aria-label="See the page"><img src="${esc(h.image_path)}" alt=""></button>` : ''}
+      <div><div class="muted small">${esc(h.notebook)}, page ${h.page}${h.handwritten ? ', handwritten' : ''}</div><p>${withFormulas(h.snippet, formulas[i], (t) => marked(tidy(t), q))}</p></div></div>`).join('')
     || `<div class="panel empty"><h2>Nothing matched “${esc(q)}”</h2><p class="muted">Try fewer or simpler words.</p></div>`;
   if (view !== 'search') show('search');
 }
