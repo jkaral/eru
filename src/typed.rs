@@ -7,8 +7,9 @@ use std::collections::HashSet;
 /// have other signs in them.
 const LONG: usize = 200;
 
-/// The note without the data in it.
+/// The note without the data in it, and without what the app keeps there for itself.
 pub fn without_data(text: &str) -> String {
+    let text = &without_app_lines(text);
     if !has_data(text) {
         return text.to_string();
     }
@@ -31,6 +32,72 @@ pub fn without_data(text: &str) -> String {
             continue;
         }
         out += &short_line(line);
+    }
+    out
+}
+
+/// Logseq writes these under a block, and doesn't show them.
+const LOGSEQ: [&str; 21] = [
+    "background-color",
+    "card-ease-factor",
+    "card-last-interval",
+    "card-last-reviewed",
+    "card-last-score",
+    "card-next-schedule",
+    "card-repeats",
+    "collapsed",
+    "created-at",
+    "custom-id",
+    "heading",
+    "hl-color",
+    "hl-page",
+    "hl-stamp",
+    "hl-type",
+    "id",
+    "last-modified-at",
+    "logseq.order-list-type",
+    "ls-type",
+    "query-table",
+    "updated-at",
+];
+
+/// Folding a block or going over a flashcard changes the file, but not what the student wrote. It
+/// would look as if they revised the note again and again.
+fn without_app_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        let start = line.trim();
+        // When Logseq's timer for a task ran.
+        if start == ":LOGBOOK:" {
+            let mut after = lines.clone();
+            if after.any(|l| l.trim() == ":END:") {
+                lines = after;
+                continue;
+            }
+        }
+        let is_logseq = start
+            .split_once("::")
+            .is_some_and(|(name, value)| LOGSEQ.contains(&name) && value.starts_with(' '));
+        // The days Obsidian's Spaced Repetition plugin plans: for a whole note, and for a card.
+        let is_planned = ["sr-due: ", "sr-interval: ", "sr-ease: "]
+            .iter()
+            .any(|name| line.starts_with(name));
+        if is_logseq || is_planned {
+            continue;
+        }
+        let mut rest = line;
+        while let Some((before, plan)) = rest.split_once("<!--SR:") {
+            let Some((_, after)) = plan.split_once("-->") else {
+                break;
+            };
+            out += before;
+            rest = after;
+        }
+        // The plan of a card can have a line for itself.
+        if rest.len() == line.len() || !rest.trim().is_empty() || !line.starts_with("<!--SR:") {
+            out += rest;
+        }
     }
     out
 }
@@ -115,6 +182,28 @@ mod tests {
         );
         let left = "## Text Elements\nKrebs cycle ^x1\n%%\n## Drawing\n%%\nafter";
         assert_eq!(without_data(&drawing), left);
+    }
+
+    #[test]
+    fn takes_out_what_apps_write_for_themselves() {
+        let logseq = "- What is ATP? #card\n  card-last-interval:: 4\n  card-next-schedule:: 2026-12-22T00:00:00.000Z\n  collapsed:: true\n\t- Energy\n\t  id:: 6581c2b0-1111\n- DONE Read\n  :LOGBOOK:\n  CLOCK: [2026-12-01 Tue 10:00:00]\n  :END:\n";
+        assert_eq!(
+            without_data(logseq),
+            "- What is ATP? #card\n\t- Energy\n- DONE Read\n"
+        );
+        let obsidian = "---\ntags: review\nsr-due: 2026-12-22\nsr-interval: 3\nsr-ease: 250\n---\nATP::Energy <!--SR:!2026-12-22,3,250-->\n\nCell\n?\nUnit of life\n<!--SR:!2026-12-22,3,250!2026-12-25,4,270-->\nnext";
+        assert_eq!(
+            without_data(obsidian),
+            "---\ntags: review\n---\nATP::Energy \n\nCell\n?\nUnit of life\nnext"
+        );
+        // What a student wrote in the same way stays.
+        for text in [
+            "id::type\nheading: a\nstatus:: done\nATP:: energy\n",
+            ":LOGBOOK: never ends\n:LOGBOOK:\nText",
+            "a <!--SR: open\n<!-- mine -->\n\n",
+        ] {
+            assert_eq!(without_data(text), text);
+        }
     }
 
     #[test]
