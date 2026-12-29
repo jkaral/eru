@@ -1247,6 +1247,20 @@ impl Db {
             .collect()
     }
 
+    /// Notebooks with nothing in them yet. Handwriting that still has to be read is something.
+    pub fn empty_notebooks(&self) -> Result<HashSet<String>> {
+        // A note with more letters than this is never empty in practice, and isn't looked at.
+        let mut stmt = self.conn.prepare(
+            "SELECT notebook, text FROM pages GROUP BY notebook
+             HAVING COUNT(*) = SUM(handwritten = 0 AND image_path IS NULL AND length(text) < 1000)
+             AND (COUNT(*) = 1 OR SUM(trim(text) != '') = 0)",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = rows.collect::<Result<Vec<_>, _>>()?;
+        let empty = rows.into_iter().filter(|(_, text)| typed::is_empty(text));
+        Ok(empty.map(|(notebook, _)| notebook).collect())
+    }
+
     /// Everything the lesson and progress trackers count from.
     pub fn page_infos(&self) -> Result<Vec<PageInfo>> {
         let mut stmt = self.conn.prepare(

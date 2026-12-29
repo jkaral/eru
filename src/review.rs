@@ -249,8 +249,11 @@ pub fn overview<Tz: TimeZone>(
         *last = (*last).max(at);
         days.insert(at.with_timezone(tz).date_naive());
     }
+    // There is nothing to look at again in those.
+    let empty = db.empty_notebooks()?;
     let mut items: Vec<Item> = studied
         .into_iter()
+        .filter(|(notebook, _)| !empty.contains(notebook))
         .filter_map(|(notebook, (last, days))| {
             let area = area_of.get(notebook.as_str())?.to_string();
             let emphasis = chosen.get(&key(&area)).copied().unwrap_or_default();
@@ -442,6 +445,38 @@ mod tests {
             },
             Utc::now() - Duration::days(days_ago),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_with_only_a_title_is_not_due() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let write = |notebook: &str, text: &str, handwritten: bool| {
+            db.upsert_page(
+                &PageInput {
+                    notebook,
+                    source_path: &format!("/n/{notebook}"),
+                    page: 1,
+                    text,
+                    image_path: None,
+                    flagged: false,
+                    handwritten,
+                    fingerprint: "",
+                },
+                Utc::now() - Duration::days(20),
+            )
+        };
+        write(
+            "Biology/Mitosis",
+            "---\ntags: [cells]\n---\n# Mitosis\n",
+            false,
+        )?;
+        write("Biology/Meiosis", "# Meiosis\nfour cells", false)?;
+        write("Biology/Not read yet", "", true)?;
+        let all = look(&db, &Plan::default())?;
+        let mut due: Vec<_> = all.due().iter().map(|i| i.notebook.clone()).collect();
+        due.sort();
+        assert_eq!(due, ["Biology/Meiosis", "Biology/Not read yet"]);
         Ok(())
     }
 
