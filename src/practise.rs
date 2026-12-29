@@ -373,7 +373,9 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
 fn heading(text: &str) -> String {
     let line = without_properties(text)
         .lines()
-        .map(plain)
+        .map(plain_line)
+        .map(|line| plain(&line))
+        .map(|line| marks_off(&line))
         .map(|l| {
             l.trim_matches(|c: char| c.is_whitespace() || "#*_$>-•=".contains(c))
                 .to_string()
@@ -444,6 +446,131 @@ fn cut(line: &str) -> String {
         short.push('…');
     }
     short
+}
+
+/// Remove list markers and skip lines that are only pictures.
+fn plain_line(line: &str) -> String {
+    let mut s = line.trim().to_string();
+    loop {
+        let t = s.trim_start();
+        if let Some(rest) = t.strip_prefix('#') {
+            s = rest.to_string();
+            continue;
+        }
+        if let Some(rest) = t
+            .strip_prefix('>')
+            .or_else(|| t.strip_prefix("- "))
+            .or_else(|| t.strip_prefix("* "))
+            .or_else(|| t.strip_prefix("• "))
+        {
+            s = rest.to_string();
+            continue;
+        }
+        if let Some(rest) = t
+            .strip_prefix("[ ]")
+            .or_else(|| t.strip_prefix("[x]"))
+            .or_else(|| t.strip_prefix("[X]"))
+        {
+            s = rest.to_string();
+            continue;
+        }
+        if let Some(rest) = t.strip_prefix("[!")
+            && let Some(end) = rest.find(']')
+        {
+            let tag = &rest[..end];
+            if !tag.is_empty() && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                s = rest[end + 1..].to_string();
+                continue;
+            }
+        }
+        break;
+    }
+    if picture_line(s.trim()) {
+        return String::new();
+    }
+    s.trim().to_string()
+}
+
+/// A line that is only an embedded picture, not a sentence that mentions one.
+fn picture_line(s: &str) -> bool {
+    let s = s.strip_prefix('!').unwrap_or(s);
+    if let Some(inner) = s.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")) {
+        return !inner.contains('|') && !inner.contains('[');
+    }
+    let Some(split) = s.find("](") else {
+        return false;
+    };
+    if !s.starts_with('[') || !s.ends_with(')') || s[1..split].contains('[') {
+        return false;
+    }
+    let url = &s[split + 2..s.len() - 1];
+    let file = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .rsplit('/')
+        .next()
+        .unwrap_or(url);
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]
+        .iter()
+        .any(|end| file.to_ascii_lowercase().ends_with(end))
+}
+
+/// Wikilinks, links, bold and highlight. `2 * 3` and `x_1` are left alone.
+fn marks_off(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some(next) = paired(&chars, i, '[', '[', ']', ']') {
+            let inner: String = chars[i + 2..next].iter().collect();
+            if !inner.contains('[') {
+                out.push_str(inner.split('|').next_back().unwrap_or(&inner));
+                i = next + 2;
+                continue;
+            }
+        }
+        if chars[i] == '['
+            && let Some(end) = chars[i + 1..].iter().position(|c| *c == ']')
+        {
+            let text: String = chars[i + 1..i + 1 + end].iter().collect();
+            let open = i + 1 + end + 1;
+            if chars.get(open) == Some(&'(')
+                && let Some(close) = chars[open + 1..].iter().position(|c| *c == ')')
+            {
+                let url: String = chars[open + 1..open + 1 + close].iter().collect();
+                if !text.contains('[') && !url.contains('(') && url.contains(['.', '/', '#']) {
+                    out.push_str(&text);
+                    i = open + 1 + close + 1;
+                    continue;
+                }
+            }
+        }
+        if let Some(next) = paired(&chars, i, '*', '*', '*', '*') {
+            out.extend(chars[i + 2..next].iter());
+            i = next + 2;
+            continue;
+        }
+        if let Some(next) = paired(&chars, i, '=', '=', '=', '=') {
+            out.extend(chars[i + 2..next].iter());
+            i = next + 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Where a pair such as `[[` … `]]` closes, if `at` is its start.
+fn paired(chars: &[char], at: usize, a: char, b: char, c: char, d: char) -> Option<usize> {
+    if chars.get(at) != Some(&a) || chars.get(at + 1) != Some(&b) {
+        return None;
+    }
+    chars[at + 2..]
+        .windows(2)
+        .position(|w| w == [c, d])
+        .map(|n| at + 2 + n)
 }
 
 #[cfg(test)]
@@ -653,6 +780,35 @@ mod tests {
             heading("---\nA line between two rules\n"),
             "A line between two rules"
         );
+    }
+
+    #[test]
+    fn asks_about_the_first_real_line() {
+        let rows = [
+            (
+                "[[cell diagram.png]]\nThe cell membrane",
+                "The cell membrane",
+            ),
+            (
+                "[cell](img/cell.png)\nThe cell membrane",
+                "The cell membrane",
+            ),
+            (
+                "## [Lecture 3](https://example.org/a) Enzymes",
+                "Lecture 3 Enzymes",
+            ),
+            ("See [[Biology/Week 1|week 1]] first", "See week 1 first"),
+            ("- [ ] Learn the Krebs cycle", "Learn the Krebs cycle"),
+            ("> [!note] Enzymes", "Enzymes"),
+            ("1. **Mitosis** and meiosis", "1. Mitosis and meiosis"),
+            ("==Osmosis== moves water", "Osmosis moves water"),
+            ("the interval [0, 1]", "the interval [0, 1]"),
+            ("2 * 3 * 4 = 24 steps", "2 * 3 * 4 = 24 steps"),
+            ("x_1 and x_2 are roots", "x_1 and x_2 are roots"),
+        ];
+        for (page, want) in rows {
+            assert_eq!(heading(page), want, "{page}");
+        }
     }
 
     #[test]
