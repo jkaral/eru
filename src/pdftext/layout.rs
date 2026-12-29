@@ -22,6 +22,8 @@ pub struct Text {
     line: (Point, f64),
     /// Where the last sign ended, and which way it was written. `None` before the first one.
     last: Option<(Point, Way)>,
+    /// Where `out` got a space because of a gap, and how wide that gap was next to the letters.
+    gaps: Vec<(usize, f64)>,
 }
 
 /// On the page, counted from the left and from the bottom.
@@ -57,6 +59,25 @@ impl Text {
         Self::default()
     }
 
+    /// The whole page.
+    pub fn finish(self) -> String {
+        let mut gaps = self.gaps.iter().copied().peekable();
+        let (mut out, mut start) = (String::with_capacity(self.out.len()), 0);
+        for line in self.out.split_inclusive('\n') {
+            let end = start + line.len();
+            let mut inside = vec![];
+            while let Some((at, wide)) = gaps.next_if(|(at, _)| *at < end) {
+                inside.push((at - start, wide));
+            }
+            match spaced_out(line, &inside) {
+                Some(words) => out += &words,
+                None => out += line,
+            }
+            start = end;
+        }
+        out
+    }
+
     /// Where a sign is, if it still belongs to the line. `gap` is how far it is from the last one.
     fn next_place(&self, gap: f64, down: f64, size: f64, way: Way) -> Option<Place> {
         let (line, large) = self.line;
@@ -73,6 +94,37 @@ impl Text {
             None
         }
     }
+}
+
+/// The words of a line such as "O S M O S I S", a heading with room between its letters. `gaps`
+/// are the spaces that aren't in the PDF itself. `None` for all other lines.
+fn spaced_out(line: &str, gaps: &[(usize, f64)]) -> Option<String> {
+    let mut narrow: Vec<f64> = gaps.iter().map(|g| g.1).filter(|g| *g < 0.5).collect();
+    if narrow.len() < 5 {
+        return None;
+    }
+    narrow.sort_by(f64::total_cmp);
+    // Words are further apart than their letters.
+    let most = narrow[narrow.len() / 2] + 0.12;
+    let (mut words, mut from) = (String::new(), 0);
+    let (mut pieces, mut signs, mut letters) = (0, 0, 0);
+    let ends = gaps.iter().copied().chain([(line.len(), f64::INFINITY)]);
+    for (at, wide) in ends {
+        let piece = &line[from..at];
+        pieces += usize::from(!piece.trim().is_empty());
+        signs += piece.chars().filter(|c| !c.is_whitespace()).count();
+        letters += piece.chars().filter(|c| c.is_alphabetic()).count();
+        words += piece;
+        if wide > most && at < line.len() {
+            words.push(' ');
+        }
+        from = (at + 1).min(line.len());
+    }
+    // Letters that are pushed together, such as "TO", make a piece of two. In a formula or a row
+    // of a table there are other signs, or no word comes out.
+    let alone = signs * 5 <= pieces * 7;
+    let word = words.split_whitespace().any(|w| w.chars().count() >= 4);
+    (letters >= 6 && letters * 5 >= signs * 4 && alone && word).then_some(words)
 }
 
 /// Do these small letters above the line mean something else there?
@@ -129,6 +181,7 @@ impl OutputDev for Text {
                 _ => {}
             }
             if gap > size * 0.1 && !marked {
+                self.gaps.push((self.out.len(), gap / size));
                 self.out.push(' ');
             }
             self.place = place.unwrap_or_default();
@@ -184,7 +237,53 @@ mod tests {
                     .unwrap();
             }
         }
-        text.out.trim().to_string()
+        text.finish().trim().to_string()
+    }
+
+    /// Print these letters one by one, each this far from the last.
+    fn one_by_one(letters: &[(f64, &str)]) -> String {
+        let (mut text, mut x) = (Text::new(), 0.0);
+        for (gap, letter) in letters {
+            x += gap * 10.0;
+            text.begin_word().unwrap();
+            let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, 100.0);
+            text.output_character(&at, 0.5, 0.0, 10.0, letter).unwrap();
+            x += 5.0;
+        }
+        text.finish().trim().to_string()
+    }
+
+    #[test]
+    fn a_heading_with_room_between_its_letters_has_words() {
+        let spread = |words: &str, gap: f64, space: f64| {
+            let mut wide = 0.0;
+            let mut letters = vec![];
+            for (i, letter) in words.char_indices() {
+                if letter == ' ' {
+                    wide = space;
+                } else {
+                    letters.push((gap + wide, &words[i..i + letter.len_utf8()]));
+                    wide = 0.0;
+                }
+            }
+            one_by_one(&letters)
+        };
+        assert_eq!(spread("THE CELL CYCLE", 0.2, 0.3), "THE CELL CYCLE");
+        assert_eq!(
+            spread("Chapter 10: Énergie", 0.12, 0.25),
+            "Chapter 10: Énergie"
+        );
+        // "TO" is pushed together.
+        let mut letters: Vec<(f64, &str)> = "P H O T O N S".split(' ').map(|l| (0.2, l)).collect();
+        letters[4].0 = 0.05;
+        assert_eq!(one_by_one(&letters), "PHOTONS");
+        // A space of the PDF itself stays.
+        letters.extend([(0.2, " "), (0.2, "I"), (0.2, "I")]);
+        assert_eq!(one_by_one(&letters), "PHOTONS II");
+        // The columns of a table, a formula, and answers to choose from.
+        assert_eq!(spread("ABCDEFGH", 2.0, 0.0), "A B C D E F G H");
+        assert_eq!(spread("a+b=c+d=e+f", 0.2, 0.0), "a + b = c + d = e + f");
+        assert_eq!(spread("ABCDE", 0.3, 0.0), "A B C D E");
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
         unless_it_panics(|| {
             let mut page = layout::Text::new();
             pdf_extract::output_doc_page(&doc, &mut page, n)?;
-            Ok(rtl::in_reading_order(&doc, n, page.out)?)
+            Ok(rtl::in_reading_order(&doc, n, page.finish())?)
         })
     };
     let numbers: Vec<u32> = doc.get_pages().into_keys().collect();
@@ -46,6 +46,10 @@ pub fn repair(pages: &mut [String]) {
     for page in pages.iter_mut() {
         if page.contains(printed) {
             *page = letters(page);
+        }
+        // Browsers print this sign where they split a word.
+        if page.contains("\u{2010}\n") {
+            *page = page.replace("\u{2010}\n", "-\n");
         }
     }
     if !pages.iter().any(|p| p.contains("-\n")) {
@@ -85,6 +89,16 @@ pub fn same_letters(a: &str, b: &str) -> bool {
 pub fn is_lost(text: &str, printed: usize) -> bool {
     let known = |c: &char| !c.is_whitespace() && !unknown(*c);
     text.chars().filter(known).count() * 8 < printed
+}
+
+/// Could this line be "O S M O S I S"? Whether it is, the gaps between its letters tell.
+pub fn is_spaced_out(line: &str) -> bool {
+    let (mut pieces, mut letters) = (0, 0);
+    for piece in line.split_whitespace() {
+        pieces += 1;
+        letters += usize::from(piece.chars().count() == 1 && piece.contains(char::is_alphabetic));
+    }
+    letters >= 5 && letters * 5 >= pieces * 3
 }
 
 /// Signs that a PDF doesn't give a letter for.
@@ -327,6 +341,10 @@ mod tests {
             repaired(&pages)[0],
             "The information\nin a time-\ndependent field, and indeed,\na point-\nlike charge."
         );
+        // Printed by a browser.
+        let chrome = ["Made by nico\u{2010}\ntinamide. A well\u{2010}known one."];
+        let whole = "Made by nicotinamide.\nA well\u{2010}known one.";
+        assert_eq!(repaired(&chrome), [whole]);
         // Lists, sums and names.
         for text in [
             "-\nitem",
