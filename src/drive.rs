@@ -602,6 +602,8 @@ fn remove_others(folders: &[DriveFolder], data_dir: &Path) -> Result<usize> {
 
 /// What eru asks of Google Drive, so that tests can answer instead.
 trait Drive {
+    /// Fails with 404 when a folder isn't there, or is in the bin.
+    fn find(&self, folder_id: &str) -> Result<()>;
     fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>>;
     fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()>;
 }
@@ -611,6 +613,10 @@ struct Google {
 }
 
 impl Drive for Google {
+    fn find(&self, folder_id: &str) -> Result<()> {
+        find(FILES_URL, &self.token, folder_id)
+    }
+
     fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>> {
         let q = format!("'{folder_id}' in parents and trashed = false");
         list(&self.token, &q)
@@ -641,7 +647,13 @@ fn mirror(
         }
         let local = root.join(name);
         let mut remote = vec![];
-        if let Err(e) = walk(drive, &folder.id, Path::new(""), &mut remote) {
+        let mut result = walk(drive, &folder.id, Path::new(""), &mut remote);
+        // Google can also list a folder that is gone as an empty one. That must not empty it here.
+        let had = state.get(&folder.id).is_some_and(|files| !files.is_empty());
+        if result.is_ok() && remote.is_empty() && had {
+            result = drive.find(&folder.id);
+        }
+        if let Err(e) = result {
             if !is_gone(&e) {
                 // What arrived from the folders before this one must not be downloaded again.
                 save_state(&state_path, &state)?;
@@ -759,6 +771,25 @@ fn save_state(path: &Path, state: &State) -> Result<()> {
     let new = path.with_extension("new");
     std::fs::write(&new, serde_json::to_string(state)?)?;
     Ok(std::fs::rename(new, path)?)
+}
+
+fn find(files_url: &str, token: &str, folder_id: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Folder {
+        #[serde(default)]
+        trashed: bool,
+    }
+    let folder: Folder = agent()
+        .get(format!("{files_url}/{folder_id}"))
+        .header("Authorization", &format!("Bearer {token}"))
+        .query("fields", "trashed")
+        .call()?
+        .body_mut()
+        .read_json()?;
+    if folder.trashed {
+        return Err(ureq::Error::StatusCode(404).into());
+    }
+    Ok(())
 }
 
 fn download(files_url: &str, token: &str, file: &RemoteFile, dest: &Path) -> Result<()> {
@@ -943,12 +974,21 @@ mod tests {
     struct Fake {
         files: Vec<(&'static str, &'static str, &'static str, &'static str)>,
         broken: &'static str,
+        /// Folders that Google lists as empty, although they are gone.
+        gone: Vec<&'static str>,
         /// Folders that Google answers with this instead.
         refused: Vec<(&'static str, u16)>,
         downloaded: std::cell::RefCell<Vec<String>>,
     }
 
     impl Drive for Fake {
+        fn find(&self, folder: &str) -> Result<()> {
+            if self.gone.contains(&folder) {
+                return Err(ureq::Error::StatusCode(404).into());
+            }
+            Ok(())
+        }
+
         fn files_in(&self, folder: &str) -> Result<Vec<RemoteFile>> {
             if let Some((_, status)) = self.refused.iter().find(|r| r.0 == folder) {
                 return Err(ureq::Error::StatusCode(*status).into());
@@ -1257,6 +1297,59 @@ mod tests {
             Synced::default()
         );
         assert_eq!(copied(dir.path()), both);
+        Ok(())
+    }
+
+    /// Google doesn't always say 404: for some folders it lists nothing.
+    #[test]
+    fn a_folder_that_is_gone_is_not_an_empty_one() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("b", "Biology")];
+        let mut drive = Fake {
+            files: vec![("b", "1", "Cells.pdf", "cells")],
+            ..Default::default()
+        };
+        mirror(&drive, &folders, dir.path(), &|| true)?;
+        drive.files.clear();
+        drive.gone = vec!["b"];
+        let synced = mirror(&drive, &folders, dir.path(), &|| true)?;
+        assert_eq!((synced.changed, synced.gone), (0, vec!["b".to_string()]));
+        assert_eq!(copied(dir.path()), pairs(&[("Biology/Cells.pdf", "cells")]));
+        // The folder is there, and somebody took the notes out of it.
+        drive.gone.clear();
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 1);
+        assert_eq!(copied(dir.path()), pairs(&[]));
+        Ok(())
+    }
+
+    #[test]
+    fn asks_google_whether_a_folder_is_there() -> Result<()> {
+        let ask = |status: &str, body: &str| -> Result<Result<()>> {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let url = format!("http://{}/files", listener.local_addr()?);
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let google = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&stream).lines().map_while(|l| l.ok());
+                let first = lines.next().unwrap();
+                lines.find(|l| l.is_empty());
+                (&stream).write_all(reply.as_bytes()).unwrap();
+                first
+            });
+            let result = find(&url, "key", "b");
+            let asked = google.join().unwrap();
+            assert!(asked.starts_with("GET /files/b?fields=trashed "), "{asked}");
+            Ok(result)
+        };
+        assert!(ask("200 OK", r#"{"trashed": false}"#)?.is_ok());
+        assert!(is_gone(
+            &ask("200 OK", r#"{"trashed": true}"#)?.unwrap_err()
+        ));
+        assert!(is_gone(&ask("404 Not Found", "{}")?.unwrap_err()));
+        assert!(!is_gone(&ask("503 Unavailable", "{}")?.unwrap_err()));
         Ok(())
     }
 
