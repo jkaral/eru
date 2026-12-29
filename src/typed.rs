@@ -132,6 +132,11 @@ pub fn is_empty(text: &str) -> bool {
     lines.next().is_none_or(title) && lines.next().is_none()
 }
 
+/// The tag for flashcards of Obsidian's Spaced Repetition, in the text or in the properties.
+pub fn has_flashcards(text: &str) -> bool {
+    text.to_lowercase().contains("flashcard")
+}
+
 pub fn has_data(text: &str) -> bool {
     text.contains("```compressed-json") || runs(text).any(is_data)
 }
