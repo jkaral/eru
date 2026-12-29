@@ -366,6 +366,8 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("POST", "/api/plan") => set_plan(body),
         ("POST", "/api/meaning/download") => start_meaning(),
         ("POST", "/api/drive/login") => drive_login(body),
+        ("GET", "/api/drive/folders") => drive_folders(&param(query, "in")),
+        ("POST", "/api/drive/folder") => edit_drive_folder(body),
         ("POST", "/api/reader/download") => start_download(),
         _ => return not_found(),
     }?;
@@ -482,7 +484,8 @@ fn state() -> Result<Value> {
         "drive": {
             "has_key": !d.client_id.is_empty() || setup::builtin_google_client().is_some(),
             "signed_in": drive::is_signed_in(&cfg.data_dir) && db.kept(db::SIGNED_OUT)?.is_none(),
-            "folders": d.folders.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+            "folders": d.folders,
+            "copies": drive::mirror_root(&cfg.data_dir),
         },
         "counts": { "pages": db.page_count()?, "handwritten": handwritten, "unread": unread, "rough": db.rough_count()? },
         "index": index_state(),
@@ -879,7 +882,8 @@ fn start_index() -> Result<Value> {
             if let Some(d) = &cfg.drive {
                 set_index(|s| s.message = "Checking Google Drive…".into());
                 // Without the internet, eru can still read the notes on this computer.
-                drive_failed = drive::sync(d, &cfg.data_dir).err();
+                drive_failed =
+                    drive::sync(d, &cfg.data_dir, &|| watch::settings_time() == settings).err();
             }
             let db = Db::open(&cfg.db_path())?;
             // Whoever has the notes right now, such as the eru of an AI app, may be waiting for
@@ -950,18 +954,74 @@ fn drive_login(body: &str) -> Result<Value> {
             }
         }
     }
-    let mirror = drive::mirror_root(&cfg.data_dir);
-    std::fs::create_dir_all(&mirror)?;
     let names: Vec<String> = d.folders.iter().map(|f| f.name.clone()).collect();
     Db::open(&cfg.db_path())?.keep(db::SIGNED_OUT, None)?;
     // The user may have changed other settings while Google's page was open.
+    change_config(|cfg| cfg.drive = Some(d))?;
+    use_drive_folder()?;
+    Ok(json!({ "ok": true, "folders": names }))
+}
+
+/// Read what is downloaded from Google Drive like any other notes folder.
+fn use_drive_folder() -> Result<()> {
+    let mirror = drive::mirror_root(&config()?.data_dir);
+    std::fs::create_dir_all(&mirror)?;
     change_config(|cfg| {
         if !cfg.folders.contains(&mirror) {
             cfg.folders.push(mirror);
         }
-        cfg.drive = Some(d);
     })?;
-    Ok(json!({ "ok": true, "folders": names }))
+    Ok(())
+}
+
+/// The folders to choose from, inside the one with this id or at the top.
+fn drive_folders(inside: &str) -> Result<Value> {
+    let cfg = config()?;
+    let d = cfg.drive.clone().unwrap_or_default();
+    let inside = Some(inside).filter(|id| !id.is_empty());
+    match drive::folders_in(&d, &cfg.data_dir, inside) {
+        Ok(folders) => Ok(json!({ "folders": folders })),
+        Err(e) if drive::is_signed_out(&e) => {
+            Db::open(&cfg.db_path())?.keep(db::SIGNED_OUT, Some("yes"))?;
+            Err(anyhow!("Google Drive needs you to sign in again."))
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "could not list Google Drive folders");
+            Err(anyhow!(
+                "Google Drive didn't answer. Are you connected to the internet?"
+            ))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct DriveFolderArg {
+    id: String,
+    #[serde(default)]
+    name: String,
+    add: bool,
+}
+
+/// The watcher sees the new settings, and then downloads the folder or removes its copies.
+fn edit_drive_folder(body: &str) -> Result<Value> {
+    let arg: DriveFolderArg = serde_json::from_str(body)?;
+    if arg.add && (!drive::is_id(&arg.id) || arg.name.trim().is_empty()) {
+        return Err(anyhow!("That isn't a Google Drive folder."));
+    }
+    change_config(|cfg| {
+        let folders = &mut cfg.drive.get_or_insert_default().folders;
+        folders.retain(|f| f.id != arg.id);
+        if arg.add {
+            folders.push(drive::DriveFolder {
+                id: arg.id,
+                name: arg.name,
+            });
+        }
+    })?;
+    if arg.add {
+        use_drive_folder()?;
+    }
+    Ok(json!({ "ok": true }))
 }
 
 /// Downloads to the data folder, and says how far it is: bytes so far and in all.

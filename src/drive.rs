@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -307,6 +308,50 @@ pub fn find_folders(cfg: &DriveConfig, data_dir: &Path, hint: &str) -> Result<Ve
         .collect())
 }
 
+/// A folder to choose from.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub name: String,
+    /// Someone else shared it, such as a teacher.
+    pub shared: bool,
+}
+
+/// The folders inside one, or the ones at the top of the user's Drive and those others shared.
+pub fn folders_in(cfg: &DriveConfig, data_dir: &Path, inside: Option<&str>) -> Result<Vec<Choice>> {
+    let token = access_token(cfg, data_dir)?;
+    let find = |wanted: &str, shared: bool| -> Result<Vec<Choice>> {
+        let q = format!("mimeType = '{FOLDER_MIME}' and trashed = false and {wanted}");
+        let mut found: Vec<Choice> = list(&token, &q)?
+            .into_iter()
+            .map(|f| Choice {
+                id: f.id,
+                name: f.name,
+                shared,
+            })
+            .collect();
+        found.sort_by_key(|f| f.name.to_lowercase());
+        Ok(found)
+    };
+    let Some(id) = inside else {
+        let mut all = find("'root' in parents", false)?;
+        all.extend(find("sharedWithMe = true", true)?);
+        return Ok(all);
+    };
+    // It goes into a question to Google.
+    if !is_id(id) {
+        bail!("that isn't a Google Drive folder");
+    }
+    find(&format!("'{id}' in parents"), false)
+}
+
+pub fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
 /// What one sync of a folder needs to do.
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
@@ -430,15 +475,111 @@ pub fn mirror_root(data_dir: &Path) -> PathBuf {
     data_dir.join("drive")
 }
 
-/// Download new and changed files from every configured Drive folder. Returns files changed.
-pub fn sync(cfg: &DriveConfig, data_dir: &Path) -> Result<usize> {
+/// Download new and changed files from every configured Drive folder, for as long as `go_on` says
+/// so. Returns files changed.
+pub fn sync(cfg: &DriveConfig, data_dir: &Path, go_on: &dyn Fn() -> bool) -> Result<usize> {
+    // Two at once would download everything twice.
+    static BUSY: Mutex<()> = Mutex::new(());
+    let _busy = loop {
+        match BUSY.try_lock() {
+            Ok(busy) => break busy,
+            Err(TryLockError::Poisoned(busy)) => break busy.into_inner(),
+            Err(TryLockError::WouldBlock) if go_on() => {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(0),
+        }
+    };
+    let removed = remove_others(&cfg.folders, data_dir)?;
     if cfg.folders.is_empty() || !is_signed_in(data_dir) {
-        return Ok(0);
+        return Ok(removed);
     }
     let google = Google {
         token: access_token(cfg, data_dir)?,
     };
-    mirror(&google, &cfg.folders, data_dir)
+    Ok(removed + mirror(&google, &cfg.folders, data_dir, go_on)?)
+}
+
+/// What was downloaded: for each folder in Drive, its files and their versions.
+type State = HashMap<String, HashMap<String, String>>;
+
+/// In the state, next to the folders: the name that each has on this computer.
+const NAMES: &str = "names";
+
+fn state_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("drive-state.json")
+}
+
+fn load_state(data_dir: &Path) -> State {
+    std::fs::read_to_string(state_path(data_dir))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// The folders on this computer. Two with the same name in Drive get different ones here.
+fn local_names(folders: &[DriveFolder]) -> Vec<String> {
+    let mut taken = HashSet::new();
+    let names = folders.iter().map(|folder| {
+        let name = safe_name(&folder.name);
+        let free = free_name(&mut taken, |n| match n {
+            1 => name.clone().into(),
+            n => format!("{name} ({n})").into(),
+        });
+        free.to_string_lossy().into_owned()
+    });
+    names.collect()
+}
+
+/// Bring this computer in line with the folders that are chosen now, before asking Google anything.
+/// Copies from the others are removed here. In Google Drive nothing changes.
+fn remove_others(folders: &[DriveFolder], data_dir: &Path) -> Result<usize> {
+    let mut state = load_state(data_dir);
+    let before = state.clone();
+    let mut names = state.remove(NAMES).unwrap_or_default();
+    let root = mirror_root(data_dir);
+    let mut removed = 0;
+    let mut remove = |files: HashMap<String, String>, name: &str| {
+        let local = root.join(name);
+        for path in files.keys().map(|rel| local.join(rel)) {
+            removed += usize::from(std::fs::remove_file(&path).is_ok());
+            // And the folders that are empty now.
+            let mut inside = path
+                .ancestors()
+                .skip(1)
+                .take_while(|d| d.starts_with(&local));
+            while inside
+                .next()
+                .is_some_and(|d| std::fs::remove_dir(d).is_ok())
+            {}
+        }
+    };
+    let chosen: HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+    let ids: Vec<String> = state.keys().cloned().collect();
+    for id in ids.iter().filter(|id| !chosen.contains(id.as_str())) {
+        if let (Some(files), Some(name)) = (state.remove(id), names.remove(id)) {
+            remove(files, &name);
+        }
+    }
+    names.retain(|id, _| chosen.contains(id.as_str()));
+    for (folder, name) in folders.iter().zip(local_names(folders)) {
+        // "Notes (2)" is called "Notes" when the other one is gone.
+        if let Some(old) = names.insert(folder.id.clone(), name.clone())
+            && old != name
+            && (root.join(&name).exists()
+                || std::fs::rename(root.join(&old), root.join(&name)).is_err())
+        {
+            remove(state.remove(&folder.id).unwrap_or_default(), &old);
+        }
+    }
+    if !names.is_empty() {
+        state.insert(NAMES.into(), names);
+    }
+    if state != before {
+        std::fs::create_dir_all(data_dir)?;
+        save_state(&state_path(data_dir), &state)?;
+    }
+    Ok(removed)
 }
 
 /// What eru asks of Google Drive, so that tests can answer instead.
@@ -462,31 +603,32 @@ impl Drive for Google {
     }
 }
 
-fn mirror(drive: &dyn Drive, folders: &[DriveFolder], data_dir: &Path) -> Result<usize> {
+fn mirror(
+    drive: &dyn Drive,
+    folders: &[DriveFolder],
+    data_dir: &Path,
+    go_on: &dyn Fn() -> bool,
+) -> Result<usize> {
     let root = mirror_root(data_dir);
-    let state_path = data_dir.join("drive-state.json");
-    let mut state: HashMap<String, HashMap<String, String>> = std::fs::read_to_string(&state_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let state_path = state_path(data_dir);
+    let mut state = load_state(data_dir);
+    let names = local_names(folders);
     let mut changed = 0;
-    let mut taken = HashSet::new();
     // A folder can be inside another one. Its notes are needed only once.
     let mut seen = HashSet::new();
     let mut used = HashMap::new();
-    for folder in folders {
-        let name = safe_name(&folder.name);
-        let local = root.join(free_name(&mut taken, |n| match n {
-            1 => name.clone().into(),
-            n => format!("{name} ({n})").into(),
-        }));
+    for (folder, name) in folders.iter().zip(&names) {
+        if !go_on() {
+            break;
+        }
+        let local = root.join(name);
         let mut remote = vec![];
         walk(drive, &folder.id, Path::new(""), &mut remote)?;
         remote.retain(|(_, f)| seen.insert(f.id.clone()));
         tell_apart(&mut remote);
         // What is here now. A file that disappeared from this computer is downloaded again.
         let mut here = state.remove(&folder.id).unwrap_or_default();
-        let shared = root.join(&name);
+        let shared = root.join(safe_name(&folder.name));
         if local != shared {
             // Folders with the same name used to share one here. Clean up what this one left in it.
             let old = here.keys().map(|rel| shared.join(rel));
@@ -509,6 +651,9 @@ fn mirror(drive: &dyn Drive, folders: &[DriveFolder], data_dir: &Path) -> Result
         let (plan, next) = plan(&remote, &here);
         let mut saved = Instant::now();
         for (file, rel) in &plan.download {
+            if !go_on() {
+                break;
+            }
             info!(file = %rel.display(), "downloading from Google Drive");
             let dest = local.join(rel);
             let dir = dest.parent().unwrap_or(&local);
@@ -576,7 +721,7 @@ fn new_capitals(
 }
 
 /// Written next to it first, so that it's never half there.
-fn save_state(path: &Path, state: &HashMap<String, HashMap<String, String>>) -> Result<()> {
+fn save_state(path: &Path, state: &State) -> Result<()> {
     let new = path.with_extension("new");
     std::fs::write(&new, serde_json::to_string(state)?)?;
     Ok(std::fs::rename(new, path)?)
@@ -843,7 +988,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         assert_eq!(
             copied(dir.path()),
             pairs(&[
@@ -853,7 +998,7 @@ mod tests {
             ])
         );
         // Nothing changed in Drive, so nothing is downloaded again.
-        assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
         assert_eq!(drive.downloaded.borrow().len(), 3);
         Ok(())
     }
@@ -876,17 +1021,17 @@ mod tests {
             ],
             ..Default::default()
         };
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         let all = [
             ("GoodNotes/Old Goodnotes/Maths.pdf", "sums"),
             ("GoodNotes/Physics.pdf", "new"),
             ("Goodnotes (2)/Physics.pdf", "old"),
         ];
         assert_eq!(copied(dir.path()), pairs(&all));
-        assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
         // Deleting a note in one folder leaves the other's alone.
         drive.files.remove(2);
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         assert_eq!(copied(dir.path()), pairs(&all[..2]));
         Ok(())
     }
@@ -899,9 +1044,9 @@ mod tests {
             files: vec![("g", "1", "Physics.pdf", "waves")],
             ..Default::default()
         };
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         std::fs::remove_file(mirror_root(dir.path()).join("Goodnotes/Physics.pdf"))?;
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         assert_eq!(
             copied(dir.path()),
             pairs(&[("Goodnotes/Physics.pdf", "waves")])
@@ -911,6 +1056,69 @@ mod tests {
 
     /// On Windows and Mac "physics.pdf" is the same file as "Physics.pdf".
     #[test]
+    fn a_folder_that_is_no_longer_chosen_leaves_nothing_here() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let drive = Fake {
+            files: vec![
+                ("a", "1", "Essay.pdf", "first"),
+                ("a", "in", "Old", "folder"),
+                ("in", "2", "Draft.pdf", "draft"),
+                ("b", "3", "Essay.pdf", "second"),
+            ],
+            ..Default::default()
+        };
+        let sync = |folders: &[DriveFolder]| -> Result<usize> {
+            let removed = remove_others(folders, dir.path())?;
+            Ok(removed + mirror(&drive, folders, dir.path(), &|| true)?)
+        };
+        let (a, b) = (folder("a", "English"), folder("b", "English"));
+        assert_eq!(sync(&[a.clone(), b.clone()])?, 3);
+        // Something the student put there stays.
+        let own = mirror_root(dir.path()).join("English/Old/mine.txt");
+        std::fs::write(&own, "mine")?;
+        assert_eq!(sync(std::slice::from_ref(&b))?, 4);
+        assert!(own.exists());
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[
+                ("English/Essay.pdf", "second"),
+                ("English/Old/mine.txt", "mine")
+            ])
+        );
+        std::fs::remove_dir_all(mirror_root(dir.path()).join("English/Old"))?;
+        assert_eq!(sync(&[b, a.clone()])?, 2);
+        // The first one goes, and the name is free for the other.
+        assert_eq!(sync(std::slice::from_ref(&a))?, 1);
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[
+                ("English/Essay.pdf", "first"),
+                ("English/Old/Draft.pdf", "draft")
+            ])
+        );
+        assert_eq!(sync(&[a])?, 0);
+        assert_eq!(remove_others(&[], dir.path())?, 2);
+        assert!(copied(dir.path()).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn stops_when_the_folders_change() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "Goodnotes")];
+        let drive = Fake {
+            files: vec![("g", "1", "A.pdf", "a"), ("g", "2", "B.pdf", "b")],
+            ..Default::default()
+        };
+        let asked = std::cell::Cell::new(0);
+        let once = || asked.replace(asked.get() + 1) < 2;
+        assert_eq!(mirror(&drive, &folders, dir.path(), &once)?, 1);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 1);
+        assert_eq!(copied(dir.path()).len(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn a_note_with_new_capitals_is_not_deleted() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let folders = [folder("g", "Goodnotes")];
@@ -918,10 +1126,10 @@ mod tests {
             files: vec![("g", "1", "physics.pdf", "waves")],
             ..Default::default()
         };
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         drive.files[0].2 = "Physics.pdf";
         for _ in 0..2 {
-            assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+            assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
             assert_eq!(
                 copied(dir.path()),
                 pairs(&[("Goodnotes/Physics.pdf", "waves")])
@@ -952,7 +1160,7 @@ mod tests {
             ..Default::default()
         };
         let folders = [folder("a", "Goodnotes"), folder("b", "Goodnotes")];
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         assert_eq!(
             copied(dir.path()),
             pairs(&[
@@ -972,14 +1180,14 @@ mod tests {
             files: vec![("g", "1", "Physics.pdf", "waves")],
             ..Default::default()
         };
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         drive.files[0].3 = "waves and light";
         drive.broken = "1";
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         assert_eq!(copied(dir.path())[0].1, "waves");
         // Deleted in Drive before the new version arrived: the old copy goes too.
         drive.files.clear();
-        mirror(&drive, &folders, dir.path())?;
+        mirror(&drive, &folders, dir.path(), &|| true)?;
         assert_eq!(copied(dir.path()), pairs(&[]));
         Ok(())
     }
@@ -995,7 +1203,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        mirror(&drive, &[folder("g", "Goodnotes")], dir.path())?;
+        mirror(&drive, &[folder("g", "Goodnotes")], dir.path(), &|| true)?;
         assert_eq!(
             copied(dir.path()),
             pairs(&[
@@ -1024,13 +1232,13 @@ mod tests {
         };
         // Google can't make these files. eru asks once, until they change.
         for _ in 0..2 {
-            assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+            assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
             assert_eq!(drive.downloaded.borrow().len(), 2);
         }
         drive.broken = "";
         drive.files[0].3 = "fewer words";
         drive.files[1].3 = "fewer slides";
-        assert_eq!(mirror(&drive, &folders, dir.path())?, 2);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 2);
         assert_eq!(
             copied(dir.path()),
             pairs(&[
@@ -1038,7 +1246,7 @@ mod tests {
                 ("School/Essay 1.2.docx", "fewer words"),
             ])
         );
-        assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?, 0);
         Ok(())
     }
 

@@ -88,14 +88,15 @@ fn run(cfg: &Config, settings: Option<SystemTime>) -> Result<()> {
         }
     }
 
-    if let Some(drive) = cfg.drive.clone().filter(|d| !d.folders.is_empty()) {
+    if let Some(drive) = cfg.drive.clone() {
         let (data_dir, db_path) = (cfg.data_dir.clone(), cfg.db_path());
         std::thread::spawn(move || {
             while settings_time() == settings {
-                let result = crate::drive::sync(&drive, &data_dir);
+                let result = crate::drive::sync(&drive, &data_dir, &|| settings_time() == settings);
                 // Being offline passes by itself; a sign-in that ended needs the user.
                 let signed_out = match &result {
-                    Ok(_) => Some(false),
+                    // Without folders, Google wasn't asked.
+                    Ok(_) => (!drive.folders.is_empty()).then_some(false),
                     Err(e) => crate::drive::is_signed_out(e).then_some(true),
                 };
                 if let Some(out) = signed_out
