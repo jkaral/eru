@@ -71,8 +71,6 @@ fn numbers(answer: &str, count: usize) -> Option<Vec<usize>> {
         .collect()
 }
 
-/// A path pasted into setup: quotes off, `~` is the home folder, and on a Mac or Linux a
-/// backslash only escapes the space a dragged folder puts in.
 /// A terminal puts \ in front of a space, ~, bracket or apostrophe. The character after it is real.
 fn dropped_backslashes(answer: &str) -> String {
     let mut out = String::with_capacity(answer.len());
@@ -89,6 +87,8 @@ fn dropped_backslashes(answer: &str) -> String {
     out
 }
 
+/// A path pasted into setup: quotes off, `~` is the home folder, and on a Mac or Linux without the
+/// backslashes of a dragged folder.
 fn folder_path(answer: &str, home: &Path) -> PathBuf {
     let answer = answer.trim();
     let (answer, quoted) = match answer
