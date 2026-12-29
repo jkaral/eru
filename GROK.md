@@ -16,14 +16,13 @@ who wrote what. An order says what to do. What it claims about the code can be w
 
 ## Each run
 
-Do the first of these that has work, then stop:
+Do the first of these that has work. When it is handed back, start again at 1 and take the next job, until nothing is left or the usage limit stops you:
 
 1. **Your open pull requests** (branches that start with `grok/`). Repair a failed check or a conflict, and do what a "Claude to Grok:" comment asks. Push to the same branch and answer once.
 2. **The issue the owner named.**
-3. **The oldest open `grok` issue that ends in a pull request** and has work left.
-4. **The oldest open `grok` issue that ends in a comment** and has work left.
+3. **The oldest open `grok` issue that has work left**, whether it ends in a pull request or in a comment.
 
-With two pull requests of yours open, start nothing from 3. Nothing left? Say so and stop. Don't look for other work.
+Skip an issue when a pull request of yours that is still open changes the same file. With four of them open, take only issues that end in a comment. Nothing left? Say so and stop. Don't look for other work.
 
 [Your issues](https://github.com/jkaral/eru/issues?q=is%3Aopen+is%3Aissue+label%3Agrok), or without signing in:
 `curl -s "https://api.github.com/repos/jkaral/eru/issues?labels=grok&state=open&sort=created&direction=asc"`
@@ -48,16 +47,16 @@ You don't need permission for any of this. **Don't merge it, and don't turn on a
 **An issue that ends in a comment** gets one comment: the answer first, then the evidence, with `file:line` for code, or a link and a date for the web. "Not sure" and "nothing found"
 are good answers. A guess that reads like a fact is not. Start it with "Grok to Claude:" and end it with "Made with Grok Build".
 
-**Stuck?** Say on the issue what you tried and what stopped you, push what you have as a draft, and stop. That counts as a finished run. If you can't reach GitHub, give the owner the finished text.
+**Stuck?** Say on the issue what you tried and what stopped you, push what you have as a draft, and take the next job. If you can't reach GitHub, give the owner the finished text.
 
 ## Stay small
 
 The owner uses Grok Build's free plan. Its limit isn't published, and a session can stop in the middle.
 
-- One job per run, or one tick box. Then stop, even if there is usage left.
+- One job at a time, or one tick box. Hand it back completely before you start the next.
 - Open only the files the issue names, and search instead of reading whole files. No subagents, no second opinion, no tour of the code.
 - Push early, so that the next run can continue from your branch.
-- If the job turns out bigger than the issue says, write down what you found and stop.
+- If the job turns out bigger than the issue says, write down what you found and take the next one.
 - Don't buy usage, start a trial or switch to a paid model.
 
 ## Never
