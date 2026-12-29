@@ -17,6 +17,19 @@ const LONG: usize = 8;
 const TRIES: usize = 3;
 /// A search has a few words. AI apps sometimes send whole paragraphs, and those find pages anyway.
 const MOST: usize = 12;
+/// Words that change more than their ending. Each search for one also looks for the other.
+const FORMS: &[(&str, &str)] = &[
+    ("nucleus", "nuclei"),
+    ("matrix", "matrices"),
+    ("vertex", "vertices"),
+    ("index", "indices"),
+    ("axis", "axes"),
+    ("radius", "radii"),
+    ("vortex", "vortices"),
+    ("appendix", "appendices"),
+    ("focus", "foci"),
+    ("fungus", "fungi"),
+];
 
 struct Missing {
     word: Vec<char>,
@@ -33,6 +46,14 @@ impl Db {
             if whole.chars().count() >= SHORTEST && self.is_written(&whole)? {
                 out.push(' ');
                 out += &whole;
+            }
+        }
+        for word in words(query).take(MOST) {
+            if let Some(other) = other_form(word)
+                && !words(&out).any(|w| w.eq_ignore_ascii_case(other))
+            {
+                out.push(' ');
+                out.push_str(other);
             }
         }
         let mut missing: Vec<Missing> = vec![];
@@ -121,6 +142,20 @@ impl Db {
             .prepare_cached("SELECT 1 FROM pages_fts WHERE pages_fts MATCH ?1 LIMIT 1")?
             .exists(params![format!("\"{word}\"")])?)
     }
+}
+
+/// The other listed form of this word, when it has one.
+fn other_form(word: &str) -> Option<&'static str> {
+    let word: String = word.chars().flat_map(char::to_lowercase).collect();
+    FORMS.iter().find_map(|(one, other)| {
+        if word == *one {
+            Some(*other)
+        } else if word == *other {
+            Some(*one)
+        } else {
+            None
+        }
+    })
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -223,6 +258,39 @@ mod tests {
             q("\"; DROP -- 'velocityy"),
             "\"; DROP -- 'velocityy velocity"
         );
+    }
+
+    #[test]
+    fn finds_the_other_form_of_a_word() {
+        let pairs = [
+            ("nucleus", "nuclei"),
+            ("matrix", "matrices"),
+            ("vertex", "vertices"),
+            ("index", "indices"),
+            ("axis", "axes"),
+            ("radius", "radii"),
+            ("vortex", "vortices"),
+            ("appendix", "appendices"),
+            ("focus", "foci"),
+            ("fungus", "fungi"),
+        ];
+        for (one, other) in pairs {
+            for (asked, written) in [(one, other), (other, one)] {
+                let db = notes(&[written]);
+                let q = db.with_close_words(asked).unwrap();
+                let hits = db.search(&q, None, 5).unwrap();
+                assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
+            }
+        }
+        // A search that doesn't use these words stays as it was.
+        let db = notes(&["osmosis volcano"]);
+        assert_eq!(
+            db.with_close_words("osmosis volcano").unwrap(),
+            "osmosis volcano"
+        );
+        // The other form is added even when the typed word is already on a page.
+        let db = notes(&["The matrix of a linear map"]);
+        assert_eq!(db.with_close_words("matrix").unwrap(), "matrix matrices");
     }
 
     #[test]
