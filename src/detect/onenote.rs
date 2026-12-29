@@ -18,7 +18,7 @@ use tracing::warn;
 use typed_path::TypedPath;
 
 use super::Found;
-use super::copy::{self, Copy, Note, file_name};
+use super::copy::{self, Copy, Note, attached, file_name};
 use super::sheet::{self, Mark, Picture, Stroke};
 use crate::config::Config;
 use crate::office;
@@ -381,18 +381,6 @@ fn heading(t: &RichText) -> Option<usize> {
     let id = t.paragraph_style().style_id()?;
     let level: usize = id.strip_prefix('h')?.parse().ok()?;
     (1..=6).contains(&level).then_some(level)
-}
-
-/// For a file on a page that eru can read: its name, its extension and how its content starts.
-fn attached(name: &str) -> Option<(&str, &'static str, &'static [u8])> {
-    let (stem, end) = name.rsplit_once('.')?;
-    let (extension, start): (_, &[u8]) = match end.to_ascii_lowercase().as_str() {
-        "pdf" => ("pdf", b"%PDF"),
-        "docx" => ("docx", b"PK"),
-        "pptx" => ("pptx", b"PK"),
-        _ => return None,
-    };
-    Some((stem, extension, start))
 }
 
 /// Turns a typed page into Markdown.
