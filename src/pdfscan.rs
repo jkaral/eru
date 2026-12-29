@@ -4,6 +4,9 @@
 //! the ink. Its quality is poor for handwriting, so a page whose text is mostly invisible is
 //! sent to eru's own handwriting reader, keeping the hidden text as a fallback.
 
+pub mod added;
+
+use added::Added;
 use lopdf::{Document, Object, ObjectId, content::Content};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -26,14 +29,23 @@ impl TextAmounts {
     }
 }
 
-/// Text amounts for every page, in page order. Pages that can't be read count as empty.
-pub fn scan(bytes: &[u8]) -> Vec<TextAmounts> {
-    let Ok(doc) = Document::load_mem(bytes) else {
+/// Text amounts for every page, in page order, and what someone added to it. Pages that can't be
+/// read count as empty.
+pub fn scan(bytes: &[u8]) -> Vec<(TextAmounts, Added)> {
+    let Ok(mut doc) = Document::load_mem(bytes) else {
         return vec![];
     };
+    let locked = doc.is_encrypted() && doc.decrypt("").is_err();
     doc.get_pages()
         .values()
-        .map(|&id| scan_page(&doc, id))
+        .map(|&id| {
+            let added = if locked {
+                Added::default()
+            } else {
+                added::scan(&doc, id)
+            };
+            (scan_page(&doc, id), added)
+        })
         .collect()
 }
 
@@ -154,8 +166,8 @@ mod tests {
         let bytes = std::fs::read("tests/fixtures/hello.pdf").unwrap();
         let pages = scan(&bytes);
         assert_eq!(pages.len(), 1);
-        assert!(pages[0].visible >= 10, "{:?}", pages[0]);
-        assert_eq!(pages[0].invisible, 0);
+        assert!(pages[0].0.visible >= 10, "{:?}", pages[0]);
+        assert_eq!(pages[0].0.invisible, 0);
     }
 
     /// A one-page PDF that draws this, with a form called `F` it can use.
@@ -181,7 +193,7 @@ mod tests {
         doc.trailer.set("Root", root);
         let mut bytes = vec![];
         doc.save_to(&mut bytes).unwrap();
-        scan(&bytes)[0]
+        scan(&bytes)[0].0
     }
 
     #[test]
