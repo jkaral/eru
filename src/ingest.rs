@@ -290,7 +290,7 @@ fn draw(
     // One image folder per file, named by a hash of its path.
     let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
     let folder = cfg.images_dir().join(key);
-    unless_it_panics(|| render::render_pages(pdf, &folder, Some(pages))).unwrap_or_else(|e| {
+    unless_it_panics(|| render::render_changed(pdf, &folder, pages)).unwrap_or_else(|e| {
         warn!(file = %path.display(), error = %e, "could not render pages");
         vec![]
     })
@@ -1249,12 +1249,20 @@ fn remove_old_pictures(cfg: &Config, db: &Db) -> Result<()> {
         if !folder.is_dir() {
             continue;
         }
+        let mut left = false;
         for file in std::fs::read_dir(&folder)? {
             let file = file?.path();
-            let picture = file.extension().is_some_and(|e| e == "png");
-            if picture && name(&file).is_some_and(|n| !used.contains(&n)) {
-                std::fs::remove_file(&file)?;
+            if file.extension().is_none_or(|e| e != "png") {
+                continue;
             }
+            if name(&file).is_some_and(|n| !used.contains(&n)) {
+                std::fs::remove_file(&file)?;
+            } else {
+                left = true;
+            }
+        }
+        if !left {
+            render::forget_drawn(&folder);
         }
         // This only works when nothing is left in it.
         let _ = std::fs::remove_dir(&folder);
@@ -2513,7 +2521,7 @@ mod tests {
             walkdir::WalkDir::new(cfg.images_dir())
                 .into_iter()
                 .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file())
+                .filter(|e| e.path().extension().is_some_and(|e| e == "png"))
                 .count()
         };
         write_drawing(&maths, &[10, 20, 30])?;
