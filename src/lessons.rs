@@ -224,7 +224,7 @@ fn title_without_id(title: &str) -> &str {
 
 /// Which course a notebook belongs to: the folder it is in, or the one around it if that is only a
 /// part of a course.
-fn course_of(notebook: &str, source_path: &str) -> String {
+pub fn course_of(notebook: &str, source_path: &str) -> String {
     let (folders, name) = notebook.rsplit_once('/').unwrap_or(("", notebook));
     let folders = folders.split('/').filter(|f| !f.is_empty());
     let folders: Vec<&str> = folders.map(without_id).collect();

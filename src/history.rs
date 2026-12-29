@@ -10,6 +10,7 @@ use chrono::{Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::db::Db;
+use crate::lessons::course_of;
 
 /// How long to remember the history of notes that are gone, in case they come back.
 const REMEMBER_DAYS: i64 = 90;
@@ -191,6 +192,11 @@ impl Db {
         Ok(())
     }
 
+    /// What a course is called whose notebooks were last seen moving to another folder.
+    pub fn new_name_of(&self, course: &str) -> Result<Option<String>> {
+        self.kept(&renamed(course))
+    }
+
     /// Forget a file, except when its pages were studied: that is kept for a while. If another file has the same pages, it
     /// is the new name of this one, and gets the history right away.
     pub fn remove_file(&self, source: &str) -> Result<()> {
@@ -310,7 +316,7 @@ fn bring_back(conn: &Connection, gone: &str, source: &str, notebook: &str) -> Re
         )?;
         restore_events(conn, gone, page, id)?;
     }
-    rename_notebook(conn, gone, notebook)
+    rename_notebook(conn, gone, source, notebook)
 }
 
 /// Give the pages of `source` the history of the same pages in a file that is gone.
@@ -340,7 +346,7 @@ fn hand_over(conn: &Connection, gone: &str, source: &str) -> Result<()> {
         params![source],
         |r| r.get(0),
     )?;
-    rename_notebook(conn, gone, &notebook)
+    rename_notebook(conn, gone, source, &notebook)
 }
 
 fn restore_events(conn: &Connection, gone: &str, page: i64, id: i64) -> Result<()> {
@@ -368,7 +374,7 @@ fn others_named(conn: &Connection, notebook: &str, source: &str) -> Result<bool>
 }
 
 /// Move what is stored under a notebook's name, and forget that its file is gone.
-fn rename_notebook(conn: &Connection, gone: &str, new: &str) -> Result<()> {
+fn rename_notebook(conn: &Connection, gone: &str, source: &str, new: &str) -> Result<()> {
     let old: String = conn.query_row(
         "SELECT notebook FROM gone WHERE source_path = ?1 LIMIT 1",
         params![gone],
@@ -383,7 +389,24 @@ fn rename_notebook(conn: &Connection, gone: &str, new: &str) -> Result<()> {
             )?;
         }
     }
+    // The courses to study and their exams are in the settings, by name.
+    let (from, to) = (course_of(&old, gone), course_of(new, source));
+    if from.to_lowercase() != to.to_lowercase() {
+        conn.execute(
+            "UPDATE OR IGNORE lessons SET course = ?3 WHERE notebook = ?1 AND course = ?2",
+            params![new, from, to],
+        )?;
+        conn.execute(
+            "INSERT OR REPLACE INTO kept (name, value) VALUES (?1, ?2)",
+            params![renamed(&from), to],
+        )?;
+    }
     Ok(())
+}
+
+/// Under which name `kept` has what a course is called now.
+fn renamed(course: &str) -> String {
+    format!("renamed course: {}", course.to_lowercase())
 }
 
 #[cfg(test)]

@@ -924,6 +924,8 @@ async function search() {
 // ---- Setup ----
 function drawSetup() {
   const s = state, d = s.drive, idx = s.index;
+  // By the names that courses have now, which a renamed folder changes.
+  const studying = stats.review.areas.filter((a) => a.chosen);
   const pct = idx.total ? Math.round(idx.done / idx.total * 100) : (idx.running ? 5 : 0);
   const step = (pic, title, body, id = '') => `<div class="panel step" ${id && `id="${id}"`}><div class="no">${px(pic, 40)}</div><div>${title && `<h2>${title}</h2>`}${body}</div></div>`;
   const row = (label, path, added) => `<div class="item"><div>${esc(label)}<div class="muted small path">${esc(path)}</div></div><button class="btn sm ${added ? 'light' : ''}" data-folder="${esc(path)}" data-add="${added ? '' : 1}">${added ? 'Remove' : 'Add'}</button></div>`;
@@ -945,7 +947,7 @@ function drawSetup() {
       <div class="line"><input class="field" id="bookFilter" type="search" placeholder="Filter by name" aria-label="Filter notebooks" value="${esc(bookFilter)}"></div><div class="rows" style="display:block" id="bookRows"></div></details>`)
     + step('star', 'Read your notes', `<p class="muted">${idx.running ? loading : ''}${esc(idx.message || `${plural(s.counts.pages, 'page')} indexed so far.`)}</p>${idx.running ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}${idx.usable ? '<p class="muted small">Your notes are ready to use in the meantime.</p>' : ''}${s.last_note ? `<p class="muted small">Last change to your notes: ${when(s.last_note)}</p>` : ''}<div class="line"><button class="btn" id="idxBtn" ${idx.running ? 'disabled' : ''}>${idx.running ? 'Reading…' : 'Look for new notes'}</button>${idx.waiting || s.read_now ? `<button class="btn light" id="paceBtn">${s.read_now ? 'Wait until I take a break' : 'Read handwriting now'}</button>` : ''}</div>
       ${s.ai_readings ? `<div class="line"><span class="muted">${plural(s.ai_readings, 'page')} read by your AI apps</span><button class="btn light sm" id="forgetBtn">Remove these readings</button></div>` : ''}`)
-    + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${s.plan.areas.length ? 'Studying ' + esc(s.plan.areas.map((a) => a.name).join(', ')) : 'Studying everything'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
+    + step('target', 'How you learn', `<p class="muted">${esc(STYLES[s.plan.style][0])}. ${studying.length ? 'Studying ' + esc(studying.map((a) => a.name).join(', ')) : 'Studying everything'}.</p><div class="line"><button class="btn light" id="replan">Change</button><button class="btn light" id="rerun">Run setup again</button></div>`)
     + step('star', 'Your name <span class="muted">(optional)</span>', `<p class="muted">For the greeting on your dashboard. It stays on this computer.</p><form class="line" id="nameForm"><input class="field" id="name" maxlength="40" value="${esc(s.name)}" placeholder="What should eru call you?" aria-label="Your name"><button class="btn light">Save</button></form>`)
     + (s.update.offered ? step('sync', 'About eru', aboutBody(s.update)) : '');
   $$('[data-folder]').forEach((b) => b.onclick = () => {

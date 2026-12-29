@@ -957,7 +957,10 @@ impl<'a> Job<'a> {
             return Ok(());
         }
         let courses = lessons::courses(self.db, chrono::Local::now().date_naive())?;
-        let most = review::matter_most(&self.cfg.plan, &courses);
+        let most = review::matter_most(
+            &review::plan_now(self.db, &self.cfg.plan, &courses)?,
+            &courses,
+        );
         self.queue
             .sort_by_key(|f| (!most.contains(&f.notebook), Reverse(f.stamp.1)));
         Ok(())
@@ -2263,6 +2266,70 @@ mod tests {
         assert_eq!(db.recalls()?[0].page, Some(2));
         assert_eq!(lesson(&db), (Some(2), Some(3)));
         assert_eq!(asked(&db), [(2, "Two?".into())]);
+        Ok(())
+    }
+
+    /// The settings have the courses to study, and their exams, by the name of the folder.
+    #[test]
+    fn a_renamed_course_stays_in_review() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        for (name, text) in [
+            ("BIO/Cells", "Cells are the smallest things that live"),
+            ("BIO/Osmosis", "Water moves to where there is more salt"),
+            ("Art/Colours", "Red and green stand across from each other"),
+        ] {
+            let path = dir.path().join(format!("{name}.md"));
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(&path, text)?;
+            set_age(&path, 60 * 24 * 10)?;
+        }
+        index(&cfg, &db)?;
+        let lesson = |title: &str, notebook: Option<&str>| db::SavedLesson {
+            course: "BIO".into(),
+            title: title.into(),
+            notebook: notebook.map(String::from),
+            status: "planned".into(),
+            ..Default::default()
+        };
+        db.save_lesson(&lesson("Membranes", Some("BIO/Osmosis")))?;
+        db.save_lesson(&lesson("Next week", None))?;
+        let today = Utc::now().date_naive();
+        cfg.plan.areas = vec![crate::config::Area {
+            name: "BIO".into(),
+            emphasis: crate::config::Emphasis::Most,
+            exam: Some(today + chrono::Duration::days(9)),
+        }];
+        let look = |cfg: &Config| -> Result<(String, Vec<String>)> {
+            let courses = lessons::courses(&db, today)?;
+            let o = review::overview(&db, &cfg.plan, &courses, Utc::now(), &Utc)?;
+            let mut due: Vec<_> = o.due().iter().map(|i| i.notebook.clone()).collect();
+            due.sort();
+            Ok((o.exams.exams[0].area.clone(), due))
+        };
+        let expected = |course: &str| {
+            let notebooks = ["Cells", "Osmosis"].map(|n| format!("{course}/{n}"));
+            (course.to_string(), notebooks.to_vec())
+        };
+        assert_eq!(look(&cfg)?, expected("BIO"));
+        // Twice, and then back to the first name.
+        for (from, to) in [
+            ("BIO", "Biology"),
+            ("Biology", "Biology 12"),
+            ("Biology 12", "BIO"),
+        ] {
+            std::fs::rename(dir.path().join(from), dir.path().join(to))?;
+            index(&cfg, &db)?;
+            assert_eq!(look(&cfg)?, expected(to));
+        }
+        // One note that moves doesn't take the course along.
+        std::fs::rename(
+            dir.path().join("BIO/Cells.md"),
+            dir.path().join("Art/Cells.md"),
+        )?;
+        index(&cfg, &db)?;
+        assert_eq!(look(&cfg)?, ("BIO".into(), vec!["BIO/Osmosis".into()]));
         Ok(())
     }
 
