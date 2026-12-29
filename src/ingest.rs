@@ -42,15 +42,39 @@ fn unsure(line: &str) -> bool {
     loop {
         let n = s.len();
         s = s.trim_end().to_string();
+        for end in [
+            "</mark>",
+            "</strong>",
+            "</span>",
+            "</em>",
+            "</b>",
+            "</i>",
+            "</u>",
+            "<br>",
+            "~~",
+        ] {
+            if let Some(rest) = s.strip_suffix(end) {
+                s = rest.to_string();
+            }
+        }
         while s.ends_with(|c: char| "*_=)]>）".contains(c)) {
             s.pop();
+        }
+        if let Some(hat) = s.rfind('^') {
+            let name = &s[hat + 1..];
+            let block =
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            let spaced = hat > 0 && s[..hat].ends_with(char::is_whitespace);
+            if block && spaced {
+                s.truncate(hat);
+            }
         }
         if let Some(hash) = s.rfind('#') {
             let tag = &s[hash + 1..];
             let word = !tag.is_empty()
                 && tag
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == '/');
             let spaced = hash == 0 || s[..hash].ends_with(char::is_whitespace);
             if word && spaced {
                 s.truncate(hash);
@@ -1347,6 +1371,30 @@ mod tests {
         assert!(is_flagged(&format!("{cards}why is it a tree??")));
         assert!(!is_flagged("a ?? b"));
         assert!(!is_flagged("What is a heap? A tree."));
+    }
+
+    #[test]
+    fn flags_a_mark_before_a_tag_or_inside_one() {
+        for line in [
+            "Krebs cycle ?? #bio/cell",
+            "Krebs cycle ?? #café",
+            "<mark>Krebs cycle ??</mark>",
+            "<b>Krebs cycle??</b>",
+            "Krebs cycle ??<br>",
+            "~~Krebs cycle??~~",
+            "Krebs cycle ?? ^a1b2c3",
+            "Krebs cycle ?? #bio",
+        ] {
+            assert!(is_flagged(line), "{line}");
+        }
+        for line in [
+            "a ?? b",
+            "Krebs cycle ? #bio/cell",
+            "x ?? <y>",
+            "https://example.org/?q=??&x=1",
+        ] {
+            assert!(!is_flagged(line), "{line}");
+        }
     }
 
     #[test]
