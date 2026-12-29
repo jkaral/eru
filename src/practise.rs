@@ -390,9 +390,75 @@ fn heading(text: &str) -> String {
             };
             line.trim_matches(around).to_string()
         })
-        .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3)
+        .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !only_a_label(l))
         .unwrap_or_default();
     cut(&line)
+}
+
+/// A date, a page number or a blank name, once the words that only say that are gone.
+fn only_a_label(line: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "oct",
+        "nov",
+        "dec",
+        "date",
+        "name",
+        "page",
+        "of",
+    ];
+    let mut word = String::new();
+    let mut left = false;
+    let mut keep = |word: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        let label = word.chars().all(|c| c.is_ascii_digit()) || WORDS.contains(&word.as_str());
+        left |= !label;
+        word.clear();
+    };
+    for c in line.chars() {
+        if c.is_alphanumeric() {
+            word.extend(c.to_lowercase());
+        } else {
+            keep(&mut word);
+        }
+    }
+    keep(&mut word);
+    !left
 }
 
 /// A line of a note as it reads: "**[[Krebs cycle|The cycle]]**" is "The cycle".
@@ -816,6 +882,27 @@ mod tests {
             ("the interval [0, 1]", "the interval [0, 1]"),
             ("2 * 3 * 4 = 24 steps", "2 * 3 * 4 = 24 steps"),
             ("x_1 and x_2 are roots", "x_1 and x_2 are roots"),
+        ];
+        for (page, want) in rows {
+            assert_eq!(heading(page), want, "{page}");
+        }
+    }
+
+    #[test]
+    fn a_date_or_a_page_number_is_not_the_topic() {
+        let rows = [
+            ("Monday, 3 March\nOsmosis", "Osmosis"),
+            ("3 March 2026\nOsmosis", "Osmosis"),
+            ("March 3, 2026\nOsmosis", "Osmosis"),
+            ("Mon 3 Mar\nOsmosis", "Osmosis"),
+            ("Date: 3 March\nOsmosis", "Osmosis"),
+            ("Page 12\nOsmosis", "Osmosis"),
+            ("Page 1 of 9\nOsmosis", "Osmosis"),
+            ("Name: ______\nOsmosis", "Osmosis"),
+            ("March of the Penguins\nFilm", "March of the Penguins"),
+            ("May 1968 in Paris\nStudents", "May 1968 in Paris"),
+            ("Page tables in memory\nMaps", "Page tables in memory"),
+            ("Sunday effect\nPrices", "Sunday effect"),
         ];
         for (page, want) in rows {
             assert_eq!(heading(page), want, "{page}");
