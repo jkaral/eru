@@ -4,6 +4,7 @@
 //! a lesson until the user's AI app splits it up or plans more.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Bound;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -136,21 +137,44 @@ fn is_part(folder: &str) -> bool {
     PARTS.contains(&words.join(" ").as_str())
 }
 
+/// Notion puts 32 letters and numbers behind the name of every page and folder it exports.
+pub fn without_id(name: &str) -> &str {
+    match name.rsplit_once(' ') {
+        Some((name, id))
+            if id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
+            name.trim_end()
+        }
+        _ => name,
+    }
+}
+
+/// The title of a lesson without that number. When two notebooks have the same name, their
+/// lessons are called after the whole path, and then the number tells them apart.
+fn title_without_id(title: &str) -> &str {
+    if title.contains('/') {
+        title
+    } else {
+        without_id(title)
+    }
+}
+
 /// Which course a notebook belongs to: the folder it is in, or the one around it if that is only a
 /// part of a course.
 fn course_of(notebook: &str, source_path: &str) -> String {
     let (folders, name) = notebook.rsplit_once('/').unwrap_or(("", notebook));
-    let folders: Vec<&str> = folders.split('/').filter(|f| !f.is_empty()).collect();
+    let folders = folders.split('/').filter(|f| !f.is_empty());
+    let folders: Vec<&str> = folders.map(without_id).collect();
     let course = folders.iter().rfind(|f| !is_part(f)).or(folders.last());
     match course {
         Some(folder) => folder.to_string(),
-        None if source_path.to_lowercase().ends_with(".pdf") => name.to_string(),
+        None if source_path.to_lowercase().ends_with(".pdf") => without_id(name).to_string(),
         None => LOOSE.to_string(),
     }
 }
 
 fn short(notebook: &str) -> &str {
-    notebook.rsplit('/').next().unwrap_or(notebook)
+    without_id(notebook.rsplit('/').next().unwrap_or(notebook))
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -170,7 +194,19 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
     }
     let course_by_notebook: BTreeMap<&str, String> = notebooks
         .iter()
-        .map(|(&n, pages)| (n, course_of(n, &pages[0].source_path)))
+        .map(|(&n, pages)| {
+            // A page in Notion that has pages under it is a file next to their folder.
+            let first = format!("{n}/");
+            let after = (Bound::Excluded(first.as_str()), Bound::Unbounded);
+            let below = notebooks.range::<str, _>(after).next();
+            let has_folder = below.is_some_and(|(below, _)| below.starts_with(&first));
+            let place = if has_folder {
+                first + "page"
+            } else {
+                n.to_string()
+            };
+            (n, course_of(&place, &pages[0].source_path))
+        })
         .collect();
 
     let mut same_name: HashMap<(String, String), usize> = HashMap::new();
@@ -183,8 +219,9 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
     for saved in db.saved_lessons()? {
         let mut lesson = Lesson {
             id: Some(saved.id),
-            course: saved.course,
-            title: saved.title,
+            // Versions before 0.9 saved them with the number behind the name.
+            course: without_id(&saved.course).to_string(),
+            title: title_without_id(&saved.title).to_string(),
             notebook: saved.notebook,
             first_page: saved.first_page,
             last_page: saved.last_page,
@@ -315,12 +352,20 @@ fn names(input: &LessonInput) -> Result<(String, String)> {
 
 /// Save a lesson, filling in what the input leaves out from the lesson as it is now.
 pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
-    let (course, title) = names(input)?;
+    let (mut course, mut title) = names(input)?;
     let today = Utc::now().date_naive();
     let now = courses(db, today)?
         .into_iter()
         .flat_map(|c| c.lessons)
-        .find(|l| same(&l.course, &course) && same(&l.title, &title));
+        .find(|l| same(&l.course, without_id(&course)) && same(&l.title, title_without_id(&title)));
+    // Under the name it was saved with, so that it doesn't get a second time.
+    let id = now.as_ref().and_then(|l| l.id);
+    if let Some(saved) = db.saved_lessons()?.into_iter().find(|l| Some(l.id) == id) {
+        (course, title) = (saved.course, saved.title);
+    } else {
+        course = without_id(&course).to_string();
+        title = title_without_id(&title).to_string();
+    }
     let mut l = SavedLesson {
         course,
         title,
@@ -508,6 +553,65 @@ mod tests {
         let mut sizes: Vec<_> = sizes.collect();
         sizes.sort_unstable();
         assert_eq!(sizes, [("Bio", 2), ("Law", 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn numbers_from_notion_are_not_part_of_a_name() -> Result<()> {
+        let id = |n: u8| format!("{n:032x}");
+        let folder = format!("Export/Biology {}", id(1));
+        let cells = format!("{folder}/Lectures {}/Cells {}", id(2), id(3));
+        assert_eq!(course_of(&cells, "/n/a.md"), "Biology");
+        for name in ["Cells", "Room 0123", &format!("Cells{}", id(3)), &id(3)] {
+            assert_eq!(without_id(name), name);
+        }
+
+        let db = Db::open_in_memory()?;
+        add(&db, &cells, 1, "a")?;
+        add(&db, &format!("{folder}/Genes {}", id(4)), 1, "b")?;
+        let names = |db: &Db| -> Result<Vec<(String, String, String)>> {
+            let all = courses(db, day())?.into_iter().flat_map(|c| c.lessons);
+            Ok(all.map(|l| (l.course, l.title, l.status)).collect())
+        };
+        let lesson = |title: &str, status: &str| {
+            ("Biology".to_string(), title.to_string(), status.to_string())
+        };
+        assert_eq!(
+            names(&db)?,
+            [lesson("Genes", "learning"), lesson("Cells", "learning")]
+        );
+        // The page about the course, next to its folder.
+        add(&db, &folder, 1, "d")?;
+        assert!(names(&db)?.contains(&lesson("Biology", "learning")));
+        // Two with one name stay apart, also when they are saved.
+        add(&db, &format!("{folder}/Genes {}", id(5)), 1, "c")?;
+        let twins = names(&db)?;
+        let mut done = input("Biology", &twins[0].1);
+        done.status = Some("learned".into());
+        save(&db, &done)?;
+        let learned = names(&db)?;
+        assert_eq!((learned.len(), &learned[0].1), (4, &twins[0].1));
+        assert_eq!(learned.iter().filter(|l| l.2 == "learned").count(), 1);
+        let db = Db::open_in_memory()?;
+        add(&db, &cells, 1, "a")?;
+        add(&db, &format!("{folder}/Genes {}", id(4)), 1, "b")?;
+        // An older version saved one with the number behind it.
+        db.save_lesson(&SavedLesson {
+            course: format!("Biology {}", id(1)),
+            title: format!("Cells {}", id(3)),
+            notebook: Some(cells),
+            status: "learning".into(),
+            ..Default::default()
+        })?;
+        for title in ["Cells", "Genes"] {
+            let mut done = input("Biology", title);
+            done.status = Some("learned".into());
+            save(&db, &done)?;
+        }
+        assert_eq!(
+            names(&db)?,
+            [lesson("Genes", "learned"), lesson("Cells", "learned")]
+        );
         Ok(())
     }
 
