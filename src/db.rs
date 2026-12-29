@@ -353,6 +353,20 @@ fn picture_hash(fingerprint: &str) -> String {
     format!("image:{fingerprint}")
 }
 
+fn connect(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;")?;
+    Ok(conn)
+}
+
+/// Is another program writing right now?
+fn is_busy(e: &anyhow::Error) -> bool {
+    let code = e
+        .downcast_ref()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    code == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -364,15 +378,29 @@ impl Db {
         let mut prepared = PREPARED.lock().unwrap_or_else(|e| e.into_inner());
         let prepared = prepared.get_or_insert_default();
         let known = path.exists() && prepared.contains(path);
-        let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;")?;
         if known {
+            let conn = connect(path)?;
             return Ok(Self { conn });
         }
-        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
-        let db = Self::prepare(conn)?;
+        let db = Self::open_first(path)?;
         prepared.insert(path.to_path_buf());
         Ok(db)
+    }
+
+    /// SQLite doesn't always wait by itself for another eru that prepares the same new database,
+    /// such as when the window and an AI app start together. So this tries again.
+    fn open_first(path: &Path) -> Result<Self> {
+        let start = std::time::Instant::now();
+        loop {
+            let conn = connect(path)?;
+            let ready = conn.execute_batch("PRAGMA journal_mode=WAL;");
+            match ready.map_err(Into::into).and_then(|()| Self::prepare(conn)) {
+                Err(e) if is_busy(&e) && start.elapsed().as_secs() < 10 => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                done => return done,
+            }
+        }
     }
 
     #[cfg(test)]
@@ -1728,6 +1756,27 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn several_can_start_with_a_new_database() -> Result<()> {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("eru.db");
+            let start = std::sync::Barrier::new(6);
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..6)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            Db::open_first(&path).map(|_| ())
+                        })
+                    })
+                    .collect();
+                all.into_iter().try_for_each(|one| one.join().unwrap())
+            })?;
+        }
+        Ok(())
     }
 
     #[test]
