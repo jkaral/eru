@@ -32,7 +32,7 @@ commits, issues or pull requests: say what a student would notice and how it was
   behind the slide's text and the line `IN_PICTURES` or `BY_HAND`; the reader's descriptions of photos are thrown away
 - `pdfscan.rs`: visible vs invisible (OCR) text per page decides which pages need handwriting reading.
   Goodnotes stores poor handwriting OCR as invisible text; scanned articles keep their OCR.
-- `render.rs`: PDF pages to PNG (hayro, pure Rust)
+- `render.rs`: PDF pages to PNG (hayro, pure Rust). Of a PDF that changed, only the pages that are drawn from something else than last time are drawn again (`render/same.rs`)
 - `reader.rs`: handwriting readers (auto order: built-in, Ollama, then Apple Vision or Windows.Media.Ocr); results cached by image hash.
   The Windows one is rough: it never replaces text a page already has, and its pages are read again by a better reader
 - `vlm.rs`: built-in reader, LightOnOCR-3 0.8B via llama.cpp (`llama-cpp-2`, feature `builtin-reader`, default on).
