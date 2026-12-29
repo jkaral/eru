@@ -372,27 +372,59 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
 
 /// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
-    let line = without_properties(text)
-        .lines()
-        .map(plain_line)
-        .map(|line| plain(&line))
-        .map(|line| marks_off(&line))
-        .map(|l| {
-            let around = |c: char| c.is_whitespace() || "#*_>-•=".contains(c);
-            let line = l.trim_matches(around);
-            // One formula is a heading without its "$". In "Energy $E$" they belong to a part.
-            let inside = line.trim_matches('$');
-            let whole = !inside.contains('$') && (line.starts_with('$') || !line.ends_with('$'));
-            let line = if whole || line.matches('$').count() % 2 == 1 {
-                inside
-            } else {
-                line
-            };
-            line.trim_matches(around).to_string()
+    let text = without_properties(text);
+    let ready: Vec<(String, bool)> = parts::marked_up(text)
+        .map(|(raw, code)| {
+            let skip = code || only_markup(raw);
+            (shown_line(raw), skip)
         })
-        .find(|l| l.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !only_a_label(l))
+        .filter(|(line, _)| {
+            line.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !only_a_label(line)
+        })
+        .collect();
+    let line = ready
+        .iter()
+        .find(|(_, skip)| !skip)
+        .or_else(|| ready.first())
+        .map(|(line, _)| line.clone())
         .unwrap_or_default();
     cut(&line)
+}
+
+/// A line of only tags, `[toc]`, or one comment. A title that merely contains one of those stays.
+fn only_markup(line: &str) -> bool {
+    let line = line.trim();
+    if line.eq_ignore_ascii_case("[toc]") {
+        return true;
+    }
+    if line.starts_with("<!--") && line.ends_with("-->") {
+        return true;
+    }
+    if line.starts_with("%%") && line.ends_with("%%") && line.len() > 4 {
+        return true;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    !words.is_empty()
+        && words.iter().all(|word| {
+            let mut letters = word.chars();
+            letters.next() == Some('#') && letters.next().is_some_and(char::is_alphabetic)
+        })
+}
+
+/// One line, without the marks around it.
+fn shown_line(raw: &str) -> String {
+    let l = marks_off(&plain(&plain_line(raw.trim_end_matches(['\n', '\r']))));
+    let around = |c: char| c.is_whitespace() || "#*_>-•=".contains(c);
+    let line = l.trim_matches(around);
+    // One formula is a heading without its "$". In "Energy $E$" they belong to a part.
+    let inside = line.trim_matches('$');
+    let whole = !inside.contains('$') && (line.starts_with('$') || !line.ends_with('$'));
+    let line = if whole || line.matches('$').count() % 2 == 1 {
+        inside
+    } else {
+        line
+    };
+    line.trim_matches(around).to_string()
 }
 
 /// A date, a page number or a blank name, once the words that only say that are gone.
@@ -903,6 +935,23 @@ mod tests {
             ("May 1968 in Paris\nStudents", "May 1968 in Paris"),
             ("Page tables in memory\nMaps", "Page tables in memory"),
             ("Sunday effect\nPrices", "Sunday effect"),
+        ];
+        for (page, want) in rows {
+            assert_eq!(heading(page), want, "{page}");
+        }
+    }
+
+    #[test]
+    fn a_tag_or_a_comment_is_not_the_topic() {
+        let rows = [
+            ("#biology #exam\n# Osmosis", "Osmosis"),
+            ("[toc]\n# Osmosis", "Osmosis"),
+            ("<!-- made in 2026 -->\n# Osmosis", "Osmosis"),
+            ("%% to do %%\n# Osmosis", "Osmosis"),
+            ("```python\nx = 1\n```\nLoops", "Loops"),
+            ("#1 rule of osmosis", "1 rule of osmosis"),
+            ("# Osmosis", "Osmosis"),
+            ("Read [toc] first", "Read [toc] first"),
         ];
         for (page, want) in rows {
             assert_eq!(heading(page), want, "{page}");
