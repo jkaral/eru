@@ -600,7 +600,19 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
     for c in &mut cards {
         c.image = image_url(c.image.take());
     }
-    Ok(json!({ "cards": cards }))
+    let mut value = json!({ "cards": cards });
+    // The window shows them the way they read. What is saved keeps the words as they are.
+    for (c, card) in cards
+        .iter()
+        .zip(value["cards"].as_array_mut().into_iter().flatten())
+    {
+        card["shown"] = json!({
+            "heading": practise::shown::line(&c.heading),
+            "text": practise::shown::note(&c.text),
+            "answer": c.question.as_ref().map(|q| practise::shown::note(&q.answer)),
+        });
+    }
+    Ok(value)
 }
 
 #[derive(Deserialize)]

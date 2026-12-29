@@ -1,0 +1,419 @@
+//! A typed note the way it reads in the app it was written in, as HTML for eru's window: formulas,
+//! tables, lists and bold words. Only what is made here gets into the page. HTML, links and
+//! pictures in a note never do.
+
+mod chemistry;
+
+use std::sync::LazyLock;
+
+use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
+
+use super::{parts::marked_up, tag};
+use crate::typed::without_properties;
+
+/// Nobody writes a longer formula.
+const LONGEST_FORMULA: usize = 4_000;
+
+/// A note, or a part of one.
+pub fn note(text: &str) -> String {
+    let text = readable(without_properties(text));
+    let mut out = String::with_capacity(text.len() * 2);
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH
+        | Options::ENABLE_WIKILINKS;
+    let events = TextMergeWithOffset::new(Parser::new_ext(&text, options).into_offset_iter());
+    // How many pictures around this. Their name isn't what the student wrote.
+    let mut pictures = 0;
+    let (mut code, mut head, mut quote) = (false, false, false);
+    for (event, at) in events {
+        if pictures > 0 && !matches!(event, Event::Start(Tag::Image { .. }) | Event::End(_)) {
+            continue;
+        }
+        let first = std::mem::take(&mut quote);
+        match event {
+            Event::Start(Tag::Image { .. }) => pictures += 1,
+            Event::End(TagEnd::Image) => pictures -= 1,
+            Event::Start(Tag::CodeBlock(kind)) => {
+                // Four spaces are how people line things up, not code.
+                code = matches!(kind, CodeBlockKind::Fenced(_));
+                out += if code { "<pre>" } else { "<p class=\"asis\">" };
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                out += if code { "</pre>" } else { "</p>" };
+                code = false;
+            }
+            Event::Start(Tag::TableHead) => {
+                head = true;
+                out += "<tr>";
+            }
+            Event::End(TagEnd::TableHead) => {
+                head = false;
+                out += "</tr>";
+            }
+            Event::Start(Tag::List(Some(from))) => {
+                out += &format!("<ol dir=\"auto\" start=\"{from}\">")
+            }
+            Event::Start(tag) => {
+                quote = matches!(tag, Tag::BlockQuote(_)) || first && matches!(tag, Tag::Paragraph);
+                if let Some(name) = element(&tag.to_end(), head) {
+                    // A list in Arabic has its numbers on the right.
+                    let side = ["ul", "table", "blockquote"].contains(&name);
+                    out += &format!("<{name}{}>", if side { " dir=\"auto\"" } else { "" });
+                }
+            }
+            Event::End(tag) => {
+                if let Some(name) = element(&tag, head) {
+                    out += &format!("</{name}>");
+                }
+            }
+            Event::Text(words) if code => out += &escape(&words),
+            Event::Text(words) => out += &styled(if first { after_kind(&words) } else { &words }),
+            Event::Code(words) => out += &format!("<code>{}</code>", escape(&words)),
+            Event::InlineMath(_) | Event::DisplayMath(_) => {
+                let block = matches!(event, Event::DisplayMath(_));
+                // "$5-$10" are two prices.
+                let price = !block && text[at.end..].starts_with(|c: char| c.is_ascii_digit());
+                let whole = &text[at];
+                let latex = whole.trim_matches('$');
+                match formula(latex, block).filter(|_| !price) {
+                    Some(math) => out += &math,
+                    None => out += &escape(whole),
+                }
+            }
+            Event::Html(html) | Event::InlineHtml(html) => out += &without_tags(&html),
+            Event::SoftBreak | Event::HardBreak => out += "<br>",
+            Event::Rule => out += "<hr>",
+            Event::TaskListMarker(done) => out += if done { "☑ " } else { "☐ " },
+            Event::FootnoteReference(name) => out += &escape(&name),
+        }
+    }
+    out
+}
+
+/// One line, such as a question or a heading.
+pub fn line(text: &str) -> String {
+    let text = text.trim();
+    // A heading that is a formula has lost its "$".
+    if !text.contains('$')
+        && text.contains('\\')
+        && let Some(math) = formula(text, false)
+    {
+        return math;
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        let (before, from) = rest.split_at(at);
+        out += &styled(before);
+        let mark = if from.starts_with("$$") { "$$" } else { "$" };
+        let inside = &from[mark.len()..];
+        let found = inside.find(mark).and_then(|end| {
+            let (latex, after) = (&inside[..end], &inside[end + mark.len()..]);
+            let spaced = latex.starts_with(' ') || latex.ends_with(' ');
+            let price = after.starts_with(|c: char| c.is_ascii_digit());
+            let is_one = mark == "$$" || !(spaced || price);
+            Some((formula(latex, false).filter(|_| is_one)?, after))
+        });
+        if let Some((math, after)) = found {
+            out += &math;
+            rest = after;
+        } else {
+            out += mark;
+            rest = inside;
+        }
+    }
+    out + &styled(rest)
+}
+
+/// Markdown that would hide words people wrote: "[ATP]: energy" is a link to nowhere.
+fn readable(text: &str) -> String {
+    marked_up(text)
+        .map(|(line, code)| {
+            let start = line.trim_start();
+            if !code && start.starts_with('[') && start.contains("]:") {
+                format!("{}\\{start}", &line[..line.len() - start.len()])
+            } else {
+                line.to_string()
+            }
+        })
+        .collect()
+}
+
+fn element(tag: &TagEnd, head: bool) -> Option<&'static str> {
+    Some(match tag {
+        TagEnd::Paragraph => "p",
+        TagEnd::Heading(_) => "h4",
+        TagEnd::BlockQuote(_) => "blockquote",
+        TagEnd::List(true) => "ol",
+        TagEnd::List(false) => "ul",
+        TagEnd::Item => "li",
+        TagEnd::Table => "table",
+        TagEnd::TableRow => "tr",
+        TagEnd::TableCell if head => "th",
+        TagEnd::TableCell => "td",
+        TagEnd::Emphasis => "em",
+        TagEnd::Strong => "strong",
+        TagEnd::Strikethrough => "s",
+        _ => return None,
+    })
+}
+
+/// "[!note] Exam", the first line of a box in Obsidian, is "Exam".
+fn after_kind(words: &str) -> &str {
+    let inside = words.strip_prefix("[!").and_then(|w| w.split_once(']'));
+    match inside {
+        Some((kind, after)) if kind.chars().all(|c| c.is_alphanumeric() || c == '-') => {
+            after.trim_start_matches(['+', '-']).trim_start()
+        }
+        _ => words,
+    }
+}
+
+fn formula(latex: &str, block: bool) -> Option<String> {
+    static MATHS: LazyLock<Option<LatexToMathML>> =
+        LazyLock::new(|| LatexToMathML::new(MathCoreConfig::default(), vec![]).ok());
+    // eru's window opens no links from notes.
+    if latex.len() > LONGEST_FORMULA || latex.contains("\\href") || latex.contains("\\url") {
+        return None;
+    }
+    let latex = chemistry::written_out(latex.trim())?;
+    let made = |display| {
+        let made = MATHS.as_ref()?.convert_with_local_state(&latex, display);
+        made.ok().map(|m| m.mathml)
+    };
+    if block {
+        return made(MathDisplay::Block);
+    }
+    // Several lines below each other only fit on their own, whatever the student typed.
+    let lines = || {
+        latex
+            .starts_with("\\begin{")
+            .then(|| made(MathDisplay::Block))
+    };
+    made(MathDisplay::Inline).or_else(|| lines()?)
+}
+
+/// Words with their ==highlights== and powers: 10^23, Ca^2+.
+fn styled(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    let mut rest = words;
+    while let Some(at) = rest.find(['^', '=']) {
+        let (before, from) = rest.split_at(at);
+        out += &escape(before);
+        let bright = from.strip_prefix("==").and_then(|f| f.split_once("=="));
+        if let Some((inside, after)) =
+            bright.filter(|(i, _)| !i.is_empty() && i.trim() == *i && !i.contains('='))
+        {
+            out += &format!("<mark>{}</mark>", escape(inside));
+            rest = after;
+            continue;
+        }
+        let stands_on = before.ends_with(|c: char| c.is_alphanumeric() || ")]".contains(c));
+        let long = power(&from[1..]).filter(|_| stands_on && from.starts_with('^'));
+        if let Some(long) = long {
+            out += &format!("<sup>{}</sup>", escape(&from[1..=long]));
+            rest = &from[1 + long..];
+        } else {
+            out += &from[..1];
+            rest = &from[1..];
+        }
+    }
+    out + &escape(rest)
+}
+
+/// How much of this stands above the line: "23" of "23 atoms", "2+" of "2+ ions", "2" of "2+x".
+fn power(text: &str) -> Option<usize> {
+    let sign = |t: &str| t.chars().next().filter(|c| "+-−–".contains(*c));
+    let front = sign(text).map_or(0, char::len_utf8);
+    let digits = text[front..].bytes().take_while(u8::is_ascii_digit).count();
+    let long = front + digits;
+    if digits == 0 {
+        // "x^n", and the charge in "Na^+".
+        let letter = text[front..]
+            .chars()
+            .next()
+            .filter(char::is_ascii_lowercase);
+        let long = front + letter.map_or(0, char::len_utf8);
+        let ends = !text[long..].starts_with(char::is_alphanumeric);
+        return (long > 0 && ends).then_some(long);
+    }
+    let charge = sign(&text[long..]).map_or(0, char::len_utf8);
+    let next = text[long + charge..].trim_start();
+    let more = text[long + charge..].starts_with(char::is_alphanumeric)
+        || next.starts_with(|c: char| c.is_ascii_digit() || c == '(');
+    Some(if front == 0 && charge > 0 && !more {
+        long + charge
+    } else {
+        long
+    })
+}
+
+/// What people write between HTML tags. What isn't a tag stays: "a <b and c> d".
+fn without_tags(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        out += &escape(&rest[..at]);
+        rest = &rest[at..];
+        if let Some(after) = tag(rest) {
+            let whole = &rest[..rest.len() - after.len()];
+            let kept = ["<sub>", "</sub>", "<sup>", "</sup>", "<mark>", "</mark>"];
+            if whole.starts_with("<br") {
+                out += "<br>";
+            } else if kept.contains(&whole) {
+                out += whole;
+            }
+            rest = after;
+        } else if let Some((_, after)) = rest.strip_prefix("<!--").and_then(|r| r.split_once("-->"))
+        {
+            rest = after;
+        } else {
+            out += "&lt;";
+            rest = &rest[1..];
+        }
+    }
+    out += &escape(rest);
+    // A block of HTML comes line by line.
+    match out.strip_suffix('\n') {
+        Some("") => String::new(),
+        Some(line) => format!("{line}<br>"),
+        None => out,
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out += "&amp;",
+            '<' => out += "&lt;",
+            '>' => out += "&gt;",
+            '"' => out += "&quot;",
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_reads_like_in_the_app_it_is_from() {
+        for (from, to) in [
+            (
+                "The **lipid** _bilayer_\nkeeps ions out",
+                "<p>The <strong>lipid</strong> <em>bilayer</em><br>keeps ions out</p>",
+            ),
+            (
+                "See [[Osmosis|osmosis]], [[ATP]] and [this](https://a.b).",
+                "<p>See osmosis, ATP and this.</p>",
+            ),
+            ("![[pump.png]]\n![cell](cell.png)", "<p><br></p>"),
+            (
+                "> [!note]- Exam\n> Know it",
+                "<blockquote dir=\"auto\"><p>Exam<br>Know it</p></blockquote>",
+            ),
+            (
+                "- [x] read\n- [ ] write",
+                "<ul dir=\"auto\"><li>☑ read</li><li>☐ write</li></ul>",
+            ),
+            (
+                "3. three",
+                "<ol dir=\"auto\" start=\"3\"><li>three</li></ol>",
+            ),
+            (
+                "|a|b|\n|-|-|\n|1|2|",
+                "<table dir=\"auto\"><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>",
+            ),
+            (
+                "```rust\nlet a = b<c>;\n```",
+                "<pre>let a = b&lt;c&gt;;\n</pre>",
+            ),
+            ("    lined up", "<p class=\"asis\">lined up</p>"),
+            ("## Yield ??", "<h4>Yield ??</h4>"),
+            (
+                "==bright== and a == b == c",
+                "<p><mark>bright</mark> and a == b == c</p>",
+            ),
+            (
+                "H<sub>2</sub>O, x<sup class=\"a\">2",
+                "<p>H<sub>2</sub>O, x2</p>",
+            ),
+            ("<details>\nmore\nwords\n</details>", "more<br>words<br>"),
+            // Nothing that was written disappears.
+            ("[ATP]: energy", "<p>[ATP]: energy</p>"),
+            (
+                "a < b, 2 * 3 * 4, x_1 and y_2",
+                "<p>a &lt; b, 2 * 3 * 4, x_1 and y_2</p>",
+            ),
+            (
+                "costs $5 and $10, or $5-$10",
+                "<p>costs $5 and $10, or $5-$10</p>",
+            ),
+        ] {
+            assert_eq!(note(from), to, "{from}");
+        }
+        assert_eq!(note("---\ntags: a\n---\nCells"), "<p>Cells</p>");
+    }
+
+    #[test]
+    fn formulas_and_powers_are_drawn() {
+        let half = note("so $\\frac{1}{2}$ of it");
+        assert!(
+            half.contains("<mfrac><mn>1</mn><mn>2</mn></mfrac>"),
+            "{half}"
+        );
+        assert!(note("$$\nE = mc^2\n$$").contains("<math display=\"block\">"));
+        assert!(line("What is $x^2$?").contains("<msup>"));
+        assert!(line("\\int_0^1 x dx").contains("<math"));
+        assert!(line("$\\ce{H2O}$").contains("<msub>"));
+        assert!(note("$\\begin{align} a &= b \\\\ c &= d \\end{align}$").contains("<mtable"));
+        // What can't be drawn is shown as it was typed.
+        assert_eq!(note("$\\nosuchthing{1}$"), "<p>$\\nosuchthing{1}$</p>");
+        for (from, to) in [
+            ("6.02 × 10^23 atoms", "6.02 × 10<sup>23</sup> atoms"),
+            ("m s^-1", "m s<sup>-1</sup>"),
+            ("Ca^2+ and Na^+", "Ca<sup>2+</sup> and Na<sup>+</sup>"),
+            (
+                "x^2+1, x^2 + 1, x^n",
+                "x<sup>2</sup>+1, x<sup>2</sup> + 1, x<sup>n</sup>",
+            ),
+            ("^_^ and a^bc", "^_^ and a^bc"),
+            ("$5 to $10", "$5 to $10"),
+        ] {
+            assert_eq!(line(from), to, "{from}");
+        }
+    }
+
+    #[test]
+    fn nothing_from_a_note_becomes_part_of_the_page() {
+        let bad = "<script>alert(1)</script>";
+        for text in [
+            bad.to_string(),
+            format!("a {bad} b"),
+            format!("$\\text{{{bad}}}$"),
+            format!("$$\\operatorname{{{bad}}}$$"),
+            format!("```\n{bad}\n```"),
+            format!("`{bad}` =={bad}== x^2{bad}"),
+            format!("|{bad}|\n|-|\n|{bad}|"),
+            "<b onclick=alert(1)>bold</b> <img src=x onerror=alert(1)>".into(),
+            "[a](javascript:alert(1)) $\\href{javascript:alert(1)}{a}$".into(),
+            "$\\color{red\" onclick=\"alert(1)}{x}$".into(),
+            "```\"><script>\nx\n```".into(),
+        ] {
+            for html in [note(&text), line(&text)] {
+                let tags = html.split('<').skip(1);
+                for t in tags {
+                    let t = t.split('>').next().unwrap();
+                    let bad = ["script", "img", "a "].iter().any(|b| t.starts_with(b));
+                    assert!(!bad && !t.contains("onclick="), "{text} gives {html}");
+                }
+            }
+        }
+    }
+}

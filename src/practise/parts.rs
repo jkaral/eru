@@ -110,7 +110,7 @@ fn sections(body: &str) -> Vec<Section> {
 }
 
 /// Every line, and whether it's in a block of code, where "# " starts a comment.
-fn marked_up(text: &str) -> impl Iterator<Item = (&str, bool)> {
+pub fn marked_up(text: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut fence: Option<&str> = None;
     text.split_inclusive('\n').map(move |line| {
         let start = line.trim_start();

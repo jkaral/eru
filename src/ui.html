@@ -214,10 +214,14 @@
   #says h2 { font-size: 22px; } #says textarea { flex: 1; height: auto; min-height: 220px; margin: 0; font-size: 15px; resize: none; } #says .acts2 { display: flex; flex-wrap: wrap; gap: 8px; }
   /* Practising: a page that stays covered until you said what you remember */
   #practise h3 { font-size: 26px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; outline: 0; } #practise .said { margin-top: 10px; }
-  #practise img { display: block; max-width: 100%; max-height: 50vh; margin: 18px auto 0; } #practise .typed { margin-top: 18px; padding: 18px; max-height: 46vh; overflow: auto; background: var(--soft); font-size: 15px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #practise img { display: block; max-width: 100%; max-height: 50vh; margin: 18px auto 0; } #practise .typed { margin-top: 18px; padding: 18px; max-height: 46vh; overflow: auto; background: var(--soft); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+  #practise :is(.typed, .ans) > :is(p, ul, ol, blockquote, table, pre, h4, hr) { margin: 0 0 .7em; } #practise :is(.typed, .ans) > :last-child { margin-bottom: 0; } #practise :is(.typed, .ans) li > p { margin: 0; }
+  #practise h4 { font-size: 17px; line-height: 1.3; } #practise :is(ul, ol) { padding-inline-start: 1.5em; } #practise .asis, #practise pre { white-space: pre-wrap; } #practise :is(pre, code) { padding: 0; background: none; font: 14px/1.5 ui-monospace, Consolas, Menlo, monospace; color: inherit; }
+  #practise blockquote { padding-inline-start: 14px; border-inline-start: 3px solid var(--blue); } #practise blockquote > p { margin: 0; } #practise table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; } #practise :is(td, th) { padding: 5px 12px; border: 1px solid var(--line); text-align: start; }
+  #practise math { font-size: 1.15em; } #practise math[display=block] { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; } #practise :is(sup, sub) { line-height: 0; }
   /* Arabic and Hebrew notes start on the right, line by line. */
-  .hit p, #practise h3, #practise .ans, #practise .typed, #says textarea { unicode-bidi: plaintext; text-align: start; }
-  #practise .ans { font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; } #round { margin-top: 18px; }
+  .hit p, #practise h3, #practise :is(.ans, .typed) :is(p, li, h4, td, th), #says textarea { unicode-bidi: plaintext; text-align: start; }
+  #practise .ans { font-size: 18px; overflow-wrap: anywhere; } #round { margin-top: 18px; }
   @media (max-width: 960px) { #photo .sheet { flex-direction: column; } #photo .sheet:has(#says:not([hidden])) img { max-width: 100%; max-height: 42vh; align-self: center; } #says { width: auto; padding: 0 4px 4px; } }
 
   /* Every box with words or pictures has round corners. The blocks of the ground, the title letters and pixel graphics stay square */
@@ -539,8 +543,8 @@ function drawCard(open) {
     if (cards.length) $('#again').onclick = () => practise(notebook, area);
     $('#enough').onclick = () => $('#practise').close();
   } else {
-    el.innerHTML = `<p class="muted small">${notebook ? '' : `${esc(short(card.notebook))} · `}Page ${card.page} · ${at + 1} of ${cards.length}</p><h3 tabindex="-1">${esc(card.heading || `Page ${card.page}`)}</h3>${open
-      ? `${card.question ? `<p class="said ans">${esc(card.question.answer)}</p>` : ''}${card.image ? `<img src="${esc(card.image)}" alt="Page ${card.page} of ${esc(short(card.notebook))}">` : ''}${card.text ? `<div class="typed" tabindex="0">${esc(card.text)}</div>` : ''}<p class="said">How much of it did you remember?</p><div class="line">${[['knew', 'I knew it'], ['partly', 'Some of it'], ['not', 'Not yet']].map(([a, name]) => `<button class="btn light" data-answer="${a}">${name}</button>`).join('')}${card.question ? '<button class="link" id="badQ">Delete this question</button>' : ''}</div>`
+    el.innerHTML = `<p class="muted small">${notebook ? '' : `${esc(short(card.notebook))} · `}Page ${card.page} · ${at + 1} of ${cards.length}</p><h3 tabindex="-1">${card.shown.heading || `Page ${card.page}`}</h3>${open
+      ? `${card.question ? `<div class="said ans">${card.shown.answer}</div>` : ''}${card.image ? `<img src="${esc(card.image)}" alt="Page ${card.page} of ${esc(short(card.notebook))}">` : ''}${card.text ? `<div class="typed" tabindex="0">${card.shown.text}</div>` : ''}<p class="said">How much of it did you remember?</p><div class="line">${[['knew', 'I knew it'], ['partly', 'Some of it'], ['not', 'Not yet']].map(([a, name]) => `<button class="btn light" data-answer="${a}">${name}</button>`).join('')}${card.question ? '<button class="link" id="badQ">Delete this question</button>' : ''}</div>`
       : `<p class="muted said">${card.question ? 'Answer it out loud or write it down, then look.' : 'What do you remember about this? Say it out loud or write it down, then look.'}</p><div class="line"><button class="btn" id="look">Show the page</button></div>`}`;
     if (open && card.question) $('#badQ').onclick = async () => { try { await api('/api/questions/delete', { id: card.question.id }); cards.splice(at, 1); if (cards.length) drawCard(false); else practise(notebook, area); } catch (e) { $('#practiseErr').textContent = e.message; } };
     if (!open) $('#look').onclick = () => drawCard(true);
