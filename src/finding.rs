@@ -411,6 +411,36 @@ fn find_formula(text: &str, formula: &str) -> Option<(usize, usize)> {
         })
 }
 
+/// Puts two stars around what was found, which has the signs for the start and the end of a text
+/// around it here. Where the note has it in bold, those stars go: ****energy**** reads badly.
+pub fn starred(excerpt: &str) -> String {
+    let mut out = String::with_capacity(excerpt.len());
+    let mut rest = excerpt;
+    while let Some(at) = rest.find("**") {
+        out += &rest[..at];
+        let inside = &rest[at + 2..];
+        let end = inside.find("**").filter(|end| {
+            let bold = &inside[..*end];
+            !bold.is_empty() && bold.trim() == bold && !bold.contains('\n')
+        });
+        let Some(end) = end else {
+            out += "**";
+            rest = inside;
+            continue;
+        };
+        let stars = if inside[..end].contains('\u{2}') {
+            ""
+        } else {
+            "**"
+        };
+        for part in [stars, &inside[..end], stars] {
+            out += part;
+        }
+        rest = &inside[end + 2..];
+    }
+    (out + rest).replace(['\u{2}', '\u{3}'], "**")
+}
+
 /// The text around a place, with stars around what was found, as in other search results.
 fn excerpt(text: &str, (from, to): (usize, usize)) -> String {
     let start = text[..from]
@@ -435,18 +465,18 @@ fn excerpt(text: &str, (from, to): (usize, usize)) -> String {
     };
     let found = &text[from..to];
     // Stars inside LaTeX would break it.
-    let stars = if found.is_empty() || found.contains(['\\', '{', '_']) {
-        ""
+    let (left, right) = if found.is_empty() || found.contains(['\\', '{', '_']) {
+        ("", "")
     } else {
-        "**"
+        ("\u{2}", "\u{3}")
     };
-    format!(
-        "{}{}{stars}{found}{stars}{}{}",
+    starred(&format!(
+        "{}{}{left}{found}{right}{}{}",
         if start > 0 { " … " } else { "" },
         &text[start..from],
         &text[to..end],
         if end < text.len() { " … " } else { "" },
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -578,6 +608,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< Updated upstream
     fn a_note_found_by_its_name_shows_what_it_says() {
         let db = notes(&[(
             "Krebs",
@@ -585,6 +616,30 @@ mod tests {
         )]);
         let hits = db.named("krebs").unwrap();
         assert_eq!(hits[0].snippet, "# In short\nIt runs twice");
+=======
+    fn bold_words_are_marked_once() {
+        let db = notes(&[(
+            "n",
+            "The **lipid bilayer** keeps **ions** out, with **pumps**: 2**3",
+        )]);
+        for (query, excerpt) in [
+            (
+                "bilayer",
+                "The lipid **bilayer** keeps **ions** out, with **pumps**: 2**3",
+            ),
+            (
+                "ions pumps",
+                "The **lipid bilayer** keeps **ions** out, with **pumps**: 2**3",
+            ),
+            (
+                "keeps",
+                "The **lipid bilayer** **keeps** **ions** out, with **pumps**: 2**3",
+            ),
+        ] {
+            let hits = embed::search(Path::new("/no/model"), &db, query, None, 8).unwrap();
+            assert_eq!(hits[0].snippet, excerpt, "{query}");
+        }
+>>>>>>> Stashed changes
     }
 
     #[test]
