@@ -78,19 +78,26 @@ pub struct LessonInput {
 }
 
 /// Folders inside a course, with or without a number: "Week 3", "Lectures", "02 Labs".
-const PARTS: [&str; 46] = [
+const PARTS: [&str; 78] = [
     "",
     "assignment",
     "assignments",
+    "autumn",
     "ch",
     "chapter",
     "chapters",
     "class",
+    "class notes",
     "classes",
+    "day",
+    "days",
     "exam",
     "exams",
     "exercise",
     "exercises",
+    "fall",
+    "formula sheet",
+    "formula sheets",
     "handout",
     "handouts",
     "homework",
@@ -106,18 +113,38 @@ const PARTS: [&str; 46] = [
     "midterm",
     "module",
     "modules",
+    "my note",
+    "my notes",
     "note",
     "notes",
     "part",
+    "past paper",
     "past papers",
     "practice",
+    "problem set",
     "problem sets",
+    "pset",
+    "psets",
+    "quiz",
+    "quizzes",
     "reading",
     "readings",
+    "recitation",
+    "recitations",
     "revision",
+    "semester",
+    "semesters",
     "seminar",
     "seminars",
     "slides",
+    "spring",
+    "study guide",
+    "study guides",
+    "summer",
+    "term",
+    "terms",
+    "test",
+    "tests",
     "topic",
     "topics",
     "tutorial",
@@ -125,6 +152,11 @@ const PARTS: [&str; 46] = [
     "unit",
     "units",
     "week",
+    "winter",
+    "wk",
+    "wks",
+    "worksheet",
+    "worksheets",
 ];
 
 /// Is this folder only a part of the course it is in?
@@ -554,6 +586,36 @@ mod tests {
         sizes.sort_unstable();
         assert_eq!(sizes, [("Bio", 2), ("Law", 1)]);
         Ok(())
+    }
+
+    #[test]
+    fn semesters_and_quizzes_are_part_of_the_course() {
+        for notebook in [
+            "Biology/Semester 1/Cells",
+            "Biology/Term 2/Cells",
+            "Biology/Fall 2026/Cells",
+            "Biology/Spring 2026/Cells",
+            "Biology/Summer 2026/Cells",
+            "Biology/Winter 2026/Cells",
+            "Biology/Autumn 2026/Cells",
+            "Biology/Quizzes/Q1",
+            "Biology/Tests/T1",
+            "Biology/Worksheets/W",
+            "Biology/Past Paper/P",
+            "Biology/Problem Set 4/A",
+            "Biology/PSet 4/A",
+            "Biology/Wk 3/A",
+            "Biology/Day 3/A",
+            "Biology/Recitation 2/A",
+            "Biology/Class Notes/A",
+            "Biology/My Notes/A",
+            "Biology/Study Guides/A",
+            "Biology/Formula Sheets/A",
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), "Biology", "{notebook}");
+        }
+        assert_eq!(course_of("Semester 1/Biology/Cells", "/n/a.pdf"), "Biology");
+        assert_eq!(course_of("Semester 1/Cells", "/n/a.pdf"), "Semester 1");
     }
 
     #[test]
