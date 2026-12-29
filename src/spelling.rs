@@ -29,6 +29,22 @@ const FORMS: &[(&str, &str)] = &[
     ("appendix", "appendices"),
     ("focus", "foci"),
     ("fungus", "fungi"),
+    ("maximum", "maxima"),
+    ("minimum", "minima"),
+    ("quantum", "quanta"),
+    ("genus", "genera"),
+    ("stratum", "strata"),
+    ("medium", "media"),
+    ("ovum", "ova"),
+    ("locus", "loci"),
+    ("cortex", "cortices"),
+    ("helix", "helices"),
+    ("apex", "apices"),
+    ("corpus", "corpora"),
+    ("mouse", "mice"),
+    ("tooth", "teeth"),
+    ("foot", "feet"),
+    ("leaf", "leaves"),
 ];
 
 struct Missing {
@@ -291,6 +307,38 @@ mod tests {
         // The other form is added even when the typed word is already on a page.
         let db = notes(&["The matrix of a linear map"]);
         assert_eq!(db.with_close_words("matrix").unwrap(), "matrix matrices");
+    }
+
+    #[test]
+    fn finds_more_forms_that_change_in_the_middle() {
+        let pairs = [
+            ("maximum", "maxima"),
+            ("minimum", "minima"),
+            ("quantum", "quanta"),
+            ("genus", "genera"),
+            ("stratum", "strata"),
+            ("medium", "media"),
+            ("ovum", "ova"),
+            ("locus", "loci"),
+            ("cortex", "cortices"),
+            ("helix", "helices"),
+            ("apex", "apices"),
+            ("corpus", "corpora"),
+            ("mouse", "mice"),
+            ("tooth", "teeth"),
+            ("foot", "feet"),
+            ("leaf", "leaves"),
+            ("bacterium", "bacteria"),
+            ("crisis", "crises"),
+        ];
+        for (one, other) in pairs {
+            for (asked, written) in [(one, other), (other, one)] {
+                let db = notes(&[&format!("two {written}")]);
+                let q = db.with_close_words(asked).unwrap();
+                let hits = db.search(&q, None, 5).unwrap();
+                assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
+            }
+        }
     }
 
     #[test]
