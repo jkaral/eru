@@ -579,7 +579,8 @@ impl Db {
     /// Versions before 0.9 kept the text of PDFs as it was printed. Repair the PDFs that are here
     /// already, once. Nobody edited them, so it isn't noted as studying. They also skipped pages
     /// that have next to no text although something is printed there, so those files are looked at
-    /// again. Arabic and Hebrew were backwards, and only the file tells how they go.
+    /// again. Arabic and Hebrew were backwards and spread headings had no words, and only the file
+    /// tells how those go.
     pub fn repair_pdf_text(&self) -> Result<()> {
         const DONE: &str = "pdf_text_repaired_3";
         // Pages with less have a picture already, because eru reads those.
@@ -607,7 +608,10 @@ impl Db {
             let (ids, old): (Vec<(i64, bool, usize)>, Vec<String>) = pages.into_iter().unzip();
             let mut new = old.clone();
             pdftext::repair(&mut new);
-            if new.iter().any(|t| t.contains(pdftext::from_right)) {
+            if new
+                .iter()
+                .any(|t| t.contains(pdftext::from_right) || t.lines().any(pdftext::is_spaced_out))
+            {
                 // A file that isn't there now stays as it is until it changes.
                 let read = std::fs::read(&source).map_err(Into::into);
                 let read = read.and_then(|pdf| unless_it_panics(|| pdftext::pages(&pdf)));
