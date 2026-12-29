@@ -50,7 +50,7 @@ pub struct Eru {
 pub struct SearchArgs {
     /// Words to look for in the user's notes, e.g. "dijkstra priority queue".
     pub query: String,
-    /// Only search this notebook.
+    /// Only search this notebook, or this course or folder.
     pub notebook: Option<String>,
     /// Most results to return (default 8).
     pub limit: Option<i64>,
@@ -163,6 +163,28 @@ pub struct ReadingArgs {
 pub struct TopicArgs {
     /// What it should be about, e.g. "red-black trees". Leave empty to let your notes decide.
     pub topic: Option<String>,
+}
+
+/// The folder with this name, such as "School/BIO 110/", if there is one and only one.
+fn folder_called(db: &Db, name: &str) -> anyhow::Result<Option<String>> {
+    let wanted = name.trim().trim_matches('/').to_lowercase();
+    let mut found: Vec<String> = vec![];
+    for n in db.notebooks()? {
+        for (at, _) in n.notebook.match_indices('/') {
+            let folder = &n.notebook[..at];
+            let lower = folder.to_lowercase();
+            let is_it = lower == wanted
+                || lower
+                    .strip_suffix(&wanted)
+                    .is_some_and(|before| before.ends_with('/'));
+            if is_it && !wanted.is_empty() {
+                found.push(format!("{folder}/"));
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    Ok(found.pop().filter(|_| found.is_empty()))
 }
 
 /// A page in pieces that fit in one answer, cut at the end of a line where that is possible.
@@ -362,7 +384,10 @@ impl Eru {
             None => None,
             Some(n) => match lessons::find_notebook(&db, n) {
                 Ok(n) => Some(n),
-                Err(e) => return Ok(problem(e)),
+                Err(e) => match folder_called(&db, n).map_err(internal)? {
+                    Some(folder) => Some(folder),
+                    None => return Ok(problem(e)),
+                },
             },
         };
         let hits = embed::search(
@@ -1172,6 +1197,56 @@ mod tests {
         assert_eq!(started, "2026-12-27T20:30-05:00");
         assert_eq!(answer["text"], "2026-12-28T01:30:00Z");
         assert!(answer["last_studied"].is_null());
+    }
+
+    #[test]
+    fn a_course_can_be_searched() -> anyhow::Result<()> {
+        let db = Db::open_in_memory()?;
+        for name in [
+            "BIO 110/Lecture 1",
+            "Bio 110/Lab/Cells",
+            "BIO 1101/Lecture 1",
+            "School/Chem/Water",
+            "School/Physics/Week 1",
+            "Old/Physics/Week 1",
+        ] {
+            let page = PageInput {
+                notebook: name,
+                source_path: name,
+                page: 1,
+                text: &format!("osmosis for {name}"),
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())?;
+        }
+        let folder = |name: &str| folder_called(&db, name).unwrap();
+        assert_eq!(folder("chem").as_deref(), Some("School/Chem/"));
+        assert_eq!(folder("School/Chem/").as_deref(), Some("School/Chem/"));
+        assert_eq!(folder("lab").as_deref(), Some("Bio 110/Lab/"));
+        // Two of them, only part of a name, and none.
+        for name in ["physics", "che", "", "/"] {
+            assert_eq!(folder(name), None, "{name}");
+        }
+        let hits = |folder: &str, limit: i64| {
+            embed::search(
+                std::path::Path::new("/no/model"),
+                &db,
+                "osmosis",
+                Some(folder),
+                limit,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|h| h.notebook)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(hits("School/", 8).len(), 2);
+        assert_eq!(hits("School/", 1).len(), 1);
+        assert_eq!(hits("BIO 110/", 8), ["BIO 110/Lecture 1"]);
+        Ok(())
     }
 
     #[test]

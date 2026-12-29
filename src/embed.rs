@@ -18,6 +18,8 @@ const PIECE: usize = 900;
 const ALIKE: f32 = 0.56;
 /// Softens how much the first places count when two rankings are merged.
 const RANK: f32 = 60.0;
+/// How far down the ranking of all notes to look for the pages of one folder.
+const IN_ALL: i64 = 10_000;
 
 /// Cut a page into pieces at line or word ends.
 fn pieces(text: &str) -> Vec<String> {
@@ -73,6 +75,7 @@ pub fn catch_up(cfg: &Config, db: &Db) -> Result<()> {
 }
 
 /// Find pages by words, formulas and names and, when the model is there, by meaning too.
+/// `notebook` can be a folder too: "BIO 110/".
 pub fn search(
     data_dir: &Path,
     db: &Db,
@@ -80,13 +83,21 @@ pub fn search(
     notebook: Option<&str>,
     limit: i64,
 ) -> Result<Vec<SearchHit>> {
-    let many = limit.max(20) as usize;
+    // Of a folder, the pages in the ranking of all notes.
+    let folder = notebook.filter(|n| n.ends_with('/'));
+    let notebook = notebook.filter(|_| folder.is_none());
+    let many = limit.max(if folder.is_some() { IN_ALL } else { 20 }) as usize;
+    let here = |mut hits: Vec<SearchHit>| {
+        hits.retain(|h| folder.is_none_or(|f| h.notebook.starts_with(f)));
+        hits.truncate(limit.max(20) as usize);
+        hits
+    };
     let mut found = vec![
-        db.written_inside(query, notebook, many)?,
-        db.search(&db.with_close_words(query)?, notebook, many as i64)?,
+        here(db.written_inside(query, notebook, many)?),
+        here(db.search(&db.with_close_words(query)?, notebook, many as i64)?),
     ];
     if notebook.is_none() {
-        found.push(db.named(query)?);
+        found.push(here(db.named(query)?));
     }
     if !is_installed(data_dir) || query.trim().is_empty() {
         return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
@@ -103,9 +114,10 @@ pub fn search(
             return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
         }
     };
-    found.push(db.closest(MODEL, notebook, many, ALIKE, &|stored| {
+    let closest = db.closest(MODEL, notebook, many, ALIKE, &|stored| {
         alike(&wanted, stored)
-    })?);
+    })?;
+    found.push(here(closest));
     each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize)
 }
 
