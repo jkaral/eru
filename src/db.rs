@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::finding::plain;
+use crate::finding::{plain, starred};
 use crate::ingest::{is_flagged, settle, unless_it_panics};
 use crate::typed::without_properties;
 use crate::{history, pdftext, practise, typed};
@@ -1065,7 +1065,7 @@ impl Db {
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found.truncate(limit.max(0) as usize);
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path,
+            "SELECT p.notebook, p.page, snippet(pages_fts, 0, char(2), char(3), ' … ', 24), p.image_path,
                     {BY_HAND}
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND pages_fts.rowid = ?2",
@@ -1076,7 +1076,7 @@ impl Db {
                 Ok(SearchHit {
                     notebook: r.get(0)?,
                     page: r.get(1)?,
-                    snippet: r.get(2)?,
+                    snippet: starred(&r.get::<_, String>(2)?),
                     image_path: r.get(3)?,
                     handwritten: r.get(4)?,
                 })
