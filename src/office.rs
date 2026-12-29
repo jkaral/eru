@@ -5,7 +5,7 @@
 mod charts;
 mod pictures;
 mod signs;
-pub use signs::is_power;
+pub use signs::{in_pdf, is_power, is_private};
 
 use std::collections::HashMap;
 use std::fs::File;

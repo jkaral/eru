@@ -14,6 +14,7 @@ use anyhow::{Result, bail};
 use lopdf::Document;
 
 use crate::ingest::unless_it_panics;
+use crate::office;
 pub use rtl::from_right;
 
 /// The text of every page of a PDF. A page that can't be read has none.
@@ -93,7 +94,11 @@ fn unknown(c: char) -> bool {
 
 /// Letters that `letters` replaces.
 fn printed(c: char) -> bool {
-    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}') || shape(c) || empty(c) || mark(c).is_some()
+    matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}')
+        || shape(c)
+        || empty(c)
+        || mark(c).is_some()
+        || office::is_private(c)
 }
 
 /// Hebrew and Arabic letters the way they look at one place in a word.
@@ -128,6 +133,16 @@ fn letters(text: &str) -> String {
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
+            _ if office::is_private(c) => {
+                // More of them together are ordinary letters of a font that doesn't say which.
+                let next = rest.peek().copied().unwrap_or('\n');
+                let alone = !out.ends_with(office::is_private) && !office::is_private(next);
+                let before = out.trim_end_matches(' ');
+                let starts = next.is_whitespace() && (before.is_empty() || before.ends_with('\n'));
+                let ends = next == '\n' && out.ends_with(' ');
+                let sign = office::in_pdf(c, starts || ends).filter(|_| alone);
+                out.push(sign.unwrap_or(c));
+            }
             _ => {
                 // "it´s" has an apostrophe there.
                 let fits = |l: &&char| c != '´' || "aeiouyAEIOUY".contains(**l);
@@ -238,6 +253,15 @@ mod tests {
             ),
             ("Schr¨odinger and Poincar´e", "Schrödinger and Poincaré"),
             ("soft\u{ad}ware", "software"),
+            // Lists from Word, and signs from its fonts.
+            (
+                "\u{f0b7} one\n\u{f0a7} two\n \u{f076} three",
+                "• one\n• two\n • three",
+            ),
+            ("\u{f0fc} done \u{f0e0} next", "✓ done → next"),
+            ("an \u{f061} particle, \u{f06c}/2", "an α particle, λ/2"),
+            // Letters of a font that doesn't say which.
+            ("a \u{f048}\u{f069} b", "a \u{f048}\u{f069} b"),
             // Maths, and accents that stand alone.
             ("x² ≤ ½ on ˜M, at 20 ˚C", "x² ≤ ½ on ˜M, at 20 ˚C"),
             ("5´ to 3´ end, and it´s", "5´ to 3´ end, and it´s"),
