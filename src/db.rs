@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
+use crate::finding::plain;
 use crate::ingest::{is_flagged, settle, unless_it_panics};
 use crate::{history, pdftext, practise, typed};
 use anyhow::Result;
@@ -181,6 +182,10 @@ const BY_HAND: &str = "(p.handwritten = 1 AND instr(p.text, 'In the pictures:') 
 /// someone looked for came first for 38% of the questions with 1.0, for 69% with 1.25 and for 91%
 /// with 1.5. With 2.0, pages that are only printed started to drop.
 const OWN_WORDS: f64 = 1.5;
+/// How much more a page counts when a word of the search isn't on it, but is in the name of its
+/// notebook or course. In the same notes, "<notebook> <word>" found that notebook first for 59% of
+/// the words without this, for 85% with 0.5 and for 95% with 1.0. More than that changed nothing.
+const IN_NAME: f64 = 1.0;
 /// The same for search by meaning, added to a score that is mostly between 0.56 and 0.73.
 const OWN_MEANING: f32 = 0.05;
 
@@ -1040,23 +1045,80 @@ impl Db {
         if fts_query.is_empty() {
             return Ok(vec![]);
         }
-        let mut stmt = self.conn.prepare(&format!(
+        let in_names = self.words_in_names(query)?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT p.id, p.notebook, bm25(pages_fts) * iif({OWN}, ?3, 1.0)
+             FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
+             WHERE pages_fts MATCH ?1 AND (?2 IS NULL OR p.notebook = ?2)",
+        ))?;
+        let rows = stmt.query_map(params![fts_query, notebook, OWN_WORDS], |r| {
+            let (id, name, score): (i64, String, f64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            let words = in_names.iter().filter(|w| w.notebooks.contains(&name));
+            // On the page itself, the word counts already.
+            let missing = words.filter(|w| !w.pages.contains(&id));
+            let says: f64 = missing.map(|w| w.says).sum();
+            Ok((score * (1.0 + IN_NAME * says), id))
+        })?;
+        // The best scores are the lowest.
+        let mut found = rows.collect::<Result<Vec<(f64, i64)>, _>>()?;
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.truncate(limit.max(0) as usize);
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT p.notebook, p.page, snippet(pages_fts, 0, '**', '**', ' … ', 24), p.image_path,
                     {BY_HAND}
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
-             WHERE pages_fts MATCH ?1 AND (?3 IS NULL OR p.notebook = ?3)
-             ORDER BY bm25(pages_fts) * iif({OWN}, ?4, 1.0) LIMIT ?2",
+             WHERE pages_fts MATCH ?1 AND pages_fts.rowid = ?2",
         ))?;
-        let rows = stmt.query_map(params![fts_query, limit, notebook, OWN_WORDS], |r| {
-            Ok(SearchHit {
-                notebook: r.get(0)?,
-                page: r.get(1)?,
-                snippet: r.get(2)?,
-                image_path: r.get(3)?,
-                handwritten: r.get(4)?,
+        let mut hits = vec![];
+        for (_, id) in found {
+            let hit = stmt.query_row(params![fts_query, id], |r| {
+                Ok(SearchHit {
+                    notebook: r.get(0)?,
+                    page: r.get(1)?,
+                    snippet: r.get(2)?,
+                    image_path: r.get(3)?,
+                    handwritten: r.get(4)?,
+                })
+            });
+            // Another eru process may have replaced the page since: then it is left out.
+            hits.extend(hit.optional()?);
+        }
+        Ok(hits)
+    }
+
+    /// The words of a search that are in the names of notebooks or their courses.
+    fn words_in_names(&self, query: &str) -> Result<Vec<InNames>> {
+        let mut stmt = self.conn.prepare("SELECT DISTINCT notebook FROM pages")?;
+        let names = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        let mut found: HashMap<String, HashSet<String>> = query_words(query)
+            .into_iter()
+            .map(|w| (plain(w), HashSet::new()))
+            .collect();
+        for name in &names {
+            for word in plain(name).split(|c: char| !c.is_alphanumeric()) {
+                if let Some(notebooks) = found.get_mut(word) {
+                    notebooks.insert(name.clone());
+                }
+            }
+        }
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1")?;
+        let found = found
+            .into_iter()
+            .filter(|(word, n)| !word.is_empty() && !n.is_empty());
+        found
+            .map(|(word, notebooks)| {
+                let pages = stmt.query_map([format!("\"{word}\"")], |r| r.get(0))?;
+                Ok(InNames {
+                    says: 1.0 - notebooks.len() as f64 / names.len() as f64,
+                    notebooks,
+                    pages: pages.collect::<Result<_, _>>()?,
+                })
             })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+            .collect()
     }
 
     /// Group edit events since `since` per notebook.
@@ -1543,18 +1605,30 @@ fn gist(text: &str) -> String {
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
 /// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
+    let words = query_words(q).into_iter().map(|w| format!("\"{w}\""));
+    words.collect::<Vec<_>>().join(" OR ")
+}
+
+/// "Chemistry energy" is about the energy in the chemistry notes, also on pages that don't say
+/// "chemistry". This is what one word of a search says about that.
+struct InNames {
+    /// The notebooks with the word in their name or course.
+    notebooks: HashSet<String>,
+    /// The pages that have the word themselves.
+    pages: HashSet<i64>,
+    /// How much it tells: next to 1 when few notebooks have it, and 0 when all of them do.
+    says: f64,
+}
+
+/// The words of a search that say something.
+fn query_words(q: &str) -> Vec<&str> {
     let words: Vec<&str> = q
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
     let common = |w: &str| COMMON.contains(&w.to_lowercase().as_str());
     let all = words.iter().all(|w| common(w));
-    words
-        .iter()
-        .filter(|w| all || !common(w))
-        .map(|w| format!("\"{w}\""))
-        .collect::<Vec<_>>()
-        .join(" OR ")
+    words.into_iter().filter(|w| all || !common(w)).collect()
 }
 
 #[cfg(test)]
