@@ -142,7 +142,7 @@ Apps that show MCP prompts also get `quiz-me`, `explain-from-my-notes` and `plan
 
 The first time eru opens, it asks what you are studying, which areas matter most and how you like to work: a little often, one catch-up a week, or exams coming up. **Review** uses that to rank your notebooks by how long you haven't opened them: 3 days, a week, 2 weeks, a month or 2 months. Areas that matter most and topics you were shaky on come back sooner. Change your answers any time in **Settings → How you learn**.
 
-It also shows your weak spots, with a button that opens the page you wrote. After an AI app has quizzed you, it shows how sure you were of each topic and how that changed since the first quiz. Those scores are the AI app's own judgement of your answers.
+It also shows your weak spots. When eru kept a picture of the page, a button opens it. After an AI app has quizzed you, or you practise here, it shows how sure you were of the topics you were shaky on and how that changed since the first time. A score an AI app saves is that app's own judgement of your answers. Practising here saves whether you knew it, partly, or not.
 
 ## Google Drive sign-in
 
