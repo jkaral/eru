@@ -120,6 +120,12 @@ fn mark(c: char) -> Option<char> {
         '˜' => '\u{303}',
         'ˇ' => '\u{30c}',
         '˚' => '\u{30a}',
+        '¸' => '\u{327}',
+        '˝' => '\u{30b}',
+        '˘' => '\u{306}',
+        '¯' => '\u{304}',
+        '˙' => '\u{307}',
+        '˛' => '\u{328}',
         _ => return None,
     })
 }
@@ -144,11 +150,12 @@ fn letters(text: &str) -> String {
                 out.push(sign.unwrap_or(c));
             }
             _ => {
-                // "it´s" has an apostrophe there.
-                let fits = |l: &&char| c != '´' || "aeiouyAEIOUY".contains(**l);
+                // "it´s" has an apostrophe there. LaTeX writes ı for an i that will take an accent.
+                let next = rest.peek().map(|l| if *l == 'ı' { 'i' } else { *l });
+                let fits = |l: &char| c != '´' || "aeiouyAEIOUY".contains(*l);
                 let whole = mark(c)
-                    .zip(rest.peek().filter(fits))
-                    .and_then(|(mark, letter)| unicode_normalization::char::compose(*letter, mark));
+                    .zip(next.filter(fits))
+                    .and_then(|(mark, letter)| unicode_normalization::char::compose(letter, mark));
                 if whole.is_some() {
                     rest.next();
                 }
@@ -267,6 +274,27 @@ mod tests {
             ("5´ to 3´ end, and it´s", "5´ to 3´ end, and it´s"),
         ] {
             assert_eq!(repaired(&[printed]), [text]);
+        }
+    }
+
+    #[test]
+    fn puts_an_accent_on_the_letter_beside_it() {
+        for (printed, text) in [
+            ("fran¸cais", "français"),
+            ("Erd˝os", "Erdős"),
+            ("˘a", "ă"),
+            ("¯a", "ā"),
+            ("˙z", "ż"),
+            ("˛a", "ą"),
+            ("Garc´ıa", "García"),
+            ("na¨ıve", "naïve"),
+            ("Schr¨odinger", "Schrödinger"),
+            ("it´s", "it´s"),
+            ("5´ and", "5´ and"),
+            ("dx ˙ y", "dx ˙ y"),
+            ("kır", "kır"),
+        ] {
+            assert_eq!(repaired(&[printed]), [text], "{printed}");
         }
     }
 
