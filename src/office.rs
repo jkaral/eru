@@ -2,6 +2,7 @@
 //! isn't needed. The pictures and pen strokes that can have writing on them are drawn for the
 //! handwriting reader (`pictures.rs`). The others are left out, with a sign where they were.
 
+mod charts;
 mod pictures;
 mod signs;
 pub use signs::is_power;
@@ -284,6 +285,7 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
         styles,
         places,
         notes,
+        charts: charts::all(file, &links),
     };
     let mut text = writer.text_of(doc.root_element());
     text += &footnotes(file, &writer.notes)?;
@@ -458,7 +460,10 @@ fn slide(
     let (titles, rest): (Vec<_>, Vec<_>) = shapes(&doc)
         .into_iter()
         .partition(|s| matches!(placeholder(*s), Some("title" | "ctrTitle")));
-    let writer = Writer::default();
+    let writer = Writer {
+        charts: charts::all(file, &links),
+        ..Default::default()
+    };
     let mut parts = vec![];
     for title in titles {
         let words = one_line(&writer.text_of(title));
@@ -580,6 +585,8 @@ struct Writer {
     places: HashMap<NodeId, usize>,
     /// The footnotes in the order of the text: which list they are in, and their id there.
     notes: Vec<(&'static str, String)>,
+    /// What the charts say, by the id of the link to each.
+    charts: HashMap<String, String>,
 }
 
 /// The footnote or endnote that a sign in the text stands for.
@@ -645,7 +652,10 @@ impl Writer {
                     }
                 }
             }
-            "chart" => out.push_str("[Chart]"),
+            "chart" => {
+                let said = value(node, "id").and_then(|id| self.charts.get(id));
+                out.push_str(said.map_or("[Chart]", String::as_str));
+            }
             // The same thing twice, for new and for old versions of Office.
             "AlternateContent" => {
                 if let Some(first) = child(node, "Choice").or_else(|| child(node, "Fallback")) {
