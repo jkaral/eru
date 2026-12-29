@@ -146,7 +146,7 @@ It also shows your weak spots. When eru kept a picture of the page, a button ope
 
 ## Google Drive sign-in
 
-With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDF, Word, PowerPoint and Markdown files, and only when they change (it checks every 2 minutes while eru or your AI app is running).
+With Google Drive connected, eru downloads your backups itself, so you **don't need the Google Drive app** on your computer. It asks only for read access, downloads only PDF, Word, PowerPoint and Markdown files, Google Docs and Google Slides, and only when they change (it checks every 2 minutes while eru or your AI app is running).
 
 Google requires every app that reads Drive to have its own sign-in key. Until eru ships with one, make your own once (about 5 minutes, free):
 

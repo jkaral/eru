@@ -2,7 +2,8 @@
 //! folder straight into eru, with no Google Drive desktop app needed.
 //!
 //! Files are mirrored into `<data_dir>/drive/<folder name>/`, which eru indexes like any
-//! other notes folder. Only PDFs and Markdown files are downloaded, and only when they change.
+//! other notes folder. Only PDF, Word, PowerPoint and Markdown files are downloaded, and only when
+//! they change. Google Docs and Slides aren't files, so Google makes a Word or PowerPoint file.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -22,6 +23,8 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
+/// What Google's own documents, slides, shortcuts and so on are.
+const GOOGLE_MIME: &str = "application/vnd.google-apps.";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DriveConfig {
@@ -52,6 +55,38 @@ pub struct RemoteFile {
     #[serde(default)]
     pub created_time: Option<String>,
 }
+
+impl RemoteFile {
+    /// For Google Docs and Slides: the file to ask for instead, and its ending.
+    fn export(&self) -> Option<(&'static str, &'static str)> {
+        match self.mime_type.strip_prefix(GOOGLE_MIME)? {
+            "document" => Some((
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".docx",
+            )),
+            "presentation" => Some((
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                ".pptx",
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Google makes files of up to 10 MB from its documents.
+#[derive(Debug)]
+struct TooBig;
+
+impl std::fmt::Display for TooBig {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Google can't make a file of more than 10 MB from it")
+    }
+}
+
+impl std::error::Error for TooBig {}
+
+/// In front of the version of a document that is too big. Asking again helps only after a change.
+const TOO_BIG: &str = "too big: ";
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -275,8 +310,8 @@ pub fn find_folders(cfg: &DriveConfig, data_dir: &Path, hint: &str) -> Result<Ve
 /// What one sync of a folder needs to do.
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
-    /// (file id, local path relative to the folder mirror)
-    pub download: Vec<(String, PathBuf)>,
+    /// Each with its local path relative to the folder mirror.
+    pub download: Vec<(RemoteFile, PathBuf)>,
     /// Local paths whose Drive file is gone.
     pub delete: Vec<PathBuf>,
 }
@@ -295,8 +330,9 @@ pub fn plan(
             .or_else(|| f.modified_time.clone())
             .unwrap_or_default();
         let key = rel.to_string_lossy().to_string();
-        if previous.get(&key) != Some(&version) {
-            plan.download.push((f.id.clone(), rel.clone()));
+        let had = previous.get(&key).map(String::as_str);
+        if had.map(|v| v.strip_prefix(TOO_BIG).unwrap_or(v)) != Some(version.as_str()) {
+            plan.download.push((f.clone(), rel.clone()));
         }
         next.insert(key, version);
     }
@@ -317,6 +353,10 @@ fn has_note_ending(name: &str) -> bool {
 }
 
 fn wanted(f: &RemoteFile) -> bool {
+    // Nothing can be downloaded for a form or a shortcut, whatever its name ends with.
+    if f.mime_type.starts_with(GOOGLE_MIME) {
+        return f.export().is_some();
+    }
     f.mime_type == "application/pdf" || has_note_ending(&f.name)
 }
 
@@ -332,8 +372,14 @@ fn walk(
         if f.mime_type == FOLDER_MIME {
             walk(drive, &f.id, &prefix.join(name), out)?;
         } else if wanted(&f) {
-            if !has_note_ending(&name) {
-                name.push_str(".pdf"); // or eru wouldn't see that it's a note
+            // Or eru wouldn't see that it's a note.
+            if let Some((_, ending)) = f.export() {
+                // Google keeps "Essay.docx" as the name of a Word file it turned into a document.
+                if !name.to_lowercase().ends_with(ending) {
+                    name.push_str(ending);
+                }
+            } else if !has_note_ending(&name) {
+                name.push_str(".pdf");
             }
             out.push((prefix.join(name), f));
         }
@@ -398,7 +444,7 @@ pub fn sync(cfg: &DriveConfig, data_dir: &Path) -> Result<usize> {
 /// What eru asks of Google Drive, so that tests can answer instead.
 trait Drive {
     fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>>;
-    fn download(&self, id: &str, dest: &Path) -> Result<()>;
+    fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()>;
 }
 
 struct Google {
@@ -411,8 +457,8 @@ impl Drive for Google {
         list(&self.token, &q)
     }
 
-    fn download(&self, id: &str, dest: &Path) -> Result<()> {
-        download(&self.token, id, dest)
+    fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()> {
+        download(FILES_URL, &self.token, file, dest)
     }
 }
 
@@ -458,23 +504,28 @@ fn mirror(drive: &dyn Drive, folders: &[DriveFolder], data_dir: &Path) -> Result
             let path = local.join(rel);
             (path.to_string_lossy().to_lowercase(), path)
         }));
-        here.retain(|rel, _| local.join(rel).exists());
+        here.retain(|rel, version| local.join(rel).exists() || version.starts_with(TOO_BIG));
         new_capitals(&local, &remote, &mut here);
         let (plan, next) = plan(&remote, &here);
         let mut saved = Instant::now();
-        for (id, rel) in &plan.download {
+        for (file, rel) in &plan.download {
             info!(file = %rel.display(), "downloading from Google Drive");
             let dest = local.join(rel);
             let dir = dest.parent().unwrap_or(&local);
             let result = std::fs::create_dir_all(dir)
                 .map_err(Into::into)
-                .and_then(|_| drive.download(id, &dest));
+                .and_then(|_| drive.download(file, &dest));
+            let key = rel.to_string_lossy().to_string();
             if let Err(e) = result {
-                warn!(file = %rel.display(), error = %e, "download failed, will retry");
+                if e.is::<TooBig>() {
+                    warn!(file = %rel.display(), error = %e, "skipped until it changes");
+                    here.insert(key.clone(), format!("{TOO_BIG}{}", next[&key]));
+                } else {
+                    warn!(file = %rel.display(), error = %e, "download failed, will retry");
+                }
                 continue;
             }
             changed += 1;
-            let key = rel.to_string_lossy().to_string();
             here.insert(key.clone(), next[&key].clone());
             // The first time can take hours. Don't start over when it's interrupted.
             if saved.elapsed() > Duration::from_secs(10) {
@@ -531,7 +582,7 @@ fn save_state(path: &Path, state: &HashMap<String, HashMap<String, String>>) -> 
     Ok(std::fs::rename(new, path)?)
 }
 
-fn download(token: &str, id: &str, dest: &Path) -> Result<()> {
+fn download(files_url: &str, token: &str, file: &RemoteFile, dest: &Path) -> Result<()> {
     // A big notebook on a slow connection needs far longer than an answer.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
@@ -539,11 +590,26 @@ fn download(token: &str, id: &str, dest: &Path) -> Result<()> {
         .timeout_recv_body(Some(Duration::from_secs(3600)))
         .build()
         .into();
-    let mut resp = agent
-        .get(format!("{FILES_URL}/{id}"))
+    let url = format!("{files_url}/{}", file.id);
+    let request = match file.export() {
+        None => agent.get(url).query("alt", "media"),
+        Some((kind, _)) => agent.get(format!("{url}/export")).query("mimeType", kind),
+    };
+    let mut resp = request
         .header("Authorization", &format!("Bearer {token}"))
-        .query("alt", "media")
+        .config()
+        // The answer says what is wrong.
+        .http_status_as_error(false)
+        .build()
         .call()?;
+    let status = resp.status();
+    if !status.is_success() {
+        let why = resp.body_mut().read_to_string().unwrap_or_default();
+        if why.contains("exportSizeLimitExceeded") {
+            return Err(TooBig.into());
+        }
+        return Err(ureq::Error::StatusCode(status.as_u16()).into());
+    }
     // Write to a temporary file first so the watcher never sees half a PDF.
     let tmp = dest.with_extension("eru-download");
     let mut file = std::fs::File::create(&tmp)?;
@@ -648,7 +714,7 @@ mod tests {
             (PathBuf::from("c.pdf"), file("c", "1")), // new
         ];
         let (plan, next) = plan(&remote, &previous);
-        let ids: Vec<_> = plan.download.iter().map(|(id, _)| id.as_str()).collect();
+        let ids: Vec<_> = plan.download.iter().map(|(f, _)| f.id.as_str()).collect();
         assert_eq!(ids, ["b", "c"]);
         assert_eq!(plan.delete, [PathBuf::from("gone.pdf")]);
         assert_eq!(next.len(), 3);
@@ -710,6 +776,7 @@ mod tests {
                     name: name.to_string(),
                     mime_type: match *content {
                         "folder" => FOLDER_MIME.into(),
+                        _ if id.starts_with(GOOGLE_MIME) => id.to_string(),
                         _ => "application/pdf".into(),
                     },
                     md5_checksum: Some(content.to_string()),
@@ -719,7 +786,12 @@ mod tests {
                 .collect())
         }
 
-        fn download(&self, id: &str, dest: &Path) -> Result<()> {
+        fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()> {
+            let id = file.id.as_str();
+            if self.broken == "too big" {
+                self.downloaded.borrow_mut().push(id.into());
+                return Err(TooBig.into());
+            }
             if id == self.broken {
                 bail!("no network");
             }
@@ -931,6 +1003,89 @@ mod tests {
                 ("Goodnotes/_/Maths.pdf", "sums"),
             ])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn google_docs_come_as_files_eru_can_read() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "School")];
+        let id = |kind: &str| -> &'static str { format!("{GOOGLE_MIME}{kind}").leak() };
+        let mut drive = Fake {
+            files: vec![
+                ("g", id("document"), "Essay 1.2", "words"),
+                ("g", id("presentation"), "Cells.pptx", "slides"),
+                // These have nothing to download, whatever they are called.
+                ("g", id("spreadsheet"), "Marks", "numbers"),
+                ("g", id("shortcut"), "Physics.pdf", "elsewhere"),
+            ],
+            broken: "too big",
+            ..Default::default()
+        };
+        // Google can't make these files. eru asks once, until they change.
+        for _ in 0..2 {
+            assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+            assert_eq!(drive.downloaded.borrow().len(), 2);
+        }
+        drive.broken = "";
+        drive.files[0].3 = "fewer words";
+        drive.files[1].3 = "fewer slides";
+        assert_eq!(mirror(&drive, &folders, dir.path())?, 2);
+        assert_eq!(
+            copied(dir.path()),
+            pairs(&[
+                ("School/Cells.pptx", "fewer slides"),
+                ("School/Essay 1.2.docx", "fewer words"),
+            ])
+        );
+        assert_eq!(mirror(&drive, &folders, dir.path())?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn asks_google_for_the_right_thing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dest = dir.path().join("a.docx");
+        let ask = |mime: &str, status: &str, body: &str| -> Result<(String, Result<()>)> {
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let url = format!("http://{}/files", listener.local_addr()?);
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let google = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&stream).lines().map_while(|l| l.ok());
+                let first = lines.next().unwrap();
+                lines.find(|l| l.is_empty());
+                (&stream).write_all(reply.as_bytes()).unwrap();
+                first
+            });
+            let mut file = file("1", "");
+            file.mime_type = mime.into();
+            let result = download(&url, "key", &file, &dest);
+            Ok((google.join().unwrap(), result))
+        };
+        let (asked, result) = ask("application/pdf", "200 OK", "a pdf")?;
+        assert!(asked.starts_with("GET /files/1?alt=media "), "{asked}");
+        result?;
+        assert_eq!(std::fs::read_to_string(&dest)?, "a pdf");
+        let doc = format!("{GOOGLE_MIME}document");
+        let (asked, result) = ask(&doc, "200 OK", "a document")?;
+        assert!(asked.starts_with("GET /files/1/export?mimeType=application"));
+        assert!(asked.contains("wordprocessingml.document "), "{asked}");
+        result?;
+        assert_eq!(std::fs::read_to_string(&dest)?, "a document");
+        let too_big = r#"{"error": {"errors": [{"reason": "exportSizeLimitExceeded"}]}}"#;
+        assert!(
+            ask(&doc, "403 Forbidden", too_big)?
+                .1
+                .unwrap_err()
+                .is::<TooBig>()
+        );
+        let other = ask(&doc, "401 Unauthorized", "{}")?.1.unwrap_err();
+        assert!(is_signed_out(&other));
+        assert_eq!(std::fs::read_to_string(&dest)?, "a document");
         Ok(())
     }
 }
