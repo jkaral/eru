@@ -35,6 +35,34 @@ pub fn is_supported(path: &Path) -> bool {
     )
 }
 
+/// `??` at the end of a line, once bold, highlight, brackets and a trailing tag are off.
+/// `a ?? b` stays unmarked: the marks are in the middle.
+fn unsure(line: &str) -> bool {
+    let mut s = line.trim().to_string();
+    loop {
+        let n = s.len();
+        s = s.trim_end().to_string();
+        while s.ends_with(|c: char| "*_=)]>）".contains(c)) {
+            s.pop();
+        }
+        if let Some(hash) = s.rfind('#') {
+            let tag = &s[hash + 1..];
+            let word = !tag.is_empty()
+                && tag
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            let spaced = hash == 0 || s[..hash].ends_with(char::is_whitespace);
+            if word && spaced {
+                s.truncate(hash);
+            }
+        }
+        if s.len() == n {
+            break;
+        }
+    }
+    s.ends_with("??") || s.ends_with("？？")
+}
+
 /// Pages marked "??", "#review" or "review:" are treated as weak spots. "Literature review:" and
 /// "#reviewers" are about something else.
 pub fn is_flagged(text: &str) -> bool {
@@ -49,7 +77,7 @@ pub fn is_flagged(text: &str) -> bool {
             let start = l.trim_start_matches(|c: char| !c.is_alphabetic());
             start.starts_with("review:")
                 || start.starts_with("to review:")
-                || l.trim_end().ends_with("??")
+                || unsure(l)
                 || l.trim() == "?"
         })
 }
@@ -1256,6 +1284,22 @@ mod tests {
         assert!(!is_flagged("Literature review: three studies"));
         assert!(!is_flagged("Preview: next week"));
         assert!(!is_flagged("Thanks to our #reviewers"));
+    }
+
+    #[test]
+    fn flags_a_mark_inside_the_line() {
+        for line in [
+            "**why does this work??**",
+            "*why??*",
+            "==ask Mr Lee??==",
+            "(why??)",
+            "why?? #bio",
+            "why does this work？？",
+        ] {
+            assert!(is_flagged(line), "{line}");
+        }
+        assert!(!is_flagged("a ?? b"));
+        assert!(!is_flagged("What is a heap? A tree."));
     }
 
     #[test]
