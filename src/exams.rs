@@ -8,6 +8,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
 
 use crate::config::{Plan, Style};
+use crate::lessons::in_order;
 use crate::review::{Item, SHAKY, fitted_wait};
 
 /// More notebooks than this in a day is a plan nobody keeps.
@@ -44,6 +45,8 @@ struct Road<'a> {
     exam: NaiveDate,
     due: NaiveDate,
     looks: usize,
+    /// Where it is in the notes.
+    place: usize,
 }
 
 /// Spread the notebooks of each exam over the days that are left. `key` makes names comparable.
@@ -72,14 +75,18 @@ pub fn schedule(
         .filter(|e| e.days_left <= FURTHEST)
         .map(|e| (key(&e.area), e.date))
         .collect();
-    let mut roads: Vec<Road> = items
-        .iter()
-        .filter_map(|item| {
+    let mut sorted: Vec<&Item> = items.iter().collect();
+    sorted.sort_by_cached_key(|i| in_order(&i.notebook));
+    let mut roads: Vec<Road> = sorted
+        .into_iter()
+        .enumerate()
+        .filter_map(|(place, item)| {
             Some(Road {
                 item,
                 exam: *dates.get(&key(&item.area))?,
                 due: today - Duration::days(item.overdue),
                 looks: 0,
+                place,
             })
         })
         .collect();
@@ -142,7 +149,7 @@ fn order<'a>(r: &Road<'a>) -> impl Ord + use<'a> {
         Reverse(r.item.emphasis),
         r.due,
         r.item.confidence.is_none_or(|c| c >= SHAKY),
-        &r.item.notebook,
+        r.place,
     )
 }
 
