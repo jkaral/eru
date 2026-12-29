@@ -12,7 +12,7 @@ const running = [], folders = [];
 const github = require('http').createServer((_, answer) => answer.writeHead(302, { Location: 'https://github.com/jkaral/eru/releases/tag/v99.0.0' }).end());
 
 // Start eru with its own settings and notes. Never touches the ones of whoever runs this.
-async function run(notes, plan) {
+async function run(notes, plan, drive = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eru-window-'));
   folders.push(dir);
   for (const [name, text] of Object.entries(notes)) {
@@ -27,7 +27,9 @@ data_dir = ${text(path.join(dir, 'eru/data'))}
 onboarded = ${plan}
 [reader]
 backend = "none"
-`);
+${drive}`);
+  // A sign-in that can't be read, so that nothing asks Google.
+  if (drive) { fs.mkdirSync(path.join(dir, 'eru/data'), { recursive: true }); fs.writeFileSync(path.join(dir, 'eru/data/google-token.json'), '?'); }
   if (!github.listening) await new Promise((done) => github.listen(0, '127.0.0.1', done));
   const latest = `http://127.0.0.1:${github.address().port}`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all)_proxy$/i.test(name)));
@@ -318,6 +320,35 @@ async function pasting(browser) {
   }
 }
 
+// Someone signed in to Google Drive chooses the folders with their notes, also inside other folders.
+async function choosing(browser) {
+  const home = await run({}, true, '[drive]\nclient_id = "x"\nclient_secret = "x"\n');
+  const page = await open(browser, home, 'choosing', { viewport: { width: 1200, height: 800 } });
+  const inside = { '': [['school', 'School', false], ['class', 'Class <b>notes</b>', true]], school: [['bio', 'Biology', false]], bio: [['lab', 'Lab', false]], lab: [] };
+  await page.route((url) => url.pathname === '/api/drive/folders', (route) => route.fulfill({ json: { folders: inside[new URL(route.request().url()).searchParams.get('in')].map(([id, name, shared]) => ({ id, name, shared })) } }));
+  await page.goto(home);
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('#pickDrive').click();
+  const list = page.locator('#driveList'), into = (name) => list.locator('.into', { hasText: name }).click();
+  const chosen = async () => (await (await page.request.get(`${home}/api/state`)).json()).drive.folders.map((f) => f.name).join();
+  await list.locator('.item', { hasText: 'Class <b>notes</b>' }).filter({ hasText: 'Shared with you' }).waitFor({ timeout: 5000 }).catch(() => problem('choosing: a shared folder is missing'));
+  await into('School');
+  await list.locator('[data-drive=bio]').click();
+  await list.locator('[data-drive=bio]', { hasText: 'Remove' }).waitFor();
+  if (await chosen() !== 'Biology') problem(`choosing: “${await chosen()}” instead of Biology`);
+  await into('Biology');
+  await list.locator('.item', { hasText: 'Included' }).waitFor({ timeout: 5000 }).catch(() => problem("choosing: doesn't say that a folder in a chosen one is included"));
+  await into('Lab');
+  await list.getByText('No folders in here.').waitFor();
+  for (const width of [1200, 390]) { await page.setViewportSize({ width, height: 800 }); await fits(page, `choosing at ${width}`); }
+  await page.locator('#folders .round').click();
+  const remove = page.locator('#setup [data-drive=bio]');
+  await remove.click();
+  if (await chosen() !== 'Biology') problem('choosing: a folder is gone after one click');
+  await remove.click();
+  await page.locator('#setup', { hasText: 'Now choose the folders' }).waitFor({ timeout: 5000 }).catch(() => problem("choosing: a folder can't be removed"));
+}
+
 // With more courses than fit on the screen, the questions still have their white panel behind them.
 async function manyCourses(browser) {
   const home = await run(Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`Course ${i + 1}/Notes.md`, `# Lecture ${i + 1}\n\nSomething to remember.\n`])), true);
@@ -337,7 +368,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

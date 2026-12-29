@@ -228,7 +228,7 @@ fn main() -> Result<()> {
                     println!("Signed in to Google Drive.");
                 }
                 DriveAction::Sync => {
-                    let n = drive::sync(&d, &cfg.data_dir)?;
+                    let n = drive::sync(&d, &cfg.data_dir, &|| true)?;
                     println!("{n} files changed.");
                 }
             }
