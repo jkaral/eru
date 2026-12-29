@@ -340,6 +340,32 @@ fn text_hash(text: &str, fingerprint: &str) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+/// "Lecture 5" for "Biology/Lecture 5 (1)" and "Old/lecture 5 copy": what copies of a file share.
+fn title(notebook: &str) -> String {
+    let name = notebook.rsplit('/').next().unwrap_or(notebook);
+    let name = name.to_lowercase();
+    let mut left = [".docx", ".pptx"]
+        .iter()
+        .find_map(|e| name.strip_suffix(e))
+        .unwrap_or(&name)
+        .trim_end();
+    let digits = |c: char| c.is_ascii_digit();
+    if let Some(inner) = left.strip_suffix(')')
+        && let Some(rest) = inner.trim_end_matches(digits).strip_suffix(" (")
+        && inner.ends_with(digits)
+    {
+        left = rest.trim_end();
+    }
+    // "Notes copy 2" on a Mac, "Notes - Copy" on Windows.
+    let bare = left.trim_end_matches(digits).trim_end();
+    for copy in [" - copy", " copy"] {
+        if let Some(rest) = bare.strip_suffix(copy) {
+            return rest.trim_end().to_string();
+        }
+    }
+    left.to_string()
+}
+
 /// What identifies a page. A handwritten page changed when its picture did. Reading the same
 /// picture better (say, after downloading the handwriting reader) is not the student rewriting it.
 pub fn page_hash(text: &str, fingerprint: &str, handwritten: bool) -> String {
@@ -1331,32 +1357,69 @@ impl Db {
         Ok(empty.map(|(notebook, _)| notebook).collect())
     }
 
-    /// Notebooks with exactly the same pages, together. Two with next to nothing in them, such as
-    /// days started from the same template, aren't copies.
-    pub fn copies(&self) -> Result<Vec<Vec<String>>> {
+    /// Notebooks with the same pages, together, each with how many pages it has. Of those with the
+    /// same title, one can also have grown: more pages behind the others, or more on the last one.
+    /// Two with next to nothing in them, such as days started from the same template, aren't copies.
+    pub fn copies(&self) -> Result<Vec<Vec<(String, usize)>>> {
         const LITTLE: i64 = 40;
+        struct Notebook {
+            name: String,
+            pages: Vec<String>,
+            /// How many letters are on each page. A picture is like a few words.
+            letters: Vec<i64>,
+        }
         let mut stmt = self.conn.prepare(
             "SELECT notebook, hash, length(text) + iif(image_path IS NULL, 0, ?1) FROM pages
              ORDER BY notebook, page",
         )?;
         let mut rows = stmt.query([LITTLE])?;
-        let mut content: Vec<(String, String, i64)> = vec![];
+        let mut all: Vec<Notebook> = vec![];
         while let Some(row) = rows.next()? {
-            let (notebook, hash) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
-            if content.last().is_none_or(|(n, ..)| n != notebook) {
-                content.push((notebook.to_string(), String::new(), 0));
+            let name = row.get_ref(0)?.as_str()?;
+            if all.last().is_none_or(|n| n.name != name) {
+                all.push(Notebook {
+                    name: name.to_string(),
+                    pages: vec![],
+                    letters: vec![],
+                });
             }
-            if let Some((_, all, length)) = content.last_mut() {
-                all.push_str(hash);
-                all.push(' ');
-                *length += row.get::<_, i64>(2)?;
+            if let Some(n) = all.last_mut() {
+                n.pages.push(row.get(1)?);
+                n.letters.push(row.get(2)?);
             }
         }
-        let mut same: HashMap<String, Vec<String>> = HashMap::new();
-        for (notebook, all, _) in content.into_iter().filter(|c| c.2 >= LITTLE) {
-            same.entry(all).or_default().push(notebook);
+        all.retain(|n| n.letters.iter().sum::<i64>() >= LITTLE);
+        let mut same: HashMap<Vec<String>, Vec<Notebook>> = HashMap::new();
+        for n in all {
+            same.entry(n.pages.clone()).or_default().push(n);
         }
-        Ok(same.into_values().filter(|n| n.len() > 1).collect())
+        // The longest first, so that each finds the notebook it grew into.
+        let mut groups: Vec<Vec<Notebook>> = same.into_values().collect();
+        groups.sort_by(|a, b| (b[0].pages.len(), &a[0].name).cmp(&(a[0].pages.len(), &b[0].name)));
+        let grew = |old: &Notebook, new: &Notebook| {
+            let kept = old.pages.iter().zip(&new.pages);
+            let kept = kept.take_while(|(a, b)| a == b).count();
+            // The first page alone is often a title or a template.
+            let full = old.letters[..kept].iter().filter(|l| **l >= LITTLE);
+            kept + 1 >= old.pages.len() && full.count() >= 2
+        };
+        let mut out: Vec<Vec<Notebook>> = vec![];
+        let mut titled: HashMap<String, Vec<usize>> = HashMap::new();
+        for group in groups {
+            let titles: HashSet<String> = group.iter().map(|n| title(&n.name)).collect();
+            let mut others = titles.iter().filter_map(|t| titled.get(t)).flatten();
+            let into = others.find(|i| grew(&group[0], &out[**i][0])).copied();
+            let into = into.unwrap_or_else(|| {
+                out.push(vec![]);
+                out.len() - 1
+            });
+            out[into].extend(group);
+            for t in titles {
+                titled.entry(t).or_default().push(into);
+            }
+        }
+        let named = |g: Vec<Notebook>| g.into_iter().map(|n| (n.name, n.pages.len())).collect();
+        Ok(out.into_iter().filter(|g| g.len() > 1).map(named).collect())
     }
 
     /// Everything the lesson and progress trackers count from.
