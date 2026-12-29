@@ -344,13 +344,13 @@ pub fn overview<Tz: TimeZone>(
 
 /// The same lecture can be there more than once, as "Lecture 5 (1)" or in another folder. It is
 /// reviewed as one: this has the name that stands for each of the others. That's one in a wanted
-/// area if there is one, and of those the shortest.
+/// area if there is one, of those the one with the most pages, and then the shortest name.
 pub fn copies(db: &Db, wanted: impl Fn(&str) -> bool) -> Result<HashMap<String, String>> {
     let mut names = HashMap::new();
     for mut same in db.copies()? {
-        same.sort_by_key(|n| (!wanted(n), n.chars().count(), n.clone()));
-        let kept = same.remove(0);
-        names.extend(same.into_iter().map(|n| (n, kept.clone())));
+        same.sort_by_key(|(n, pages)| (!wanted(n), Reverse(*pages), n.chars().count(), n.clone()));
+        let (kept, _) = same.remove(0);
+        names.extend(same.into_iter().map(|(n, _)| (n, kept.clone())));
     }
     Ok(names)
 }
@@ -469,6 +469,71 @@ mod tests {
             },
             Utc::now() - Duration::days(days_ago),
         )?;
+        Ok(())
+    }
+
+    /// Exported again after the next class, next to the file from before.
+    #[test]
+    fn a_lecture_that_grew_is_reviewed_once() -> Result<()> {
+        let same = |all: &[(&str, &[&str])]| -> Result<Vec<(String, String)>> {
+            let db = Db::open_in_memory()?;
+            for (notebook, pages) in all {
+                for (page, text) in (1..).zip(*pages) {
+                    db.upsert_page(
+                        &PageInput {
+                            notebook,
+                            source_path: notebook,
+                            page,
+                            text,
+                            image_path: None,
+                            flagged: false,
+                            handwritten: false,
+                            fingerprint: "",
+                        },
+                        Utc::now(),
+                    )?;
+                }
+            }
+            let mut found: Vec<_> = copies(&db, |n| !n.starts_with("Old/"))?
+                .into_iter()
+                .collect();
+            found.sort();
+            Ok(found)
+        };
+        let pair = |a: &str, b: &str| vec![(a.to_string(), b.to_string())];
+        let one = "Osmosis: water moves to where there is more salt";
+        let two = "Diffusion: particles spread out until they are even";
+        let three = "Active transport costs energy, and goes the other way";
+        let more = "Active transport costs energy, and goes the other way. ATP pays for it";
+        let four = "The sodium pump: three out, two in, for each ATP it uses";
+
+        let new = ("Bio/Lecture 5 (1)", &[one, two, three, four][..]);
+        let grew = |old: &str, pages: &[&str]| same(&[(old, pages), new]);
+        let as_new = pair("Bio/Lecture 5", "Bio/Lecture 5 (1)");
+        assert_eq!(grew("Bio/Lecture 5", &[one, two, three])?, as_new);
+        assert_eq!(grew("Bio/Lecture 5", &[one, two])?, as_new);
+        // More was written on the page that was the last one.
+        let longer = ("Bio/lecture 5 copy 2", &[one, two, more, four][..]);
+        assert_eq!(
+            same(&[("Bio/Lecture 5", &[one, two, three]), longer])?,
+            pair("Bio/Lecture 5", "Bio/lecture 5 copy 2")
+        );
+        // The one in a course the student chose stands for it, even if it's shorter.
+        assert_eq!(
+            same(&[
+                ("Old/Lecture 5", &[one, two, three, four]),
+                ("Bio/Lecture 5", &[one, two, three]),
+            ])?,
+            pair("Old/Lecture 5", "Bio/Lecture 5")
+        );
+
+        // Another title, such as all lectures in one file.
+        assert!(grew("Bio/Lecture 6", &[one, two, three])?.is_empty());
+        // Only the start is the same.
+        assert!(grew("Bio/Lecture 5", &[one, two, more, one])?.is_empty());
+        assert!(grew("Bio/Lecture 5", &[one])?.is_empty());
+        assert!(grew("Bio/Lecture 5", &["Week 1", two])?.is_empty());
+        assert!(grew("Bio/Lecture 5", &[one, three, four])?.is_empty());
         Ok(())
     }
 
