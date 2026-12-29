@@ -78,24 +78,36 @@ pub struct LessonInput {
 }
 
 /// Folders inside a course, with or without a number: "Week 3", "Lectures", "02 Labs".
-const PARTS: [&str; 78] = [
+const PARTS: [&str; 109] = [
     "",
     "assignment",
     "assignments",
+    "attachment",
+    "attachments",
     "autumn",
+    "block",
+    "blocks",
     "ch",
     "chapter",
     "chapters",
+    "cheat sheet",
+    "cheat sheets",
     "class",
     "class notes",
     "classes",
     "day",
     "days",
     "exam",
+    "exam prep",
+    "exam preps",
     "exams",
     "exercise",
     "exercises",
     "fall",
+    "final",
+    "final exam",
+    "final exams",
+    "finals",
     "formula sheet",
     "formula sheets",
     "handout",
@@ -103,14 +115,19 @@ const PARTS: [&str; 78] = [
     "homework",
     "hw",
     "lab",
+    "lab report",
+    "lab reports",
     "labs",
     "lec",
     "lecture",
     "lecture notes",
+    "lecture slide",
+    "lecture slides",
     "lectures",
     "lesson",
     "lessons",
     "midterm",
+    "midterms",
     "module",
     "modules",
     "my note",
@@ -118,11 +135,17 @@ const PARTS: [&str; 78] = [
     "note",
     "notes",
     "part",
+    "past exam",
+    "past exams",
     "past paper",
     "past papers",
+    "practical",
+    "practicals",
     "practice",
     "problem set",
     "problem sets",
+    "problem sheet",
+    "problem sheets",
     "pset",
     "psets",
     "quiz",
@@ -131,12 +154,20 @@ const PARTS: [&str; 78] = [
     "readings",
     "recitation",
     "recitations",
+    "resource",
+    "resources",
     "revision",
+    "section",
+    "sections",
     "semester",
     "semesters",
     "seminar",
     "seminars",
+    "session",
+    "sessions",
     "slides",
+    "solution",
+    "solutions",
     "spring",
     "study guide",
     "study guides",
@@ -622,6 +653,33 @@ mod tests {
         sizes.sort_unstable();
         assert_eq!(sizes, [("Bio", 2), ("Law", 1)]);
         Ok(())
+    }
+
+    #[test]
+    fn lab_reports_and_finals_are_part_of_the_course() {
+        for notebook in [
+            "Biology/Lab reports/Notes",
+            "Biology/Attachments/Notes",
+            "Biology/Final exam/Notes",
+            "Biology/Finals/Notes",
+            "Biology/Midterms/Notes",
+            "Biology/Lecture slides/Notes",
+            "Biology/Problem sheets/Notes",
+            "Biology/Practicals/Notes",
+            "Biology/Section 2/Notes",
+            "Biology/Session 3/Notes",
+            "Biology/Block 2/Notes",
+            "Biology/Resources/Notes",
+            "Biology/Solutions/Notes",
+            "Biology/Cheat sheets/Notes",
+            "Biology/Past exams/Notes",
+            "Biology/Exam prep/Notes",
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), "Biology", "{notebook}");
+        }
+        assert_eq!(course_of("Final exam/Notes", "/n/a.pdf"), "Final exam");
+        assert_eq!(course_of("Biology/Projects/Notes", "/n/a.pdf"), "Projects");
+        assert_eq!(course_of("Testing/Notes", "/n/a.pdf"), "Testing");
     }
 
     #[test]
