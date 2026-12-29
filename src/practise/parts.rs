@@ -3,8 +3,8 @@
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
 use super::{cut, heading, letters};
-use crate::ingest::is_flagged;
-use crate::typed::without_properties;
+use crate::ingest::is_flagged_in;
+use crate::typed::{has_flashcards, without_properties};
 
 /// With fewer letters than this under a heading, there is nothing to remember.
 const EMPTY: usize = 8;
@@ -26,6 +26,8 @@ pub struct Part {
 /// The parts of a typed note, in order. Empty when it's short enough to be asked about whole.
 pub fn parts(note: &str) -> Vec<Part> {
     let body = without_properties(note);
+    let has_cards = has_flashcards(note);
+    let is_flagged = |text: &str| is_flagged_in(text, has_cards);
     // A mark in its properties is about the whole note.
     let all_marked = is_flagged(&note[..note.len() - body.len()]);
     let mut out = vec![];
@@ -102,7 +104,7 @@ fn sections(body: &str) -> Vec<Section> {
         above.push((level, own));
         out.push(Section {
             name,
-            marked: is_flagged(words),
+            marked: is_flagged_in(words, false),
             text: String::new(),
         });
     }

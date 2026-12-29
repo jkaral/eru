@@ -66,6 +66,12 @@ fn unsure(line: &str) -> bool {
 /// Pages marked "??", "#review" or "review:" are treated as weak spots. "Literature review:" and
 /// "#reviewers" are about something else.
 pub fn is_flagged(text: &str) -> bool {
+    is_flagged_in(text, typed::has_flashcards(text))
+}
+
+/// The same for a part of a note. In one with flashcards, a "?" or "??" on its own line stands
+/// between a question and its answer.
+pub fn is_flagged_in(text: &str, has_flashcards: bool) -> bool {
     let lower = text.to_lowercase();
     let tagged = lower.split("#review").skip(1).any(|after| {
         let in_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
@@ -73,6 +79,9 @@ pub fn is_flagged(text: &str) -> bool {
     });
     tagged
         || lower.lines().any(|l| {
+            if has_flashcards && matches!(l.trim(), "?" | "??") {
+                return false;
+            }
             // After a bullet, a number or a box to tick, or as "to review:".
             let start = l.trim_start_matches(|c: char| !c.is_alphabetic());
             start.starts_with("review:")
@@ -1332,6 +1341,10 @@ mod tests {
         ] {
             assert!(is_flagged(line), "{line}");
         }
+        assert!(is_flagged("Heaps\n?\nwhat is sifting"));
+        let cards = "#flashcards/cs\n\nWhat is a heap\n?\nA tree\n\nHeap\n??\nTree\n";
+        assert!(!is_flagged(cards));
+        assert!(is_flagged(&format!("{cards}why is it a tree??")));
         assert!(!is_flagged("a ?? b"));
         assert!(!is_flagged("What is a heap? A tree."));
     }
