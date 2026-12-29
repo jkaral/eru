@@ -84,6 +84,21 @@ impl Piece {
                 add(Piece::Formula(word.into()));
             }
         }
+        let short = squeezed(query);
+        let tokens: Vec<&str> = short
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        for (i, token) in tokens.iter().enumerate() {
+            if let Some(amount) = amount_of(token) {
+                add(Piece::Formula(amount));
+            }
+            if token.chars().all(|c| c.is_ascii_digit())
+                && let Some(unit) = tokens.get(i + 1).copied().filter(|u| is_unit(u))
+            {
+                add(Piece::Formula(format!("{token}{unit}")));
+            }
+        }
         for run in query.split(|c| !without_spaces(c)) {
             // Nobody writes the question the way the page does, so every two letters count too.
             let letters: Vec<char> = run.chars().collect();
@@ -428,6 +443,47 @@ fn find_formula_or_ion(text: &str, formula: &str) -> Option<(usize, usize)> {
     find_formula(text, formula)
         .or_else(|| raised(formula))
         .or_else(typed)
+        .or_else(|| find_amount(text, formula))
+}
+
+/// "10km" and "10 km" are the same amount. The unit is the whole word, so "10km" is not "10 kmol".
+fn find_amount(text: &str, formula: &str) -> Option<(usize, usize)> {
+    let split = formula.find(|c: char| !c.is_ascii_digit())?;
+    let (num, unit) = formula.split_at(split);
+    (!num.is_empty() && is_unit(unit)).then_some(())?;
+    text.match_indices(num)
+        .filter(|(at, _)| {
+            text[..*at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_digit())
+        })
+        .find_map(|(at, _)| {
+            let rest = &text[at + num.len()..];
+            let gap = rest.len() - rest.trim_start().len();
+            let after = &rest[gap..];
+            let fits = after.starts_with(unit)
+                && after[unit.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_alphabetic());
+            fits.then_some((at, at + num.len() + gap + unit.len()))
+        })
+}
+
+/// A number and one of the units people write right after it. A lone "a" is a word, not amperes.
+fn is_unit(word: &str) -> bool {
+    const UNITS: &[&str] = &[
+        "km", "m", "cm", "mm", "nm", "kg", "g", "mg", "l", "ml", "s", "ms", "min", "h", "hz",
+        "khz", "mhz", "j", "kj", "n", "pa", "kpa", "v", "mv", "ma", "w", "kw", "k", "mol", "ev",
+    ];
+    UNITS.contains(&word)
+}
+
+fn amount_of(token: &str) -> Option<String> {
+    let split = token.find(|c: char| !c.is_ascii_digit())?;
+    let (num, unit) = token.split_at(split);
+    (!num.is_empty() && is_unit(unit)).then(|| format!("{num}{unit}"))
 }
 
 /// Where a formula stands on its own: "co2" is in "3co2", but not in "co23" or "hco2".
@@ -857,5 +913,23 @@ mod tests {
             lessons::find_notebook(&both, "week 3").unwrap(),
             "Bio/Week 3"
         );
+    }
+
+    #[test]
+    fn finds_an_amount_with_or_without_a_space() {
+        let row = |pages: &[(&str, &str)], query: &str, notebook: &str| {
+            assert_eq!(first(&notes(pages), query), notebook, "{query}");
+        };
+        row(&[("east", "ran 10 km east")], "10km", "east");
+        row(&[("east", "ran 10km east")], "10 km", "east");
+        row(&[("mass", "a 5 kg mass")], "5kg", "mass");
+        row(&[("mass", "a 5kg mass")], "5 kg", "mass");
+        row(&[("heat", "heated to 300 K")], "300K", "heat");
+        row(&[("acid", "add 25mL of acid")], "25 mL", "acid");
+        row(&[("same", "ran 10km east")], "10km", "same");
+        row(&[("longer", "ran 110 km")], "10km", "");
+        row(&[("moles", "ran 10 kmol")], "10km", "");
+        row(&[("bigger", "a 15kg mass")], "5 kg", "");
+        row(&[("question", "5a is a question")], "5 a", "");
     }
 }
