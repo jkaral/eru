@@ -283,16 +283,50 @@ pub fn plain(name: &str) -> String {
         .collect()
 }
 
+/// Letters and the number after them, as people say them. "03" and "3" are the same number.
+fn pieces(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        let chars: Vec<char> = word.chars().collect();
+        let mut start = 0;
+        for i in 1..=chars.len() {
+            let split =
+                i == chars.len() || chars[i].is_ascii_digit() != chars[i - 1].is_ascii_digit();
+            if !split {
+                continue;
+            }
+            let piece: String = chars[start..i].iter().collect();
+            start = i;
+            let number = piece.chars().all(|c| c.is_ascii_digit());
+            let piece = if number {
+                match piece.trim_start_matches('0') {
+                    "" => "0".to_string(),
+                    rest => rest.to_string(),
+                }
+            } else {
+                piece
+            };
+            if !piece.is_empty() {
+                out.push(piece);
+            }
+        }
+    }
+    out
+}
+
 /// Does the name of a notebook, with its folders, have every word of this `plain` text?
+/// "week3" is the words "week" and "3" next to each other.
 pub fn has_words(notebook: &str, text: &str) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        text.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(String::from)
-            .collect()
-    };
-    let (name, wanted) = (words(&plain(notebook)), words(text));
-    !wanted.is_empty() && wanted.iter().all(|w| name.contains(w))
+    let name = pieces(&plain(notebook));
+    let wanted: Vec<Vec<String>> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(pieces)
+        .collect();
+    !wanted.is_empty()
+        && wanted
+            .iter()
+            .all(|word| name.windows(word.len()).any(|got| got == word.as_slice()))
 }
 
 /// Did the student write this page? The same as `OWN` in `db.rs`.
@@ -789,5 +823,39 @@ mod tests {
         );
         assert!(find("Week 2").is_err());
         assert!(find(".md").is_err());
+    }
+
+    #[test]
+    fn a_zero_in_front_of_a_number_does_not_hide_the_notebook() {
+        let rows = [
+            ("week 3", "Bio/Week 03 Cells", true),
+            ("week 03", "Bio/Week 3 Cells", true),
+            ("week 3", "Bio/Week3", true),
+            ("lecture5", "Bio/Lecture 5", true),
+            ("lecture 5", "Bio/lecture_05", true),
+            ("chem 101", "CHEM101/Notes", true),
+            ("week 3", "Bio/Week 3", true),
+            ("week 3", "Bio/Week 13", false),
+            ("week 3", "Bio/Week 30", false),
+            ("week 10", "Bio/Week 1", false),
+            ("b12", "Part B/Chapter 12", false),
+        ];
+        for (search, notebook, yes) in rows {
+            assert_eq!(
+                has_words(notebook, &plain(search)),
+                yes,
+                "{search} {notebook}"
+            );
+        }
+        let only = notes(&[("Bio/Week 03", "Cells")]);
+        assert_eq!(
+            lessons::find_notebook(&only, "week 3").unwrap(),
+            "Bio/Week 03"
+        );
+        let both = notes(&[("Bio/Week 03", "Cells"), ("Bio/Week 3", "Also cells")]);
+        assert_eq!(
+            lessons::find_notebook(&both, "week 3").unwrap(),
+            "Bio/Week 3"
+        );
     }
 }
