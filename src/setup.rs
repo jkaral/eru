@@ -1,7 +1,7 @@
 //! `eru setup`: one guided command from download to working.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -71,6 +71,31 @@ fn numbers(answer: &str, count: usize) -> Option<Vec<usize>> {
         .collect()
 }
 
+/// A path pasted into setup: quotes off, `~` is the home folder, and on a Mac or Linux a
+/// backslash only escapes the space a dragged folder puts in.
+fn folder_path(answer: &str, home: &Path) -> PathBuf {
+    let answer = answer.trim();
+    let answer = answer
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| answer.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(answer);
+    let owned;
+    let answer = if cfg!(windows) {
+        answer
+    } else {
+        owned = answer.replace("\\ ", " ");
+        &owned
+    };
+    if answer == "~" {
+        return home.to_path_buf();
+    }
+    match answer.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(answer),
+    }
+}
+
 pub fn run(yes: bool) -> Result<()> {
     let p = Prompt { yes };
     let home = directories::BaseDirs::new()
@@ -105,7 +130,7 @@ pub fn run(yes: bool) -> Result<()> {
         if extra.is_empty() {
             break;
         }
-        let path = PathBuf::from(extra.trim_matches('"'));
+        let path = folder_path(&extra, &home);
         match full_path(&path) {
             Ok(path) if path.is_dir() => cfg.folders.push(path),
             _ => println!("  That isn't a folder on this computer."),
@@ -255,6 +280,32 @@ pub fn which(cmd: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_folder_is_the_folder() {
+        let home = Path::new("/home/me");
+        assert_eq!(
+            folder_path("\"/tmp/notes\"", home),
+            PathBuf::from("/tmp/notes")
+        );
+        assert_eq!(
+            folder_path("'/tmp/notes'", home),
+            PathBuf::from("/tmp/notes")
+        );
+        assert_eq!(folder_path("~/Notes", home), home.join("Notes"));
+        assert_eq!(folder_path("~", home), home);
+        if cfg!(windows) {
+            assert_eq!(
+                folder_path(r"C:\Users\me\Notes", home),
+                PathBuf::from(r"C:\Users\me\Notes")
+            );
+        } else {
+            assert_eq!(
+                folder_path(r"/tmp/My\ Notes", home),
+                PathBuf::from("/tmp/My Notes")
+            );
+        }
+    }
 
     #[test]
     fn a_choice_is_never_misread_as_everything() {
