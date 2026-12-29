@@ -1,5 +1,5 @@
 //! What someone added to a PDF in Preview, Acrobat, Edge or a tablet app: text boxes, comments and
-//! pen strokes. A PDF keeps those apart from the page itself, so they aren't in its text.
+//! pen strokes, and what they filled in on a worksheet. A PDF keeps those apart from the page itself, so they aren't in its text.
 
 use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, decode_text_string};
 
@@ -34,9 +34,10 @@ pub fn scan(doc: &Document, page: ObjectId) -> Added {
         }
         let kind = note.get(b"Subtype").and_then(Object::as_name);
         match kind.unwrap_or_default() {
-            // Links, forms and sounds say nothing, and a pop-up repeats the comment it shows.
-            b"Link" | b"Widget" | b"Popup" | b"Screen" | b"Movie" | b"Sound"
-            | b"FileAttachment" | b"Watermark" | b"PrinterMark" => {}
+            b"Widget" => out.text.extend(filled_in(doc, note)),
+            // Links and sounds say nothing, and a pop-up repeats the comment it shows.
+            b"Link" | b"Popup" | b"Screen" | b"Movie" | b"Sound" | b"FileAttachment"
+            | b"Watermark" | b"PrinterMark" => {}
             b"FreeText" => out.text.extend(words(doc, note)),
             kind => {
                 out.text
@@ -55,10 +56,30 @@ pub fn scan(doc: &Document, page: ObjectId) -> Added {
 
 /// What it says, in one line.
 fn words(doc: &Document, note: &Dictionary) -> Option<String> {
-    let mut text = resolve(doc, note.get(b"Contents").ok()?)
-        .as_str()
-        .ok()?
-        .to_vec();
+    line(resolve(doc, note.get(b"Contents").ok()?))
+}
+
+/// What is in a field of a form, unless it's a password. A field that is in several places says
+/// it one step up.
+fn filled_in(doc: &Document, field: &Dictionary) -> Option<String> {
+    const PASSWORD: i64 = 1 << 13;
+    let up = field.get(b"Parent").ok().map(|p| resolve(doc, p));
+    let up = up.and_then(|p| p.as_dict().ok());
+    let find = |key: &[u8]| {
+        let own = field.get(key).ok().or_else(|| up?.get(key).ok())?;
+        Some(resolve(doc, own))
+    };
+    let kind = find(b"FT")?.as_name().ok()?;
+    let hidden = find(b"Ff").is_some_and(|f| f.as_i64().is_ok_and(|f| f & PASSWORD != 0));
+    // The others are buttons and signatures.
+    if hidden || !matches!(kind, b"Tx" | b"Ch") {
+        return None;
+    }
+    line(find(b"V")?)
+}
+
+fn line(text: &Object) -> Option<String> {
+    let mut text = text.as_str().ok()?.to_vec();
     if !text.starts_with(b"\xFE\xFF") {
         // `decode_text_string` leaves out new lines in text that isn't UTF-16.
         for b in text.iter_mut().filter(|b| matches!(**b, b'\r' | b'\n')) {
@@ -152,6 +173,26 @@ mod tests {
         );
         assert!(!found.by_hand);
         assert_eq!(page(vec![]), Added::default());
+    }
+
+    #[test]
+    fn answers_on_a_worksheet_are_found() {
+        let field = |kind: &str, value: &str| {
+            dictionary! {
+                "Subtype" => "Widget", "FT" => Object::Name(kind.into()), "V" => text_string(value)
+            }
+        };
+        let mut secret = field("Tx", "secret");
+        secret.set("Ff", 1 << 13);
+        let up = dictionary! { "FT" => "Tx", "V" => text_string("mitosis") };
+        let found = page(vec![
+            field("Tx", "42 J"),
+            field("Btn", "Yes"),
+            field("Tx", ""),
+            secret,
+            dictionary! { "Subtype" => "Widget", "Parent" => up },
+        ]);
+        assert_eq!(found.text, ["42 J", "mitosis"]);
     }
 
     #[test]

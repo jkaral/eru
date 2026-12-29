@@ -188,8 +188,8 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
     for (text, added) in texts.iter_mut().zip(&added) {
         for line in &added.text {
             // Some apps put the marked words in the comment.
-            let words = line.strip_prefix(COMMENT).unwrap_or(line);
-            if !one_line(text).contains(words) {
+            let marked = line.strip_prefix(COMMENT);
+            if !marked.is_some_and(|words| one_line(text).contains(words)) {
                 *text = format!("{}\n{line}", text.trim_end());
             }
         }
