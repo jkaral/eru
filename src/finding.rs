@@ -128,6 +128,7 @@ impl Piece {
                     short.push(c);
                     from.resize(short.len(), at);
                 });
+                (short, from) = without_charge_marks(short, from);
                 let at = find_formula(&short, f)?;
                 let last = from[at.1 - 1];
                 Some((from[at.0], last + text[last..].chars().next()?.len_utf8()))
@@ -318,7 +319,46 @@ fn without_spaces(c: char) -> bool {
 fn squeezed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     squeeze(text, |_, c| out.push(c));
-    out
+    without_charge_marks(out, vec![]).0
+}
+
+/// Fe^3+ and Ca^2+ are the charges people type as Fe3+ and Ca2+. A power, 10^23 or x^2, keeps
+/// the ^.
+fn without_charge_marks(short: String, from: Vec<usize>) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(short.len());
+    let mut kept = Vec::with_capacity(from.len());
+    let chars: Vec<(usize, char)> = short.char_indices().collect();
+    let mut i = 0;
+    let mut byte = 0;
+    while i < chars.len() {
+        let (_, c) = chars[i];
+        let len = c.len_utf8();
+        // SO_4^{2-} stays so4^2-, so a search for SO4 still sees the 4 on its own.
+        if c == '^'
+            && charge_follows(&chars[i + 1..])
+            && !out.ends_with(|c: char| c.is_ascii_digit())
+        {
+            byte += len;
+            i += 1;
+            continue;
+        }
+        out.push(c);
+        if !from.is_empty() {
+            kept.extend_from_slice(&from[byte..byte + len]);
+        }
+        byte += len;
+        i += 1;
+    }
+    (out, kept)
+}
+
+/// Digits and then a + or - , so ^3+ is a charge and ^23 is a power.
+fn charge_follows(rest: &[(usize, char)]) -> bool {
+    let mut j = 0;
+    while j < rest.len() && rest[j].1.is_ascii_digit() {
+        j += 1;
+    }
+    j > 0 && rest.get(j).is_some_and(|(_, c)| matches!(c, '+' | '-'))
 }
 
 /// Calls `add` with each letter that stays, and where it comes from.
@@ -553,6 +593,20 @@ mod tests {
         ] {
             row(&[("page", text)], query, "");
         }
+    }
+
+    #[test]
+    fn finds_an_ion_however_its_charge_is_written() {
+        let row = |pages: &[(&str, &str)], query: &str, notebook: &str| {
+            assert_eq!(first(&notes(pages), query), notebook, "{query}");
+        };
+        row(&[("ions", "Fe³⁺ and Fe²⁺")], "Fe3+", "ions");
+        row(&[("brown", r"$Fe^{3+}$ is brown")], "Fe3+", "brown");
+        row(&[("blue", r"$Cu^{2+}$ is blue")], "Cu2+", "blue");
+        row(&[("bones", r"$\text{Ca}^{2+}$ in bones")], "Ca2+", "bones");
+        row(&[("colour", "Al3+ has no colour")], "Al³⁺", "colour");
+        row(&[("lower", "Fe²⁺ only")], "Fe3+", "");
+        row(&[("area", "x²")], "x2", "");
     }
 
     #[test]
