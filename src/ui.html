@@ -323,8 +323,8 @@ const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const APP_MARKS = /%%[^%]*%%|[ \t]\^[a-z0-9][a-z0-9-]{2,}[ \t]*$|!\[\[[^\[\]|]+\.(?:png|jpe?g|gif|webp|svg)(?:\|[^\[\]]*)?\]\]|<\/?(?:aside|details|summary|div|span|font|mark|br|u|b|i|p)(?:\s[^<>]*)?\/?>|\(\([0-9a-f]{8}-[0-9a-f-]{27}\)\)|\{\{embed \[\[([^\[\]]+)\]\]\}\}|\{\{cloze ([^{}]+)\}\}|\{\{(?:embed|query|video|youtube|renderer|tweet|twitter) [^{}]*\}\}/gm;
 // A link or a box to tick that the end of the piece cuts in two.
 const CUT_LINK = /!?\[([^\[\]\n]+)\]\([^()\s]*(\s*…\s*)$|\[[ xX]?(?=\s*…\s*$)/;
-// A piece of a typed note without the signs of Markdown: tags at the top, links, headings, quotes, lists, tables.
-const tidy = (text) => text.replace(APP_MARKS, (_, page, guess) => page ? `[[${page}]]` : guess ?? '').replace(CUT_LINK, '$1$2').replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
+// A piece of a note, with the tables of the handwriting reader in it. It leaves out the signs of Markdown: tags at the top, links, headings, quotes, lists, tables.
+const tidy = (text) => text.replace(/<\/t[dh]>\s*<t[dh][^<>]*>/g, ' · ').replace(/<tr[^<>]*>/g, '\n• ').replace(/<\/?(?:table|thead|tbody|tr|t[dh])(?:\s[^<>]*)?>/g, '').replace(APP_MARKS, (_, page, guess) => page ? `[[${page}]]` : guess ?? '').replace(CUT_LINK, '$1$2').replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
   .replace(/!?\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g, '$1').replace(/!?\[([^\[\]]+)\]\(<?(?:https?:|[\w./%-]+\.\w+)[^()\s]*\)/g, '$1')
   .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
   .replace(/!(?=\[[^\[])/g, '').replace(/==(?=[^\s=])([^=\n]*[^\s=])==/g, '$1').replace(/`([^`\n]+)`/g, '$1').replace(/\[\^[\w-]+\](?!:)/g, '')
