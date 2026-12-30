@@ -587,8 +587,20 @@ fn amount_of(token: &str) -> Option<String> {
     (!num.is_empty() && is_unit(unit)).then(|| format!("{num}{unit}"))
 }
 
+/// "sin^2" and "tan^-1", which have the angle right behind them: sin²θ.
+fn is_function(formula: &str) -> bool {
+    const NAMES: [&str; 11] = [
+        "sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "log", "ln",
+    ];
+    formula.split_once('^').is_some_and(|(name, power)| {
+        NAMES.contains(&name) && power.ends_with(|c: char| c.is_ascii_digit())
+    })
+}
+
 /// Where a formula stands on its own: "co2" is in "3co2", but not in "co23" or "hco2".
 fn find_formula(text: &str, formula: &str) -> Option<(usize, usize)> {
+    let has_angle = is_function(formula);
+    let goes_on = |c: char| c.is_alphanumeric() && !(has_angle && c.is_alphabetic());
     text.match_indices(formula)
         .map(|(at, _)| (at, at + formula.len()))
         .find(|&(from, to)| {
@@ -597,8 +609,7 @@ fn find_formula(text: &str, formula: &str) -> Option<(usize, usize)> {
                 // "3co2" is three of them. In "c2h6", the 2 belongs to the c.
                 before = before.trim_end_matches(|c: char| c.is_ascii_digit());
             }
-            !before.ends_with(|c: char| c.is_alphanumeric())
-                && !text[to..].starts_with(|c: char| c.is_alphanumeric())
+            !before.ends_with(|c: char| c.is_alphanumeric()) && !text[to..].starts_with(goes_on)
         })
 }
 
@@ -793,6 +804,29 @@ mod tests {
         assert!(inside("1/2", "a 1/2 b") && inside(r"$\frac{1}{2}$", "½"));
         for other in ["11/2", "1/20", "on 1/2/2027", "3/1/2"] {
             assert!(!inside("1/2", other) && !inside(other, "½"), "{other}");
+        }
+    }
+
+    #[test]
+    fn finds_the_power_of_a_function_in_front_of_its_angle() {
+        check(&[
+            ("sin^2", "so sin²θ is one", true),
+            ("sin²", "so sin²θ is one", true),
+            ("sin^2", "then sin²x is one", true),
+            ("cos^2", "then cos²x is one", true),
+            ("log^2", "then log²n steps", true),
+            ("tan^-1", "so tan⁻¹x is", true),
+            ("sin^2", r"$\sin^2\theta$ is one", true),
+            ("cos²", "1 - cos²(x)", true),
+            ("x^2", "so x²y is", false),
+        ]);
+        let inside = |query: &str, text: &str| {
+            let hits = notes(&[("page", text)]).written_inside(query, None, 8);
+            !hits.unwrap().is_empty()
+        };
+        assert!(inside("sin^2", "sin²x") && inside("tan^-1", "tan⁻¹x"));
+        for other in ["sin²⁰", "sin^20", "sin^20x", "arcsin²x", "cos²x"] {
+            assert!(!inside("sin^2", other), "{other}");
         }
     }
 
