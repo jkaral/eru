@@ -361,10 +361,11 @@ async function practising(browser) {
 
 // An exam date: the days before it are filled, and they can go to a calendar.
 async function exam(browser) {
-  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'CS 201/Trees.md': '# Trees\n\nRed-black trees stay balanced.\n' }, true);
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'CS 201/Trees.md': '# Trees\n\nRed-black trees stay balanced.\n',
+    'BIO 110/BIO110_Lecture_05_enzymes_final_version_annotated_2.md': '# Enzymes\n| a | b |\n|-|-|\n| c | d |\n```python\nrate = 5\n```\n' }, true);
   const page = await open(browser, home, 'exam', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   await page.locator('#editPlan').click();
@@ -380,10 +381,21 @@ async function exam(browser) {
   await next.click();
   await next.click();
   await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: SOON }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  // The name of a file has no spaces to break it at.
+  await page.setViewportSize({ width: 390, height: 800 });
+  const inside = async (what) => { if (await page.evaluate(() => [...document.querySelectorAll('.view:not([hidden]) .panel')].some((e) => e.clientWidth && e.scrollWidth > e.clientWidth))) problem(`${what} at 390: words run out of their box`); };
+  await inside('the days before an exam');
+  await page.locator('#q').fill('enzymes');
+  await page.locator('#search mark').first().waitFor({ timeout: SOON }).catch(() => problem('exam: search finds nothing'));
+  await inside('results');
+  const found = (await page.locator('#search .hit p').first().innerText()).replace(/\s+/g, ' ').trim();
+  if (found !== 'Enzymes • a · b • c · d rate = 5') problem(`search shows a small table and code as “${found}”`);
+  await page.locator('nav [data-view=review]').click();
+  await page.setViewportSize({ width: 1200, height: 800 });
   await page.locator('#report').click();
   await page.locator('#paper[open]').waitFor();
   const report = await page.locator('#text').inputValue();
-  if (!/## Exams\n\n- BIO 110: \w+ \d+, in 6 days/.test(report) || !/## Planned before the exams\n\n- \w+ \d+: BIO 110\/Cells/.test(report)) problem(`exam: the study report says “${report}”`);
+  if (!/## Exams\n\n- BIO 110: \w+ \d+, in 6 days/.test(report) || !/## Planned before the exams\n(?:\n- \w+ \d+: .+)*\n- \w+ \d+: BIO 110\/Cells\n/.test(report)) problem(`exam: the study report says “${report}”`);
   await page.keyboard.press('Escape');
   await page.locator('[data-test="BIO 110"]').click();
   await page.locator('#look').click();
