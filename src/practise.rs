@@ -134,7 +134,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
     pages.retain(|p| questions.contains_key(&p.page) || letters(&p.text) >= ALMOST_EMPTY);
-    pages.dedup_by_key(|p| p.page);
+    // "Lecture 5.md" and "Lecture 5.pdf" are one notebook, with a first page each.
+    let mut on_page: HashMap<i64, Vec<String>> = HashMap::new();
+    for p in &pages {
+        on_page.entry(p.page).or_default().push(p.text.clone());
+    }
     // Nobody has to know a table of contents or a list of sources by heart.
     let is_worth =
         |p: &PageText| questions.contains_key(&p.page) || is_flagged(&p.text) || !is_index(&p.text);
@@ -165,8 +169,19 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         *named.entry(part.name.clone()).or_default() += 1;
     }
     let mut cards = vec![];
+    let mut done: HashSet<(i64, String)> = HashSet::new();
     for (p, parts) in split {
-        let mut asked = questions.remove(&p.page).unwrap_or_default();
+        let files = &on_page[&p.page];
+        let only = files.len() == 1;
+        let mut asked = vec![];
+        for q in questions.remove(&p.page).unwrap_or_default() {
+            let best = files.iter().map(|text| shared(text, &q)).max();
+            if only || best == Some(shared(&p.text, &q)) {
+                asked.push(q);
+            } else {
+                questions.entry(p.page).or_default().push(q);
+            }
+        }
         let mut add = |seen: Option<&(DateTime<Utc>, i64)>, marked: bool, card: Card| {
             cards.push((order(seen, marked), seen.map(|s| s.0), card));
         };
@@ -219,8 +234,14 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 name if named[name] > 1 => format!("{name}, page {}", p.page),
                 name => name.to_string(),
             };
-            let (seen, text) = if whole {
+            // The PDF can be made from the note, with the same headings.
+            if !only && !done.insert((p.page, topic.to_lowercase())) {
+                continue;
+            }
+            let (seen, text) = if whole && only {
                 (by_page.get(&p.page), text)
+            } else if whole {
+                (seen_of(p.page, &topic), text)
             } else {
                 (seen_of(p.page, &topic), part.text.as_str())
             };
@@ -281,6 +302,14 @@ fn own_heading(p: &PageText, printed: &HashSet<String>) -> String {
 
 /// The part of a note a question is about: the one that shares most words with it and its answer.
 fn closest<'a>(parts: &'a [Part], q: &Question) -> Option<&'a Part> {
+    let shared = |p: &Part| shared(&format!("{} {}", p.name, p.text), q);
+    // The first one wins when several share as many.
+    let best = parts.iter().rev().max_by_key(|p| shared(p))?;
+    (shared(best) > 0).then_some(best)
+}
+
+/// How many words of a question and its answer are in this text.
+fn shared(text: &str, q: &Question) -> usize {
     let words = |text: &str| -> HashSet<String> {
         text.split(|c: char| !c.is_alphanumeric())
             .filter(|w| w.chars().count() > 3)
@@ -288,13 +317,7 @@ fn closest<'a>(parts: &'a [Part], q: &Question) -> Option<&'a Part> {
             .collect()
     };
     let wanted = words(&format!("{} {}", q.question, q.answer));
-    let shared = |p: &Part| {
-        let has = words(&format!("{} {}", p.name, p.text));
-        wanted.intersection(&has).count()
-    };
-    // The first one wins when several share as many.
-    let best = parts.iter().rev().max_by_key(|p| shared(p))?;
-    (shared(best) > 0).then_some(best)
+    wanted.intersection(&words(text)).count()
 }
 
 /// The names of a page that only says where something stands.
@@ -940,6 +963,50 @@ mod tests {
             fingerprint: "",
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_and_a_pdf_with_one_name_are_both_practised() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let file = |path: &str, text: &str| {
+            let page = PageInput {
+                notebook: "Bio",
+                source_path: path,
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())
+        };
+        file(
+            "/n/Bio.md",
+            "# My own words\nMitochondria make most of the ATP",
+        )?;
+        file("/n/Bio.pdf", "Osmosis\nWater moves to where the salt is")?;
+        let headings = || -> Result<Vec<String>> {
+            Ok(round(&db, "Bio")?.into_iter().map(|c| c.heading).collect())
+        };
+        assert_eq!(headings()?, ["My own words", "Osmosis"]);
+        // What was known in one says nothing about the other.
+        let cards = round(&db, "Bio")?;
+        save(&db, "Bio", 1, &cards[0].topic, Answer::Knew)?;
+        assert_eq!(headings()?, ["Osmosis", "My own words"]);
+        db.save_question("Bio", 1, "Where does water go?", "To the salt")?
+            .unwrap();
+        let cards = round(&db, "Bio")?;
+        let asked = cards.iter().find(|c| c.question.is_some()).unwrap();
+        assert!(asked.text.contains("Osmosis"), "{}", asked.text);
+        db.conn.execute("DELETE FROM questions", [])?;
+        // The PDF was made from the note.
+        file(
+            "/n/Bio.pdf",
+            "My own words\nMitochondria make most of the ATP",
+        )?;
+        assert_eq!(headings()?, ["My own words"]);
         Ok(())
     }
 
