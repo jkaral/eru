@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
 
-use super::{parts::marked_up, tag};
+use super::{parts::marked_up, tag, without_id};
 use crate::typed::{bracketed, without_properties};
 
 /// Nobody writes a longer formula.
@@ -56,6 +56,12 @@ pub fn note(text: &str) -> String {
             }
             Event::Start(Tag::List(Some(from))) => {
                 out += &format!("<ol dir=\"auto\" start=\"{from}\">")
+            }
+            // "[[2,0],[0,3]]" is a matrix, and no note has a name like that.
+            Event::Start(Tag::Link { dest_url, .. }) if is_matrix(&dest_url) => out += "[[",
+            Event::End(TagEnd::Link) if text[..at.end].ends_with("]]") => {
+                let inside = text[at.clone()].trim_matches(['[', ']']);
+                out += if is_matrix(inside) { "]]" } else { "" };
             }
             Event::Start(tag) => {
                 quote = matches!(tag, Tag::BlockQuote(_)) || first && matches!(tag, Tag::Paragraph);
@@ -240,6 +246,15 @@ fn readable(text: &str) -> String {
         }
         if !code && start.starts_with('[') && start.contains("]:") {
             out += &format!("{space}\\{start}");
+        } else if !code {
+            // The end of the line is how Markdown knows where one stops.
+            let words = without_id(line);
+            out += words;
+            out += if words.len() < line.len() && line.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
         } else {
             out += line;
         }
@@ -251,6 +266,10 @@ fn readable(text: &str) -> String {
 fn is_rule(line: &str) -> bool {
     let line = line.trim();
     line.starts_with('|') && line.contains('-') && line.chars().all(|c| "|-: ".contains(c))
+}
+
+fn is_matrix(link: &str) -> bool {
+    link.contains("],")
 }
 
 fn element(tag: &TagEnd, head: bool) -> Option<&'static str> {
@@ -319,6 +338,19 @@ fn styled(words: &str) -> String {
             bright.filter(|(i, _)| !i.is_empty() && i.trim() == *i && !i.contains('='))
         {
             out += &format!("<mark>{}</mark>", escape(inside));
+            rest = after;
+            continue;
+        }
+        // "[^1]" is the number of a footnote.
+        let number = from.strip_prefix('^').and_then(|f| f.split_once(']'));
+        let number = number.filter(|(n, _)| {
+            before.ends_with('[')
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_alphanumeric() || c == '-')
+        });
+        if let Some((number, after)) = number {
+            out.pop();
+            out += &format!("<sup>{number}</sup>");
             rest = after;
             continue;
         }
@@ -493,6 +525,35 @@ mod tests {
         );
         let table = "- one\n\n| a |\n| --- |\n| b |";
         assert_eq!(office(table), note(table));
+    }
+
+    #[test]
+    fn a_matrix_keeps_its_brackets() {
+        for text in [
+            "The matrix [[2,0],[0,3]] is diagonal",
+            "The matrix [[2, 0], [0, 3]] is diagonal",
+        ] {
+            assert_eq!(note(text), format!("<p>{text}</p>"));
+        }
+        assert_eq!(note("[[A|the first]] and [[B]]"), "<p>the first and B</p>");
+    }
+
+    #[test]
+    fn the_name_of_a_paragraph_is_not_shown() {
+        assert_eq!(
+            note("Cells divide ^a1b2c3\n\n- one ^def-1\n- two"),
+            "<p>Cells divide</p><ul dir=\"auto\"><li>one</li><li>two</li></ul>"
+        );
+        assert_eq!(note("so 10 ^23 stays"), "<p>so 10 ^23 stays</p>");
+    }
+
+    #[test]
+    fn the_numbers_of_footnotes_stand_above_the_line() {
+        assert_eq!(
+            note("Cells[^1] divide[^b].\n\n[^1]: The book"),
+            "<p>Cells<sup>1</sup> divide<sup>b</sup>.</p><p><sup>1</sup>: The book</p>"
+        );
+        assert_eq!(note("a [^ b] c"), "<p>a [^ b] c</p>");
     }
 
     #[test]
