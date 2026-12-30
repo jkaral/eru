@@ -33,19 +33,35 @@ pub fn text(node: Node) -> String {
         };
         return format!("{open}{text}{}", if steps && is_last { ")" } else { "" });
     }
+    let Some(run) = run.filter(|_| is_lowered(style)) else {
+        return text;
+    };
     let next_to = |next: Option<Node>| next.filter(|n| named(n, "r")).map(written);
-    let before = run.and_then(|r| next_to(r.prev_sibling_element()));
-    if !is_first(is_lowered) || !is_base(&before.unwrap_or_default(), &text) {
+    let (whole, is_last) = whole(run, is_lowered);
+    // What stands before all of it only matters in front.
+    let is_first = is_first(is_lowered);
+    let before = next_to(run.prev_sibling_element()).filter(|_| is_first);
+    let on = before.unwrap_or_default();
+    let index = is_index(&whole);
+    if !index && !(is_first && is_base(&on, &whole)) {
         return text;
     }
-    let after = run.and_then(|r| next_to(r.next_sibling_element()));
-    let whole = text.chars().all(char::is_alphanumeric);
+    let one = whole.chars().all(char::is_alphanumeric);
+    let steps = has_steps(&whole) || !one && !index;
+    let after = next_to(run.next_sibling_element()).filter(|_| is_last && !steps);
     // "log_2 8" and "log_28" are two things.
-    let close = whole && after.is_some_and(|a| a.starts_with(char::is_alphanumeric));
-    match whole {
-        true => format!("_{text}{}", if close { " " } else { "" }),
-        false => format!("_({text})"),
-    }
+    let close = after.is_some_and(|a| a.starts_with(char::is_alphanumeric));
+    let open = match (is_first, steps) {
+        (true, true) => "_(",
+        (true, false) => "_",
+        _ => "",
+    };
+    let end = match (is_last && steps, close) {
+        (true, _) => ")",
+        (_, true) => " ",
+        _ => "",
+    };
+    format!("{open}{text}{end}")
 }
 
 /// The letters of a run, whatever they look like.
@@ -66,6 +82,16 @@ pub fn is_base(before: &str, letters: &str) -> bool {
         .unwrap_or_default();
     let number = letters.starts_with(|c: char| c.is_ascii_digit());
     NAMES.contains(&word) || number && before.ends_with(|c: char| c.is_ascii_digit())
+}
+
+/// Do these small letters below the line need a sign for it? "F_(n−1)" is another number than "Fn−1",
+/// and the rate "k_−1" has nothing to do with k − 1.
+pub fn is_index(letters: &str) -> bool {
+    let letters = letters.trim_end();
+    let short = letters.chars().count() <= 12 && !letters.contains(char::is_whitespace);
+    let number = letters.trim_start_matches(['+', '-', '−', '–']);
+    let signed = number.len() < letters.len() && number.starts_with(char::is_alphanumeric);
+    short && !letters.starts_with('(') && (has_steps(letters) || signed)
 }
 
 /// Does this mean something else when it stands above the line? "1st" and "2e" read well without a

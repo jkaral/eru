@@ -38,6 +38,8 @@ pub struct Text {
     height: Option<(f64, f64, bool)>,
     /// Where small letters begin above the line behind a number: "2^n", or "2nd".
     unsure: Option<usize>,
+    /// Where small letters begin below the line: "H2O", or "x_(n+1)".
+    below: Option<usize>,
     /// Those that need brackets.
     powers: Vec<std::ops::Range<usize>>,
     /// How far each line is below the one before, and where it has an empty line above it.
@@ -87,6 +89,7 @@ impl Text {
     /// The whole page.
     pub fn finish(mut self) -> String {
         self.end_power();
+        self.end_below();
         self.close_up();
         self.indent();
         self.write_fractions();
@@ -413,6 +416,34 @@ impl Text {
     }
 
     /// "e^x−1" would be another number than "e^(x−1)".
+    /// Write `sign` in front of the small letters that begin here.
+    fn mark(&mut self, start: usize, sign: char) {
+        self.out.insert(start, sign);
+        for sign in self.signs.iter_mut().rev() {
+            if sign.at.start < start {
+                break;
+            }
+            sign.at = sign.at.start + 1..sign.at.end + 1;
+        }
+        for gap in self.gaps.iter_mut().filter(|g| g.0 >= start) {
+            gap.0 += 1;
+        }
+    }
+
+    /// "x_(n+1)" is another number than "xn+1", "H2O" and "x1" read well without a sign.
+    fn end_below(&mut self) {
+        let Some(start) = self.below.take() else {
+            return;
+        };
+        let small = self.out.get(start..).map(str::trim_end);
+        if let Some(long) = small.filter(|s| office::is_index(s)).map(str::len) {
+            self.mark(start, '_');
+            if fractions::has_steps(&self.out[start + 1..start + 1 + long]) {
+                self.powers.push(start + 1..start + 1 + long);
+            }
+        }
+    }
+
     fn end_power(&mut self) {
         if let Some(start) = self.unsure.take()
             && self
@@ -420,16 +451,7 @@ impl Text {
                 .get(start..)
                 .is_some_and(crate::office::is_variable)
         {
-            self.out.insert(start, '^');
-            for sign in self.signs.iter_mut().rev() {
-                if sign.at.start < start {
-                    break;
-                }
-                sign.at = sign.at.start + 1..sign.at.end + 1;
-            }
-            for gap in self.gaps.iter_mut().filter(|g| g.0 >= start) {
-                gap.0 += 1;
-            }
+            self.mark(start, '^');
             self.power = Some(start + 1);
         }
         let Some(start) = self.power.take() else {
@@ -668,6 +690,9 @@ impl OutputDev for Text {
                 }
                 self.end_power();
             }
+            if place != Some(Place::Lowered) {
+                self.end_below();
+            }
             let mut marked = false;
             match (self.place, place) {
                 (_, None) => {
@@ -726,6 +751,10 @@ impl OutputDev for Text {
                     self.out.push('_');
                     self.power = Some(self.out.len());
                     marked = true;
+                }
+                (Place::Line, Some(Place::Lowered)) => {
+                    let on = |c: char| c.is_alphabetic() || c == '′';
+                    self.below = self.out.ends_with(on).then_some(self.out.len());
                 }
                 _ => {}
             }
@@ -1071,6 +1100,9 @@ mod tests {
             ]),
             "H2O"
         );
+        assert_eq!(below("in F", "n−1", " = 1"), "in F_(n−1) = 1");
+        assert_eq!(below("rate", "−1", " = 1"), "rate_−1 = 1");
+        assert_eq!(below("in x", "max", " = 1"), "in xmax = 1");
     }
 
     #[test]

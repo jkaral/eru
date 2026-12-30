@@ -515,8 +515,12 @@ fn below<'a>(before: &str, from: &'a str, stands_on: bool) -> Option<(&'a str, &
         || one
         || number
         || names.contains(&word);
-    let (low, after) = in_brackets(from)
-        .unwrap_or_else(|| from.split_at(from.find(word_ends).unwrap_or(from.len())));
+    let (low, after) = in_brackets(from).unwrap_or_else(|| {
+        // "−1" of "k_−1".
+        let number = from.trim_start_matches(['−', '-']);
+        let end = number.find(word_ends).unwrap_or(number.len());
+        from.split_at(from.len() - number.len() + end)
+    });
     let short = !low.is_empty() && low.chars().count() <= 12 && !low.contains('_');
     (stands_on && short).then_some((low, after))
 }
@@ -530,7 +534,7 @@ fn in_brackets(text: &str) -> Option<(&str, &str)> {
         open == 0
     })?;
     let (inside, after) = (&text[..end], &text[end + 1..]);
-    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/·^ ".contains(c);
+    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/·^| ".contains(c);
     let small = !inside.trim().is_empty() && inside.chars().count() <= 20;
     (small && inside.chars().all(fits)).then_some((inside, after))
 }
@@ -758,6 +762,7 @@ mod tests {
             ),
             ("∑_(i=1)^9 α", "∑<sub>i=1</sub><sup>9</sup> α"),
             ("e^(−x^2) = 1", "e<sup>−x<sup>2</sup></sup> = 1"),
+            ("k_−1, P_(A|B)", "k<sub>−1</sub>, P<sub>A|B</sub>"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
             ("1010_2 is 10_10", "1010<sub>2</sub> is 10<sub>10</sub>"),

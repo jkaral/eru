@@ -240,6 +240,8 @@ impl Side {
         }
         let (mut out, mut end) = (String::new(), at.start);
         let mut power: Option<(usize, &Sign)> = None;
+        // How large the last one was.
+        let mut before: Option<f64> = None;
         for sign in signs {
             if let Some((start, first)) = power
                 && (sign.size > first.size * 1.1
@@ -251,7 +253,9 @@ impl Side {
                 power = None;
             }
             out += &text.get(end..sign.at.start)?.replace('\n', " ");
-            if power.is_none() && out.ends_with('^') {
+            let small =
+                |out: &str| out.ends_with('_') && before.is_some_and(|b| sign.size < b * 0.9);
+            if power.is_none() && (out.ends_with('^') || small(&out)) {
                 power = Some((out.len(), sign));
             }
             out += match &sign.text {
@@ -259,6 +263,7 @@ impl Side {
                 None => text.get(sign.at.clone())?,
             };
             end = sign.at.end;
+            before = Some(sign.size);
         }
         if let Some((start, _)) = power {
             end_power(&mut out, start);
@@ -299,7 +304,7 @@ pub fn has_steps(power: &str) -> bool {
     // Not in "^2,3" and "^6-9", which are the numbers of sources.
     let some = inside.contains(char::is_alphabetic);
     let is_whole = inside.starts_with('(') && inside.ends_with(')');
-    let steps = signs.any(|c| "^+−=/·×<>→".contains(c) || some && "-–,".contains(c));
+    let steps = signs.any(|c| "^+−=/·×<>→|".contains(c) || some && "-–,".contains(c));
     // "x^2n" could be x^2 times n.
     let after = inside.trim_start_matches(['+', '−', '-', '–']);
     let several = after.len() < inside.len() || after.starts_with(|c: char| c.is_ascii_digit());

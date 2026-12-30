@@ -923,6 +923,8 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
         match c {
             // Between the two halves of a fraction.
             '}' if rest.starts_with('{') => add(at, ' '),
+            // "x_(n+1)"
+            '_' if rest.starts_with('(') => next += 1,
             '{' | '}' | '_' | '$' | '~' => {}
             '\\' => {
                 let name = rest.len()
@@ -1613,6 +1615,7 @@ mod tests {
     fn finds_letters_below_the_line() {
         for (query, text) in [
             ("Ka", "$K_a$ is small"),
+            ("Fn-1", "so F_(n−1) = 2"),
             ("Ka", "Kₐ is small"),
             ("Ka", "K<sub>a</sub> is small"),
             ("pKa of water", "the $pK_{a}$ is 15.7"),
