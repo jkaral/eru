@@ -122,6 +122,23 @@ impl Db {
                 out += &whole;
             }
         }
+        // "Wave length" and "wavelength", "my function" and "myFunction".
+        for (first, second) in side_by_side(query).take(MOST) {
+            let whole = format!("{first}{second}");
+            let long = first.chars().count() >= 2 && whole.chars().count() >= SHORTEST;
+            if long && self.is_written(&whole)? {
+                out.push(' ');
+                out += &whole;
+            }
+        }
+        // "myFunction" can be "my_function" in the note.
+        for word in words(query).take(MOST) {
+            let parts = humps(word);
+            if parts.contains(' ') && !self.is_written(word)? && self.is_written(&parts)? {
+                out.push(' ');
+                out += &parts;
+            }
+        }
         for word in words(query).take(MOST) {
             if let Some(other) = other_form(word)
                 && !words(&out).any(|w| w.eq_ignore_ascii_case(other))
@@ -366,6 +383,27 @@ fn hyphened(text: &str) -> impl Iterator<Item = (&str, &str)> {
         })
 }
 
+/// "my Function" for "myFunction".
+fn humps(word: &str) -> String {
+    let mut out = String::new();
+    for c in word.chars() {
+        if c.is_uppercase() && out.ends_with(char::is_lowercase) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Words with nothing but a space between them.
+fn side_by_side(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let is_word = |w: &str| !w.is_empty() && w.chars().all(char::is_alphabetic);
+    let after = text.split_whitespace().skip(1);
+    text.split_whitespace()
+        .zip(after)
+        .filter(move |(first, second)| is_word(first) && is_word(second))
+}
+
 fn lower(word: &str) -> Vec<char> {
     word.chars().flat_map(char::to_lowercase).collect()
 }
@@ -574,6 +612,25 @@ mod tests {
         let db = notes(&["the colour of it", "the color wheel"]);
         let q = db.with_close_words("colour").unwrap();
         assert_eq!(db.search(&q, None, 5).unwrap().len(), 2, "{q}");
+    }
+
+    #[test]
+    fn a_space_makes_no_difference() {
+        for (asked, written) in [
+            ("wave length", "the wavelength of light"),
+            ("data base index", "a Database has one"),
+            ("my function", "call myFunction now"),
+            ("time line of the war", "a timeline"),
+            ("myFunction", "call my_function now"),
+        ] {
+            let db = notes(&[written]);
+            let q = db.with_close_words(asked).unwrap();
+            let hits = db.search(&q, None, 5).unwrap();
+            assert_eq!(hits.len(), 1, "{asked}: {q}");
+        }
+        // "A part" and "apart" are something else.
+        let db = notes(&["a part of it is apart"]);
+        assert_eq!(db.with_close_words("a part").unwrap(), "a part");
     }
 
     #[test]
