@@ -52,6 +52,26 @@ const BACKUP_NAMES: &[(&str, &str)] = &[
     ("notability", "Notability backup"),
 ];
 
+/// What Google Drive for desktop calls the folder with someone's own files: it is in the language
+/// of their computer. These are the names on Google's help page in each language.
+const MY_DRIVE: &[&str] = &[
+    "My Drive",
+    "Meine Ablage",
+    "Mon Drive",
+    "Mi unidad",
+    "Meu Drive",
+    "Il mio Drive",
+    "Mijn Drive",
+    "Min enhet",
+    "Mit drev",
+    "Drive'ım",
+    "Мой диск",
+    "マイドライブ",
+    "내 드라이브",
+    "我的云端硬盘",
+    "我的雲端硬碟",
+];
+
 /// Places where cloud services keep their synced files on this computer.
 pub fn cloud_roots(home: &Path) -> Vec<(PathBuf, String)> {
     let mut roots = vec![];
@@ -87,23 +107,31 @@ pub fn cloud_roots(home: &Path) -> Vec<(PathBuf, String)> {
     );
     // Windows and older setups
     add(home.join("Google Drive"), "Google Drive");
-    add(home.join("My Drive"), "Google Drive");
-    add(home.join("Dropbox"), "Dropbox");
+    for name in MY_DRIVE {
+        add(home.join(name), "Google Drive");
+    }
     add(home.join("iCloudDrive"), "iCloud Drive");
     if let Ok(entries) = std::fs::read_dir(home) {
         for e in entries.flatten() {
-            if e.file_name().to_string_lossy().starts_with("OneDrive") {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("OneDrive") {
                 add(e.path(), "OneDrive");
+            }
+            // Also "Dropbox (Personal)" and "Dropbox (Name of the school)".
+            if name == "Dropbox" || name.starts_with("Dropbox (") {
+                add(e.path(), "Dropbox");
             }
         }
     }
     // Google Drive for desktop on Windows mounts as a drive letter with "My Drive" inside.
     if cfg!(windows) {
         for letter in 'D'..='Z' {
-            add(
-                PathBuf::from(format!("{letter}:\\My Drive")),
-                "Google Drive",
-            );
+            let drive = PathBuf::from(format!("{letter}:\\"));
+            if drive.is_dir() {
+                for name in MY_DRIVE {
+                    add(drive.join(name), "Google Drive");
+                }
+            }
         }
     }
     roots
@@ -241,6 +269,40 @@ mod tests {
         assert!(labels.contains(&"Obsidian vault"), "{labels:?}");
         // The School subfolder is inside the Goodnotes folder, so it isn't listed separately.
         assert_eq!(found.len(), 3, "{found:?}");
+    }
+
+    #[test]
+    fn finds_backups_in_every_language_and_in_a_school_dropbox() {
+        for (backup, label) in [
+            ("My Drive/GoodNotes", "Goodnotes backup (Google Drive)"),
+            ("Meine Ablage/GoodNotes", "Goodnotes backup (Google Drive)"),
+            ("Mon Drive/Notability", "Notability backup (Google Drive)"),
+            ("マイドライブ/GoodNotes", "Goodnotes backup (Google Drive)"),
+            ("Dropbox/Apps/Goodnotes 6", "Goodnotes backup (Dropbox)"),
+            (
+                "Dropbox (Personal)/Apps/Goodnotes 6",
+                "Goodnotes backup (Dropbox)",
+            ),
+            (
+                "Dropbox (My School)/Notability",
+                "Notability backup (Dropbox)",
+            ),
+            (
+                "OneDrive - My School/Notability",
+                "Notability backup (OneDrive)",
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let backup = home.path().join(backup);
+            std::fs::create_dir_all(&backup).unwrap();
+            let found = folders(home.path());
+            assert_eq!(found.len(), 1, "{backup:?}: {found:?}");
+            assert_eq!(found[0].path, backup);
+            assert_eq!(found[0].label, label);
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join("Dropbox-old/Notability")).unwrap();
+        assert_eq!(folders(home.path()), []);
     }
 
     /// Where the iPhone and iPad app puts them, as a Mac sees it.
