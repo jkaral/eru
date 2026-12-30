@@ -27,6 +27,8 @@ pub struct Text {
     place: Place,
     /// Where the line is, and how large its letters are.
     line: (Point, f64),
+    /// How far each line is below the one before, and where it has an empty line above it.
+    steps: Vec<(f64, Option<usize>)>,
     /// Where the last sign ended, and which way it was written. `None` before the first one.
     last: Option<(Point, Way)>,
     /// Where `out` got a space because of a gap, and how wide that gap was next to the letters.
@@ -71,6 +73,7 @@ impl Text {
 
     /// The whole page.
     pub fn finish(mut self) -> String {
+        self.close_up();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
         let (mut out, mut start) = (String::with_capacity(self.out.len()), 0);
@@ -87,6 +90,34 @@ impl Text {
             start = end;
         }
         out
+    }
+
+    /// Take out the empty lines of a page with room between all of its lines, such as an essay with
+    /// double spacing. Those between its paragraphs are larger.
+    fn close_up(&mut self) {
+        let mut steps: Vec<f64> = self.steps.iter().map(|s| s.0).collect();
+        steps.sort_by(f64::total_cmp);
+        let Some(&usual) = steps.get(steps.len() / 2).filter(|_| steps.len() >= 8) else {
+            return;
+        };
+        let is_usual = |far: f64| (far - usual).abs() < usual * 0.05;
+        let alike = steps.iter().filter(|s| is_usual(**s)).count();
+        if alike * 5 < steps.len() * 3 {
+            return;
+        }
+        let steps = std::mem::take(&mut self.steps);
+        let empty = steps.into_iter().filter(|s| is_usual(s.0));
+        let empty: Vec<usize> = empty.filter_map(|s| s.1).collect();
+        for at in empty.iter().rev() {
+            self.out.remove(*at);
+        }
+        let moved = |at: usize| at - empty.partition_point(|e| *e < at);
+        for sign in &mut self.signs {
+            sign.at = moved(sign.at.start)..moved(sign.at.end);
+        }
+        for gap in &mut self.gaps {
+            gap.0 = moved(gap.0);
+        }
     }
 
     /// Put each fraction in one piece, on the line it belongs to.
@@ -356,11 +387,13 @@ impl OutputDev for Text {
             match (self.place, place) {
                 (_, None) => {
                     let far = (down - before).abs();
-                    if far > size * 1.5 {
+                    let empty = (far > size * 1.5).then_some(self.out.len());
+                    if empty.is_some() {
                         self.out.push('\n');
                     }
                     if gap < 0.0 && far > size * 0.5 {
                         self.out.push('\n');
+                        self.steps.push((far, empty));
                     }
                 }
                 (Place::Line | Place::Lowered, Some(Place::Raised)) => {
@@ -540,6 +573,25 @@ mod tests {
             text.finish().trim(),
             "v = (a+b)/c and more\n\nThe next line"
         );
+    }
+
+    #[test]
+    fn an_essay_with_double_spacing_has_no_empty_line_behind_every_line() {
+        let print = |lines: &[f64]| {
+            let (mut text, mut y) = (Text::new(), 700.0);
+            for down in lines {
+                y -= down;
+                text.begin_word().unwrap();
+                let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, 50.0, y);
+                text.output_character(&at, 0.5, 0.0, 10.0, "a").unwrap();
+            }
+            text.finish().trim().to_string()
+        };
+        let essay = [0.0, 24.0, 24.0, 24.0, 24.0, 36.0, 24.0, 24.0, 24.0, 24.0];
+        assert_eq!(print(&essay), "a\na\na\na\na\n\na\na\na\na\na");
+        // Nothing says that these belong together.
+        let boxes = [0.0, 24.0, 40.0, 31.0, 80.0, 24.0, 55.0, 31.0, 62.0, 18.0];
+        assert_eq!(print(&boxes).matches("\n\n").count(), 9);
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod widths;
 
 use std::collections::HashSet;
 
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use anyhow::{Result, bail};
 use lopdf::Document;
@@ -75,10 +75,16 @@ pub fn repair(pages: &mut [String]) {
     }
 }
 
-/// Is this the same text, read better? Spaces, new lines and the signs for powers and
+/// Is this the same text, read better? Spaces, new lines, accents and the signs for powers and
 /// fractions don't count.
 pub fn same_words(a: &str, b: &str) -> bool {
-    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_()/".contains(*c));
+    fn words(text: &str) -> impl Iterator<Item = char> {
+        let signs = |c: char| c.is_whitespace() || "^_()/".contains(c) || mark(c).is_some();
+        let plain = text
+            .nfd()
+            .filter(move |c| !signs(*c) && !is_combining_mark(*c));
+        plain.map(|c| if c == '°' { 'o' } else { c })
+    }
     words(a).eq(words(b))
 }
 
@@ -312,6 +318,15 @@ mod tests {
         let mut pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
         repair(&mut pages);
         pages
+    }
+
+    #[test]
+    fn a_page_that_is_read_better_is_the_same_page() {
+        assert!(same_words(
+            "w \u{338}= 0 at 37 oC, ¯x",
+            "w ≠ 0 at 37 °C, x\u{304}"
+        ));
+        assert!(!same_words("w = 0", "w = 1"));
     }
 
     #[test]
