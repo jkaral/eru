@@ -451,11 +451,12 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 fn is_join(c: char) -> bool {
     matches!(
         c,
-        '-' | '\u{ad}' | '\u{2010}' | '\u{2011}' | '\'' | '\u{2019}'
+        '-' | '.' | '_' | '/' | '\u{ad}' | '\u{2010}' | '\u{2011}' | '\'' | '\u{2019}'
     )
 }
 
-/// A hyphen or an apostrophe that can be ignored when the two halves are one word.
+/// A hyphen, an apostrophe or the point of "node.js", which can be ignored when both halves are one
+/// word.
 fn has_join(text: &str) -> bool {
     text.contains(is_join)
 }
@@ -470,7 +471,11 @@ fn hyphened(text: &str) -> impl Iterator<Item = (&str, &str)> {
             let after = after.strip_prefix('\n').unwrap_or(after);
             let first = text[..at].rsplit(|c: char| !c.is_alphanumeric()).next()?;
             let second = after.split(|c: char| !c.is_alphanumeric()).next()?;
-            (!first.is_empty() && !second.is_empty()).then_some((first, second))
+            // "3.5" isn't 35.
+            let letters =
+                first.ends_with(char::is_alphabetic) && second.starts_with(char::is_alphabetic);
+            let whole = letters || !matches!(c, '.' | '_' | '/');
+            (whole && !first.is_empty() && !second.is_empty()).then_some((first, second))
         })
 }
 
@@ -832,12 +837,18 @@ mod tests {
             "Cooperative binding",
             "Photo-\nsynthesis needs light",
             "A list - of things",
+            "A server in Node.js, 3.5 seconds",
+            "First TCP/IP. Then my_variable",
         ]);
         let q = |q| db.with_close_words(q).unwrap();
         assert_eq!(q("nonlinear"), "nonlinear Non linear");
         assert_eq!(q("co-operative"), "co-operative cooperative");
         assert_eq!(q("photosynthesis"), "photosynthesis Photo synthesis");
         assert_eq!(q("listof"), "listof");
+        assert_eq!(q("nodejs"), "nodejs Node js");
+        assert_eq!(q("tcpip"), "tcpip TCP IP");
+        assert_eq!(q("myvariable"), "myvariable my variable");
+        assert_eq!((q("35"), q("ipthen")), ("35".into(), "ipthen".into()));
         assert_eq!(q("- -a a- non-linear"), "- -a a- non-linear");
         let nothing = Path::new("/no/search/model");
         let first = |q| crate::embed::search(nothing, &db, q, None, 5).unwrap()[0].page;
