@@ -41,7 +41,7 @@ Running it without a command opens eru in your browser.
 **2. Turn on backups in your note app** (once):
 
 - *Goodnotes:* on your iPad, menu in the top right corner → Cloud & Backup → **Automatic Backup** → Google Drive (or Dropbox / OneDrive), format **PDF**. Keep Goodnotes on the screen until the first backup is done. This is separate from iCloud Sync and doesn't use iCloud storage.
-- *Notability:* Settings → Auto-backup → Google Drive, Dropbox or OneDrive, format **PDF**.
+- *Notability:* Settings → Connectors → **Auto-Backup** → Google Drive, Dropbox or OneDrive, format **PDF**.
 - *Obsidian, Notable, Logseq:* nothing to do, your vault is already a folder.
 
 For Goodnotes and Notability, also install the desktop app of the cloud service you chose, so the files reach your computer. (Or [connect Google Drive directly](#google-drive-sign-in).)
@@ -173,9 +173,13 @@ note app → Google Drive (or a synced folder) → eru (watch) → SQLite on you
 
 ## Build from source
 
+You need [Rust](https://rustup.rs), CMake, a C++ compiler and Clang (LLVM). The last three are for the built-in handwriting reader, which takes several minutes to build.
+
 ```sh
-cargo install --git https://github.com/jkaral/eru
+cargo install --git https://github.com/jkaral/eru eru
 ```
+
+With `--no-default-features` behind it, eru builds without that reader and needs only Rust and a C compiler.
 
 ## Roadmap
 
