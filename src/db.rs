@@ -1478,6 +1478,17 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// What to tell an app that asks for a page that isn't there.
+    pub fn no_page(&self, notebook: &str, page: i64) -> Result<String> {
+        let last: Option<i64> = self.conn.query_row(
+            "SELECT MAX(page) FROM pages WHERE notebook = ?1",
+            [notebook],
+            |r| r.get(0),
+        )?;
+        let last = last.map_or(String::new(), |last| format!(" Its last page is {last}."));
+        Ok(format!("{notebook} has no page {page}.{last}"))
+    }
+
     pub fn saved_lessons(&self) -> Result<Vec<SavedLesson>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, course, title, notebook, first_page, last_page, status, due

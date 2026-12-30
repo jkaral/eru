@@ -480,10 +480,10 @@ impl Eru {
                 tracing::warn!(error = %e, "could not ask for a page");
             }
         }
-        drop(db);
         if pages.is_empty() {
-            return Ok(problem(format!("{notebook} has no page {first}.")));
+            return Ok(problem(db.no_page(&notebook, first).map_err(internal)?));
         }
+        drop(db);
         // Stop where the answer is full, but always return something.
         let (mut length, mut fit) = (0, 0);
         for p in &pages {
@@ -814,7 +814,7 @@ impl Eru {
         }
         answer(json!({
             "saved": saved, "not_saved": not_saved, "notebook": notebook,
-            "tell_the_user": "They can practise these in eru, under Review.",
+            "tell_the_user": (saved > 0).then_some("They can practise these in eru, under Review."),
         }))
     }
 
@@ -853,8 +853,8 @@ impl Eru {
                 .is_empty()
         {
             return Ok(problem(format!(
-                "{notebook} has no page {page}, so nothing was saved. Give the page you asked \
-                 about, or leave it out."
+                "{} Nothing was saved. Give the page you asked about, or leave it out.",
+                db.no_page(&notebook, page).map_err(internal)?
             )));
         }
         let now = Utc::now();

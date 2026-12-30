@@ -344,7 +344,7 @@ impl Db {
             )));
         }
         if self.read_pages(notebook, page, page)?.is_empty() {
-            return Ok(Err(format!("{notebook} has no page {page}.")));
+            return Ok(Err(self.no_page(notebook, page)?));
         }
         self.conn.execute(
             "INSERT INTO questions (notebook, page, question, answer, at) VALUES (?1,?2,?3,?4,?5)
