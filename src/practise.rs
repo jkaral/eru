@@ -135,6 +135,12 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
     pages.retain(|p| questions.contains_key(&p.page) || letters(&p.text) >= ALMOST_EMPTY);
     pages.dedup_by_key(|p| p.page);
+    // Nobody has to know a table of contents or a list of sources by heart.
+    let is_worth =
+        |p: &PageText| questions.contains_key(&p.page) || is_flagged(&p.text) || !is_index(&p.text);
+    if pages.iter().any(is_worth) {
+        pages.retain(is_worth);
+    }
     let printed = on_every_page(&pages);
     // The parts of each page. Most have one: the whole page.
     let mut split: Vec<(PageText, Vec<Part>)> = vec![];
@@ -289,6 +295,53 @@ fn closest<'a>(parts: &'a [Part], q: &Question) -> Option<&'a Part> {
     // The first one wins when several share as many.
     let best = parts.iter().rev().max_by_key(|p| shared(p))?;
     (shared(best) > 0).then_some(best)
+}
+
+/// The names of a page that only says where something stands.
+const CONTENTS: [&str; 5] = [
+    "contents",
+    "table of contents",
+    "inhaltsverzeichnis",
+    "table des matières",
+    "índice",
+];
+const SOURCES: [&str; 6] = [
+    "references",
+    "bibliography",
+    "works cited",
+    "literaturverzeichnis",
+    "bibliographie",
+    "bibliografía",
+];
+
+/// Is this page a table of contents, or the sources at the end?
+fn is_index(text: &str) -> bool {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let Some((title, rest)) = lines.split_first() else {
+        return false;
+    };
+    let title = title.trim_matches(|c: char| !c.is_alphabetic());
+    let title = title.to_lowercase();
+    // "Osmosis ........ 12"
+    let leads_on = |l: &&&str| {
+        let before = l.trim_end_matches(|c: char| c.is_ascii_digit());
+        before.len() < l.len() && before.trim_end().ends_with(['.', '…', '·'])
+    };
+    // "Smith, J. (2020)". A lecture about references in a program has none.
+    let has_year = |l: &&&str| {
+        let mut numbers = l.split(|c: char| !c.is_ascii_digit());
+        numbers.any(|n| n.len() == 4 && (n.starts_with("19") || n.starts_with("20")))
+            || l.contains("http")
+    };
+    let dotted = lines.iter().filter(leads_on).count();
+    let dated = rest.iter().filter(has_year).count();
+    CONTENTS.contains(&title.as_str())
+        || (SOURCES.contains(&title.as_str()) && dated * 3 >= rest.len().max(1))
+        || (dotted >= 4 && dotted * 2 > lines.len())
 }
 
 /// How many letters and digits a text has.
@@ -926,6 +979,45 @@ mod tests {
         assert_eq!(pages(&db), [2, 1, 3, 4, 5]);
         assert!(save(&db, "Bio", 99, "Osmosis", Answer::Knew).is_err());
         assert!(round(&db, "No such notebook")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_of_contents_is_not_practised() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(
+            &db,
+            1,
+            "Biology 110, everything in one script\nOsmosis ...... 2\nCells . . . . 3\nPumps …… 4\nATP ......... 5",
+            9,
+        )?;
+        add(
+            &db,
+            2,
+            "Table of Contents\nOsmosis 3\nCells and their walls 4",
+            9,
+        )?;
+        add(
+            &db,
+            3,
+            "Osmosis\nWater moves to where there is more salt",
+            9,
+        )?;
+        add(&db, 4, "References\nSmith, J. (2020). Cells. Wiley.", 9)?;
+        assert_eq!(pages(&db), [3]);
+        // The student marked it, or there is nothing else.
+        add(
+            &db,
+            4,
+            "References\nSmith, J. (2020). Which one is right??",
+            9,
+        )?;
+        assert_eq!(pages(&db), [4, 3]);
+        let db = Db::open_in_memory()?;
+        add(&db, 1, "References\nSmith, J. (2020). Cells. Wiley.", 9)?;
+        assert_eq!(pages(&db), [1]);
+        assert!(!is_index("References\nThey point to a place in memory"));
+        assert!(!is_index("The pH is 7.\nIn 1.\nIt boils at 100"));
         Ok(())
     }
 

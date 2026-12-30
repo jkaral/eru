@@ -122,6 +122,7 @@ const SIGNS: &[(&[char], &[&str], &[&str])] = &[
     (&['∂'], &["partial"], &["partial derivative"]),
     (&['∇'], &["nabla"], &["nabla"]),
     (&[], &["lim"], &["limit", "limits"]),
+    (&['±'], &["pm"], &["plus or minus", "plus minus"]),
     (&['≠'], &["neq", "ne"], &["not equal"]),
     (
         &['≤', '⩽'],
@@ -326,6 +327,7 @@ impl Piece {
                 add(Piece::Formula(isotope));
             }
         }
+        raised(query).for_each(|power| add(Piece::Formula(power)));
         let short = squeezed(query);
         // "2.5" is one number.
         let tokens: Vec<&str> = short
@@ -1019,6 +1021,38 @@ fn amount_of(token: &str) -> Option<String> {
     (!num.is_empty() && is_unit(unit)).then(|| format!("{num}{unit}"))
 }
 
+/// "x squared" as "x^2", and "cm3" as "cm^3": keyboards have no small ² and ³.
+fn raised(query: &str) -> impl Iterator<Item = String> {
+    const MEASURES: [&str; 8] = ["m", "cm", "mm", "km", "dm", "nm", "s", "ft"];
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let mut out = vec![];
+    for (i, word) in words.iter().enumerate() {
+        let power = match words.get(i + 1).map(String::as_str) {
+            Some("squared") => Some('2'),
+            Some("cubed") => Some('3'),
+            _ => None,
+        };
+        // Longer words, as in "chi squared", are found as they are.
+        if let Some(power) = power
+            && word.chars().count() <= 3
+            && !COMMON.contains(&word.as_str())
+        {
+            out.push(format!("{word}^{power}"));
+        }
+        let unit = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        if let Some(unit) = unit.strip_suffix(['2', '3'])
+            && MEASURES.contains(&unit)
+        {
+            out.push(format!("{unit}^{}", &word[word.len() - 1..]));
+        }
+    }
+    out.into_iter()
+}
+
 /// "sin^2" and "tan^-1", which have the angle right behind them: sin²θ.
 fn is_function(formula: &str) -> bool {
     const NAMES: [&str; 11] = [
@@ -1189,6 +1223,22 @@ mod tests {
             ("98.6F", "at 98.6 °F it", true),
             ("37C", "at 137 °C it", false),
             ("7C", "at 7 °F it", false),
+        ]);
+    }
+
+    #[test]
+    fn finds_powers_typed_without_a_small_number() {
+        check(&[
+            ("x squared", "so x² is", true),
+            ("R squared", "$R^2$ is 0.9", true),
+            ("x cubed", "so x³ is", true),
+            ("x cubed", "so x² is", false),
+            ("cm3", "is 5 cm³", true),
+            ("5 m2", "is 5 m^2", true),
+            ("5m2", "is 5 m²", true),
+            ("m2", "is 5 m³", false),
+            ("plus or minus", r"x = \frac{-b \pm \sqrt{D}}{2a}", true),
+            ("±", r"so $\pm 3$", true),
         ]);
     }
 
