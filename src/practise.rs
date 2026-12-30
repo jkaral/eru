@@ -566,7 +566,10 @@ fn heading(text: &str) -> String {
         let letters = line.chars().filter(|c| c.is_alphabetic());
         let least = if raw.starts_with('#') { 2 } else { 3 };
         let long = letters.map(letter).sum::<usize>() >= least;
-        let is_mark = raw.starts_with("```") || raw.trim().starts_with("\\begin{");
+        let is_mark = raw.starts_with("```")
+            || ["\\begin{", "\\end{"]
+                .iter()
+                .any(|m| raw.trim().starts_with(m));
         (long && !is_mark && !only_words_of(&line, &[LABELS])).then_some(line)
     };
     let written = || {
@@ -1524,6 +1527,10 @@ mod tests {
     fn the_heading_is_the_first_line_that_says_something() {
         assert_eq!(heading("12\n\n## **Cell division**\nmore"), "Cell division");
         assert_eq!(heading("$$\n= 3\n$$"), "");
+        assert_eq!(
+            heading("$$\n\\begin{aligned}\nc &= d\n\\end{aligned}\n$$\nForces"),
+            "Forces"
+        );
         assert_eq!(heading("$$F = ma$$"), "F = ma");
         assert_eq!(heading("# pH\nHow sour it is"), "pH");
         assert_eq!(heading("pH\nHow sour it is"), "How sour it is");
