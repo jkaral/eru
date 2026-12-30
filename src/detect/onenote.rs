@@ -22,7 +22,7 @@ use super::copy::{self, Copy, Note, attached, file_name};
 use super::sheet::{self, Mark, Picture, Stroke};
 use crate::config::Config;
 use crate::ingest::from_the_disk;
-use crate::office;
+use crate::{office, pdftext::has_steps};
 
 pub const APP: &str = "onenote";
 
@@ -360,10 +360,12 @@ fn marked(text: &str, runs: impl Iterator<Item = (usize, bool)>) -> String {
             bytes += c.len_utf8();
         }
         let (part, behind) = rest.split_at(bytes);
-        if raised && !before && office::is_power(part.trim()) {
-            out.push('^');
+        let words = part.trim_end();
+        match raised && !before && office::is_power(words.trim()) {
+            true if has_steps(words) => out += &format!("^({words}){}", &part[words.len()..]),
+            true => out += &format!("^{part}"),
+            false => out += part,
         }
-        out += part;
         (rest, before) = (behind, raised);
     }
     out + rest
@@ -929,6 +931,11 @@ mod tests {
         let runs = [(7, false), (8, false), (9, true), (15, false), (17, true)];
         let runs = runs.into_iter().chain([(26, false), (28, true)]);
         assert_eq!(marked(text, runs), "𝑁 = 10²^3 a mol^-1 on the 1st");
+        let runs = [(1, false), (4, true), (13, false), (15, true)];
+        assert_eq!(
+            marked("2n+1 is not e2n", runs.into_iter()),
+            "2^(n+1) is not e^(2n)"
+        );
         // A file that says something odd.
         assert_eq!(marked("a2", [(90, false), (3, true)].into_iter()), "a2");
         assert_eq!(marked("a2", [].into_iter()), "a2");

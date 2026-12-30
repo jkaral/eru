@@ -6,7 +6,7 @@ mod charts;
 mod numbers;
 mod pictures;
 mod signs;
-pub use signs::{in_formula, in_pdf, is_base, is_power, is_private, piece};
+pub use signs::{in_formula, in_pdf, is_base, is_power, is_private, is_variable, piece};
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -1295,6 +1295,12 @@ pub mod tests {
             run(lowered, "2"),
             run("", "8, lim"),
             run(lowered, "x→0"),
+            run("", ", 2"),
+            run(raised, "n") + &run(raised, "+1"),
+            run("", ", 2"),
+            run(raised, "2n"),
+            run("", ", A"),
+            run(raised, "T"),
             r#"<w:r><w:endnoteReference w:id="2"/></w:r></w:p>"#.into(),
         ];
         let notes = |list: &str, text: &str| {
@@ -1314,7 +1320,7 @@ pub mod tests {
         assert_eq!(
             pages,
             [
-                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0)[2]\n\n\
+                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0), 2^(n+1), 2^(2n), A^T[2]\n\n\
               Footnotes:\n[1] At 298 K\n[2] Atkins, p. 12"
             ]
         );

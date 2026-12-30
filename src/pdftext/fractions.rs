@@ -297,6 +297,10 @@ pub fn has_steps(power: &str) -> bool {
     let some = inside.contains(char::is_alphabetic);
     let is_whole = inside.starts_with('(') && inside.ends_with(')');
     let steps = signs.any(|c| "+−=/·×<>→".contains(c) || some && "-–,".contains(c));
+    // "x^2n" could be x^2 times n.
+    let after = inside.trim_start_matches(['+', '−', '-', '–']);
+    let several = after.len() < inside.len() || after.starts_with(|c: char| c.is_ascii_digit());
+    let steps = steps || some && several && after.chars().nth(1).is_some();
     steps && !is_whole && !inside.contains('\n')
 }
 
@@ -395,10 +399,10 @@ mod tests {
 
     #[test]
     fn only_powers_with_steps_get_brackets() {
-        for power in ["t−1", "1/2", "−1/2", "n-1", "i,j", "t=1"] {
+        for power in ["t−1", "1/2", "−1/2", "n-1", "i,j", "t=1", "2n", "−kt"] {
             assert!(has_steps(power), "{power}");
         }
-        for power in ["2−", "−3", "2,3", "6–9", "(t−1)", "n", "10"] {
+        for power in ["2−", "−3", "2,3", "6–9", "(t−1)", "n", "10", "−x", "th"] {
             assert!(!has_steps(power), "{power}");
         }
     }

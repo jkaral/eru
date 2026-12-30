@@ -18,6 +18,7 @@ use lopdf::Document;
 
 use crate::ingest::unless_it_panics;
 use crate::office;
+pub use fractions::has_steps;
 pub use rtl::from_right;
 
 /// The text of every page of a PDF. A page that can't be read has none.
