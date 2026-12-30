@@ -77,6 +77,30 @@ const FORMS: &[(&str, &str)] = &[
     ("faeces", "feces"),
     ("ww1", "wwi"),
     ("ww2", "wwii"),
+    ("half", "halves"),
+    ("life", "lives"),
+    ("wolf", "wolves"),
+    ("knife", "knives"),
+    ("shelf", "shelves"),
+    ("self", "selves"),
+    ("child", "children"),
+    ("man", "men"),
+    ("die", "dice"),
+    ("quiz", "quizzes"),
+    ("taxon", "taxa"),
+    ("ganglion", "ganglia"),
+    ("automaton", "automata"),
+    ("polyhedron", "polyhedra"),
+    ("stoma", "stomata"),
+    ("schema", "schemata"),
+    ("disc", "disk"),
+    ("programme", "program"),
+    ("tyre", "tire"),
+    ("mould", "mold"),
+    ("plough", "plow"),
+    ("aetiology", "etiology"),
+    ("adrenaline", "epinephrine"),
+    ("noradrenaline", "norepinephrine"),
 ];
 
 struct Missing {
@@ -262,6 +286,15 @@ fn spellings(word: &str) -> Vec<String> {
         ("ogue", "og"),
         ("ogues", "ogs"),
     ];
+    /// One of something and more of it: a virus, a spectrum, a torus, a simplex. The search takes
+    /// the "s" off every word, so "viruses" is no other form of "virus" to it.
+    const MORE: [(&str, &str); 5] = [
+        ("s", "ses"),
+        ("um", "a"),
+        ("us", "i"),
+        ("ex", "ices"),
+        ("ix", "ices"),
+    ];
     /// One sign, and the letters people type when it isn't on their keyboard.
     const SIGNS: [(char, &str); 6] = [
         ('ß', "ss"),
@@ -278,6 +311,13 @@ fn spellings(word: &str) -> Vec<String> {
             for (from, to) in [(one, other), (other, one)] {
                 out.extend(word.strip_suffix(from).map(|w| format!("{w}{to}")));
             }
+        }
+    }
+    for (one, more) in MORE {
+        for (from, to) in [(one, more), (more, one)] {
+            let other = word.strip_suffix(from).map(|w| format!("{w}{to}"));
+            // "Uses" is not more than one "us".
+            out.extend(other.filter(|o| o.len() >= 3 && !o.ends_with("sses")));
         }
     }
     let typed = SIGNS.iter().fold(word.to_string(), |w, (sign, letters)| {
@@ -463,6 +503,15 @@ mod tests {
             ("leaf", "leaves"),
             ("bacterium", "bacteria"),
             ("crisis", "crises"),
+            ("virus", "viruses"),
+            ("lens", "lenses"),
+            ("gas", "gases"),
+            ("spectrum", "spectra"),
+            ("torus", "tori"),
+            ("simplex", "simplices"),
+            ("child", "children"),
+            ("life", "lives"),
+            ("taxon", "taxa"),
         ];
         for (one, other) in pairs {
             for (asked, written) in [(one, other), (other, one)] {
@@ -496,8 +545,8 @@ mod tests {
             assert_eq!(hits.len(), 2, "{asked}: {q}");
         }
         // Other words that only look like it aren't added.
-        let db = notes(&["four for two", "the blue true boss blu"]);
-        for asked in ["four", "for", "true", "blue", "boss"] {
+        let db = notes(&["four for two uses", "the blue true boss blu about us"]);
+        for asked in ["four", "for", "true", "blue", "boss", "uses"] {
             assert_eq!(db.with_close_words(asked).unwrap(), asked);
         }
     }
