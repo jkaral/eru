@@ -269,7 +269,6 @@ fn an_ai_app_finds_and_reads_indexed_notes() {
     assert!(pdf.contains("Hello eru notes"), "{pdf}");
 }
 
-/// Many people keep a whole course in one Markdown file, which is one page to eru.
 #[test]
 fn the_terminal_says_what_happened() {
     let pc = Computer::with_notes(&[("BIO/Cells.md", "# Cells\nThe smallest unit of life.")]);
@@ -284,6 +283,7 @@ fn the_terminal_says_what_happened() {
     );
 }
 
+/// Many people keep a whole course in one Markdown file, which is one page to eru.
 #[test]
 fn an_ai_app_reads_a_very_long_note_to_its_end() {
     let chapter = |n: usize| {
@@ -437,7 +437,11 @@ fn a_question_from_an_ai_app_waits_in_the_window() {
                 { "page": page, "question": "Why colours?", "answer": "To stay balanced" }] }),
         )
     };
-    assert!(ask(7).contains("no page 7"));
+    let said = ask(7);
+    assert!(
+        said.contains("no page 7. Its last page is 1.") && !said.contains("under Review"),
+        "{said}"
+    );
     assert!(ask(1).contains("\"saved\":1"));
     let window = Window::open(&pc);
     let (_, round) = window.get("/api/practise?notebook=Trees", "");

@@ -141,6 +141,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     if pages.iter().any(is_worth) {
         pages.retain(is_worth);
     }
+    let printed = on_every_page(&pages);
     // The parts of each page. Most have one: the whole page.
     let mut split: Vec<(PageText, Vec<Part>)> = vec![];
     for p in pages {
@@ -152,7 +153,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         };
         if parts.is_empty() {
             parts.push(Part {
-                name: heading(&p.text),
+                name: own_heading(&p, &printed),
                 marked: is_flagged(&p.text),
                 text: String::new(),
             });
@@ -229,6 +230,53 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
     Ok(cards)
+}
+
+/// How many lines at the top of a page can belong to its header.
+const HEADER: usize = 3;
+/// With fewer pages, a line that is on all of them can be a title that goes on.
+const FEWEST_PAGES: usize = 3;
+
+/// The lines at the top of a page, with "#" where the number of the page stands.
+fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, String)> {
+    let number = p.page.to_string();
+    let without_number = move |line: &str| {
+        let words = line.split_whitespace();
+        let words = words.map(|w| if w == number { "#" } else { w });
+        words.collect::<Vec<_>>().join(" ").to_lowercase()
+    };
+    let lines = p.text.lines().filter(|l| !l.trim().is_empty());
+    lines.take(HEADER).map(move |l| (l, without_number(l)))
+}
+
+/// What is printed at the top of nearly every page, such as the course and the teacher.
+fn on_every_page(pages: &[PageText]) -> HashSet<String> {
+    let mut times: HashMap<String, usize> = HashMap::new();
+    for p in pages {
+        let lines: HashSet<String> = top_lines(p).map(|(_, line)| line).collect();
+        for line in lines {
+            *times.entry(line).or_default() += 1;
+        }
+    }
+    let least = FEWEST_PAGES.max(pages.len() * 2 / 3);
+    times.retain(|_, n| *n >= least);
+    times.into_keys().collect()
+}
+
+/// The first line of a page that isn't on every other page too.
+fn own_heading(p: &PageText, printed: &HashSet<String>) -> String {
+    let header: Vec<&str> = top_lines(p)
+        .filter(|(_, line)| printed.contains(line))
+        .map(|(line, _)| line)
+        .collect();
+    if !header.is_empty() {
+        let own = p.text.lines().filter(|l| !header.contains(l));
+        let own = heading(&own.collect::<Vec<_>>().join("\n"));
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    heading(&p.text)
 }
 
 /// The part of a note a question is about: the one that shares most words with it and its answer.
@@ -349,7 +397,7 @@ impl Db {
             )));
         }
         if self.read_pages(notebook, page, page)?.is_empty() {
-            return Ok(Err(format!("{notebook} has no page {page}.")));
+            return Ok(Err(self.no_page(notebook, page)?));
         }
         self.conn.execute(
             "INSERT INTO questions (notebook, page, question, answer, at) VALUES (?1,?2,?3,?4,?5)
@@ -970,6 +1018,43 @@ mod tests {
         assert_eq!(pages(&db), [1]);
         assert!(!is_index("References\nThey point to a place in memory"));
         assert!(!is_index("The pH is 7.\nIn 1.\nIt boils at 100"));
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_on_every_page_is_not_the_topic() -> Result<()> {
+        let headings = |pages: &[&str]| -> Result<Vec<String>> {
+            let db = Db::open_in_memory()?;
+            for (page, text) in (1..).zip(pages) {
+                add(&db, page, &text.replace('#', &page.to_string()), 9)?;
+            }
+            Ok(round(&db, "Bio")?.into_iter().map(|c| c.heading).collect())
+        };
+        let slides = [
+            "BIO 110, Prof. Smith\nSlide # of 4\n\nOsmosis\nWater moves to the salt",
+            "BIO 110, Prof. Smith\nSlide # of 4\n\nDiffusion\nParticles spread out",
+            "BIO 110, Prof. Smith\nSlide # of 4\n\nPumps\nThey need ATP for it",
+            "Thanks for listening, any questions left",
+        ];
+        assert_eq!(
+            headings(&slides)?,
+            [
+                "Osmosis",
+                "Diffusion",
+                "Pumps",
+                "Thanks for listening, any questions left"
+            ]
+        );
+        // A title that goes on over two pages, and pages with nothing else on them.
+        assert_eq!(
+            headings(&[
+                "Osmosis\nWater moves to the salt",
+                "Osmosis\nThe cell swells in fresh water"
+            ])?,
+            ["Osmosis", "Osmosis"]
+        );
+        let same = ["The same long line is on every page of it"; 3];
+        assert_eq!(headings(&same)?, same);
         Ok(())
     }
 
