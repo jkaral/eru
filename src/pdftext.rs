@@ -11,7 +11,7 @@ mod widths;
 
 use std::collections::HashSet;
 
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use anyhow::{Result, bail};
 use lopdf::Document;
@@ -75,10 +75,16 @@ pub fn repair(pages: &mut [String]) {
     }
 }
 
-/// Is this the same text, read better? Spaces, new lines and the signs for powers and
+/// Is this the same text, read better? Spaces, new lines, accents and the signs for powers and
 /// fractions don't count.
 pub fn same_words(a: &str, b: &str) -> bool {
-    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_()/".contains(*c));
+    fn words(text: &str) -> impl Iterator<Item = char> {
+        let signs = |c: char| c.is_whitespace() || "^_()/".contains(c) || mark(c).is_some();
+        let plain = text
+            .nfd()
+            .filter(move |c| !signs(*c) && !is_combining_mark(*c));
+        plain.map(|c| if c == '°' { 'o' } else { c })
+    }
     words(a).eq(words(b))
 }
 
@@ -135,6 +141,13 @@ fn in_maths(c: char) -> bool {
     matches!(c, '\u{1d400}'..='\u{1d7ff}' | 'ℎ')
 }
 
+/// The letters that one of these stands for.
+fn ordinary(c: char) -> impl Iterator<Item = char> {
+    // Word's font for formulas has its h at a place that no letter has.
+    let c = if c == '\u{1d455}' { 'h' } else { c };
+    c.nfkc()
+}
+
 /// Codes that show nothing. The database ends a text at the first one.
 fn empty(c: char) -> bool {
     c.is_control() && !c.is_whitespace()
@@ -178,7 +191,7 @@ pub fn as_typed(text: String) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().filter(|c| !unseen(*c)) {
         if joined(c) || wide(c) || in_maths(c) {
-            out.extend(c.nfkc());
+            out.extend(ordinary(c));
         } else {
             out.push(c);
         }
@@ -191,7 +204,7 @@ fn letters(text: &str) -> String {
     let mut rest = text.chars().peekable();
     while let Some(c) = rest.next() {
         match c {
-            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) || in_maths(c) => out.extend(c.nfkc()),
+            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) || in_maths(c) => out.extend(ordinary(c)),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
@@ -308,6 +321,15 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_is_read_better_is_the_same_page() {
+        assert!(same_words(
+            "w \u{338}= 0 at 37 oC, ¯x",
+            "w ≠ 0 at 37 °C, x\u{304}"
+        ));
+        assert!(!same_words("w = 0", "w = 1"));
+    }
+
+    #[test]
     fn joins_words_that_a_soft_hyphen_splits() {
         for (printed, text) in [
             ("The infor\u{ad}\nmation.", "The information.\n"),
@@ -340,6 +362,7 @@ mod tests {
         );
         assert_eq!(typed("ＤＮＡ ２"), "DNA 2");
         assert_eq!(typed("𝐸 = ℎ𝑓, 𝛼 in ℝ, 𝗯𝗼𝗹𝗱"), "E = hf, α in ℝ, bold");
+        assert_eq!(typed("𝑤\u{1d455}𝑒𝑛 𝑘 = 0"), "when k = 0");
         for same in [
             "x² ½ …",
             "می\u{200c}خواهم",

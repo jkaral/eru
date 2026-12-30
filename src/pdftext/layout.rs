@@ -3,6 +3,8 @@
 
 use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Transform};
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::fractions::{self, Bar, Sign};
 use super::limits;
 
@@ -25,6 +27,8 @@ pub struct Text {
     place: Place,
     /// Where the line is, and how large its letters are.
     line: (Point, f64),
+    /// How far each line is below the one before, and where it has an empty line above it.
+    steps: Vec<(f64, Option<usize>)>,
     /// Where the last sign ended, and which way it was written. `None` before the first one.
     last: Option<(Point, Way)>,
     /// Where `out` got a space because of a gap, and how wide that gap was next to the letters.
@@ -69,6 +73,7 @@ impl Text {
 
     /// The whole page.
     pub fn finish(mut self) -> String {
+        self.close_up();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
         let (mut out, mut start) = (String::with_capacity(self.out.len()), 0);
@@ -85,6 +90,34 @@ impl Text {
             start = end;
         }
         out
+    }
+
+    /// Take out the empty lines of a page with room between all of its lines, such as an essay with
+    /// double spacing. Those between its paragraphs are larger.
+    fn close_up(&mut self) {
+        let mut steps: Vec<f64> = self.steps.iter().map(|s| s.0).collect();
+        steps.sort_by(f64::total_cmp);
+        let Some(&usual) = steps.get(steps.len() / 2).filter(|_| steps.len() >= 8) else {
+            return;
+        };
+        let is_usual = |far: f64| (far - usual).abs() < usual * 0.05;
+        let alike = steps.iter().filter(|s| is_usual(**s)).count();
+        if alike * 5 < steps.len() * 3 {
+            return;
+        }
+        let steps = std::mem::take(&mut self.steps);
+        let empty = steps.into_iter().filter(|s| is_usual(s.0));
+        let empty: Vec<usize> = empty.filter_map(|s| s.1).collect();
+        for at in empty.iter().rev() {
+            self.out.remove(*at);
+        }
+        let moved = |at: usize| at - empty.partition_point(|e| *e < at);
+        for sign in &mut self.signs {
+            sign.at = moved(sign.at.start)..moved(sign.at.end);
+        }
+        for gap in &mut self.gaps {
+            gap.0 = moved(gap.0);
+        }
     }
 
     /// Put each fraction in one piece, on the line it belongs to.
@@ -214,6 +247,33 @@ impl Text {
         }
     }
 
+    /// The last sign and this one as one letter, when the last one is an accent or a stroke that
+    /// is printed on top of it. LaTeX does that with "x̄", "p̂" and "≠".
+    fn on_last(&self, letters: &str, x: f64, wide: f64, way: Way) -> Option<String> {
+        let last = self.signs.last()?;
+        if way.0 < 0.99 || last.at.end != self.out.trim_end().len() || last.y != self.last?.0.1 {
+            return None;
+        }
+        let mark = match self.out.get(last.at.clone())? {
+            "¯" | "\u{304}" => '\u{304}',
+            "ˆ" | "\u{302}" => '\u{302}',
+            "˜" | "\u{303}" => '\u{303}',
+            "˙" | "\u{307}" => '\u{307}',
+            "¨" | "\u{308}" => '\u{308}',
+            "\u{20d7}" => '\u{20d7}',
+            "\u{338}" => '\u{338}',
+            _ => return None,
+        };
+        let mut signs = letters.chars();
+        let (sign, None) = (signs.next()?, signs.next()) else {
+            return None;
+        };
+        let middle = (last.from + last.to) / 2.;
+        let on = (x - wide * 0.3..x + wide * 1.3).contains(&middle);
+        let fits = sign.is_alphabetic() != (mark == '\u{338}');
+        (on && fits && !sign.is_whitespace()).then(|| [sign, mark].into_iter().nfc().collect())
+    }
+
     /// Where a sign is, if it still belongs to the line. `gap` is how far it is from the last one.
     fn next_place(&self, gap: f64, down: f64, size: f64, way: Way) -> Option<Place> {
         let (line, large) = self.line;
@@ -325,11 +385,13 @@ impl OutputDev for Text {
             match (self.place, place) {
                 (_, None) => {
                     let far = (down - before).abs();
-                    if far > size * 1.5 {
+                    let empty = (far > size * 1.5).then_some(self.out.len());
+                    if empty.is_some() {
                         self.out.push('\n');
                     }
                     if gap < 0.0 && far > size * 0.5 {
                         self.out.push('\n');
+                        self.steps.push((far, empty));
                     }
                 }
                 (Place::Line | Place::Lowered, Some(Place::Raised)) => {
@@ -353,10 +415,16 @@ impl OutputDev for Text {
                 self.line = (here, size);
             }
         }
-        let start = self.out.len();
-        self.out += letters;
-        self.moved = false;
         let wide = width * size;
+        let mut start = self.out.len();
+        if let Some(letters) = self.on_last(letters, here.0, wide, way) {
+            start = self.signs.pop().map_or(start, |s| s.at.start);
+            self.out.truncate(start);
+            self.out += &letters;
+        } else {
+            self.out += letters;
+        }
+        self.moved = false;
         if way.0 > 0.99 && !letters.trim().is_empty() {
             self.signs
                 .push(Sign::new(start..self.out.len(), here, wide, size));
@@ -503,6 +571,25 @@ mod tests {
     }
 
     #[test]
+    fn an_essay_with_double_spacing_has_no_empty_line_behind_every_line() {
+        let print = |lines: &[f64]| {
+            let (mut text, mut y) = (Text::new(), 700.0);
+            for down in lines {
+                y -= down;
+                text.begin_word().unwrap();
+                let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, 50.0, y);
+                text.output_character(&at, 0.5, 0.0, 10.0, "a").unwrap();
+            }
+            text.finish().trim().to_string()
+        };
+        let essay = [0.0, 24.0, 24.0, 24.0, 24.0, 36.0, 24.0, 24.0, 24.0, 24.0];
+        assert_eq!(print(&essay), "a\na\na\na\na\n\na\na\na\na\na");
+        // Nothing says that these belong together.
+        let boxes = [0.0, 24.0, 40.0, 31.0, 80.0, 24.0, 55.0, 31.0, 62.0, 18.0];
+        assert_eq!(print(&boxes).matches("\n\n").count(), 9);
+    }
+
+    #[test]
     fn a_sum_in_larger_text_is_no_power() {
         let mut text = Text::new();
         for (x, y, size, sign) in [
@@ -516,6 +603,34 @@ mod tests {
             text.output_character(&at, 0.5, 0.0, size, sign).unwrap();
         }
         assert_eq!(text.finish().trim(), "= ∑_k a");
+    }
+
+    #[test]
+    fn an_accent_is_on_its_letter() {
+        let print = |signs: &[(f64, f64, &str)]| {
+            let mut text = Text::new();
+            for (x, wide, sign) in signs {
+                text.begin_word().unwrap();
+                let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, *x, 100.0);
+                text.output_character(&at, *wide, 0.0, 10.0, sign).unwrap();
+            }
+            text.finish().trim().to_string()
+        };
+        // LaTeX prints the accent first, and goes back for the letter.
+        let accent = |mark, letter| print(&[(0.0, 0.5, mark), (0.2, 0.5, letter), (5.4, 0.5, "=")]);
+        assert_eq!(accent("ˆ", "p"), "p\u{302}=");
+        assert_eq!(accent("¯", "x"), "x\u{304}=");
+        assert_eq!(accent("¨", "o"), "ö=");
+        assert_eq!(
+            print(&[(0.0, 0.5, "w"), (8.0, 0.0, "\u{338}"), (8.0, 0.7, "=")]),
+            "w ≠"
+        );
+        assert_eq!(print(&[(0.0, 0.7, "\u{338}"), (0.0, 0.7, "∈")]), "∉");
+        // A power that is typed as such.
+        assert_eq!(
+            print(&[(0.0, 0.5, "2"), (5.0, 0.5, "ˆ"), (10.0, 0.5, "n")]),
+            "2ˆn"
+        );
     }
 
     #[test]
