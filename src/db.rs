@@ -14,6 +14,7 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use unicode_normalization::char::is_combining_mark;
 
 pub struct Db {
     pub(crate) conn: Connection,
@@ -1826,12 +1827,15 @@ struct InNames {
     says: f64,
 }
 
+/// The words of a text. The signs above and below its letters belong to them, as in "विद्युत".
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_alphanumeric() || is_combining_mark(c)))
+        .filter(|w| w.contains(char::is_alphanumeric))
+}
+
 /// The words of a search that say something.
 fn query_words(q: &str) -> Vec<&str> {
-    let words: Vec<&str> = q
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words: Vec<&str> = words(q).collect();
     let all = words.iter().all(|w| is_common(w));
     words.into_iter().filter(|w| all || !is_common(w)).collect()
 }

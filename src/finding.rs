@@ -3,6 +3,7 @@
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
 mod glued;
+mod topped;
 mod whole;
 
 use anyhow::Result;
@@ -10,7 +11,7 @@ use rusqlite::{OptionalExtension, params};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::db::{COMMON, Db, SearchHit};
+use crate::db::{self, COMMON, Db, SearchHit};
 use crate::office::IN_PICTURES;
 use crate::typed::without_properties;
 
@@ -30,6 +31,8 @@ enum Piece {
     Formula(String),
     /// "ka" or "vmax", which the page writes as K_a or $V_{max}$.
     Below(String),
+    /// "x̄", which the page can write as `\bar{x}`.
+    Topped(topped::Topped),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "dna", which stands in "DNAは" without a space.
@@ -371,6 +374,12 @@ impl Piece {
         for word in other_keyboard(query) {
             add(Piece::Letters(word));
         }
+        // The word index knows no vowel signs: to it, "पौधे" and "पौधों" are the same.
+        for word in db::words(query).filter(|w| w.contains(is_vowel_sign)) {
+            add(Piece::Letters(word.into()));
+        }
+        let topped = topped::asked(query).into_iter();
+        topped.for_each(|letter| add(Piece::Topped(letter)));
         glued::words(query).for_each(|word| add(Piece::Glued(word)));
         for word in query.split(|c: char| !c.is_ascii_alphabetic()) {
             if let Some((name, _)) = GREEK.iter().find(|(n, _)| word.eq_ignore_ascii_case(n)) {
@@ -458,6 +467,7 @@ impl Piece {
             Piece::Beside(word) => beside_at(text, word).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
+            Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
@@ -473,6 +483,7 @@ impl Piece {
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
+            Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
@@ -490,6 +501,11 @@ impl Piece {
             Piece::Below(word) => below_at(text, word),
         }
     }
+}
+
+/// The signs around the letters of the languages of India.
+fn is_vowel_sign(c: char) -> bool {
+    matches!(c, '\u{900}'..='\u{dff}') && is_combining_mark(c)
 }
 
 /// The Greek letters that stand for something, as in "ΔG". The ones in a Greek word don't.
@@ -1634,6 +1650,42 @@ mod tests {
             ("1200", "marks 1 200 30", false),
         ]);
         assert!(numbers("1,00 12,3456 0,5 1000,5 x1000").is_empty());
+    }
+
+    #[test]
+    fn finds_a_letter_with_a_sign_on_top() {
+        check(&[
+            ("x̄", "The mean x̄ of a sample", true),
+            ("x̄", r"The mean $\bar{x}$ of a sample", true),
+            ("x bar", r"The mean $\bar x$ of a sample", true),
+            ("yhat", "The line gives ŷ for every point", true),
+            ("ŷ", r"The line gives $\hat{y}$ for every point", true),
+            ("theta hat", r"The guess $\hat{\theta}$ is fair", true),
+            (r"\hat{m}_t", "Divide m̂t by the root", true),
+            ("m̂t", "Divide m̂t by the root", true),
+            ("p hat", "Wear a hat", true),
+        ]);
+        // One of them says more than its letter somewhere else.
+        let pages = [
+            ("plain", "x is what we look for, and x again"),
+            ("mean", r"The mean $\bar{x}$"),
+        ];
+        assert_eq!(first(&notes(&pages), "x̄"), "mean");
+        assert!(topped::asked("a hat, what, forêt, año, crowbar").is_empty());
+    }
+
+    #[test]
+    fn finds_words_with_signs_around_their_letters() {
+        let pages = [
+            ("apart", "वि द युत अलग"),
+            ("current", "विद्युत धारा का प्रवाह"),
+            ("french", "La révolution française"),
+            ("rest", "r volution"),
+        ];
+        assert_eq!(first(&notes(&pages), "विद्युत"), "current");
+        // A Mac stores the "é" of a file name as an "e" and its accent.
+        assert_eq!(first(&notes(&pages), "re\u{301}volution"), "french");
+        assert!(topped::asked("विद्युत").is_empty());
     }
 
     #[test]

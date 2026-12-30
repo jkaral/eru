@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::config::Config;
 use crate::db::{Db, SearchHit};
@@ -83,6 +84,8 @@ pub fn search(
     notebook: Option<&str>,
     limit: i64,
 ) -> Result<Vec<SearchHit>> {
+    // A Mac can write "é" as an "e" and its accent, where notes have one letter.
+    let query = &query.nfc().collect::<String>();
     // Of a folder, the pages in the ranking of all notes.
     let folder = notebook.filter(|n| n.ends_with('/'));
     let notebook = notebook.filter(|_| folder.is_none());
