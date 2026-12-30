@@ -4,6 +4,7 @@
 use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Transform};
 
 use super::fractions::{self, Bar, Sign};
+use super::limits;
 
 /// Where the last sign was, next to its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -92,7 +93,7 @@ impl Text {
             std::mem::take(&mut self.signs),
             std::mem::take(&mut self.bars),
         );
-        if bars.is_empty() {
+        if bars.is_empty() && !limits::may_have(&self.out) {
             return;
         }
         let lines: Vec<(usize, f64, f64)> =
@@ -100,12 +101,16 @@ impl Text {
         let found = fractions::find(&self.out, signs, bars);
         let old = std::mem::take(&mut self.out);
         let mut gaps = std::mem::take(&mut self.gaps).into_iter().peekable();
-        let mut end = 0;
+        let (mut end, mut last) = (0, None);
         for fraction in found {
             let place = lines.partition_point(|l| l.0 < fraction.at.start);
             let on_line =
                 |l: &(usize, f64, f64)| (l.1 - fraction.y).abs() < l.2.max(fraction.size) * 0.5;
-            let before = place.checked_sub(1).and_then(|i| lines.get(i));
+            // Right behind another one, it's the line of that one that counts.
+            let before = match last.filter(|_| old[end..fraction.at.start].trim().is_empty()) {
+                Some(before) => Some(before),
+                None => place.checked_sub(1).and_then(|i| lines.get(i).copied()),
+            };
             let after = lines.iter().skip(place).find(|l| l.0 >= fraction.at.end);
             // What the PDF printed right before it.
             let mut start = end;
@@ -125,7 +130,7 @@ impl Text {
                 self.out
                     .truncate(self.out.trim_end_matches(['\n', ' ', '^', '_']).len());
                 self.out += "^(";
-            } else if before.is_some_and(|l| on_line(l) || is_large(&old[l.0..], l, &fraction)) {
+            } else if before.is_some_and(|l| on_line(&l) || is_large(&old[l.0..], &l, &fraction)) {
                 let words = self.out.trim_end_matches(['\n', ' ', '^', '_']).len();
                 let apart = self.out[words..].contains(char::is_whitespace)
                     && !self.out[..words].ends_with(['(', '[', '/']);
@@ -144,7 +149,8 @@ impl Text {
             self.out += &fraction.text;
             self.out += if raised { ")" } else { "" };
             end = fraction.at.end;
-            if after.is_some_and(on_line) {
+            last = Some((fraction.at.start, fraction.y, fraction.size));
+            if after.is_some_and(|l| on_line(l) || is_large(&old[l.0..], l, &fraction)) {
                 let rest = old[end..].trim_start_matches(['\n', ' ', '^', '_']);
                 let from = old.len() - rest.len();
                 let apart = old[end..from].contains(char::is_whitespace);

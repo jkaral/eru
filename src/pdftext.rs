@@ -4,6 +4,7 @@
 
 mod fractions;
 mod layout;
+mod limits;
 mod rtl;
 mod widths;
 
