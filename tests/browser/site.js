@@ -37,8 +37,10 @@ async function clocked(browser, home, name) {
   });
   return page;
 }
-// A picture of one part. Playwright's own picture of an element first waits for frames, which a page behind another one may never get.
-const look = async (page, part) => page.screenshot({ clip: await page.locator(part).boundingBox() });
+// Where a part is. Playwright's own way first waits for frames, which a page behind another one, or one whose clock is stopped, may never get.
+const place = (page, part) => page.locator(part).evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { x, y, width, height }; });
+// A picture of one part.
+const look = async (page, part) => page.screenshot({ clip: await place(page, part) });
 async function show(page, part) {
   await page.locator(part).evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await page.evaluate((part) => new Promise((done) => new IntersectionObserver(([e], o) => { if (e.isIntersecting) { o.disconnect(); setTimeout(done, 100); } }).observe(document.querySelector(`${part} canvas`))), part);
@@ -55,7 +57,7 @@ async function popcorn(browser, home) {
     await page.goto(`${home}/eru/`);
     await show(page, part);
     await turn(40, 5);
-    const rest = await look(page, part), box = await page.locator(part).boundingBox(), x = box.x + box.width * .8, y = box.y + box.height / 2;
+    const rest = await look(page, part), box = await place(page, part), x = box.x + box.width * .8, y = box.y + box.height / 2;
     await page.mouse.move(x, y);
     await turn(40, 8);
     if (rest.equals(await look(page, part)) !== calm) problem(calm ? 'blocks pop up although motion is turned off' : 'no blocks pop up around the cursor');
