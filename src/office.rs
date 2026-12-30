@@ -1301,6 +1301,10 @@ pub mod tests {
             run(raised, "2n"),
             run("", ", A"),
             run(raised, "T"),
+            run("", ", e"),
+            run(raised, "iθ"),
+            run("", ", f"),
+            run(raised, "(n)"),
             run("", ", F"),
             run(lowered, "n") + &run(lowered, "−1"),
             run("", ", k"),
@@ -1324,7 +1328,7 @@ pub mod tests {
         assert_eq!(
             pages,
             [
-                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0), 2^(n+1), 2^(2n), A^T, F_(n−1), k_−1[2]\n\n\
+                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0), 2^(n+1), 2^(2n), A^T, e^iθ, f^(n), F_(n−1), k_−1[2]\n\n\
               Footnotes:\n[1] At 298 K\n[2] Atkins, p. 12"
             ]
         );

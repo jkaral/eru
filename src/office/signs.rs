@@ -104,6 +104,11 @@ pub fn is_power(raised: &str) -> bool {
 /// "5e" read well without, and "45a" has a footnote.
 pub fn is_variable(letters: &str) -> bool {
     let letters = letters.trim();
+    // "e^iθ", and the derivative "f^(n)". "(1)" is a footnote.
+    let greek = letters.contains(|c| matches!(c, 'α'..='ω'));
+    if greek && letters.chars().count() <= 6 || matches!(letters, "(n)" | "(k)" | "(i)" | "(j)") {
+        return true;
+    }
     let word = letters.split(|c: char| !c.is_alphabetic()).next();
     word.is_some_and(|w| match w {
         "log" | "ln" => true,

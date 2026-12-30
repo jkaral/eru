@@ -469,7 +469,13 @@ fn lowered(text: &str, in_pdf: bool) -> String {
             in_brackets(&from[1..])
                 .or_else(|| Some(from[1..].split_at(one()?)))
                 .or_else(|| one_letter(&from[1..]).filter(|_| known && in_pdf))
-                .map(|(high, after)| ("sup", high, after))
+                .or_else(|| with_greek(&from[1..]).filter(|_| known || out.ends_with(stands_on)))
+                .map(|(high, after)| {
+                    // The derivative "f^(n)" isn't the power "f^n".
+                    let whole = &from[1..from.len() - after.len()];
+                    let one = whole.starts_with('(') && high.chars().all(char::is_alphanumeric);
+                    ("sup", if one { whole } else { high }, after)
+                })
         };
         if let Some((tag, small, after)) = small {
             // Powers have powers too: "e^(−x^2)".
@@ -490,6 +496,14 @@ fn lowered(text: &str, in_pdf: bool) -> String {
         }
     }
     out + rest
+}
+
+/// "iθ" of "iθ = 1", and what is after it.
+fn with_greek(text: &str) -> Option<(&str, &str)> {
+    let end = text.find(|c: char| !c.is_alphanumeric());
+    let (high, after) = text.split_at(end.unwrap_or(text.len()));
+    let greek = high.contains(|c| matches!(c, 'α'..='ω')) && high.chars().count() <= 6;
+    greek.then_some((high, after))
 }
 
 /// "T" of "T a", and what is after it.
@@ -534,7 +548,7 @@ fn in_brackets(text: &str) -> Option<(&str, &str)> {
         open == 0
     })?;
     let (inside, after) = (&text[..end], &text[end + 1..]);
-    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/·^| ".contains(c);
+    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/·×^| ".contains(c);
     let small = !inside.trim().is_empty() && inside.chars().count() <= 20;
     (small && inside.chars().all(fits)).then_some((inside, after))
 }
@@ -762,6 +776,10 @@ mod tests {
             ),
             ("∑_(i=1)^9 α", "∑<sub>i=1</sub><sup>9</sup> α"),
             ("e^(−x^2) = 1", "e<sup>−x<sup>2</sup></sup> = 1"),
+            (
+                "e^iθ = 1, f^(n)(x), R^(n×m)",
+                "e<sup>iθ</sup> = 1, f<sup>(n)</sup>(x), R<sup>n×m</sup>",
+            ),
             ("k_−1, P_(A|B)", "k<sub>−1</sub>, P<sub>A|B</sub>"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
