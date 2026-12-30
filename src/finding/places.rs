@@ -2,7 +2,7 @@
 //! name of the notebook often has another one.
 
 /// Words for the same, in the languages most notes are in, without their accents.
-const KINDS: [&[&str]; 23] = [
+const KINDS: [&[&str]; 25] = [
     &[
         "chapter",
         "chapters",
@@ -68,6 +68,8 @@ const KINDS: [&[&str]; 23] = [
     &["practical", "practicals", "prac"],
     &["sheet", "sheets", "blatt"],
     &["volume", "vol", "band"],
+    &["act"],
+    &["scene"],
     &["quiz", "quizzes"],
     &["lab", "labs"],
     &["class", "classes"],
@@ -98,7 +100,30 @@ const NUMBERS: [(&str, &str, &str); 20] = [
     ("twenty", "twentieth", "xx"),
 ];
 
-/// "Lecture 5": the kind by its place in `KINDS`, and the number.
+/// The months as people write them, in the languages of `KINDS`.
+const MONTHS: [&[&str]; 12] = [
+    &["january", "jan", "januar", "janvier", "enero"],
+    &["february", "feb", "februar", "fevrier", "febrero"],
+    &["march", "mar", "marz", "mars", "marzo"],
+    &["april", "apr", "avril", "abril"],
+    &["may", "mai", "mayo"],
+    &["june", "jun", "juni", "juin", "junio"],
+    &["july", "jul", "juli", "juillet", "julio"],
+    &["august", "aug", "aout", "agosto"],
+    &["september", "sept", "sep", "septembre", "septiembre"],
+    &["october", "oct", "oktober", "okt", "octobre", "octubre"],
+    &["november", "nov", "novembre", "noviembre"],
+    &[
+        "december",
+        "dec",
+        "dezember",
+        "dez",
+        "decembre",
+        "diciembre",
+    ],
+];
+
+/// "Lecture 5": the kind by its place in `KINDS`, and the number. A day has its month behind those.
 #[derive(Debug, PartialEq)]
 struct Place {
     kind: usize,
@@ -125,6 +150,12 @@ fn split(pieces: &[String]) -> (Vec<Place>, Vec<&str>) {
     let (mut places, mut rest) = (vec![], vec![]);
     let mut at = 0;
     while at < words.len() {
+        let days = days(&words[at..]);
+        if let Some((_, long)) = days.first() {
+            at += long;
+            places.extend(days.into_iter().map(|(day, _)| day));
+            continue;
+        }
         let (one, two) = (words[at], words.get(at + 1));
         let is_after = matches!(two, Some(&("st" | "nd" | "rd" | "th")));
         let behind = |by: usize, number: Option<String>| {
@@ -151,6 +182,52 @@ fn split(pieces: &[String]) -> (Vec<Place>, Vec<&str>) {
     (places, rest)
 }
 
+/// The day that these words begin with, and how many words that takes: "October 5", "5th of October"
+/// or 2026-10-05. In 05.10.2026 nobody knows which one is the month, so it is both.
+fn days(words: &[&str]) -> Vec<(Place, usize)> {
+    let number = |at: usize, least: u32, most: u32| -> Option<u32> {
+        let digits = words.get(at).filter(|w| w.len() <= 4)?;
+        let number = digits.parse().ok()?;
+        (least..=most).contains(&number).then_some(number)
+    };
+    let month = |at: usize| {
+        let word = words.get(at)?;
+        MONTHS.iter().position(|all| all.contains(word))
+    };
+    let place = |month: u32, day: u32| Place {
+        kind: KINDS.len() + month as usize - 1,
+        number: day.to_string(),
+    };
+    let year = |at: usize| number(at, 1900, 2099).is_some();
+    if let (Some(month), Some(day)) = (month(0), number(1, 1, 31)) {
+        return vec![(place(month as u32 + 1, day), 2)];
+    }
+    if let Some(day) = number(0, 1, 31) {
+        let between = |w: &&&str| matches!(**w, "st" | "nd" | "rd" | "th" | "of" | "de");
+        let far = 1 + words[1..].iter().take(2).take_while(between).count();
+        if let Some(month) = month(far) {
+            return vec![(place(month as u32 + 1, day), far + 1)];
+        }
+        if let (Some(other), true) = (number(1, 1, 31), year(2)) {
+            let both = [(day, other), (other, day)];
+            let real = both.into_iter().filter(|(month, _)| *month <= 12);
+            return real.map(|(month, day)| (place(month, day), 3)).collect();
+        }
+    }
+    if let (true, Some(month), Some(day)) = (year(0), number(1, 1, 12), number(2, 1, 31)) {
+        return vec![(place(month, day), 3)];
+    }
+    // "20261005".
+    let whole = words[0];
+    if whole.len() == 8 && whole.bytes().all(|b| b.is_ascii_digit()) {
+        let parts = [&whole[..4], &whole[4..6], &whole[6..]];
+        if parts[1] != "00" && parts[2] != "00" {
+            return days(&parts).into_iter().map(|(day, _)| (day, 1)).collect();
+        }
+    }
+    vec![]
+}
+
 fn number(word: &str) -> Option<String> {
     if word.bytes().all(|b| b.is_ascii_digit()) {
         return Some(word.to_string());
@@ -174,10 +251,14 @@ pub fn is_named(name: &[String], wanted: &[String]) -> bool {
         return false;
     }
     let (places, _) = split(name);
+    // "20261005" has its year in it.
+    let is_in = |word: &str, name: &String| {
+        name == word || name.len() == 8 && word.len() == 4 && name.starts_with(word)
+    };
     asked.iter().all(|place| places.contains(place))
         && rest
             .iter()
-            .all(|w| *w == "the" || name.iter().any(|n| n == w))
+            .all(|w| *w == "the" || name.iter().any(|n| is_in(w, n)))
 }
 
 pub fn has_one(wanted: &[String]) -> bool {
@@ -190,7 +271,9 @@ pub fn other_words(names: &[Vec<String>], wanted: &[String]) -> Vec<String> {
     let asked = split(wanted).0;
     let mut out: Vec<String> = vec![];
     for name in names {
-        for place in split(name).0.iter().filter(|p| asked.contains(p)) {
+        let places = split(name).0;
+        let numbered = places.iter().filter(|p| p.kind < KINDS.len());
+        for place in numbered.filter(|p| asked.contains(p)) {
             let same = name
                 .iter()
                 .filter(|w| KINDS[place.kind].contains(&w.as_str()));
