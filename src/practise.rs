@@ -133,7 +133,9 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         questions.entry(q.page).or_default().push(q);
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
-    pages.retain(|p| questions.contains_key(&p.page) || letters(&p.text) >= ALMOST_EMPTY);
+    pages.retain(|p| {
+        questions.contains_key(&p.page) || letters(&p.text, char::is_alphanumeric) >= ALMOST_EMPTY
+    });
     // "Lecture 5.md" and "Lecture 5.pdf" are one notebook, with a first page each.
     let mut on_page: HashMap<i64, Vec<String>> = HashMap::new();
     for p in &pages {
@@ -422,9 +424,22 @@ fn is_index(text: &str) -> bool {
         || (dotted >= 4 && dotted * 2 > lines.len())
 }
 
-/// How many letters and digits a text has.
-fn letters(text: &str) -> usize {
-    text.chars().filter(|c| c.is_alphanumeric()).count()
+/// How many letters a text has. One sign of Chinese, Japanese or Korean says as much as a few:
+/// "细胞" and "세포" are whole words.
+pub fn letters(text: &str, is_letter: fn(char) -> bool) -> usize {
+    let signs = [
+        '\u{3041}'..='\u{30ff}',
+        '\u{3400}'..='\u{9fff}',
+        '\u{ac00}'..='\u{d7a3}',
+    ];
+    let weight = |c| {
+        if signs.iter().any(|s| s.contains(&c)) {
+            2
+        } else {
+            1
+        }
+    };
+    text.chars().filter(|c| is_letter(*c)).map(weight).sum()
 }
 
 /// How soon a page should be practised, when it last was, and the page.
@@ -561,11 +576,9 @@ fn heading(text: &str) -> String {
     let text = shown::named_signs(&text);
     let says = |raw: &str| {
         let line = shown_line(&raw.replace("&=", "="));
-        // "细胞" and "세포" are whole words, and a title can be "pH".
-        let letter = |c: char| 1 + usize::from(!c.is_ascii() && plain(&c.to_string()).len() > 2);
-        let letters = line.chars().filter(|c| c.is_alphabetic());
+        // A title can be "pH".
         let least = if raw.starts_with('#') { 2 } else { 3 };
-        let long = letters.map(letter).sum::<usize>() >= least;
+        let long = letters(&line, char::is_alphabetic) >= least;
         let is_mark = raw.starts_with("```")
             || ["\\begin{", "\\end{"]
                 .iter()
@@ -1521,6 +1534,14 @@ mod tests {
         assert_eq!(next[..2], ["Bio 9", "Law 1"]);
         assert!(!next.contains(&"Bio 1".to_string()));
         Ok(())
+    }
+
+    #[test]
+    fn a_sign_of_chinese_says_more_than_a_letter() {
+        let count = |text| letters(text, char::is_alphanumeric);
+        assert!(count("细胞\n细胞是所有生命的基本单位。") >= ALMOST_EMPTY);
+        assert!(count("Lecture 5, 12 March") < ALMOST_EMPTY);
+        assert_eq!(count("αβγ 12"), 5);
     }
 
     #[test]
