@@ -3,6 +3,8 @@
 
 use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Transform};
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::fractions::{self, Bar, Sign};
 use super::limits;
 
@@ -214,6 +216,33 @@ impl Text {
         }
     }
 
+    /// The last sign and this one as one letter, when the last one is an accent or a stroke that
+    /// is printed on top of it. LaTeX does that with "x̄", "p̂" and "≠".
+    fn on_last(&self, letters: &str, x: f64, wide: f64, way: Way) -> Option<String> {
+        let last = self.signs.last()?;
+        if way.0 < 0.99 || last.at.end != self.out.trim_end().len() || last.y != self.last?.0.1 {
+            return None;
+        }
+        let mark = match self.out.get(last.at.clone())? {
+            "¯" | "\u{304}" => '\u{304}',
+            "ˆ" | "\u{302}" => '\u{302}',
+            "˜" | "\u{303}" => '\u{303}',
+            "˙" | "\u{307}" => '\u{307}',
+            "¨" | "\u{308}" => '\u{308}',
+            "\u{20d7}" => '\u{20d7}',
+            "\u{338}" => '\u{338}',
+            _ => return None,
+        };
+        let mut signs = letters.chars();
+        let (sign, None) = (signs.next()?, signs.next()) else {
+            return None;
+        };
+        let middle = (last.from + last.to) / 2.;
+        let on = (x - wide * 0.3..x + wide * 1.3).contains(&middle);
+        let fits = sign.is_alphabetic() != (mark == '\u{338}');
+        (on && fits && !sign.is_whitespace()).then(|| [sign, mark].into_iter().nfc().collect())
+    }
+
     /// Where a sign is, if it still belongs to the line. `gap` is how far it is from the last one.
     fn next_place(&self, gap: f64, down: f64, size: f64, way: Way) -> Option<Place> {
         let (line, large) = self.line;
@@ -353,10 +382,16 @@ impl OutputDev for Text {
                 self.line = (here, size);
             }
         }
-        let start = self.out.len();
-        self.out += letters;
-        self.moved = false;
         let wide = width * size;
+        let mut start = self.out.len();
+        if let Some(letters) = self.on_last(letters, here.0, wide, way) {
+            start = self.signs.pop().map_or(start, |s| s.at.start);
+            self.out.truncate(start);
+            self.out += &letters;
+        } else {
+            self.out += letters;
+        }
+        self.moved = false;
         if way.0 > 0.99 && !letters.trim().is_empty() {
             self.signs
                 .push(Sign::new(start..self.out.len(), here, wide, size));
@@ -516,6 +551,34 @@ mod tests {
             text.output_character(&at, 0.5, 0.0, size, sign).unwrap();
         }
         assert_eq!(text.finish().trim(), "= ∑_k a");
+    }
+
+    #[test]
+    fn an_accent_is_on_its_letter() {
+        let print = |signs: &[(f64, f64, &str)]| {
+            let mut text = Text::new();
+            for (x, wide, sign) in signs {
+                text.begin_word().unwrap();
+                let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, *x, 100.0);
+                text.output_character(&at, *wide, 0.0, 10.0, sign).unwrap();
+            }
+            text.finish().trim().to_string()
+        };
+        // LaTeX prints the accent first, and goes back for the letter.
+        let accent = |mark, letter| print(&[(0.0, 0.5, mark), (0.2, 0.5, letter), (5.4, 0.5, "=")]);
+        assert_eq!(accent("ˆ", "p"), "p\u{302}=");
+        assert_eq!(accent("¯", "x"), "x\u{304}=");
+        assert_eq!(accent("¨", "o"), "ö=");
+        assert_eq!(
+            print(&[(0.0, 0.5, "w"), (8.0, 0.0, "\u{338}"), (8.0, 0.7, "=")]),
+            "w ≠"
+        );
+        assert_eq!(print(&[(0.0, 0.7, "\u{338}"), (0.0, 0.7, "∈")]), "∉");
+        // A power that is typed as such.
+        assert_eq!(
+            print(&[(0.0, 0.5, "2"), (5.0, 0.5, "ˆ"), (10.0, 0.5, "n")]),
+            "2ˆn"
+        );
     }
 
     #[test]
