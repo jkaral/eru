@@ -100,7 +100,13 @@ pub fn search(
         here(db.search(&db.with_close_words(query)?, notebook, many as i64)?),
     ];
     if notebook.is_none() {
-        found.push(here(db.named(query)?));
+        // "Chapter 6 thermo" is one notebook, whatever the others have on their pages.
+        let first = if Db::asks_for_place(query) {
+            0
+        } else {
+            found.len()
+        };
+        found.insert(first, here(db.named(query)?));
     }
     // Last, so that a page with the word itself comes before one with only the sign.
     found.push(here(db.with_signs(query, notebook, many)?));

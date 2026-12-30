@@ -168,6 +168,11 @@ impl Db {
                 }
             }
         }
+        // "Lec 5" for "Lecture 5" in the name of a notebook.
+        for word in self.words_for_places(query)?.iter().take(MOST) {
+            out.push(' ');
+            out += word;
+        }
         let mut missing: Vec<Missing> = vec![];
         // A digit stays a digit: only a hyphen or an apostrophe may be put back, and only for
         // three signs or more. "h2" is left alone, and "covid19" is not "covid-20".
