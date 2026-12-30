@@ -109,7 +109,7 @@ impl Db {
         )?;
         // This one takes the place of those from before the page changed.
         tx.execute(
-            "DELETE FROM corrections WHERE now_on = ?1",
+            "DELETE FROM corrections WHERE now_on = ?1 AND hash != ?1",
             params![picture],
         )?;
         tx.execute(
@@ -275,6 +275,23 @@ mod tests {
         db.conn.execute("DELETE FROM pages", [])?;
         db.forget_old_corrections()?;
         assert!(db.settled("c")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_page_that_is_as_before_can_be_corrected_again() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        store(&db, "a", "hepas")?;
+        fix(&db, "Heaps")?;
+        // They write something on it, and take it off again.
+        store(&db, "b", "hepas trees")?;
+        store(&db, "a", "Heaps")?;
+        fix(&db, "Binary heaps")?;
+        let now = db.reading("bio-1.png")?.unwrap();
+        assert!(now.corrected && now.earlier.is_none());
+        assert_eq!(db.settled("a")?.as_deref(), Some("Binary heaps"));
+        let before = db.undo_correction("bio-1.png", &|_| false)?;
+        assert_eq!(before.as_deref(), Some("hepas"));
         Ok(())
     }
 }
