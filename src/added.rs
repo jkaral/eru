@@ -128,3 +128,82 @@ impl Db {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prep::{self, Rgb};
+
+    /// White paper with dark lines on the given rows.
+    fn page(lines: &[usize]) -> Vec<u8> {
+        let (width, height) = (60, 200);
+        let mut data = vec![255u8; width * height * 3];
+        for &y in lines {
+            data[(y * width + 5) * 3..(y * width + 50) * 3].fill(0);
+        }
+        prep::encode(&Rgb {
+            width,
+            height,
+            data,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn remembers_the_text_and_reader() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        assert!(db.last_read("never")?.is_none());
+        db.remember_read("blank", "hand", "nothing here", &page(&[]))?;
+        assert!(db.last_read("blank")?.is_none());
+        db.remember_read("page", "hand", "two lines", &page(&[20, 40]))?;
+        let read = db.last_read("page")?.unwrap();
+        assert_eq!(read.reader, "hand");
+        assert_eq!(read.text, "two lines");
+        Ok(())
+    }
+
+    #[test]
+    fn added_is_the_new_lines_below() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let before = page(&[20, 40]);
+        db.remember_read("page", "hand", "two lines", &before)?;
+        let read = db.last_read("page")?.unwrap();
+        assert_eq!(read.added(&page(&[20, 40, 90])), Some(page(&[90])));
+        // An old line changed as well.
+        assert_eq!(read.added(&page(&[20, 30, 40, 90])), None);
+        // Nothing new below.
+        assert_eq!(read.added(&before), None);
+        Ok(())
+    }
+
+    #[test]
+    fn goes_with_the_same_reader_or_an_ai_app() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let png = page(&[20, 40]);
+        db.remember_read("page", "hand", "two lines", &png)?;
+        let read = db.last_read("page")?.unwrap();
+        assert!(read.goes_with("hand"));
+        assert!(!read.goes_with("other"));
+        db.remember_read("ai", &format!("{BY_AI}app"), "from an app", &png)?;
+        let read = db.last_read("ai")?.unwrap();
+        assert!(read.goes_with("hand"));
+        assert!(read.goes_with(&format!("{BY_AI}app")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_picture_keeps_the_reading_until_no_page_shows_it() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        db.remember_read("old", "hand", "two lines", &page(&[20, 40]))?;
+        db.read_page_changed("image:old", "image:new")?;
+        for hash in ["old", "new"] {
+            let read = db.last_read(hash)?.unwrap();
+            assert_eq!(read.reader, "hand");
+            assert_eq!(read.text, "two lines");
+        }
+        db.forget_old_last_reads()?;
+        assert!(db.last_read("old")?.is_none());
+        assert!(db.last_read("new")?.is_none());
+        Ok(())
+    }
+}
