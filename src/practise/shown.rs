@@ -528,6 +528,8 @@ fn below<'a>(before: &str, from: &'a str, stands_on: bool) -> Option<(&'a str, &
         || before.ends_with(['∫', '∑', '∏', '∮'])
         || one
         || number
+        // "CnH_(2n+2)"
+        || from.starts_with('(') && word.ends_with(char::is_alphabetic)
         || names.contains(&word);
     let (low, after) = in_brackets(from).unwrap_or_else(|| {
         // "−1" of "k_−1".
@@ -780,6 +782,7 @@ mod tests {
                 "e^iθ = 1, f^(n)(x), R^(n×m)",
                 "e<sup>iθ</sup> = 1, f<sup>(n)</sup>(x), R<sup>n×m</sup>",
             ),
+            ("CnH_(2n+2)", "CnH<sub>2n+2</sub>"),
             ("k_−1, P_(A|B)", "k<sub>−1</sub>, P<sub>A|B</sub>"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),

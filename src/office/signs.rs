@@ -91,7 +91,11 @@ pub fn is_index(letters: &str) -> bool {
     let short = letters.chars().count() <= 12 && !letters.contains(char::is_whitespace);
     let number = letters.trim_start_matches(['+', '-', '−', '–']);
     let signed = number.len() < letters.len() && number.starts_with(char::is_alphanumeric);
-    short && !letters.starts_with('(') && (has_steps(letters) || signed)
+    // "H2(g)" is a gas.
+    let state = ["(g)", "(l)", "(s)", "(aq)"]
+        .iter()
+        .any(|s| letters.ends_with(s));
+    short && !state && !letters.starts_with('(') && (has_steps(letters) || signed)
 }
 
 /// Does this mean something else when it stands above the line? "1st" and "2e" read well without a

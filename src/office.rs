@@ -1309,6 +1309,8 @@ pub mod tests {
             run(lowered, "n") + &run(lowered, "−1"),
             run("", ", k"),
             run(lowered, "−1"),
+            run("", ", H"),
+            run(lowered, "2(g)"),
             r#"<w:r><w:endnoteReference w:id="2"/></w:r></w:p>"#.into(),
         ];
         let notes = |list: &str, text: &str| {
@@ -1328,7 +1330,7 @@ pub mod tests {
         assert_eq!(
             pages,
             [
-                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0), 2^(n+1), 2^(2n), A^T, e^iθ, f^(n), F_(n−1), k_−1[2]\n\n\
+                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0), 2^(n+1), 2^(2n), A^T, e^iθ, f^(n), F_(n−1), k_−1, H2(g)[2]\n\n\
               Footnotes:\n[1] At 298 K\n[2] Atkins, p. 12"
             ]
         );
