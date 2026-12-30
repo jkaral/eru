@@ -79,19 +79,24 @@ async function removing(browser) {
   let asked = 0;
   await page.route('**/api/state', async (route) => {
     const response = await route.fetch(), json = await response.json();
+    // A busy computer: the first click comes before the first answer, and there is always another question on its way.
+    await new Promise((r) => setTimeout(r, 1000));
     json.index = { ...json.index, running: true, message: `Reading page ${++asked}` };
     await route.fulfill({ response, json });
   });
   await page.goto(home);
   await page.locator('nav [data-view=setup]').click();
+  await page.evaluate(() => { setInterval(() => document.querySelector('nav [data-view=setup]').click(), 400); });
   const button = page.locator('#setup [data-folder]');
   // Straight on the button: on a slow computer it is replaced faster than a click can wait for it to stand still.
   await button.dispatchEvent('click');
   const before = asked;
-  await page.waitForFunction((n) => +document.querySelector('#setup').innerText.match(/Reading page (\d+)/)?.[1] > n + 1, before);
+  await page.waitForFunction((n) => +document.querySelector('#setup').innerText.match(/Reading page (\d+)/)?.[1] > n + 1, before, { timeout: 15000 }).catch(() => problem('removing: nothing new is shown while eru is slow to answer'));
   if (await button.innerText() !== 'Forget these notes?') problem(`removing: the button went back to “${await button.innerText()}”`);
   await button.dispatchEvent('click');
   await button.waitFor({ state: 'detached', timeout: 5000 }).catch(() => problem("removing: the folder can't be removed while eru reads"));
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.close();
 }
 
 // A course from last year isn't the one to start with, and the bell says the same as the dashboard.
