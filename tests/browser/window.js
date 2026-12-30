@@ -375,6 +375,11 @@ async function exam(browser) {
   await next.click();
   await next.click();
   await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: SOON }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  await page.locator('#report').click();
+  await page.locator('#paper[open]').waitFor();
+  const report = await page.locator('#text').inputValue();
+  if (!/## Exams\n\n- BIO 110: \w+ \d+, in 6 days/.test(report) || !/## Planned before the exams\n\n- \w+ \d+: BIO 110\/Cells/.test(report)) problem(`exam: the study report says “${report}”`);
+  await page.keyboard.press('Escape');
   await page.locator('[data-test="BIO 110"]').click();
   await page.locator('#look').click();
   await page.locator('[data-answer=partly]').click();
