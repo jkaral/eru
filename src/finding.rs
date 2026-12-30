@@ -337,6 +337,17 @@ impl Piece {
             if let Some(amount) = amount_of(token) {
                 add(Piece::Formula(amount));
             }
+            // "37C": no keyboard has the "°" where people look for it. "14C" is an isotope.
+            if let Some(number) = token.strip_suffix(['c', 'f'])
+                && !number.is_empty()
+                && number.chars().all(is_digit_or_point)
+                && isotope_of(token).is_none()
+            {
+                add(Piece::Formula(format!(
+                    "{number}°{}",
+                    &token[number.len()..]
+                )));
+            }
             if token.chars().all(is_digit_or_point)
                 && let Some(unit) = tokens.get(i + 1).copied().filter(|u| is_unit(u))
             {
@@ -992,10 +1003,10 @@ fn in_number(before: &str) -> bool {
 /// A number and one of the units people write right after it. A lone "a" is a word, not amperes.
 fn is_unit(word: &str) -> bool {
     const UNITS: &[&str] = &[
-        "km", "m", "cm", "mm", "nm", "kg", "g", "mg", "l", "ml", "s", "ms", "min", "h", "hz",
-        "khz", "mhz", "j", "kj", "n", "pa", "kpa", "v", "mv", "ma", "w", "kw", "k", "mol", "ev",
-        "μm", "µm", "um", "pm", "dm", "ft", "μg", "µg", "ug", "ng", "lb", "lbs", "dl", "μl", "µl",
-        "ul", "μs", "µs", "ns", "ghz", "cal", "kcal", "mj", "kn", "mpa", "gpa", "atm", "bar",
+        "°c", "°f", "km", "m", "cm", "mm", "nm", "kg", "g", "mg", "l", "ml", "s", "ms", "min", "h",
+        "hz", "khz", "mhz", "j", "kj", "n", "pa", "kpa", "v", "mv", "ma", "w", "kw", "k", "mol",
+        "ev", "μm", "µm", "um", "pm", "dm", "ft", "μg", "µg", "ug", "ng", "lb", "lbs", "dl", "μl",
+        "µl", "ul", "μs", "µs", "ns", "ghz", "cal", "kcal", "mj", "kn", "mpa", "gpa", "atm", "bar",
         "mbar", "torr", "mmhg", "kv", "mw", "gw", "kwh", "mmol", "nmol", "kmol", "kev", "mev",
         "gev", "kb", "mb", "gb", "tb", "ppm", "rpm", "db",
     ];
@@ -1168,6 +1179,17 @@ mod tests {
         ] {
             assert_eq!(first(&db, query), notebook, "{query}");
         }
+    }
+
+    #[test]
+    fn finds_a_temperature_typed_without_the_degree_sign() {
+        check(&[
+            ("37C", "at 37 °C it", true),
+            ("37 C", "at 37°C it", true),
+            ("98.6F", "at 98.6 °F it", true),
+            ("37C", "at 137 °C it", false),
+            ("7C", "at 7 °F it", false),
+        ]);
     }
 
     /// Notebooks called "page", with one of these texts each, that a search finds.
