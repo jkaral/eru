@@ -77,6 +77,35 @@ pub fn in_pdf(c: char, starts_line: bool) -> Option<char> {
     sign(c, "Wingdings").or_else(|| sign(c, "Symbol"))
 }
 
+/// The same on a page with formulas from Word's old editor. All of its codes are from one font.
+pub fn in_formula(c: char) -> Option<char> {
+    sign(c, "Symbol")
+}
+
+/// A piece of a bracket that is as high as several lines. Such a bracket is printed as a top, a
+/// bottom and what goes between. The top stands for all of it, and the others for nothing.
+pub fn piece(c: char) -> Option<&'static str> {
+    // Where the font for symbols has them, and where Adobe and Unicode do.
+    let at = match c as u32 {
+        n @ 0xf0e6..=0xf0ef => n - 0xf0e6,
+        n @ 0xf0f3..=0xf0fe => n - 0xf0f3 + 13,
+        n @ 0xf8eb..=0xf8f4 => n - 0xf8eb,
+        n @ 0xf8f5..=0xf8fe => n - 0xf8f5 + 15,
+        n @ 0x239b..=0x239d => n - 0x239b,
+        n @ 0x239e..=0x23a0 => n - 0x239e + 16,
+        n @ 0x23a1..=0x23a3 => n - 0x23a1 + 3,
+        n @ 0x23a4..=0x23a6 => n - 0x23a4 + 19,
+        n @ 0x23a7..=0x23aa => n - 0x23a7 + 6,
+        n @ 0x23ab..=0x23ad => n - 0x23ab + 22,
+        _ => return None,
+    };
+    let pieces = [
+        "(", "", "", "[", "", "", "{", "", "", "", "", "", "", "∫", "", "", ")", "", "", "]", "",
+        "", "}", "", "",
+    ];
+    pieces.get(at as usize).copied()
+}
+
 /// Where Office puts the letters of such a font.
 pub fn is_private(c: char) -> bool {
     ('\u{f000}'..='\u{f0ff}').contains(&c)
