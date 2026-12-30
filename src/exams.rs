@@ -8,7 +8,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
 
 use crate::config::{Plan, Style};
-use crate::lessons::in_order;
+use crate::lessons::{in_order, without_id};
 use crate::review::{Item, SHAKY, fitted_wait};
 
 /// More notebooks than this in a day is a plan nobody keeps.
@@ -207,18 +207,20 @@ pub fn calendar(s: &Schedule, now: DateTime<Utc>) -> String {
         event(
             format!("exam-{id}"),
             e.date,
-            format!("Exam: {}", e.area),
+            format!("Exam: {}", without_id(&e.area)),
             String::new(),
         );
     }
     for d in &s.days {
-        let short = |n: &String| n.rsplit('/').next().unwrap_or(n).to_string();
+        let short = |n: &String| without_id(n.rsplit('/').next().unwrap_or(n)).to_string();
+        let whole = |n: &String| n.split('/').map(without_id).collect::<Vec<_>>().join("/");
         let names: Vec<String> = d.notebooks.iter().map(short).collect();
+        let places: Vec<String> = d.notebooks.iter().map(whole).collect();
         event(
             format!("review-{}", d.date.format("%Y%m%d")),
             d.date,
             format!("Go over {}", names.join(", ")),
-            d.notebooks.join("\n"),
+            places.join("\n"),
         );
     }
     line(&mut out, "END:VCALENDAR");
@@ -368,5 +370,15 @@ mod tests {
         assert!(whole.contains("SUMMARY:Go over Cells\\, tissues\\; ü"));
         assert!(whole.contains("SUMMARY:Exam: Bio\r\n"));
         assert!(whole.contains("DTSTART;VALUE=DATE:20270403\r\nDTEND;VALUE=DATE:20270404"));
+    }
+
+    #[test]
+    fn the_numbers_of_notion_stay_out_of_the_calendar() {
+        let id = "0123456789abcdef".repeat(2);
+        let mut items = notebooks("Bio", 1, 9);
+        items[0].notebook = format!("Bio {id}/Cells {id}/Energy {id}");
+        let ics = calendar(&make(&[("Bio", 2)], &items), Utc::now());
+        let whole = ics.replace("\r\n ", "");
+        assert!(whole.contains("SUMMARY:Go over Energy\r\nDESCRIPTION:Bio/Cells/Energy\r\n"));
     }
 }
