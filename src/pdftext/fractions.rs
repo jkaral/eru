@@ -2,6 +2,8 @@
 //! drawing. Read one after the other they say nothing: "f(x) = x + 1" and then "2". This finds the
 //! bars, and writes "(x + 1)/2".
 
+use super::limits;
+
 /// A bar on the page: from where to where, and how high.
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
@@ -21,7 +23,7 @@ pub struct Sign {
     pub y: f64,
     pub size: f64,
     /// What a fraction reads.
-    text: Option<String>,
+    pub(super) text: Option<String>,
 }
 
 impl Sign {
@@ -38,7 +40,7 @@ impl Sign {
 }
 
 /// How far below the bar of a fraction the rest of its line stands, next to the size of its letters.
-const AXIS: f64 = 0.25;
+pub const AXIS: f64 = 0.25;
 /// Nobody writes more of them on one page. The bars of a drawing can be thousands.
 const MOST_BARS: usize = 400;
 
@@ -52,9 +54,10 @@ pub struct Fraction {
 
 /// Every place in the text that is a fraction, and what it reads.
 pub fn find(text: &str, mut signs: Vec<Sign>, mut bars: Vec<Bar>) -> Vec<Fraction> {
-    if bars.is_empty() || bars.len() > MOST_BARS {
-        return vec![];
+    if bars.len() > MOST_BARS {
+        bars.clear();
     }
+    limits::find(text, &mut signs, &bars);
     // What stands inside another one has a shorter bar.
     bars.sort_by(|a, b| (a.to - a.from).total_cmp(&(b.to - b.from)));
     let is_root = |bar: &Bar| root_of(text, &signs, bar).is_some();
@@ -203,30 +206,32 @@ fn closest(mut side: Vec<&Sign>, bar: f64) -> Option<Vec<&Sign>> {
     let mut rows = side.clone();
     rows.sort_by(|a, b| away(a).total_cmp(&away(b)));
     let first = rows.first().filter(|s| away(s) < s.size * 1.6)?;
+    // Large signs, such as brackets around several lines, belong to something else.
+    let large = first.size * 1.9;
     let far = rows.iter().fold(away(first), |far, s| {
-        if away(s) - far < s.size * 0.6 {
+        if s.size < large && away(s) - far < s.size * 0.6 {
             away(s)
         } else {
             far
         }
     });
-    side.retain(|s| away(s) <= far);
+    side.retain(|s| s.size < large && away(s) <= far);
     Some(side)
 }
 
 /// What stands above the bar, or below it.
-struct Side {
-    at: std::ops::Range<usize>,
-    text: String,
-    from: f64,
-    to: f64,
-    y: f64,
-    size: f64,
+pub struct Side {
+    pub at: std::ops::Range<usize>,
+    pub text: String,
+    pub from: f64,
+    pub to: f64,
+    pub y: f64,
+    pub size: f64,
 }
 
 impl Side {
     /// `None` if it isn't one piece of the text.
-    fn of(text: &str, all: &[Sign], signs: &[&Sign]) -> Option<Self> {
+    pub fn of(text: &str, all: &[Sign], signs: &[&Sign]) -> Option<Self> {
         let (first, last) = (signs.first()?, signs.last()?);
         let at = first.at.start..last.at.end;
         let count = all.iter().filter(|s| at.contains(&s.at.start)).count();
