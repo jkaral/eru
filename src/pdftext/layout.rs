@@ -83,6 +83,7 @@ impl Text {
     pub fn finish(mut self) -> String {
         self.end_power();
         self.close_up();
+        self.indent();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
         let mut lines = vec![];
@@ -133,7 +134,11 @@ impl Text {
         for at in empty.iter().rev() {
             self.out.remove(*at);
         }
-        let moved = |at: usize| at - empty.partition_point(|e| *e < at);
+        self.shift(|at| at - empty.partition_point(|e| *e < at));
+    }
+
+    /// Letters were put in or taken out: everything that points at the text moves along.
+    fn shift(&mut self, moved: impl Fn(usize) -> usize) {
         for sign in &mut self.signs {
             sign.at = moved(sign.at.start)..moved(sign.at.end);
         }
@@ -143,6 +148,57 @@ impl Text {
         for gap in &mut self.gaps {
             gap.0 = moved(gap.0);
         }
+    }
+
+    /// Programs begin their lines further in where one part is inside another, and Python means
+    /// something else without that. Their letters are all of one width, as on a typewriter.
+    fn indent(&mut self) {
+        // Where the letters of each line begin, if they are of one width.
+        let mut lines: Vec<Option<Typed>> = vec![];
+        let (mut start, mut signs) = (0, self.signs.as_slice());
+        for line in self.out.split_inclusive('\n') {
+            start += line.len();
+            let (here, rest) = signs.split_at(signs.partition_point(|s| s.at.start < start));
+            signs = rest;
+            if !here.is_empty() {
+                lines.push(Typed::of(&self.out, here));
+            }
+        }
+        let mut wide: Vec<(usize, usize)> = vec![];
+        let beside = |a: &Option<Typed>, b: &Option<Typed>| match (a, b) {
+            (Some(a), Some(b)) => (a.width - b.width).abs() < a.width * 0.02,
+            _ => false,
+        };
+        for block in lines.chunk_by(beside) {
+            let block: Vec<&Typed> = block.iter().flatten().filter(|l| !l.is_number).collect();
+            if block.iter().filter(|l| l.is_sure).count() < 2 {
+                continue;
+            }
+            let left = block.iter().map(|l| l.x).fold(f64::INFINITY, f64::min);
+            for line in block {
+                let room = ((line.x - left) / line.width).round() as usize;
+                // Some programs print the spaces as well.
+                let before = &self.out[..line.at];
+                let there = before.len() - before.trim_end_matches(' ').len();
+                if (there + 1..=60).contains(&room) {
+                    wide.push((line.at, room - there));
+                }
+            }
+        }
+        for (at, room) in wide.iter().rev() {
+            self.out.insert_str(*at, &" ".repeat(*room));
+        }
+        let rooms: Vec<usize> = wide
+            .iter()
+            .scan(0, |sum, w| {
+                *sum += w.1;
+                Some(*sum)
+            })
+            .collect();
+        self.shift(|at| {
+            let before = wide.partition_point(|w| w.0 <= at);
+            at + before.checked_sub(1).map_or(0, |i| rooms[i])
+        });
     }
 
     /// Put each fraction in one piece, on the line it belongs to.
@@ -408,6 +464,41 @@ impl Text {
         } else {
             None
         }
+    }
+}
+
+/// A line with letters of one width.
+struct Typed {
+    /// Its first letter, in the text and on the page.
+    at: usize,
+    x: f64,
+    width: f64,
+    /// Are there words in it, with narrow and wide letters? In most fonts all digits have one width
+    /// too, and an address of a website has no words.
+    is_sure: bool,
+    is_number: bool,
+}
+
+impl Typed {
+    fn of(text: &str, line: &[Sign]) -> Option<Self> {
+        let read = |s: &Sign| text.get(s.at.clone()).unwrap_or("");
+        let last = line.last()?;
+        let width = last.to - last.from;
+        let same = |s: &Sign| ((s.to - s.from) - width).abs() < width * 0.02 && s.size == last.size;
+        // The number of the line can have another font.
+        let begin = line.iter().rposition(|s| !same(s)).map_or(0, |i| i + 1);
+        let digit = |s: &Sign| read(s).chars().all(|c| c.is_ascii_digit());
+        let first = line.get(begin)?;
+        let has = |signs: &str| line[begin..].iter().any(|s| signs.contains(read(s)));
+        line[..begin].iter().all(digit).then(|| Self {
+            at: first.at.start,
+            x: first.from,
+            width,
+            is_number: line.iter().all(digit),
+            is_sure: text[first.at.start..last.at.end].contains(' ')
+                && has("fijlrt.,;:()[]'")
+                && has("mwMW_=+<>#"),
+        })
     }
 }
 
@@ -868,6 +959,33 @@ mod tests {
             print(&[(0.0, "a"), (0.3, "a"), (5.0, "l"), (5.3, "l"), (10.0, "l")]),
             "all"
         );
+    }
+
+    #[test]
+    fn a_program_keeps_what_is_further_in() {
+        let print = |width: fn(char) -> f64| {
+            let mut text = Text::new();
+            for (x, y, line) in [
+                (50.0, 100.0, "def f(m):"),
+                (70.0, 88.0, "if m > 1:"),
+                (90.0, 76.0, "m = 2"),
+                (50.0, 64.0, "f(3)"),
+            ] {
+                text.begin_word().unwrap();
+                let mut x = x;
+                for c in line.chars() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+                    text.output_character(&at, width(c), 0.0, 10.0, &c.to_string())
+                        .unwrap();
+                    x += width(c) * 10.0;
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let program = print(|_| 0.5);
+        assert_eq!(program, "def f(m):\n    if m > 1:\n        m = 2\nf(3)");
+        let text = print(|c| if c == 'm' { 0.8 } else { 0.4 });
+        assert_eq!(text, "def f(m):\nif m > 1:\nm = 2\nf(3)");
     }
 
     #[test]
