@@ -125,7 +125,7 @@
   /* Other views */
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); align-items: start; }
   .panel > p.muted { margin-top: 5px; }
-  .item { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); } .item:first-child { border: 0; } .item > div:first-child { flex: 1; }
+  .item { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); } .item:first-child { border: 0; } .item > div:first-child { flex: 1; } .item > div, .hit > div { min-width: 0; overflow-wrap: anywhere; }
   .hit { margin-bottom: var(--gap); display: flex; gap: 20px; align-items: flex-start; } .hit > div { flex: 1; } .hit p { overflow-wrap: anywhere; margin-top: 7px; color: var(--text); }
   .hit .thumb { width: 92px; height: 116px; flex: none; overflow: hidden; background: var(--soft); } .hit .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
   mark { background: #b9c5ff; color: inherit; padding: 0 2px; }
@@ -329,7 +329,7 @@ const tidy = (text) => text.replace(/<\/t[dh]>\s*<t[dh][^<>]*>/g, ' · ').replac
   .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
   .replace(/!(?=\[[^\[])/g, '').replace(/==(?=[^\s=])([^=\n]*[^\s=])==/g, '$1').replace(/`([^`\n]+)`/g, '$1').replace(/\[\^[\w-]+\](?!:)/g, '')
   .replace(/^[ \t]*(?:[-*+][ \t]+)?\[(?:\*\*)?([ xX])(?:\*\*)?\][ \t]+/gm, (_, box) => box === ' ' ? '☐ ' : '☑ ').replace(/^[ \t]*[-*+][ \t]+/gm, '• ')
-  .replace(/^[ \t]*\|?[ \t]*:?-{3,}[-:| \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*\|[ \t].*|^.*[ \t]\|[ \t]*$/gm, (row) => '• ' + row.replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/g, '').replace(/[ \t]+\|(?:[ \t]+\|)*[ \t]+/g, ' · '))
+  .replace(/^[ \t]*(?:```|~~~)[\w+#-]*[ \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*(?:\|?[ \t]*:?-{3,}|\|[ \t]*:?-+[ \t]*:?[ \t]*\|)[-:| \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*\|[ \t].*|^.*[ \t]\|[ \t]*$/gm, (row) => '• ' + row.replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/g, '').replace(/[ \t]+\|(?:[ \t]+\|)*[ \t]+/g, ' · '))
   .trim();
 const words = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
 // What was found comes between stars, but so does what is bold in the note.
