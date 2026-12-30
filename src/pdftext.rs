@@ -130,6 +130,19 @@ fn printed(c: char) -> bool {
         || mark(c).is_some()
         || office::is_private(c)
         || office::piece(c).is_some()
+        || own_shape(c).is_some()
+        || matches!(c, '\u{31f}' | '\u{33a}')
+}
+
+/// Digits and capitals with a shape of their own: "1984" with some digits below the line, and small
+/// capitals. Adobe has codes for them that aren't letters.
+fn own_shape(c: char) -> Option<char> {
+    let ascii = match c as u32 {
+        n @ 0xf730..=0xf739 => n - 0xf700,
+        n @ 0xf761..=0xf77a => n - 0xf700 - 0x20,
+        _ => return None,
+    };
+    char::from_u32(ascii)
 }
 
 /// Hebrew and Arabic letters the way they look at one place in a word.
@@ -225,6 +238,10 @@ fn letters(text: &str) -> String {
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
+            _ if let Some(plain) = own_shape(c) => out.push(plain),
+            // LaTeX's other shapes of π and ρ. In phonetics these signs are below a letter.
+            '\u{31f}' if !out.ends_with(char::is_alphabetic) => out.push('ϖ'),
+            '\u{33a}' if !out.ends_with(char::is_alphabetic) => out.push('ϱ'),
             _ if office::is_private(c) => {
                 // More of them together are ordinary letters of a font that doesn't say which.
                 let next = rest.peek().copied().unwrap_or('\n');
@@ -457,6 +474,13 @@ mod tests {
             ["\u{f8eb}\n\u{f8ec}\n\u{f8ed}\n1 2\n3 4\n\u{f8f6}\n\u{f8f7}\n\u{f8f8}".to_string()];
         repair(&mut latex);
         assert_eq!(latex[0], "(\n1 2\n3 4\n)\n");
+    }
+
+    #[test]
+    fn digits_and_letters_with_a_shape_of_their_own_are_plain() {
+        let mut page = ["In \u{f731}\u{f739}\u{f738}\u{f734}, N\u{f761}\u{f774}\u{f76f}, \u{31f} = \u{33a}, t\u{31f}".into()];
+        repair(&mut page);
+        assert_eq!(page[0], "In 1984, NATO, ϖ = ϱ, t\u{31f}");
     }
 
     #[test]
