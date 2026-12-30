@@ -23,7 +23,7 @@ const OWN: f64 = 1.5;
 /// Something to look for in the text of every page.
 #[derive(Debug, PartialEq)]
 enum Piece {
-    /// "h2so4", without what LaTeX puts around it.
+    /// "h2so4", without what LaTeX puts around it. "^14c" is an isotope.
     Formula(String),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
@@ -82,6 +82,11 @@ impl Piece {
             let sides = word.split_once('^');
             if sides.is_some_and(|(a, b)| !a.is_empty() && b.contains(char::is_alphanumeric)) {
                 add(Piece::Formula(word.into()));
+            }
+        }
+        for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^-".contains(c))) {
+            if let Some(isotope) = isotope_of(word) {
+                add(Piece::Formula(isotope));
             }
         }
         let short = squeezed(query);
@@ -440,10 +445,61 @@ fn find_formula_or_ion(text: &str, formula: &str) -> Option<(usize, usize)> {
         ion.ends_with(|c: char| c.is_ascii_digit()).then_some(())?;
         find_formula(text, &formula.replacen('^', "", 1))
     };
+    if let Some(isotope) = formula.strip_prefix('^') {
+        return find_isotope(text, isotope);
+    }
     find_formula(text, formula)
         .or_else(|| raised(formula))
         .or_else(typed)
         .or_else(|| find_amount(text, formula))
+}
+
+/// The signs of the elements, by how many protons they have.
+const ELEMENTS: &str = "h he li be b c n o f ne na mg al si p s cl ar k ca sc ti v cr mn fe co ni \
+    cu zn ga ge as se br kr rb sr y zr nb mo tc ru rh pd ag cd in sn sb te i xe cs ba la ce pr nd \
+    pm sm eu gd tb dy ho er tm yb lu hf ta w re os ir pt au hg tl pb bi po at rn fr ra ac th pa u \
+    np pu am cm bk cf es fm md no lr rf db sg bh hs mt ds rg cn nh fl mc lv ts og";
+
+/// "14c", "c-14" and "^14c" are all "^14c". What has far too many or too few neutrons is something
+/// else, and "3h" are hours.
+fn isotope_of(word: &str) -> Option<String> {
+    let bare = word.trim_start_matches('^');
+    let (number, element) = match bare.split_once('-') {
+        Some((element, number)) => (number, element),
+        None => bare.split_at(bare.find(|c: char| !c.is_ascii_digit())?),
+    };
+    let typed_as_amount = word == bare && !word.contains('-') && is_unit(element);
+    let protons = protons(element)?;
+    let is_number = (1..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
+    let fits = is_number && (protons..=3 * protons).contains(&number.parse().ok()?);
+    (fits && !typed_as_amount).then(|| format!("^{number}{element}"))
+}
+
+fn protons(element: &str) -> Option<usize> {
+    let at = ELEMENTS.split_whitespace().position(|e| e == element)?;
+    Some(at + 1)
+}
+
+/// ¹⁴C as "^14c", "14c" or "c-14", and with its protons as "^146c" or "6^14c".
+fn find_isotope(text: &str, isotope: &str) -> Option<(usize, usize)> {
+    let (number, element) = isotope.split_at(isotope.find(|c: char| !c.is_ascii_digit())?);
+    let protons = protons(element)?;
+    let raised = || {
+        [
+            format!("{protons}^{isotope}"),
+            format!("^{number}{protons}{element}"),
+        ]
+        .iter()
+        .find_map(|f| find_formula(text, f))
+    };
+    let typed = if is_unit(element) {
+        format!("^{isotope}")
+    } else {
+        isotope.to_string()
+    };
+    find_formula(text, &typed)
+        .or_else(raised)
+        .or_else(|| find_formula(text, &format!("{element}-{number}")))
 }
 
 /// "10km" and "10 km" are the same amount. The unit is the whole word, so "10km" is not "10 kmol".
@@ -630,6 +686,46 @@ mod tests {
         ] {
             assert_eq!(first(&db, query), notebook, "{query}");
         }
+    }
+
+    /// Notebooks called "page", with one of these texts each, that a search finds.
+    fn check(rows: &[(&str, &str, bool)]) {
+        for (query, text, found) in rows {
+            let db = notes(&[("page", text), ("another", "Nothing of the kind")]);
+            let expected = if *found { "page" } else { "" };
+            assert_eq!(first(&db, query), expected, "{query} in {text}");
+        }
+    }
+
+    #[test]
+    fn finds_an_isotope_however_it_is_written() {
+        check(&[
+            ("14C", "¹⁴C dating", true),
+            ("C-14", "¹⁴C dating", true),
+            ("¹⁴C", "C-14 dating", true),
+            ("¹⁴C", "14C dating", true),
+            ("14C", "C-14 dating", true),
+            ("C-14", "14C dating", true),
+            ("14C", "$^{14}C$ dating", true),
+            ("14C", r"${}^{14}\text{C}$ dating", true),
+            ("U-235", "²³⁵U splits", true),
+            ("235U", "²³⁵U splits", true),
+            ("14C", "14C dating", true),
+            ("C-14", "C-14 dating", true),
+            ("14C", "at 14 °C", false),
+            ("14C", "room 114C", false),
+            // With the number of protons too.
+            ("C-14", r"${}^{14}_{6}\text{C}$ dating", true),
+            ("14C", "$_6^{14}C$ dating", true),
+            // The number and the element have to be the same.
+            ("C-14", "¹³C and ¹⁴N", false),
+            ("14C", "the C-140 plane", false),
+            // Hours and kelvins aren't isotopes, unless they are typed like one.
+            ("K-40", "⁴⁰K decays", true),
+            ("K-40", "cooled to 40K", false),
+            ("3h", "seat H-3", false),
+            ("3h", "it takes 3 h", true),
+        ]);
     }
 
     #[test]
