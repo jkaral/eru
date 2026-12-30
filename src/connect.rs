@@ -349,6 +349,13 @@ pub fn disconnect(app: &str) -> Result<()> {
     Ok(())
 }
 
+/// The same from the terminal. Says what to do next.
+pub fn stop(app: &str) -> Result<String> {
+    let name = find(app)?.name;
+    disconnect(app)?;
+    Ok(format!("Removed eru from {name}. Restart it to finish."))
+}
+
 fn find(app: &str) -> Result<&'static App> {
     APPS.iter().find(|a| a.id == app).ok_or_else(|| {
         let ids: Vec<_> = APPS.iter().map(|a| a.id).collect();

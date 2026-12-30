@@ -188,8 +188,9 @@ fn main() -> Result<()> {
                 eprintln!("{}", p.message())
             })?;
             println!(
-                "{changed} pages changed, {} pages indexed in total.",
-                db.page_count()?
+                "{} changed, {} in total.",
+                counted(changed, "page"),
+                counted(db.page_count()? as usize, "page")
             );
         }
         Command::Watch => {
@@ -202,8 +203,7 @@ fn main() -> Result<()> {
         }
         Command::Connect { app } => println!("{}", connect::run(&app)?),
         Command::Disconnect { app } => {
-            connect::disconnect(&app)?;
-            println!("Removed eru from {app}. Restart the app to finish.");
+            println!("{}", connect::stop(&app)?);
         }
         Command::Setup { yes } => setup::run(yes)?,
         Command::Reader {
@@ -229,7 +229,14 @@ fn main() -> Result<()> {
                 }
                 DriveAction::Sync => {
                     let synced = drive::sync(&d, &cfg.data_dir, &|| true)?;
-                    println!("{} files changed.", synced.changed);
+                    println!("{} changed.", counted(synced.changed, "file"));
+                    if !drive::is_signed_in(&cfg.data_dir) {
+                        println!(
+                            "eru isn't signed in to Google Drive. Run `eru drive login` first."
+                        );
+                    } else if d.folders.is_empty() {
+                        println!("No Google Drive folder is chosen. Choose one in eru's Settings.");
+                    }
                     for f in d.folders.iter().filter(|f| synced.gone.contains(&f.id)) {
                         println!("eru can't find \"{}\" in Google Drive any more.", f.name);
                     }
@@ -256,6 +263,11 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// "1 page" or "12 pages".
+fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(feature = "builtin-reader")]
