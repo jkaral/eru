@@ -421,6 +421,18 @@ fn spellings(word: &str) -> Vec<String> {
             }
         }
     }
+    // "Mitotic" and "mitosis", "diagnostic" and "diagnosis". A critic is no crisis, a
+    // hypothetical case no hypothesis, and genetics has nothing to do with Genesis.
+    for (from, to) in [
+        ("tic", "sis"),
+        ("sis", "tic"),
+        ("stic", "sis"),
+        ("sis", "stic"),
+    ] {
+        let start = word.strip_suffix(from);
+        let start = start.filter(|w| w.chars().count() >= 4 && !["gene", "hypothe"].contains(w));
+        out.extend(start.map(|w| format!("{w}{to}")));
+    }
     for (one, more) in MORE {
         for (from, to) in [(one, more), (more, one)] {
             let other = word.strip_suffix(from).map(|w| format!("{w}{to}"));
@@ -673,6 +685,9 @@ mod tests {
             ("gas", "gases"),
             ("spectrum", "spectra"),
             ("torus", "tori"),
+            ("mitosis", "mitotic"),
+            ("photosynthesis", "photosynthetic"),
+            ("diagnosis", "diagnostic"),
             ("simplex", "simplices"),
             ("child", "children"),
             ("life", "lives"),
