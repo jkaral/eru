@@ -5,7 +5,7 @@ use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Tr
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::fractions::{self, Bar, Sign};
+use super::fractions::{self, Bar, Fraction, Sign};
 use super::limits;
 
 /// Where the last sign was, next to its line.
@@ -27,6 +27,12 @@ pub struct Text {
     place: Place,
     /// Where the line is, and how large its letters are.
     line: (Point, f64),
+    /// Where the last sign on that line ends.
+    base: Point,
+    /// Where the power begins that is being printed.
+    power: Option<usize>,
+    /// Those that need brackets.
+    powers: Vec<std::ops::Range<usize>>,
     /// How far each line is below the one before, and where it has an empty line above it.
     steps: Vec<(f64, Option<usize>)>,
     /// Where the last sign ended, and which way it was written. `None` before the first one.
@@ -73,6 +79,7 @@ impl Text {
 
     /// The whole page.
     pub fn finish(mut self) -> String {
+        self.end_power();
         self.close_up();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
@@ -115,6 +122,9 @@ impl Text {
         for sign in &mut self.signs {
             sign.at = moved(sign.at.start)..moved(sign.at.end);
         }
+        for power in &mut self.powers {
+            *power = moved(power.start)..moved(power.end);
+        }
         for gap in &mut self.gaps {
             gap.0 = moved(gap.0);
         }
@@ -126,12 +136,17 @@ impl Text {
             std::mem::take(&mut self.signs),
             std::mem::take(&mut self.bars),
         );
-        if bars.is_empty() && !limits::may_have(&self.out) {
+        let mut lines: Vec<(usize, f64, f64)> =
+            signs.iter().map(|s| (s.at.start, s.y, s.size)).collect();
+        let mut found = if bars.is_empty() && !limits::may_have(&self.out) {
+            vec![]
+        } else {
+            fractions::find(&self.out, signs, bars)
+        };
+        self.write_powers(&mut found, &mut lines);
+        if found.is_empty() {
             return;
         }
-        let lines: Vec<(usize, f64, f64)> =
-            signs.iter().map(|s| (s.at.start, s.y, s.size)).collect();
-        let found = fractions::find(&self.out, signs, bars);
         let old = std::mem::take(&mut self.out);
         let mut gaps = std::mem::take(&mut self.gaps).into_iter().peekable();
         let (mut end, mut last) = (0, None);
@@ -285,11 +300,58 @@ impl Text {
         (on && fits && !sign.is_whitespace()).then(|| [sign, mark].into_iter().nfc().collect())
     }
 
+    /// Does this start right behind the last letter of the line, where something else is already?
+    fn is_over(&self, x: f64, size: f64, way: Way) -> bool {
+        (x - way.see(self.base).0).abs() < size * 0.15
+    }
+
+    /// "e^x−1" would be another number than "e^(x−1)".
+    fn end_power(&mut self) {
+        let Some(start) = self.power.take() else {
+            return;
+        };
+        let Some(power) = self.out.get(start..).map(str::trim_end) else {
+            return;
+        };
+        if fractions::has_steps(power) {
+            self.powers.push(start..start + power.len());
+        }
+    }
+
+    /// Put brackets around the powers that need them. Fractions have their own.
+    fn write_powers(&mut self, found: &mut [Fraction], lines: &mut [(usize, f64, f64)]) {
+        let mut powers = std::mem::take(&mut self.powers);
+        powers.retain(|p| {
+            !found
+                .iter()
+                .any(|f| f.at.start < p.end && p.start <= f.at.end)
+        });
+        for power in powers.iter().rev() {
+            self.out.insert(power.end, ')');
+            self.out.insert(power.start, '(');
+        }
+        let moved = |at: usize| {
+            let begun = powers.partition_point(|p| p.start <= at);
+            at + begun + powers.partition_point(|p| p.end <= at)
+        };
+        for fraction in found {
+            fraction.at = moved(fraction.at.start)..moved(fraction.at.end);
+        }
+        for line in lines {
+            line.0 = moved(line.0);
+        }
+        for gap in &mut self.gaps {
+            gap.0 = moved(gap.0);
+        }
+    }
+
     /// Where a sign is, if it still belongs to the line. `gap` is how far it is from the last one.
-    fn next_place(&self, gap: f64, down: f64, size: f64, way: Way) -> Option<Place> {
+    fn next_place(&self, gap: f64, (x, down): Point, size: f64, way: Way) -> Option<Place> {
         let (line, large) = self.line;
         let up = (way.see(line).1 - down) / large;
-        let next_to = (-0.8..0.3).contains(&(gap / large));
+        // With both, the second one starts below or above the first.
+        let both = self.place != Place::Line && self.is_over(x, large, way);
+        let next_to = both || (-0.8..0.3).contains(&(gap / large));
         let small = size < large * 0.9;
         if next_to && small && (0.12..0.8).contains(&up) {
             Some(Place::Raised)
@@ -338,7 +400,7 @@ fn spaced_out(line: &str, gaps: &[(usize, f64)]) -> Option<String> {
 const EDGES: [char; 4] = ['\n', ' ', '^', '_'];
 
 /// LaTeX hangs large signs from the top of the line, so where they are says little.
-fn is_large(from: &str, &(_, y, size): &(usize, f64, f64), fraction: &fractions::Fraction) -> bool {
+fn is_large(from: &str, &(_, y, size): &(usize, f64, f64), fraction: &Fraction) -> bool {
     from.starts_with(['∫', '∑', '∏', '(', '[', '{', '|', '∮'])
         && (y - fraction.y).abs() < size * 2.5
 }
@@ -354,7 +416,8 @@ fn is_power(before: &str, letters: &str) -> bool {
     let number = first.is_ascii_digit() || matches!(first, '+' | '-' | '−' | '–');
     // "1st" and "2e" read well without it, "e^x" and "2^k" don't.
     let letter = first.is_alphabetic() && (!last.is_numeric() || "kijx".contains(letters));
-    behind || on && (number || letter)
+    // The number of an example: "x^(i)" would read as a function without it.
+    behind || on && (number || letter || first == '(')
 }
 
 impl OutputDev for Text {
@@ -395,8 +458,11 @@ impl OutputDev for Text {
             }
             let (end, before) = last.map_or((f64::INFINITY, 0.0), |(end, _)| way.see(end));
             let gap = x - end;
-            let place = self.next_place(gap, down, size, way);
+            let place = self.next_place(gap, (x, down), size, way);
             let place = place.filter(|_| letters != "•");
+            if place != Some(Place::Raised) {
+                self.end_power();
+            }
             let mut marked = false;
             match (self.place, place) {
                 (_, None) => {
@@ -410,12 +476,22 @@ impl OutputDev for Text {
                         self.steps.push((far, empty));
                     }
                 }
+                // Below and above the same letter.
+                (Place::Lowered, Some(Place::Raised)) if self.is_over(x, size, way) => {
+                    self.out.truncate(self.out.trim_end().len());
+                    let long = self.out.len();
+                    while self.gaps.pop_if(|g| g.0 >= long).is_some() {}
+                    self.out.push('^');
+                    self.power = Some(self.out.len());
+                    marked = true;
+                }
                 (Place::Line | Place::Lowered, Some(Place::Raised)) => {
                     if letters == "o" && self.out.trim_end().ends_with(|c: char| c.is_ascii_digit())
                     {
                         letters = "°";
                     } else if is_power(&self.out, letters) {
                         self.out.push('^');
+                        self.power = Some(self.out.len());
                         marked = true;
                     }
                 }
@@ -448,7 +524,11 @@ impl OutputDev for Text {
             self.signs
                 .push(Sign::new(start..self.out.len(), here, wide, size));
         }
-        self.last = Some(((here.0 + wide * way.0, here.1 + wide * way.1), way));
+        let end = (here.0 + wide * way.0, here.1 + wide * way.1);
+        if self.place == Place::Line {
+            self.base = end;
+        }
+        self.last = Some((end, way));
         Ok(())
     }
 
@@ -635,6 +715,41 @@ mod tests {
         assert_eq!(print(&heat), "37 °C");
         let words = [(0.0, 100.0, 10.0, "n"), (5.0, 104.0, 6.0, "o")];
         assert_eq!(print(&words), "n^o");
+    }
+
+    #[test]
+    fn a_power_above_an_index_stays_on_the_line() {
+        let print = |words: &[(f64, f64, f64, &str)]| {
+            let mut text = Text::new();
+            for (x, y, size, word) in words {
+                text.begin_word().unwrap();
+                for (i, letter) in word.chars().enumerate() {
+                    let x = x + size * 0.5 * i as f64;
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, *y);
+                    text.output_character(&at, 0.5, 0.0, *size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let latex = [
+            (0.0, 100.0, 10.0, "b"),
+            (5.0, 104.0, 6.0, "t−1"),
+            (5.0, 97.0, 6.0, "2"),
+            (15.0, 100.0, 10.0, "=1"),
+        ];
+        assert_eq!(print(&latex), "b^(t−1)_2 =1");
+        let word = [
+            (0.0, 100.0, 10.0, "b"),
+            (5.0, 97.0, 6.0, "max "),
+            (5.0, 104.0, 6.0, "2"),
+            (18.0, 100.0, 10.0, "=1"),
+        ];
+        assert_eq!(print(&word), "bmax^2 =1");
+        let example = [(0.0, 100.0, 10.0, "x"), (5.0, 104.0, 6.0, "(i)")];
+        assert_eq!(print(&example), "x^(i)");
+        let charge = [(0.0, 100.0, 10.0, "Ca"), (10.0, 104.0, 6.0, "2+")];
+        assert_eq!(print(&charge), "Ca^2+");
     }
 
     #[test]
