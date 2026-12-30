@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
 
+use super::apps::without_app_marks;
 use super::{parts::marked_up, tag, without_id};
 use crate::typed::{bracketed, without_properties};
 
@@ -19,7 +20,8 @@ const LONGEST_FORMULA: usize = 4_000;
 
 /// A note, or a part of one.
 pub fn note(text: &str) -> String {
-    let text = readable(&with_dollars(without_properties(text)));
+    let text = without_app_marks(without_properties(text));
+    let text = readable(&with_dollars(&text));
     let mut out = String::with_capacity(text.len() * 2);
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH

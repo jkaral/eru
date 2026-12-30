@@ -3,6 +3,7 @@
 //! give, so it decides what comes back sooner. AI apps can leave questions here, which are asked
 //! without them later.
 
+mod apps;
 mod parts;
 pub mod shown;
 
@@ -373,7 +374,7 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
 /// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
     // The reader's doubts, and where a cell of its tables ends.
-    let text = without_properties(text).replace("[?]", "");
+    let text = apps::without_app_marks(without_properties(text)).replace("[?]", "");
     let text = text.replace("</td><td>", " · ").replace("</th><th>", " · ");
     let says = |raw: &str| {
         let line = shown_line(raw);
