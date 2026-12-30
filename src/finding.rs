@@ -1077,12 +1077,10 @@ fn find_amount(text: &str, formula: &str) -> Option<(usize, usize)> {
             let rest = &text[at + num.len()..];
             let gap = rest.len() - rest.trim_start().len();
             let after = &rest[gap..];
-            let fits = after.starts_with(unit)
-                && after[unit.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !c.is_alphabetic());
-            fits.then_some((at, at + num.len() + gap + unit.len()))
+            let end = after.find(|c: char| !(c.is_alphabetic() || c == '°'));
+            let written = &after[..end.unwrap_or(after.len())];
+            (as_unit(written) == as_unit(unit))
+                .then_some((at, at + num.len() + gap + written.len()))
         })
 }
 
@@ -1101,12 +1099,26 @@ fn is_unit(word: &str) -> bool {
     const UNITS: &[&str] = &[
         "°c", "°f", "km", "m", "cm", "mm", "nm", "kg", "g", "mg", "l", "ml", "s", "ms", "min", "h",
         "hz", "khz", "mhz", "j", "kj", "n", "pa", "kpa", "v", "mv", "ma", "w", "kw", "k", "mol",
-        "ev", "μm", "µm", "um", "pm", "dm", "ft", "μg", "µg", "ug", "ng", "lb", "lbs", "dl", "μl",
-        "µl", "ul", "μs", "µs", "ns", "ghz", "cal", "kcal", "mj", "kn", "mpa", "gpa", "atm", "bar",
-        "mbar", "torr", "mmhg", "kv", "mw", "gw", "kwh", "mmol", "nmol", "kmol", "kev", "mev",
-        "gev", "kb", "mb", "gb", "tb", "ppm", "rpm", "db",
+        "ev", "μm", "pm", "dm", "ft", "μg", "ng", "lb", "lbs", "dl", "μl", "μs", "μa", "μv", "μf",
+        "μc", "μmol", "ω", "kω", "mω", "ns", "ghz", "cal", "kcal", "mj", "kn", "mpa", "gpa", "atm",
+        "bar", "mbar", "torr", "mmhg", "kv", "mw", "gw", "kwh", "mmol", "nmol", "kmol", "kev",
+        "mev", "gev", "kb", "mb", "gb", "tb", "ppm", "rpm", "db",
     ];
-    UNITS.contains(&word)
+    UNITS.contains(&as_unit(word).as_str())
+}
+
+/// Most keyboards have no "μ" and no "Ω", so people type "10 um" and "4 kohm". Both signs are in
+/// Unicode twice.
+fn as_unit(word: &str) -> String {
+    let word = word.to_lowercase().replace('µ', "μ");
+    let word = match word.strip_suffix("ohms").or(word.strip_suffix("ohm")) {
+        Some(size) => format!("{size}ω"),
+        None => word,
+    };
+    match word.strip_prefix('u') {
+        Some(unit) if !unit.is_empty() => format!("μ{unit}"),
+        _ => word,
+    }
 }
 
 fn amount_of(token: &str) -> Option<String> {
@@ -2190,6 +2202,11 @@ mod tests {
         row(&[("heat", "heated to 300 K")], "300K", "heat");
         row(&[("acid", "add 25mL of acid")], "25 mL", "acid");
         row(&[("same", "ran 10km east")], "10km", "same");
+        row(&[("cell", "is 10 μm wide")], "10um", "cell");
+        row(&[("cell", "is 10um wide")], "10 μm", "cell");
+        row(&[("cell", "is 10 \u{b5}m wide")], "10um", "cell");
+        row(&[("part", "of 4 kΩ")], "4kohm", "part");
+        row(&[("part", "of 4 kohms")], "4 k\u{2126}", "part");
         row(&[("longer", "ran 110 km")], "10km", "");
         row(&[("moles", "ran 10 kmol")], "10km", "");
         row(&[("bigger", "a 15kg mass")], "5 kg", "");
