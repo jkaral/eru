@@ -1100,6 +1100,17 @@ fn raised(query: &str) -> impl Iterator<Item = String> {
         .map(str::to_lowercase)
         .collect();
     let mut out = vec![];
+    // "3e8" and "1e-5", as a calculator writes them.
+    for word in query.split(char::is_whitespace) {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+        if let Some((number, power)) = word.split_once(['e', 'E'])
+            && digits(&number.replacen('.', "", 1))
+            && digits(power.trim_start_matches(['-', '+']))
+        {
+            out.push(format!("10^{}", power.trim_start_matches('+')));
+        }
+    }
     for (i, word) in words.iter().enumerate() {
         let power = match words.get(i + 1).map(String::as_str) {
             Some("squared") => Some('2'),
@@ -1349,9 +1360,22 @@ mod tests {
             ("5 m2", "is 5 m^2", true),
             ("5m2", "is 5 m²", true),
             ("m2", "is 5 m³", false),
+            ("3e8", "c = 3×10⁸ m/s", true),
+            ("1.6e-19", r"$1.6 \cdot 10^{-19}$ C", true),
+            ("3e8", "10⁷ or 10⁸⁰", false),
             ("plus or minus", r"x = \frac{-b \pm \sqrt{D}}{2a}", true),
             ("±", r"so $\pm 3$", true),
         ]);
+    }
+
+    #[test]
+    fn finds_a_number_with_a_point_in_it_first() {
+        let pages = [
+            ("apart", "5 of the 3, and 3 of the 5"),
+            ("growth", "It grew 3.5% that year"),
+        ];
+        assert_eq!(first(&notes(&pages), "3.5%"), "growth");
+        assert_eq!(first(&notes(&pages), "3.5 percent"), "growth");
     }
 
     #[test]

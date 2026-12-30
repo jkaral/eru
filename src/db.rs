@@ -1807,7 +1807,7 @@ impl Db {
 /// What a weak page is about, in a line or two: from the line the user marked, if there is one.
 /// Lines to write on, page numbers and rules say nothing, so they are left out.
 fn gist(text: &str) -> String {
-    let says_something = |l: &&str| l.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    let says_something = |l: &&str| practise::letters(l, char::is_alphabetic) >= 3;
     let lines: Vec<&str> = without_properties(text)
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "._-".contains(c)))
@@ -1834,9 +1834,20 @@ fn gist(text: &str) -> String {
 /// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
     let others = short_names::others(q).into_iter().map(|(_, other)| other);
-    let words = query_words(q).into_iter().chain(others);
+    let words = query_words(q).into_iter().chain(others).chain(decimals(q));
     let words = words.map(|w| format!("\"{w}\""));
     words.collect::<Vec<_>>().join(" OR ")
+}
+
+/// "3.5" is two words to the index. Next to each other they say more than a 3 and a 5 somewhere.
+fn decimals(q: &str) -> impl Iterator<Item = &str> {
+    let is_digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    q.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .map(|w| w.trim_matches(['.', ',']))
+        .filter(move |w| {
+            w.split_once(['.', ','])
+                .is_some_and(|(a, b)| is_digits(a) && is_digits(b))
+        })
 }
 
 /// "Chemistry energy" is about the energy in the chemistry notes, also on pages that don't say
@@ -2283,6 +2294,7 @@ mod tests {
         // With the heading it is under, unless it is one.
         let note = "# Cells\n## Osmosis\nWater moves.\n> But why??\n## Mitosis";
         assert_eq!(gist(note), "Osmosis: But why??\n## Mitosis");
+        assert_eq!(gist("# 细胞\n为什么??"), "细胞: 为什么??");
         let table = "# Cells\n| Ribosome | what?? |\n| Nucleus | DNA |";
         assert_eq!(gist(table), "Cells: Ribosome | what?? |\n| Nucleus | DNA |");
         assert_eq!(gist("# Cells\n## Osmosis??\nWater"), "## Osmosis??\nWater");
