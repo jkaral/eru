@@ -138,6 +138,9 @@ impl Text {
                 self.out.truncate(self.out.trim_end().len());
                 self.out.push('\n');
             }
+            // The gaps whose space is gone.
+            let long = self.out.len();
+            while self.gaps.pop_if(|g| g.0 >= long).is_some() {}
             self.out += &fraction.text;
             self.out += if raised { ")" } else { "" };
             end = fraction.at.end;
@@ -487,6 +490,28 @@ mod tests {
             text.finish().trim(),
             "v = (a+b)/c and more\n\nThe next line"
         );
+    }
+
+    #[test]
+    fn a_fraction_behind_gaps_does_not_lose_the_page() {
+        let mut text = Text::new();
+        let mut print = |x: f64, y: f64, letter: &str| {
+            text.begin_word().unwrap();
+            let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+            text.output_character(&at, 0.5, 0.0, 10.0, letter).unwrap();
+        };
+        // The gaps between these letters become spaces.
+        for i in 0..7 {
+            print(7.0 * f64::from(i), 100.0, if i < 6 { "α" } else { "(" });
+        }
+        print(49.0, 106.0, "δ");
+        print(49.0, 93.0, "β");
+        print(56.0, 100.0, "γ");
+        let path = Path {
+            ops: vec![PathOp::Rect(49.0, 102.3, 5.0, 0.4)],
+        };
+        text.draw(&Transform::identity(), &path);
+        assert_eq!(text.finish().trim(), "α α α α α α (δ/β γ");
     }
 
     #[test]
