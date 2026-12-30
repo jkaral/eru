@@ -588,6 +588,9 @@ fn stands_in(name: &str, wanted: &str) -> bool {
     })
 }
 
+/// How many notebooks to name when a name fits several.
+const MOST_NAMED: usize = 10;
+
 /// Find a notebook from what someone calls it: its full name, its short name, part of it, or its
 /// words. Accents, capitals and the ending of the file don't matter.
 pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
@@ -615,9 +618,15 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
             [] => {}
             [one] => return Ok((*one).clone()),
             many => {
-                let names: Vec<&str> = many.iter().take(10).map(|n| n.as_str()).collect();
+                // The ones that changed last come first.
+                let mut names: Vec<&str> = many.iter().map(|n| n.as_str()).collect();
+                let more = match names.len().saturating_sub(MOST_NAMED) {
+                    0 => String::new(),
+                    more => format!(" and {more} more, which list_notebooks shows"),
+                };
+                names.truncate(MOST_NAMED);
                 bail!(
-                    "More than one notebook matches \"{name}\": {}. Use the full name.",
+                    "More than one notebook matches \"{name}\": {}{more}. Use the full name.",
                     names.join("; ")
                 );
             }
@@ -630,6 +639,22 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
 mod tests {
     use super::*;
     use crate::db::PageInput;
+
+    #[test]
+    fn says_which_notebooks_a_name_fits() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for week in 1..=14 {
+            add(&db, &format!("Physics/Week {week}"), 1, "words")?;
+        }
+        let said = find_notebook(&db, "week").unwrap_err().to_string();
+        assert!(
+            said.contains(" and 4 more, which list_notebooks shows."),
+            "{said}"
+        );
+        let few = find_notebook(&db, "week 1").unwrap();
+        assert_eq!(few, "Physics/Week 1");
+        Ok(())
+    }
 
     #[test]
     fn week_1_is_not_week_12() -> Result<()> {
