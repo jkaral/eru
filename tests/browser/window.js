@@ -72,6 +72,28 @@ async function formulas(browser) {
   await page.locator('#review .weak mfrac').waitFor({ timeout: 5000 }).catch(() => problem("a weak spot doesn't draw a formula"));
 }
 
+// While eru reads, the screen is drawn again every second. The question on a button has to stay for whoever reads it first.
+async function removing(browser) {
+  const home = await run({ 'BIO/Cells.md': '# Cells\nThe smallest unit of life.\n' }, true);
+  const page = await open(browser, home, 'removing', { viewport: { width: 1200, height: 800 } });
+  let asked = 0;
+  await page.route('**/api/state', async (route) => {
+    const response = await route.fetch(), json = await response.json();
+    json.index = { ...json.index, running: true, message: `Reading page ${++asked}` };
+    await route.fulfill({ response, json });
+  });
+  await page.goto(home);
+  await page.locator('nav [data-view=setup]').click();
+  const button = page.locator('#setup [data-folder]');
+  // Straight on the button: on a slow computer it is replaced faster than a click can wait for it to stand still.
+  await button.dispatchEvent('click');
+  const before = asked;
+  await page.waitForFunction((n) => +document.querySelector('#setup').innerText.match(/Reading page (\d+)/)?.[1] > n + 1, before);
+  if (await button.innerText() !== 'Forget these notes?') problem(`removing: the button went back to “${await button.innerText()}”`);
+  await button.dispatchEvent('click');
+  await button.waitFor({ state: 'detached', timeout: 5000 }).catch(() => problem("removing: the folder can't be removed while eru reads"));
+}
+
 // A course from last year isn't the one to start with, and the bell says the same as the dashboard.
 async function finished(browser) {
   const days = (n) => new Date(Date.now() - n * 864e5);
@@ -437,7 +459,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
