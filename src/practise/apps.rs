@@ -17,6 +17,10 @@ pub fn without_app_marks(text: &str) -> String {
             && (line.contains(EXCALIDRAW)
                 || (line.starts_with('#') && EXCALIDRAW_TITLES.contains(&title)))
         {
+        } else if let Some((before, after)) = special_box(line) {
+            out += before;
+            out += "[ ]";
+            out += after;
         } else if line.contains("((") || line.contains("{{") {
             let left = without_logseq(line);
             // Nothing but the dot of the list was next to it.
@@ -97,6 +101,16 @@ fn without_comments(text: &str) -> String {
     out
 }
 
+/// "- [/] half done" and "- [!] important" are boxes to tick in many Obsidian themes.
+fn special_box(line: &str) -> Option<(&str, &str)> {
+    let start = line.trim_start();
+    let words = start.strip_prefix(['-', '*', '+'])?.strip_prefix(" [")?;
+    let sign = words.chars().next().filter(|c| "/>-!?*<".contains(*c))?;
+    let after = words[sign.len_utf8()..].strip_prefix(']')?;
+    let before = line.len() - words.len() - 1;
+    after.starts_with(' ').then_some((&line[..before], after))
+}
+
 /// "((63f1a2b3-…))" is another block, and "{{embed [[Kinetics]]}}" shows another page there.
 fn without_logseq(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
@@ -123,6 +137,11 @@ fn block(from: &str) -> Option<(&str, &str)> {
 
 fn command(from: &str) -> Option<(&str, &str)> {
     let (inside, after) = from.strip_prefix("{{")?.split_once("}}")?;
+    // Anki's words to guess, some with a hint: "{{c1::ATP::a carrier}}".
+    let anki = inside.strip_prefix('c').and_then(|c| c.split_once("::"));
+    if let Some((_, value)) = anki.filter(|(n, _)| n.parse::<u8>().is_ok()) {
+        return Some((value.split("::").next()?, after));
+    }
     let (name, value) = inside.split_once(' ')?;
     match name {
         // A word to guess.
@@ -158,6 +177,10 @@ mod tests {
                 "- one\n- as in \n",
             ),
             (
+                "- [/] half\n- the {{c1::cell}} has {{c2::ATP::a carrier}}\n",
+                "- [ ] half\n- the cell has ATP\n",
+            ),
+            (
                 "- {{embed [[Kinetics]]}}\n- {{query (todo now)}}\n- The {{cloze cell}} wall\n",
                 "- [[Kinetics]]\n- The cell wall\n",
             ),
@@ -173,7 +196,8 @@ mod tests {
             "# War\n\nDate: 1914\nIt began in Sarajevo\n\nMore\n",
             "```matlab\n%% part 1\nx = 1\n%% part 2\n```\n",
             "a gain of 5%% or so\n",
-            "f((a + b)) and {{c1::mitochondria}} and $x^{{2 a}}$\n",
+            "f((a + b)) and $x^{{2 a}}$\n",
+            "- [1] Smith, 2004\n- [x] done\n",
         ] {
             assert_eq!(without_app_marks(note), note);
         }
