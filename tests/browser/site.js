@@ -87,6 +87,7 @@ async function waves(browser, home) {
   await page.waitForTimeout(300);
   await page.evaluate(() => turn(100, 3)); // draws them the first time
   if (await moves()) problem('the big letters move although motion is turned off');
+  await page.context().close();
 }
 
 (async () => {
@@ -129,6 +130,8 @@ async function waves(browser, home) {
       for (const src of await page.evaluate(() => [...document.images].filter((i) => i.complete && !i.naturalWidth).map((i) => i.src))) problem(`${name}: the picture ${src} doesn't show`);
       for (const link of await page.evaluate(() => [...document.querySelectorAll('a[href]:not([href^="#"])')].map((a) => a.href))) links.set(link, file);
       for (const id of await page.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].map((a) => a.hash.slice(1)).filter((id) => id && !document.getElementById(id)))) problem(`${name}: the link #${id} goes nowhere`);
+      // Its blocks and logo would keep moving, and a slow computer has no time left for the pages after it
+      await page.context().close();
     })));
     // One after the other: a page behind another one may get no frames
     await waves(browser, home);
