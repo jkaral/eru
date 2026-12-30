@@ -36,6 +36,9 @@ enum Piece {
     Glued(String),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
+    /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
+    /// place in `SIGNS`.
+    Sign(usize),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
     Fraction(char),
     /// "10000", which the page writes as "10,000" or "10 000", unlike the search. The word index
@@ -101,6 +104,58 @@ const GREEK: &[(&str, &[char])] = &[
     ("psi", &['ψ', 'Ψ']),
     ("omega", &['ω', 'Ω', '\u{2126}']),
 ];
+
+/// The signs of maths, their LaTeX commands, and the words that ask for them. The page has to have
+/// the sign or the command: the word index finds the words.
+const SIGNS: &[(&[char], &[&str], &[&str])] = &[
+    (&['∞'], &["infty"], &["infinity"]),
+    (&['√'], &["sqrt"], &["sqrt", "square root"]),
+    (&['∫'], &["int"], &["integral", "integrals"]),
+    (&['∑'], &["sum"], &["sum", "summation"]),
+    (&['∏'], &["prod"], &[]),
+    (&['∂'], &["partial"], &["partial derivative"]),
+    (&['∇'], &["nabla"], &["nabla"]),
+    (&[], &["lim"], &["limit", "limits"]),
+    (&['≠'], &["neq", "ne"], &["not equal"]),
+    (
+        &['≤', '⩽'],
+        &["leq", "le", "leqslant"],
+        &["less than or equal"],
+    ),
+    (
+        &['≥', '⩾'],
+        &["geq", "ge", "geqslant"],
+        &["greater than or equal"],
+    ),
+    (&['≈'], &["approx"], &[]),
+    (&['∈'], &["in"], &[]),
+    (&['∉'], &["notin"], &[]),
+    (&['⊂'], &["subset"], &[]),
+    (&['⊆'], &["subseteq"], &[]),
+    (&['∪'], &["cup"], &[]),
+    (&['∩'], &["cap"], &[]),
+    (&['∅'], &["emptyset", "varnothing"], &["empty set"]),
+    (&['∀'], &["forall"], &[]),
+    (&['∃'], &["exists"], &[]),
+    (&['⊥'], &["perp"], &[]),
+    (&['⇌'], &["rightleftharpoons"], &[]),
+];
+
+/// Where a sign or one of its commands stands.
+fn sign_at(text: &str, sign: usize) -> Option<(usize, usize)> {
+    let (signs, commands, _) = SIGNS.get(sign)?;
+    if let Some((at, c)) = text.char_indices().find(|(_, c)| signs.contains(c)) {
+        return Some((at, at + c.len_utf8()));
+    }
+    text.match_indices('\\').find_map(|(at, _)| {
+        let name = &text[at + 1..];
+        let end = name.find(|c: char| !c.is_ascii_alphabetic());
+        let name = &name[..end.unwrap_or(name.len())];
+        commands
+            .contains(&name)
+            .then_some((at, at + 1 + name.len()))
+    })
+}
 
 impl Piece {
     fn all_in(query: &str) -> Vec<Piece> {
@@ -190,6 +245,9 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
+        for sign in (0..SIGNS.len()).filter(|i| sign_at(query, *i).is_some()) {
+            add(Piece::Sign(sign));
+        }
         for (sign, ..) in FRACTIONS {
             if fraction_at(query, sign).is_some() {
                 add(Piece::Fraction(sign));
@@ -205,6 +263,19 @@ impl Piece {
         out
     }
 
+    /// The signs a search asks for in words.
+    fn named(query: &str) -> Vec<Piece> {
+        let words: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let words = format!(" {} ", words.join(" "));
+        let is_named = |names: &[&str]| names.iter().any(|n| words.contains(&format!(" {n} ")));
+        let named = (0..SIGNS.len()).filter(|i| is_named(SIGNS[*i].2));
+        named.map(Piece::Sign).collect()
+    }
+
     fn is_in(&self, text: &str, squeezed: &str) -> bool {
         match self {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
@@ -212,6 +283,7 @@ impl Piece {
             Piece::Letters(l) => text.contains(l),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
+            Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
@@ -223,6 +295,7 @@ impl Piece {
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
+            Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) => {
@@ -364,7 +437,26 @@ impl Db {
         notebook: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        let pieces = Piece::all_in(query);
+        self.with_pieces(&Piece::all_in(query), notebook, limit)
+    }
+
+    /// The pages with ∫, for someone who searches "integral". Pages that have the word itself are
+    /// found by the word index.
+    pub fn with_signs(
+        &self,
+        query: &str,
+        notebook: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        self.with_pieces(&Piece::named(query), notebook, limit)
+    }
+
+    fn with_pieces(
+        &self,
+        pieces: &[Piece],
+        notebook: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
         if pieces.is_empty() {
             return Ok(vec![]);
         }
@@ -992,6 +1084,42 @@ mod tests {
         ]);
         let db = notes(&[("page", "Light has mc² and nothing else")]);
         assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_a_sign_by_its_name() {
+        for (query, text) in [
+            ("infinity", "the limit at ∞ of it"),
+            ("infinity", r"as $x \to \infty$ it"),
+            ("∞", r"as $x \to \infty$ it"),
+            ("sqrt(2)", "√2 is irrational"),
+            ("square root of 2", "√2 is irrational"),
+            ("√2", r"$\sqrt{2}$ is irrational"),
+            ("integral of x^2", "∫x²dx = x³/3"),
+            ("limit", r"$\lim_{x \to 1} g$"),
+            ("partial derivative", r"$\frac{\partial f}{\partial x}$"),
+            ("≠", r"a $\neq$ b"),
+            (r"\leq", "a ≤ b"),
+        ] {
+            let db = notes(&[("page", text), ("other", "Water boils")]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+        for (query, text) in [
+            ("integral", "integrated circuits"),
+            ("sum", r"the \summary of it"),
+            ("limit", r"a \linebreak"),
+            ("in the cell", r"$x \in A$"),
+        ] {
+            row_inside(query, text, false);
+            let hits = notes(&[("page", text)]).with_signs(query, None, 8);
+            assert!(hits.unwrap().is_empty(), "{query}");
+        }
+        // The page that says what a limit is comes first.
+        let db = notes(&[
+            ("sign", r"$\lim_{x \to 1} g$"),
+            ("words", "A limit is what the values get close to"),
+        ]);
+        assert_eq!(first(&db, "limit"), "words");
     }
 
     #[test]
