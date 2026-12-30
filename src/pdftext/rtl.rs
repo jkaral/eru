@@ -19,7 +19,35 @@ pub fn in_reading_order(doc: &Document, n: u32, text: String) -> Result<String, 
     let new = page.text();
     // Hidden text can lie anywhere, so what the words look like counts more.
     let gain = 2 * (order(&new) - order(&text)) + if backwards { 1 } else { -1 };
-    Ok(if gain > 0 { new } else { text })
+    if gain <= 0 {
+        return Ok(text);
+    }
+    Ok(turned_lines(&text, &new).unwrap_or(new))
+}
+
+/// The text with its lines from the right as they are in `new`. The other lines stay the way they
+/// are, because their formulas are written out already. Nothing when a line isn't in both.
+fn turned_lines(text: &str, new: &str) -> Option<String> {
+    let letters = |line: &str| -> Vec<char> {
+        let signs = line.nfkc().filter(|c| c.is_alphanumeric());
+        let mut signs: Vec<char> = signs.collect();
+        signs.sort_unstable();
+        signs
+    };
+    let turned = new.lines().filter(|l| l.contains(from_right));
+    let mut turned: Vec<_> = turned.map(|l| (letters(l), l)).collect();
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        if line.contains(from_right) {
+            let signs = letters(line);
+            let at = turned.iter().position(|(other, _)| *other == signs)?;
+            out += turned.remove(at).1;
+        } else {
+            out += line;
+        }
+        out.push('\n');
+    }
+    turned.is_empty().then_some(out)
 }
 
 /// A letter of a script that is read from right to left.
@@ -51,6 +79,8 @@ struct Sign {
     letters: String,
     start: f64,
     end: f64,
+    down: f64,
+    size: f64,
 }
 
 impl Sign {
@@ -106,6 +136,8 @@ impl OutputDev for Page {
                 letters: letters.into(),
                 start: start.min(end),
                 end: start.max(end),
+                down,
+                size,
             });
         }
         Ok(())
@@ -196,6 +228,7 @@ impl Line {
                 s.letters += &m.letters;
             }
         }
+        mark_powers(&mut signs, self.size);
         let mut out: Vec<String> = vec![];
         let (mut end, mut wide) = (0., false);
         for s in signs {
@@ -215,6 +248,45 @@ impl Line {
             }
         }
         out
+    }
+}
+
+/// "10^8" where a small 8 stands above the line. Without it that is another number. The marks go to
+/// the signs next to them, so that they stay there when the line is turned around.
+fn mark_powers(signs: &mut [Sign], size: f64) {
+    let Some(line) = signs.iter().find(|s| s.size > size * 0.9).map(|s| s.down) else {
+        return;
+    };
+    let is_raised = |s: &Sign| {
+        s.size < size * 0.9
+            && (0.12..0.8).contains(&((line - s.down) / size))
+            && !s.letters.contains(from_right)
+    };
+    let mut at = 1;
+    while at < signs.len() {
+        let long = signs[at..].iter().take_while(|s| is_raised(s)).count();
+        let on = signs[at - 1].letters.ends_with(|c: char| {
+            c.is_ascii_alphanumeric() || c == ')' || matches!(c, '\u{370}'..='\u{3ff}')
+        });
+        let small: String = signs[at..at + long]
+            .iter()
+            .map(|s| s.letters.as_str())
+            .collect();
+        let says = small.trim().contains(|c: char| c.is_ascii_alphanumeric());
+        // "1st" reads well without it.
+        let word = small.starts_with(char::is_alphabetic)
+            && signs[at - 1]
+                .letters
+                .ends_with(|c: char| c.is_ascii_digit());
+        if on && says && !word && !is_raised(&signs[at - 1]) {
+            let inside = small.trim().trim_matches(['+', '-', '−', '–']);
+            let whole = inside.chars().all(char::is_alphanumeric);
+            signs[at - 1].letters += if whole { "^" } else { "^(" };
+            if !whole {
+                signs[at + long - 1].letters.push(')');
+            }
+        }
+        at += long.max(1);
     }
 }
 
@@ -287,12 +359,56 @@ fn other_way(c: char) -> char {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_power_stays_above_the_line() {
+        let print = |words: &[(&str, f64)]| {
+            let letters = words
+                .iter()
+                .flat_map(|(w, up)| w.chars().map(move |c| (c, *up)));
+            let sign = |(i, (c, up)): (usize, (char, f64))| Sign {
+                letters: c.to_string(),
+                start: i as f64 * 5.,
+                end: i as f64 * 5. + 5.,
+                down: -up,
+                size: if up > 0. { 6. } else { 10. },
+            };
+            let signs = letters.enumerate().map(sign).collect();
+            let line = Line {
+                signs,
+                down: 0.,
+                size: 10.,
+            };
+            Page(vec![line]).text()
+        };
+        assert_eq!(
+            print(&[("m 10", 0.), ("−3", 4.), (" = לכ", 0.)]),
+            "כל = m 10^−3"
+        );
+        assert_eq!(
+            print(&[("e", 0.), ("x+1", 4.), (" ,1", 0.), ("st", 4.)]),
+            "e^(x+1) ,1st"
+        );
+    }
+
+    #[test]
+    fn only_the_lines_from_the_right_are_turned() {
+        let text = "x = (a)/(b)\n\nםלוש\nend";
+        let new = "a\nx = b\nשלום\nend";
+        assert_eq!(
+            turned_lines(text, new).unwrap(),
+            "x = (a)/(b)\n\nשלום\nend\n"
+        );
+        assert_eq!(turned_lines(text, "אחר"), None);
+    }
+
     /// Signs with their left and right edge.
     fn line(signs: &[(&str, f64, f64)]) -> String {
         let signs = signs.iter().map(|&(letters, start, end)| Sign {
             letters: letters.into(),
             start,
             end,
+            down: 0.,
+            size: 10.,
         });
         let line = Line {
             signs: signs.collect(),
