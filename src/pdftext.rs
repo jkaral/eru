@@ -148,6 +148,33 @@ fn mark(c: char) -> Option<char> {
     })
 }
 
+/// Typed text without what comes along when it is copied from a PDF or a web page and nobody sees:
+/// "ﬁ" as one letter, wide letters, and marks inside words. The words couldn't be found.
+pub fn as_typed(text: String) -> String {
+    let joined = |c: char| matches!(c, 'ﬀ'..='ﬆ');
+    let wide = |c: char| matches!(c, '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ');
+    // Thai, Lao, Burmese and Khmer have no spaces between words, but sometimes this.
+    let between_words = text.contains(
+        |c| matches!(c, '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'),
+    );
+    let unseen = |c: char| match c {
+        '\u{200b}' => !between_words,
+        _ => matches!(c, '\u{ad}' | '\u{2060}' | '\u{feff}'),
+    };
+    if !text.contains(|c| joined(c) || wide(c) || unseen(c)) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars().filter(|c| !unseen(*c)) {
+        if joined(c) || wide(c) {
+            out.extend(c.nfkc());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn letters(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text.chars().peekable();
@@ -289,6 +316,25 @@ mod tests {
             ("a soft\u{ad}ware", "a software"),
         ] {
             assert_eq!(repaired(&[printed]), [text]);
+        }
+    }
+
+    #[test]
+    fn typed_words_are_the_ones_a_student_searches_for() {
+        let typed = |text: &str| as_typed(text.to_string());
+        assert_eq!(typed("an eﬃcient ﬂow"), "an efficient flow");
+        assert_eq!(
+            typed("photo\u{ad}synthesis, zero\u{200b}width"),
+            "photosynthesis, zerowidth"
+        );
+        assert_eq!(typed("ＤＮＡ ２"), "DNA 2");
+        for same in [
+            "x² ½ …",
+            "می\u{200c}خواهم",
+            "Schrödinger　方程式、",
+            "ภาษา\u{200b}ไทย",
+        ] {
+            assert_eq!(typed(same), same);
         }
     }
 
