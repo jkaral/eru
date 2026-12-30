@@ -260,12 +260,23 @@ const HEADER: usize = 3;
 /// With fewer pages, a line that is on all of them can be a title that goes on.
 const FEWEST_PAGES: usize = 3;
 
-/// The lines at the top of a page, with "#" where the number of the page stands.
+/// The lines at the top of a page, with the number of the page as how far it is from ours: a book
+/// can begin at 235.
 fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, String)> {
-    let number = p.page.to_string();
+    let page = p.page;
     let without_number = move |line: &str| {
-        let words = line.split_whitespace();
-        let words = words.map(|w| if w == number { "#" } else { w });
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let last = words.len().saturating_sub(1);
+        // In "Page 3 of 9" it's the first one.
+        let is_ours = words.iter().any(|w| w.parse() == Ok(page));
+        let words = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| match w.parse::<i64>() {
+                Ok(n) if n == page => "#0".to_string(),
+                Ok(n) if !is_ours && last > 0 && (i == 0 || i == last) => format!("#{}", n - page),
+                _ => w.to_string(),
+            });
         words.collect::<Vec<_>>().join(" ").to_lowercase()
     };
     let lines = p.text.lines().filter(|l| !l.trim().is_empty());
@@ -308,18 +319,24 @@ fn same_line(one: &str, next: &str) -> bool {
                 .all(follows)
 }
 
-/// What is printed at the top of nearly every page, such as the course and the teacher.
+/// What is printed at the top of nearly every page, such as the course and the teacher, or of
+/// nearly every other one: books have their title on the left and the chapter on the right.
 fn on_every_page(pages: &[PageText]) -> HashSet<String> {
-    let mut times: HashMap<String, usize> = HashMap::new();
-    for p in pages {
-        let lines: HashSet<String> = top_lines(p).map(|(_, line)| line).collect();
-        for line in lines {
-            *times.entry(line).or_default() += 1;
+    let mut all = HashSet::new();
+    let sides = [|_: i64| true, |page| page % 2 == 0, |page| page % 2 == 1];
+    for is_side in sides {
+        let mut times: HashMap<String, usize> = HashMap::new();
+        let side = || pages.iter().filter(|p| is_side(p.page));
+        for p in side() {
+            let lines: HashSet<String> = top_lines(p).map(|(_, line)| line).collect();
+            for line in lines {
+                *times.entry(line).or_default() += 1;
+            }
         }
+        let least = FEWEST_PAGES.max(side().count() * 2 / 3);
+        all.extend(times.into_iter().filter(|t| t.1 >= least).map(|t| t.0));
     }
-    let least = FEWEST_PAGES.max(pages.len() * 2 / 3);
-    times.retain(|_, n| *n >= least);
-    times.into_keys().collect()
+    all
 }
 
 /// The first line of a page that isn't on every other page too.
@@ -1183,6 +1200,17 @@ mod tests {
                 "Thanks for listening, any questions left"
             ]
         );
+        // A book: its author on the left, the chapter on the right.
+        let book = [
+            "101 Cells\nWalls\nPlants have walls around their cells",
+            "102 A. Smith\nPores\nWater goes through the pores",
+            "103 Cells\nPumps\nThey need ATP for it",
+            "104 A. Smith\nOsmosis\nWater moves to the salt",
+            "105 Cells\nSalt\nIt draws water out of the cell",
+            "106 A. Smith\nSugar\nThe cell makes it from light",
+        ];
+        let found = headings(&book)?;
+        assert_eq!(found, ["Walls", "Pores", "Pumps", "Osmosis", "Salt"]);
         // A title that goes on over two pages, and pages with nothing else on them.
         assert_eq!(
             headings(&[
