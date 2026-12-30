@@ -402,6 +402,16 @@ mod tests {
         assert!(line("What is $x^2$?").contains("<msup>"));
         assert!(line("\\int_0^1 x dx").contains("<math"));
         assert!(line("$\\ce{H2O}$").contains("<msub>"));
+        for (arrow, tag) in [
+            ("->[heat]", "<mover>"),
+            ("->[\\Delta]", "<mover>"),
+            ("->[$\\Delta$][H2SO4]", "<munderover>"),
+            ("<=>[H+][100 °C]", "<munderover>"),
+            ("->[][Pt, 5 atm]", "<m"),
+        ] {
+            let drawn = line(&format!("$$\\ce{{2A {arrow} B2}}$$"));
+            assert!(drawn.contains(tag) && !drawn.contains('$'), "{drawn}");
+        }
         assert!(note("$\\begin{align} a &= b \\\\ c &= d \\end{align}$").contains("<mtable"));
         // What can't be drawn is shown as it was typed.
         assert_eq!(note("$\\nosuchthing{1}$"), "<p>$\\nosuchthing{1}$</p>");
