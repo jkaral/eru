@@ -285,8 +285,10 @@ fn without_tags(html: &str) -> String {
         if let Some(after) = tag(rest) {
             let whole = &rest[..rest.len() - after.len()];
             let kept = ["<sub>", "</sub>", "<sup>", "</sup>", "<mark>", "</mark>"];
-            if whole.starts_with("<br") {
+            if whole.starts_with("<br") || whole == "</tr>" {
                 out += "<br>";
+            } else if ["</td>", "</th>"].contains(&whole) {
+                out.push(' ');
             } else if kept.contains(&whole) {
                 out += whole;
             }
@@ -369,6 +371,10 @@ mod tests {
                 "<p>H<sub>2</sub>O, x2</p>",
             ),
             ("<details>\nmore\nwords\n</details>", "more<br>words<br>"),
+            (
+                "<table><tr><th>Acid</th><th>Where</th></tr><tr><td>Citric</td></tr></table>",
+                "Acid Where <br>Citric <br>",
+            ),
             // Nothing that was written disappears.
             ("[ATP]: energy", "<p>[ATP]: energy</p>"),
             (
