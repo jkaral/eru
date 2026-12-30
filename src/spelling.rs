@@ -138,6 +138,16 @@ impl Db {
                 out += &whole;
             }
         }
+        // "Get user name" and "getUserName".
+        let all: Vec<&str> = query.split_whitespace().take(MOST).collect();
+        for three in all.windows(3) {
+            let whole = three.concat();
+            let plain = whole.chars().all(char::is_alphabetic) && whole.chars().count() >= LONG;
+            if plain && self.is_written(&whole)? {
+                out.push(' ');
+                out += &whole;
+            }
+        }
         // "myFunction" can be "my_function" in the note.
         for word in words(query).take(MOST) {
             let parts = humps(word);
@@ -807,6 +817,8 @@ mod tests {
     fn a_space_makes_no_difference() {
         for (asked, written) in [
             ("wave length", "the wavelength of light"),
+            ("get user name", "x = getUserName(id)"),
+            ("binary search tree", "class BinarySearchTree:"),
             ("data base index", "a Database has one"),
             ("my function", "call myFunction now"),
             ("time line of the war", "a timeline"),
