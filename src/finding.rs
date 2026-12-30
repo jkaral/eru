@@ -39,6 +39,8 @@ enum Piece {
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
     Sign(usize),
+    /// "usa", which the page writes as U.S.A. or USA.
+    Initials(String),
     /// "3x3", written 3×3, 3 x 3 or `3 \times 3`.
     Size(String, String),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
@@ -157,6 +159,32 @@ fn sign_at(text: &str, sign: usize) -> Option<(usize, usize)> {
             .contains(&name)
             .then_some((at, at + 1 + name.len()))
     })
+}
+
+/// "USA" and "PhD" are short for something, "us" and "Us" aren't.
+fn has_capitals(word: &str) -> bool {
+    word.bytes().filter(u8::is_ascii_uppercase).count() >= 2
+}
+
+/// Where the first letters of words stand, with points or in capitals: U.S.A., Ph.D., USA.
+fn initials_at(text: &str, letters: &str) -> Option<(usize, usize)> {
+    let mut from = 0;
+    text.split(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .map(|word| {
+            // The pieces of a text lie in it one behind the other.
+            let at = from + text[from..].find(word).unwrap_or(0);
+            from = at + word.len();
+            (at, word)
+        })
+        .find(|(_, word)| {
+            let same = word
+                .bytes()
+                .filter(|b| *b != b'.')
+                .map(|b| b.to_ascii_lowercase())
+                .eq(letters.bytes());
+            same && (has_capitals(word) || word.trim_end_matches('.').contains('.'))
+        })
+        .map(|(at, word)| (at, at + word.len()))
 }
 
 /// The sizes in a text, "3x4" or "m × n", with where each one stands. "2x" is no size, and neither
@@ -280,6 +308,17 @@ impl Piece {
         for sign in (0..SIGNS.len()).filter(|i| sign_at(query, *i).is_some()) {
             add(Piece::Sign(sign));
         }
+        for word in query.split(|c: char| !(c.is_alphanumeric() || c == '.')) {
+            let letters: String = word.chars().filter(|c| *c != '.').collect();
+            let dotted = word.trim_end_matches('.').contains('.')
+                && word.split('.').all(|part| part.len() <= 2);
+            if (2..=6).contains(&letters.len())
+                && letters.bytes().all(|b| b.is_ascii_alphabetic())
+                && (dotted || has_capitals(&letters))
+            {
+                add(Piece::Initials(letters.to_ascii_lowercase()));
+            }
+        }
         for (_, a, b) in sizes(query) {
             add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
         }
@@ -319,7 +358,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
-            Piece::Size(..) => self.place(text).is_some(),
+            Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
@@ -332,6 +371,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
                 .map(|(at, ..)| at),
@@ -1123,6 +1163,33 @@ mod tests {
         ]);
         let db = notes(&[("page", "Light has mc² and nothing else")]);
         assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_what_is_short_for_something() {
+        for (query, text) in [
+            ("USA", "the U.S.A. grew fast"),
+            ("U.S.A.", "the USA grew fast"),
+            ("U.S. history", "the US grew fast"),
+            ("PhD", "write a Ph.D. thesis"),
+            ("UN", "it was the U.N."),
+        ] {
+            row_inside(query, text, true);
+        }
+        for (query, text) in [
+            ("U.S. history", "tell us more"),
+            ("us", "the U.S. grew fast"),
+            ("USA", "the U.S. grew fast"),
+            ("3.14", "it is 3.14"),
+            ("The end.", "The end."),
+        ] {
+            row_inside(query, text, false);
+        }
+        let text = "In Paris, the U.S.A. grew";
+        assert_eq!(
+            initials_at(text, "usa").map(|(a, b)| &text[a..b]),
+            Some("U.S.A.")
+        );
     }
 
     #[test]
