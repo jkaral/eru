@@ -78,10 +78,11 @@ async function formulas(browser) {
 async function results(browser) {
   const id = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
   const home = await run({ [`BIO ${id}/Cells ${id}.md`]: `# Cells\n\n<aside>\nRemember: the ==mitochondrion== makes \`ATP\`[^1] ^abc123\n\n</aside>\n\n![[cell.png]]\n- {{embed [[Kinetics]]}}\n- ((63f1a2b3-1234-4abc-9abc-0123456789ab)) as x^2 < 3\n- see [the book](https://example.org/a/long/address/of/a/book/about/cells/and/more)\n`,
-    'BIO/Stages.md': '<table><tr><th>Stage</th><th>Place</th></tr><tr><td>Glycolysis</td>\n<td>Cytoplasm</td></tr></table>\n' }, true);
+    'BIO/Stages.md': '<table><tr><th>Stage</th><th>Place</th></tr><tr><td>Glycolysis</td>\n<td>Cytoplasm</td></tr></table>\n',
+    'BIO/Boxes.md': '# Boxes\n\n:::tip Remember\nThe {{c1::ribosome}} builds {{c2::protein::a food}}\n:::\n\n!!! note "R&amp;D"\n    5 &lt; 6 !!! really ::: here\n' }, true);
   const page = await open(browser, home, 'results', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('#q').fill('mitochondrion');
   await page.locator('#search mark').waitFor({ timeout: SOON }).catch(() => problem('search finds nothing between ==signs=='));
@@ -92,6 +93,10 @@ async function results(browser) {
   await page.locator('#search mark', { hasText: 'Cytoplasm' }).waitFor({ timeout: SOON }).catch(() => problem('search finds nothing in a table'));
   const table = (await page.locator('#search .hit p').innerText()).replace(/\s+/g, ' ').trim();
   if (table !== '• Stage · Place • Glycolysis · Cytoplasm') problem(`search shows a table as “${table}”`);
+  await page.locator('#q').fill('ribosome');
+  await page.locator('#search mark', { hasText: 'ribosome' }).waitFor({ timeout: SOON }).catch(() => problem('search finds nothing in a word to guess'));
+  const boxes = (await page.locator('#search .hit p').innerText()).replace(/\s+/g, ' ').trim();
+  if (boxes !== 'Boxes Remember The ribosome builds protein R&D 5 < 6 !!! really ::: here') problem(`search shows coloured boxes as “${boxes}”`);
 }
 
 // While eru reads, the screen is drawn again every second. The question on a button has to stay for whoever reads it first.
