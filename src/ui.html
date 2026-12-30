@@ -323,6 +323,7 @@ const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const tidy = (text) => text.replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
   .replace(/!?\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g, '$1').replace(/!?\[([^\[\]]+)\]\(<?(?:https?:|[\w./%-]+\.\w+)[^()\s]*\)/g, '$1')
   .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+  .replace(/!(?=\[[^\[])/g, '')
   .replace(/^[ \t]*(?:[-*+][ \t]+)?\[(?:\*\*)?([ xX])(?:\*\*)?\][ \t]+/gm, (_, box) => box === ' ' ? '☐ ' : '☑ ').replace(/^[ \t]*[-*+][ \t]+/gm, '• ')
   .replace(/^[ \t]*\|?[ \t]*:?-{3,}[-:| \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*\|[ \t].*|^.*[ \t]\|[ \t]*$/gm, (row) => '• ' + row.replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/g, '').replace(/[ \t]+\|(?:[ \t]+\|)*[ \t]+/g, ' · '))
   .trim();

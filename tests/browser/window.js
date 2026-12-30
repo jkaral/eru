@@ -79,14 +79,14 @@ async function withProblem(browser) {
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
 async function tidied(browser) {
   const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n',
-    'CHEM/Labs.md': '# Labs\n- wear **goggles**\n- [ ] redo\n- [x] hand in\n\n| Acid | Where |\n|------|:-----:|\n| Citric | lemons |\n| Lactic | milk ?? |\n\nWhen |x| < 3 and |y|\n' }, true);
+    'CHEM/Labs.md': '# Labs\n- wear **goggles**\n- [ ] redo\n- [x] hand in\n\n| Acid | Where |\n|------|:-----:|\n| Citric | lemons |\n| Lactic | milk ?? |\n\nWhen |x| < 3 and |y|\n', 'PHY/Light.md': '# Light\n\n![A lamp and a polariser]\n' }, true);
   const page = await open(browser, home, 'tidied', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   const hit = page.locator('#search .hit p');
   for (const [words, text, mark] of [['membranes', 'Membranes The lipid bilayer keeps ions out, see osmosis. Exam Know the sodium pump ??', 'Membranes'], ['bio', 'tags: [bio] Membranes The lipid', 'bio'],
-    ['lemons', 'Labs • wear goggles ☐ redo ☑ hand in • Acid · Where • Citric · lemons • Lactic · milk ??', 'lemons'], ['lactic', 'Labs', 'Lactic']]) {
+    ['lemons', 'Labs • wear goggles ☐ redo ☑ hand in • Acid · Where • Citric · lemons • Lactic · milk ??', 'lemons'], ['lactic', 'Labs', 'Lactic'], ['lamp', 'Light [A lamp and a polariser]', 'lamp']]) {
     await page.locator('#q').fill('');
     await page.locator('#q').fill(words);
     await page.locator('#search mark', { hasText: mark }).first().waitFor({ timeout: 5000 }).catch(() => {});
