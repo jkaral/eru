@@ -1062,7 +1062,7 @@ fn isotope_of(word: &str) -> Option<String> {
     (fits && !typed_as_amount).then(|| format!("^{number}{element}"))
 }
 
-fn protons(element: &str) -> Option<usize> {
+pub fn protons(element: &str) -> Option<usize> {
     let at = ELEMENTS.split_whitespace().position(|e| e == element)?;
     Some(at + 1)
 }
