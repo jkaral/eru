@@ -99,6 +99,8 @@ pub fn search(
     if notebook.is_none() {
         found.push(here(db.named(query)?));
     }
+    // Last, so that a page with the word itself comes before one with only the sign.
+    found.push(here(db.with_signs(query, notebook, many)?));
     if !is_installed(data_dir) || query.trim().is_empty() {
         return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
     }
