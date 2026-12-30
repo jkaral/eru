@@ -116,7 +116,11 @@ pub fn marked_up(text: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut fence: Option<&str> = None;
     text.split_inclusive('\n').map(move |line| {
         let start = line.trim_start();
-        let mark = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+        // "```x = 1```" on one line is code inside a text, and no block starts there.
+        let mark = ["```", "~~~"].into_iter().find(|f| {
+            let after = start.strip_prefix(f).map(|a| a.trim_start_matches('`'));
+            after.is_some_and(|a| *f == "~~~" || fence.is_some() || !a.contains('`'))
+        });
         match (fence, mark) {
             (None, Some(_)) => fence = mark,
             (Some(open), Some(m)) if open == m => {
@@ -204,6 +208,13 @@ mod tests {
         assert!(found[3].text.contains("# not a heading") && found[3].text.contains("#biology"));
         let marked: Vec<_> = found.iter().map(|p| p.marked).collect();
         assert_eq!(marked, [false, false, true, false]);
+    }
+
+    #[test]
+    fn code_on_one_line_does_not_hide_the_headings_below() {
+        let note = "# Loops\n```for i in 1..3 {}``` runs it twice\n# Lists\n```\n# a comment\n```\n\
+                    push adds one\n# Maps\nkeys and values";
+        assert_eq!(names(note), ["Loops", "Lists", "Maps"]);
     }
 
     #[test]
