@@ -11,7 +11,8 @@ use std::time::SystemTime;
 use anyhow::{Context, Result, anyhow};
 use onenote_parser::Parser;
 use onenote_parser::contents::{
-    Content, EmbeddedObject, Image, Ink, InkStroke, OutlineElement, OutlineItem, RichText, Table,
+    Content, EmbeddedObject, Image, Ink, InkStroke, OutlineElement, OutlineItem, ParagraphStyling,
+    RichText, Table,
 };
 use onenote_parser::page::{Page, PageContent};
 use tracing::warn;
@@ -338,19 +339,24 @@ fn cells(t: &Table) -> impl Iterator<Item = &OutlineElement> {
         .flat_map(|cell| cell.contents())
 }
 
-/// The text of a paragraph, with a sign for what stands above the line. 10²³ isn't 1023.
+/// The text of a paragraph, with a sign for what stands above or below the line. 10²³ isn't 1023.
 fn with_powers(t: &RichText) -> String {
-    let raised = t.text_run_formatting().iter().map(|f| f.superscript());
+    let small = |f: &ParagraphStyling| match (f.superscript(), f.subscript()) {
+        (true, _) => Some('^'),
+        (_, true) => Some('_'),
+        _ => None,
+    };
+    let small = t.text_run_formatting().iter().map(small);
     let length = t.text().encode_utf16().count();
     let ends = t.text_run_indices().iter().map(|end| *end as usize);
-    marked(t.text(), ends.chain([length]).zip(raised))
+    marked(t.text(), ends.chain([length]).zip(small))
 }
 
-/// `runs` says for each part of the text where it ends, in UTF-16, and whether it is raised.
-fn marked(text: &str, runs: impl Iterator<Item = (usize, bool)>) -> String {
+/// `runs` says for each part of the text where it ends, in UTF-16, and the sign for small letters.
+fn marked(text: &str, runs: impl Iterator<Item = (usize, Option<char>)>) -> String {
     let mut out = String::with_capacity(text.len());
-    let (mut rest, mut at, mut before) = (text, 0, false);
-    for (end, raised) in runs {
+    let (mut rest, mut at, mut before) = (text, 0, None);
+    for (end, small) in runs {
         let mut bytes = 0;
         for c in rest.chars() {
             if at >= end {
@@ -361,12 +367,24 @@ fn marked(text: &str, runs: impl Iterator<Item = (usize, bool)>) -> String {
         }
         let (part, behind) = rest.split_at(bytes);
         let words = part.trim_end();
-        match raised && !before && office::is_power(words.trim()) {
-            true if has_steps(words) => out += &format!("^({words}){}", &part[words.len()..]),
-            true => out += &format!("^{part}"),
-            false => out += part,
+        let needs = |sign: &char| match sign {
+            '^' => office::is_power(words.trim()),
+            _ => office::is_index(words) || office::is_base(&out, words),
+        };
+        match small.filter(|s| before != Some(*s) && needs(s)) {
+            Some(sign) if has_steps(words) => {
+                out += &format!("{sign}({words}){}", &part[words.len()..]);
+            }
+            Some(sign) => {
+                out += &format!("{sign}{part}");
+                // "log_2 8" and "log_28" are two things.
+                if sign == '_' && behind.starts_with(char::is_alphanumeric) {
+                    out.push(' ');
+                }
+            }
+            None => out += part,
         }
-        (rest, before) = (behind, raised);
+        (rest, before) = (behind, small);
     }
     out + rest
 }
@@ -928,16 +946,25 @@ mod tests {
     fn powers_are_not_part_of_the_number() {
         let text = "𝑁 = 10²3 a mol-1 on the 1st";
         // "𝑁" counts double in UTF-16.
-        let runs = [(7, false), (8, false), (9, true), (15, false), (17, true)];
-        let runs = runs.into_iter().chain([(26, false), (28, true)]);
+        let runs = [
+            (7, None),
+            (8, None),
+            (9, Some('^')),
+            (15, None),
+            (17, Some('^')),
+        ];
+        let runs = runs.into_iter().chain([(26, None), (28, Some('^'))]);
         assert_eq!(marked(text, runs), "𝑁 = 10²^3 a mol^-1 on the 1st");
-        let runs = [(1, false), (4, true), (13, false), (15, true)];
+        let runs = [(1, None), (4, Some('^')), (13, None), (15, Some('^'))];
         assert_eq!(
             marked("2n+1 is not e2n", runs.into_iter()),
             "2^(n+1) is not e^(2n)"
         );
+        let runs = [(1, None), (4, Some('_')), (9, None), (10, Some('_'))];
+        let runs = runs.into_iter().chain([(14, None), (15, Some('_'))]);
+        assert_eq!(marked("Fn-1, log28, H2O", runs), "F_(n-1), log_2 8, H2O");
         // A file that says something odd.
-        assert_eq!(marked("a2", [(90, false), (3, true)].into_iter()), "a2");
+        assert_eq!(marked("a2", [(90, None), (3, Some('^'))].into_iter()), "a2");
         assert_eq!(marked("a2", [].into_iter()), "a2");
     }
 
