@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use rusqlite::params;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::db::{Db, is_common};
 
@@ -317,10 +318,15 @@ fn push_most(out: &mut String, mut words: Vec<(usize, Vec<char>)>, most: usize) 
     }
 }
 
-/// Is this the beginning of the word? With one more letter it is another word: "WWII".
+/// Is this the beginning of the word? With one more letter it is another word: "WWII". Accents don't
+/// count: the plural of "Haus" is "Häuser".
 fn begins(start: &[char], word: &str) -> bool {
-    let mut letters = word.chars().flat_map(char::to_lowercase);
-    start.iter().all(|c| letters.next() == Some(*c)) && letters.nth(1).is_some()
+    let bare = |c: char| match c {
+        c if c.is_ascii() => c.to_ascii_lowercase(),
+        c => c.to_lowercase().nfd().next().unwrap_or(c),
+    };
+    let mut letters = word.chars().map(bare);
+    start.iter().all(|c| letters.next() == Some(bare(*c))) && letters.nth(1).is_some()
 }
 
 /// The other listed form of this word, when it has one.
@@ -720,6 +726,9 @@ mod tests {
             ("função", "as funções"),
             ("ёлка", "елка"),
             ("λόγος", "ο λόγοσ"),
+            ("Haus", "Die Häuser"),
+            ("Buch", "Viele Bücher"),
+            ("pokój", "Dwa pokoje"),
         ];
         for (asked, written) in pairs {
             let db = notes(&[written]);
