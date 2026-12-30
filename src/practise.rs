@@ -4,7 +4,7 @@
 //! without them later.
 
 mod apps;
-mod parts;
+pub mod parts;
 pub mod shown;
 
 use std::collections::{HashMap, HashSet};

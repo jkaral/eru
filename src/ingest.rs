@@ -14,6 +14,7 @@ use tracing::{info, warn};
 use crate::config::Config;
 use crate::db::{Db, PageInput};
 use crate::pdfscan::added::COMMENT;
+use crate::practise::parts;
 use crate::reader::Reader;
 use crate::watch::settings_time;
 use crate::{db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
@@ -113,6 +114,24 @@ pub fn is_flagged_in(text: &str, has_flashcards: bool) -> bool {
                 // In a table, every cell can have its own.
                 || l.split('|').any(unsure)
                 || l.trim() == "?"
+        })
+        || parts::marked_up(text).any(|(line, code)| !code && asks(line))
+}
+
+/// "?? ask in class" and "no idea?? it was on slide 4". In "a ?? b" the marks stand alone.
+fn asks(line: &str) -> bool {
+    let start = line.trim_start_matches(|c: char| !(c.is_alphanumeric() || c == '?' || c == '？'));
+    line.match_indices("??")
+        .chain(line.match_indices("？？"))
+        .any(|(at, marks)| {
+            let before = line[..at].trim_end_matches('?').chars().next_back();
+            let after = line[at + marks.len()..].trim_start_matches('?');
+            let is_first = line.len() - start.len() == at;
+            (is_first || before.is_some_and(char::is_alphabetic))
+            && after.starts_with(' ')
+            && after.trim_start().starts_with(char::is_alphabetic)
+            // A line of code: `?? throw new Error();`
+            && !line.contains([';', '`', '$'])
         })
 }
 
@@ -1402,6 +1421,11 @@ mod tests {
         assert!(!is_flagged(cards));
         assert!(is_flagged(&format!("{cards}why is it a tree??")));
         assert!(!is_flagged("a ?? b"));
+        assert!(is_flagged("- ?? ask in class"));
+        assert!(is_flagged("The proof\nno idea?? it was on slide 4"));
+        assert!(!is_flagged("?? throw new Error();"));
+        assert!(!is_flagged("```\nname\n  ?? other\n```"));
+        assert!(!is_flagged("m = ?? kg"));
         assert!(!is_flagged("What is a heap? A tree."));
     }
 
