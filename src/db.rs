@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::finding::{plain, starred, whole, whole_snippet};
+use crate::finding::{plain, short_names, starred, whole, whole_snippet};
 use crate::ingest::{is_flagged, settle, unless_it_panics};
 use crate::practise::shown::Printed;
 use crate::typed::without_properties;
@@ -193,6 +193,10 @@ const OWN_WORDS: f64 = 1.5;
 /// notebook or course. In the same notes, "<notebook> <word>" found that notebook first for 59% of
 /// the words without this, for 85% with 0.5 and for 95% with 1.0. More than that changed nothing.
 const IN_NAME: f64 = 1.0;
+/// How much more a page of the student counts when the words of a search stand next to each other on
+/// it. Their own page came first for 93% of the questions without this and for 95% with 1.0. When it
+/// counted for printed pages too, that fell to 83%.
+const TOGETHER: f64 = 1.0;
 /// The same for search by meaning, added to a score that is mostly between 0.56 and 0.73.
 const OWN_MEANING: f32 = 0.05;
 
@@ -1138,6 +1142,7 @@ impl Db {
         for (id, name, ..) in rows.iter().filter(|r| r.3) {
             printed.retain(|w| !w.notebooks.contains(name) && !w.pages.contains(id));
         }
+        let together = self.pages_with_all(&together(query))?;
         // The best scores are the lowest.
         let mut found: Vec<(f64, i64)> = rows
             .iter()
@@ -1148,7 +1153,9 @@ impl Db {
                 let says: f64 = missing.map(|w| w.says).sum();
                 let asked = *own || printed.iter().any(|w| w.notebooks.contains(name));
                 let first = if asked { OWN_WORDS } else { 1.0 };
-                (score * first * (1.0 + IN_NAME * says), *id)
+                let next = together.iter().filter(|(_, on)| asked && on.contains(id));
+                let next: f64 = next.map(|(share, _)| TOGETHER * share).sum();
+                (score * first * (1.0 + IN_NAME * says) * (1.0 + next), *id)
             })
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -1185,6 +1192,18 @@ impl Db {
         Ok(stmt
             .query_row(params![notebook, page], |r| r.get(0))
             .optional()?)
+    }
+
+    /// The pages that each of these phrases is on, and how much of the search it is.
+    fn pages_with_all(&self, phrases: &[String]) -> Result<Vec<(f64, HashSet<i64>)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1")?;
+        let mut on = |phrase: &String| -> Result<(f64, HashSet<i64>)> {
+            let pages = stmt.query_map([format!("\"{phrase}\"")], |r| r.get(0))?;
+            Ok((1.0 / phrases.len() as f64, pages.collect::<Result<_, _>>()?))
+        };
+        phrases.iter().map(&mut on).collect()
     }
 
     /// The words of a search that are in the names of notebooks or their courses.
@@ -1833,9 +1852,24 @@ fn gist(text: &str) -> String {
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
 /// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
-    let words = query_words(q).into_iter().chain(decimals(q));
+    let others = short_names::others(q).into_iter().map(|(_, other)| other);
+    let words = query_words(q).into_iter().chain(others).chain(decimals(q));
     let words = words.map(|w| format!("\"{w}\""));
     words.collect::<Vec<_>>().join(" OR ")
+}
+
+/// Words that belong together say more next to each other than one here and one there: "price
+/// elasticity", and all of a short search such as "state of the art". They find nothing new.
+fn together(q: &str) -> Vec<String> {
+    const SHORT: usize = 6;
+    let all: Vec<&str> = words(q).take(32).collect();
+    let two = all.windows(2);
+    let two = two.filter(|two| !two.iter().any(|w| is_common(w)));
+    let mut out: Vec<String> = two.map(|two| two.join(" ")).collect();
+    if (3..=SHORT).contains(&all.len()) {
+        out.push(all.join(" "));
+    }
+    out
 }
 
 /// "3.5" is two words to the index. Next to each other they say more than a 3 and a 5 somewhere.
