@@ -160,6 +160,13 @@ pub fn printed_line(text: &str) -> String {
     lowered(&line(text), true).replace("\\_", "_")
 }
 
+/// The files with text that was laid out for paper or a screen.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Printed {
+    Pdf,
+    Office,
+}
+
 /// The formulas in an excerpt from search, as they stand there and drawn. What was found stands
 /// between two stars, also in the middle of a formula.
 pub fn formulas(text: &str) -> Vec<(&str, String)> {
@@ -170,6 +177,14 @@ pub fn formulas(text: &str) -> Vec<(&str, String)> {
         rest = &rest[place.end..];
     }
     out
+}
+
+/// The same for a page of which the file is known: only notes have LaTeX in them.
+pub fn formulas_from(text: &str, printed: Option<Printed>) -> Vec<(&str, String)> {
+    match printed {
+        Some(from) => printed::formulas(text, from == Printed::Pdf),
+        None => formulas(text),
+    }
 }
 
 /// The first formula that can be drawn, and where it is.
@@ -448,7 +463,7 @@ fn lowered(text: &str, in_pdf: bool) -> String {
             let before = &text[..text.len() - from.len()];
             below(before, from, below_power).map(|(low, after)| ("sub", low, after))
         } else {
-            let stands_on = |c: char| c.is_alphanumeric() || ")]′".contains(c);
+            let stands_on = |c: char| c.is_alphanumeric() || ")]|′".contains(c);
             let known = out.ends_with("</sub>") || in_pdf && out.ends_with(stands_on);
             let one = || power(&from[1..]).filter(|_| known);
             in_brackets(&from[1..])
@@ -499,8 +514,14 @@ fn below<'a>(before: &str, from: &'a str, stands_on: bool) -> Option<(&'a str, &
 
 /// "i=1" of "(i=1)^9", and what is after it.
 fn in_brackets(text: &str) -> Option<(&str, &str)> {
-    let (inside, after) = text.strip_prefix('(')?.split_once(')')?;
-    let fits = |c: char| c.is_alphanumeric() || "+-−–=,→∞/· ".contains(c);
+    let text = text.strip_prefix('(')?;
+    let mut open = 1;
+    let end = text.find(|c| {
+        open += i32::from(c == '(') - i32::from(c == ')');
+        open == 0
+    })?;
+    let (inside, after) = (&text[..end], &text[end + 1..]);
+    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/· ".contains(c);
     let small = !inside.trim().is_empty() && inside.chars().count() <= 20;
     (small && inside.chars().all(fits)).then_some((inside, after))
 }
@@ -730,8 +751,8 @@ mod tests {
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
             (
-                "snake_case, my_x, x_1_2, e^(f(x))",
-                "snake_case, my_x, x_1_2, e^(f(x))",
+                "snake_case, my_x, x_1_2, e^(f(x)), e^(f(x)",
+                "snake_case, my_x, x_1_2, e<sup>f(x)</sup>, e^(f(x)",
             ),
             ("fill in ____ and _", "fill in ____ and _"),
         ] {
@@ -887,6 +908,33 @@ mod tests {
         assert_eq!(places, [r"$\frac{**velocity**}{2}$", "$$ x^2 $$"]);
         assert!(!found[0].1.contains('*'), "{}", found[0].1);
         assert!(found[1].1.contains("<msup>"), "{}", found[1].1);
+    }
+
+    #[test]
+    fn formulas_in_an_excerpt_from_a_pdf_are_drawn() {
+        let drawn = |text, from| -> String {
+            let mut out = String::from(text);
+            for (typed, math) in formulas_from(text, Some(from)) {
+                out = out.replacen(typed, &math, 1);
+            }
+            out
+        };
+        assert_eq!(
+            drawn(
+                "so **g^2_t** ← ∑_(i=1)^n **moment**·x_i my_file <b_1",
+                Printed::Pdf
+            ),
+            "so **g<sup>2</sup><sub>t</sub>** ← ∑<sub>i=1</sub><sup>n</sup> \
+             moment·x<sub>i</sub> my_file &lt;b<sub>1</sub>"
+        );
+        assert_eq!(
+            drawn("the **energy E_d** of my_file", Printed::Office),
+            "the **energy E<sub>d</sub>** of my_file"
+        );
+        assert_eq!(
+            drawn("β^(p(t−i))_2 |g|^p f^(n", Printed::Pdf),
+            "β<sup>p(t−i)</sup><sub>2</sub> |g|<sup>p</sup> f^(n"
+        );
     }
 
     #[test]

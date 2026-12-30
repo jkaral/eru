@@ -541,10 +541,13 @@ fn stats() -> Result<Value> {
         .map(|w| {
             let mut spot = json!(w);
             spot["image"] = json!(image_url(w.spot.image_path.clone()));
-            spot["formulas"] = json!(practise::shown::formulas(&w.spot.snippet));
-            spot
+            spot["formulas"] = json!(practise::shown::formulas_from(
+                &w.spot.snippet,
+                db.printed_in(&w.spot.notebook, w.spot.page)?
+            ));
+            Ok(spot)
         })
-        .collect();
+        .collect::<Result<_>>()?;
     Ok(json!({
         "pages_added": db.pages_added(now - Duration::days(30))?,
         "due": review.due(),
@@ -713,8 +716,11 @@ fn search(q: &str) -> Result<Value> {
     }
     let formulas: Vec<_> = hits
         .iter()
-        .map(|h| practise::shown::formulas(&h.snippet))
-        .collect();
+        .map(|h| {
+            let printed = db.printed_in(&h.notebook, h.page)?;
+            Ok(practise::shown::formulas_from(&h.snippet, printed))
+        })
+        .collect::<Result<_>>()?;
     Ok(json!({ "hits": hits, "formulas": formulas }))
 }
 
