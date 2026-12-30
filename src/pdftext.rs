@@ -129,6 +129,7 @@ fn printed(c: char) -> bool {
         || empty(c)
         || mark(c).is_some()
         || office::is_private(c)
+        || office::piece(c).is_some()
 }
 
 /// Hebrew and Arabic letters the way they look at one place in a word.
@@ -202,8 +203,24 @@ pub fn as_typed(text: String) -> String {
 fn letters(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text.chars().peekable();
+    let formulas = has_formulas(text);
+    let mut gone = false;
     while let Some(c) = rest.next() {
         match c {
+            '\n' if gone && line_is_empty(&out) => {
+                out.truncate(out.trim_end_matches(' ').len());
+                gone = false;
+            }
+            _ if !office::is_private(c)
+                && let Some(piece) = office::piece(c) =>
+            {
+                gone |= piece.is_empty();
+                out += piece;
+            }
+            _ if formulas && let Some(piece) = office::piece(c) => {
+                gone |= piece.is_empty();
+                out += piece;
+            }
             _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) || in_maths(c) => out.extend(ordinary(c)),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
@@ -215,7 +232,11 @@ fn letters(text: &str) -> String {
                 let before = out.trim_end_matches(' ');
                 let starts = next.is_whitespace() && (before.is_empty() || before.ends_with('\n'));
                 let ends = next == '\n' && out.ends_with(' ');
-                let sign = office::in_pdf(c, starts || ends).filter(|_| alone);
+                let sign = if formulas && !(starts || ends) {
+                    office::in_formula(c)
+                } else {
+                    office::in_pdf(c, starts || ends).filter(|_| alone || formulas)
+                };
                 out.push(sign.unwrap_or(c));
             }
             _ => {
@@ -233,6 +254,25 @@ fn letters(text: &str) -> String {
         }
     }
     out
+}
+
+fn line_is_empty(text: &str) -> bool {
+    text.trim_end_matches(' ').ends_with('\n')
+}
+
+/// Do the codes on this page come from the formulas of Word's old editor? There are more signs such
+/// as "=" and "×" among them than letters then.
+fn has_formulas(text: &str) -> bool {
+    let (mut signs, mut letters) = (0, 0);
+    for c in text.chars().filter(|c| office::is_private(*c)) {
+        match c as u32 - 0xf000 {
+            0x41..=0x5a | 0x61..=0x7a => letters += 1,
+            0x28..=0x2d | 0x3c..=0x3e | 0xa3 | 0xb1..=0xb4 | 0xb6 | 0xb9..=0xbb => signs += 1,
+            0xd1 | 0xd7 | 0xe5..=0xf2 | 0xf6..=0xfe => signs += 1,
+            _ => {}
+        }
+    }
+    signs >= 3 && signs > letters
 }
 
 /// The text without the halves of split words, which would count as words.
@@ -398,6 +438,25 @@ mod tests {
         ] {
             assert_eq!(repaired(&[printed]), [text]);
         }
+    }
+
+    #[test]
+    fn formulas_of_words_old_editor_have_their_signs() {
+        let mut page = [
+            "a\u{f0e6}\u{f0f6} b\n\u{f0e7}\u{f0f7}\nx\u{f03d}\u{f02d}\u{f061} \u{f0b4} 2"
+                .to_string(),
+        ];
+        repair(&mut page);
+        assert_eq!(page[0], "a() b\nx=−α × 2");
+        // Letters of a font that doesn't say which.
+        let page = ["\u{f054}\u{f068}\u{f065}\u{f03d}".to_string()];
+        let mut same = page.clone();
+        repair(&mut same);
+        assert_eq!(same, page);
+        let mut latex =
+            ["\u{f8eb}\n\u{f8ec}\n\u{f8ed}\n1 2\n3 4\n\u{f8f6}\n\u{f8f7}\n\u{f8f8}".to_string()];
+        repair(&mut latex);
+        assert_eq!(latex[0], "(\n1 2\n3 4\n)\n");
     }
 
     #[test]
