@@ -145,6 +145,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     if pages.iter().any(is_worth) {
         pages.retain(is_worth);
     }
+    let steps = built_up(&pages);
+    pages.retain(|p| !steps.contains(&p.page) || questions.contains_key(&p.page));
     let printed = on_every_page(&pages);
     // The parts of each page. Most have one: the whole page.
     let mut split: Vec<(PageText, Vec<Part>)> = vec![];
@@ -268,6 +270,42 @@ fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, String)> {
     };
     let lines = p.text.lines().filter(|l| !l.trim().is_empty());
     lines.take(HEADER).map(move |l| (l, without_number(l)))
+}
+
+/// Slides that come line by line are a page for every step in the PDF. These are the pages that the
+/// next one has everything of.
+fn built_up(pages: &[PageText]) -> HashSet<i64> {
+    let typed = |p: &PageText| p.in_pdf && p.image_path.is_none() && !is_flagged(&p.text);
+    let lines = |p: &PageText| -> Vec<String> {
+        let lines = p.text.lines().map(|l| l.trim().to_string());
+        lines.filter(|l| !l.is_empty()).collect()
+    };
+    let steps = pages.windows(2).filter(|two| {
+        let (one, next) = (&two[0], &two[1]);
+        if one.page + 1 != next.page || !typed(one) || !typed(next) {
+            return false;
+        }
+        let (one, all) = (lines(one), lines(next));
+        // Each line of the one, with the number of the page in it changed.
+        let mut left = all.iter();
+        let is_in = one.iter().all(|line| left.any(|l| same_line(line, l)));
+        is_in && (all.len() > one.len() || one.len() >= 3)
+    });
+    steps.map(|two| two[0].page).collect()
+}
+
+/// Are these the same, or the same with the next number ("5 / 20" and "6 / 20")?
+fn same_line(one: &str, next: &str) -> bool {
+    let number = |word: &str| word.parse::<u32>().ok();
+    let follows =
+        |(a, b): (&str, &str)| a == b || number(a).is_some_and(|a| number(b) == a.checked_add(1));
+    let words = |line: &str| line.split_whitespace().count();
+    one == next
+        || words(one) == words(next)
+            && one
+                .split_whitespace()
+                .zip(next.split_whitespace())
+                .all(follows)
 }
 
 /// What is printed at the top of nearly every page, such as the course and the teacher.
@@ -1086,6 +1124,38 @@ mod tests {
         assert_eq!(pages(&db), [1]);
         assert!(!is_index("References\nThey point to a place in memory"));
         assert!(!is_index("The pH is 7.\nIn 1.\nIt boils at 100"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_slide_that_comes_line_by_line_is_asked_about_once() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (page, text) in [
+            (1, "Osmosis\nWater moves to the salt\n1 / 9"),
+            (
+                2,
+                "Osmosis\nWater moves to the salt\nThe cell swells\n2 / 9",
+            ),
+            (
+                3,
+                "Osmosis\nWater moves to the salt\nThe cell swells\n3 / 9",
+            ),
+            (4, "Osmosis\nWater moves slowly without a pore\n4 / 9"),
+            (5, "Diffusion\nParticles spread out over the room\n5 / 9"),
+        ] {
+            let page = PageInput {
+                notebook: "Bio",
+                source_path: "/n/Bio.pdf",
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now() - Duration::days(9))?;
+        }
+        assert_eq!(pages(&db), [3, 4, 5]);
         Ok(())
     }
 
