@@ -106,6 +106,16 @@ impl Db {
                 out.push_str(other);
             }
         }
+        for word in words(query).take(MOST) {
+            for other in spellings(&word.to_lowercase()) {
+                if !words(&out).any(|w| w.eq_ignore_ascii_case(&other))
+                    && self.is_written(&other)?
+                {
+                    out.push(' ');
+                    out += &other;
+                }
+            }
+        }
         let mut missing: Vec<Missing> = vec![];
         // A digit stays a digit: only a hyphen or an apostrophe may be put back, and only for
         // three signs or more. "h2" is left alone, and "covid19" is not "covid-20".
@@ -231,6 +241,58 @@ fn other_form(word: &str) -> Option<&'static str> {
             None
         }
     })
+}
+
+/// Other ways to spell a word: "organisation" and "organization", "Straße" and "Strasse", "œuvre"
+/// and "oeuvre". Most of them are no words, so only what is in the notes counts.
+fn spellings(word: &str) -> Vec<String> {
+    /// The end of a word in Britain, and in America.
+    const ENDS: [(&str, &str); 13] = [
+        ("ise", "ize"),
+        ("ised", "ized"),
+        ("ises", "izes"),
+        ("ising", "izing"),
+        ("isation", "ization"),
+        ("isations", "izations"),
+        ("yse", "yze"),
+        ("ysed", "yzed"),
+        ("ysing", "yzing"),
+        ("our", "or"),
+        ("ours", "ors"),
+        ("ogue", "og"),
+        ("ogues", "ogs"),
+    ];
+    /// One sign, and the letters people type when it isn't on their keyboard.
+    const SIGNS: [(char, &str); 6] = [
+        ('ß', "ss"),
+        ('œ', "oe"),
+        ('æ', "ae"),
+        ('ä', "ae"),
+        ('ö', "oe"),
+        ('ü', "ue"),
+    ];
+    let mut out: Vec<String> = vec![];
+    // "Four" and "for" are two words.
+    if word.chars().count() >= SHORTEST {
+        for (one, other) in ENDS {
+            for (from, to) in [(one, other), (other, one)] {
+                out.extend(word.strip_suffix(from).map(|w| format!("{w}{to}")));
+            }
+        }
+    }
+    let typed = SIGNS.iter().fold(word.to_string(), |w, (sign, letters)| {
+        w.replace(*sign, letters)
+    });
+    if typed != word {
+        out.push(typed);
+    }
+    for (sign, letters) in SIGNS {
+        // No word ends in "ü", and "value" would find itself again.
+        if word.contains(letters) && (letters == "ss" || !word.ends_with(letters)) {
+            out.push(word.replace(letters, &sign.to_string()));
+        }
+    }
+    out
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -409,6 +471,34 @@ mod tests {
                 let hits = db.search(&q, None, 5).unwrap();
                 assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
             }
+        }
+    }
+
+    #[test]
+    fn finds_both_spellings_when_both_are_written() {
+        for (asked, written) in [
+            ("organisation", "organization of cells"),
+            ("organization", "organisation of cells"),
+            ("polarised", "polarized light"),
+            ("neighbour", "the neighbor of a vertex"),
+            ("catalogue", "a catalog of stars"),
+            ("Straße", "die Strasse ist lang"),
+            ("Strasse", "die Straße ist lang"),
+            ("oeuvre", "son œuvre complète"),
+            ("œuvre", "son oeuvre complète"),
+            ("Müller", "Mueller cells"),
+            ("Mueller", "Müller cells"),
+            ("Schroedinger", "the Schrödinger equation"),
+        ] {
+            let db = notes(&[&format!("{asked} here"), written]);
+            let q = db.with_close_words(asked).unwrap();
+            let hits = db.search(&q, None, 5).unwrap();
+            assert_eq!(hits.len(), 2, "{asked}: {q}");
+        }
+        // Other words that only look like it aren't added.
+        let db = notes(&["four for two", "the blue true boss blu"]);
+        for asked in ["four", "for", "true", "blue", "boss"] {
+            assert_eq!(db.with_close_words(asked).unwrap(), asked);
         }
     }
 
