@@ -21,12 +21,17 @@ use super::Found;
 use super::copy::{self, Copy, Note, attached, file_name};
 use super::sheet::{self, Mark, Picture, Stroke};
 use crate::config::Config;
+use crate::ingest::from_the_disk;
 use crate::office;
 
 pub const APP: &str = "onenote";
 
 /// Raise this when pages come out differently, so that they are all made again.
 const VERSION: u32 = 2;
+/// Behind the state: when to look again, because the disk or the cloud didn't give a section.
+const AGAIN: &str = "\nagain at ";
+/// Seconds until then. Every section is read again, so not too often.
+const TRY_AGAIN: u64 = 30 * 60;
 /// OneNote measures places on a page in half inches, and ink in hundredths of a millimetre.
 const HALF_INCH: f32 = 36.0;
 const INK: f32 = 72.0 / 2540.0;
@@ -185,20 +190,41 @@ pub fn sync(cfg: &Config) -> Result<usize> {
         return Ok(Copy::new(&root).finish());
     }
     let home = directories::BaseDirs::new().context("no home folder")?;
-    let sections = sections(home.home_dir());
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+    update(&root, &seen, &sections(home.home_dir()), now.as_secs())
+}
+
+/// Copy the sections if any changed since the state in `seen`. `now` is in seconds.
+fn update(root: &Path, seen: &Path, sections: &[Section], now: u64) -> Result<usize> {
     // Reading a notebook takes a while, so only when something changed. When there is nothing at
     // all, a drive may be missing, and the copy stays.
     let state = format!("{VERSION} {sections:?}");
-    if sections.is_empty() || std::fs::read_to_string(&seen).is_ok_and(|old| old == state) {
+    let old = std::fs::read_to_string(seen).unwrap_or_default();
+    let done = match old
+        .strip_prefix(&state)
+        .map(|rest| rest.strip_prefix(AGAIN))
+    {
+        Some(Some(at)) => at.parse().is_ok_and(|at: u64| now < at),
+        Some(None) => old == state,
+        None => false,
+    };
+    if sections.is_empty() || done {
         return Ok(0);
     }
-    let changed = copy(&root, &sections);
-    std::fs::write(&seen, state)?;
+    let (changed, all) = copy(root, sections);
+    let again = if all {
+        String::new()
+    } else {
+        format!("{AGAIN}{}", now + TRY_AGAIN)
+    };
+    std::fs::write(seen, state + &again)?;
     Ok(changed)
 }
 
-fn copy(root: &Path, sections: &[Section]) -> usize {
+/// Returns how many files changed, and whether the disk gave every section.
+fn copy(root: &Path, sections: &[Section]) -> (usize, bool) {
     let mut copy = Copy::new(root);
+    let mut all = true;
     for s in sections {
         // The library reads a format that is only partly described, so a file can surprise it.
         let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(s, &mut copy)))
@@ -207,9 +233,10 @@ fn copy(root: &Path, sections: &[Section]) -> usize {
             // For example a section with a password.
             warn!(section = %s.place.display(), error = %e, "could not read a section of OneNote");
             copy.leave(s.place.clone());
+            all &= !from_the_disk(&e);
         }
     }
-    copy.finish()
+    (copy.finish(), all)
 }
 
 fn read(s: &Section, copy: &mut Copy) -> Result<()> {
@@ -834,9 +861,35 @@ mod tests {
             changed: SystemTime::UNIX_EPOCH,
             size: 1,
         };
-        assert_eq!(copy(&root, &[section]), 1);
+        assert_eq!(copy(&root, &[section]), (1, true));
         assert!(root.join("Biology/Cells/Mitosis.md").exists());
         assert!(!root.join("Biology/Gone").exists());
+    }
+
+    #[test]
+    fn a_section_that_the_disk_did_not_give_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, seen) = (dir.path().join("onenote"), dir.path().join("state.txt"));
+        let section = Section {
+            file: dir.path().join("Cells.one"),
+            place: "Biology/Cells".into(),
+            changed: SystemTime::UNIX_EPOCH,
+            size: 3,
+        };
+        let state = || std::fs::read_to_string(&seen).unwrap();
+        let look = |now| update(&root, &seen, std::slice::from_ref(&section), now).unwrap();
+        // It is in the list, but opening it fails, as for a file in OneDrive without internet.
+        look(1_000);
+        assert!(state().ends_with("again at 2800"));
+        // Not every time, because reading a notebook takes a while.
+        look(2_000);
+        assert!(state().ends_with("again at 2800"));
+        look(3_000);
+        assert!(state().ends_with("again at 4800"));
+        // A section that is damaged stays damaged.
+        file(&section.file, 0);
+        look(5_000);
+        assert!(!state().contains("again"));
     }
 
     #[test]
