@@ -60,6 +60,7 @@ fn bare(word: &str) -> String {
         'أ' | 'إ' | 'آ' | 'ٱ' => 'ا',
         'ى' | 'ی' => 'ي',
         'ک' => 'ك',
+        'ة' => 'ه',
         c => c,
     };
     let kept = |c: &char| !is_combining_mark(*c) && *c != 'ـ';

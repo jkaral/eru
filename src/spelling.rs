@@ -336,8 +336,13 @@ fn spellings(word: &str) -> Vec<String> {
     ];
     /// One of something and more of it: a virus, a spectrum, a torus, a simplex. The search takes
     /// the "s" off every word, so "viruses" is no other form of "virus" to it.
-    const MORE: [(&str, &str); 5] = [
+    const MORE: [(&str, &str); 9] = [
         ("s", "ses"),
+        // French, Spanish and Portuguese: animaux, luces, funções, animais.
+        ("al", "aux"),
+        ("z", "ces"),
+        ("ão", "ões"),
+        ("al", "ais"),
         ("um", "a"),
         ("us", "i"),
         ("ex", "ices"),
@@ -353,7 +358,17 @@ fn spellings(word: &str) -> Vec<String> {
         ('ü', "ue"),
     ];
     /// Letters with a line or without a dot, which count as others than the plain ones.
-    const LINED: [(char, &str); 5] = [('ø', "o"), ('ø', "oe"), ('ł', "l"), ('đ', "d"), ('ı', "i")];
+    const LINED: [(char, &str); 7] = [
+        ('ø', "o"),
+        ('ø', "oe"),
+        ('ł', "l"),
+        ('đ', "d"),
+        ('ı', "i"),
+        // Most Russians write it as the plain one.
+        ('ё', "е"),
+        // The same Greek letter, at the end of a word.
+        ('ς', "σ"),
+    ];
     let mut out: Vec<String> = vec![];
     for (sign, letters) in LINED {
         let lined = sign.to_string();
@@ -641,6 +656,22 @@ mod tests {
         let db = notes(&["four for two uses", "the blue true boss blu about us"]);
         for asked in ["four", "for", "true", "blue", "boss", "uses"] {
             assert_eq!(db.with_close_words(asked).unwrap(), asked);
+        }
+    }
+
+    #[test]
+    fn finds_the_other_form_in_other_languages() {
+        let pairs = [
+            ("animaux", "un animal"),
+            ("luz", "las luces"),
+            ("função", "as funções"),
+            ("ёлка", "елка"),
+            ("λόγος", "ο λόγοσ"),
+        ];
+        for (asked, written) in pairs {
+            let db = notes(&[written]);
+            let q = db.with_close_words(asked).unwrap();
+            assert_eq!(db.search(&q, None, 5).unwrap().len(), 1, "{asked}: {q}");
         }
     }
 
