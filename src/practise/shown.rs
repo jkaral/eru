@@ -404,8 +404,17 @@ fn without_tags(html: &str) -> String {
         if let Some(after) = tag(rest) {
             let whole = &rest[..rest.len() - after.len()];
             let kept = ["<sub>", "</sub>", "<sup>", "</sup>", "<mark>", "</mark>"];
-            if whole.starts_with("<br") || whole == "</tr>" {
+            // Where a line ends, and a point of a list that has none of its own.
+            let ends = [
+                "</tr>", "</li>", "</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>",
+            ];
+            if whole.starts_with("<br") || ends.contains(&whole) {
                 out += "<br>";
+            } else if whole.starts_with("<li") {
+                out += "• ";
+            } else if whole.starts_with("<mark ") {
+                // Highlighters write the colour into it.
+                out += "<mark>";
             } else if ["</td>", "</th>"].contains(&whole) {
                 out.push(' ');
             } else if kept.contains(&whole) {
@@ -498,6 +507,14 @@ mod tests {
             (
                 "<table><tr><th>Acid</th><th>Where</th></tr><tr><td>Citric</td></tr></table>",
                 "Acid Where <br>Citric <br>",
+            ),
+            (
+                "a <mark style=\"background: #FFF3A3A6;\">pump</mark> and <kbd>Ctrl</kbd>",
+                "<p>a <mark>pump</mark> and Ctrl</p>",
+            ),
+            (
+                "<h2>Cells</h2>\n<ul><li>one</li><li>two</li></ul>",
+                "Cells<br><br>• one<br>• two<br>",
             ),
             // Nothing that was written disappears.
             ("[ATP]: energy", "<p>[ATP]: energy</p>"),
