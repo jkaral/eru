@@ -629,6 +629,8 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
     {
         let text = if office::is_office(Path::new(&c.notebook)) {
             practise::shown::office(&c.text)
+        } else if c.in_pdf {
+            practise::shown::printed(&c.text)
         } else {
             practise::shown::note(&c.text)
         };

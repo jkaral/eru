@@ -1,0 +1,98 @@
+//! The text of a printed page, which has a line for every line on the paper.
+
+use super::is_listed;
+
+/// Shorter lines ended because the writer wanted it.
+const FULL: usize = 35;
+
+/// The same text with paragraphs instead of lines, and lists that Markdown knows.
+pub fn as_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut above = "";
+    let mut in_list = false;
+    for line in text.lines().map(str::trim_end) {
+        let words = line.trim_start();
+        let point = point(words, in_list);
+        let listed = point.is_some() || is_listed(words);
+        if words.is_empty() {
+            // Nothing more to add to this line.
+        } else if !listed && goes_on(above, words) {
+            out.push(' ');
+            out += words;
+            above = words;
+            continue;
+        } else if in_list && !listed {
+            out.push('\n');
+        }
+        // A blank line between two points, as where a page is printed with much space, stays.
+        in_list = listed || (in_list && words.is_empty());
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        match point {
+            Some((deep, words)) => {
+                out += if deep { "  - " } else { "- " };
+                out += words;
+            }
+            None => out += line,
+        }
+        above = words;
+    }
+    out
+}
+
+/// A point of a list with the sign that is printed there, and if it belongs to the one above.
+fn point(line: &str, in_list: bool) -> Option<(bool, &str)> {
+    let (sign, words) = line.split_once(' ')?;
+    let deep = match sign {
+        "•" | "●" | "▪" | "■" | "‣" | "➢" | "" => false,
+        // In a text this is a dash.
+        "◦" | "○" | "–" if in_list => true,
+        _ => return None,
+    };
+    Some((deep, words.trim_start()))
+}
+
+/// Does a sentence go on in the next line, because the paper was full?
+fn goes_on(above: &str, line: &str) -> bool {
+    let long = above.chars().count() >= FULL;
+    let open = above.ends_with(|c: char| c.is_lowercase() || c == ',');
+    let next = line.chars().next();
+    let lower = next.is_some_and(char::is_lowercase);
+    long && !above.ends_with(':') && (lower || (open && above.chars().count() >= 2 * FULL))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn puts_the_lines_of_a_paragraph_together() {
+        for (printed, text) in [
+            (
+                "Left column tells about the membrane\npotential that drives protons across it.\nAnother line.",
+                "Left column tells about the membrane potential that drives protons across it.\nAnother line.",
+            ),
+            // Short lines are the way someone wrote them.
+            (
+                "First stage: glycolysis\nsplits glucose",
+                "First stage: glycolysis\nsplits glucose",
+            ),
+            (
+                "A name at the start of a line that is as long as the paper is wide, by\nJohn Keynes",
+                "A name at the start of a line that is as long as the paper is wide, by John Keynes",
+            ),
+            (
+                "• bullet\n– nested\n• a point that needs more than one line\nof the paper\nThe end",
+                "- bullet\n  - nested\n- a point that needs more than one line of the paper\n\nThe end",
+            ),
+            ("The end\n– or not", "The end\n– or not"),
+            (
+                "Krebs cycle Mitochondrial matrix 2\nElectron transport chain Inner membrane 34",
+                "Krebs cycle Mitochondrial matrix 2\nElectron transport chain Inner membrane 34",
+            ),
+        ] {
+            assert_eq!(as_markdown(printed), text);
+        }
+    }
+}

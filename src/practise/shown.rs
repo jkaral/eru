@@ -4,6 +4,7 @@
 
 mod chemistry;
 mod commands;
+mod printed;
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -115,6 +116,11 @@ pub fn office(text: &str) -> String {
         out += line;
     }
     note(&out)
+}
+
+/// The text of a typed page of a PDF.
+pub fn printed(text: &str) -> String {
+    note(&printed::as_markdown(text))
 }
 
 /// "- ATP", "2. ATP", "b) ATP" or "iv. ATP", the way `office.rs` writes a point of a list.
