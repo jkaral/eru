@@ -2008,6 +2008,34 @@ mod tests {
     }
 
     #[test]
+    fn puts_a_page_about_it_before_one_that_mentions_it() {
+        let pages = [
+            (
+                "transport",
+                "# Transport\nThis isn't osmosis. Kidneys use osmosis, and osmosis keeps plants firm.",
+            ),
+            (
+                "osmosis",
+                "# Osmosis\nWater moves through a membrane until both sides are equal. This needs no \
+                 energy at all from the cell itself.",
+            ),
+            (
+                "practice",
+                "# Practice\nUse the chain rule. Chain rule again, with the product rule.",
+            ),
+            (
+                "rules",
+                "# Limits\n## Chain rules\nThe derivative of an outer function times the inner one, \
+                 whenever one is inside of another.",
+            ),
+        ];
+        let db = notes(&pages);
+        assert_eq!(first(&db, "osmosis"), "osmosis");
+        assert_eq!(first(&db, "the chain rule"), "rules");
+        assert_eq!(first(&db, "kidneys osmosis"), "transport");
+    }
+
+    #[test]
     fn puts_words_that_stand_together_first() {
         for (search, apart, page) in [
             (
