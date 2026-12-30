@@ -131,7 +131,7 @@ fn printed(c: char) -> bool {
         || office::is_private(c)
         || office::piece(c).is_some()
         || own_shape(c).is_some()
-        || matches!(c, '\u{31f}' | '\u{33a}')
+        || matches!(c, '\u{31f}' | '\u{33a}' | 'º')
 }
 
 /// Digits and capitals with a shape of their own: "1984" with some digits below the line, and small
@@ -238,6 +238,8 @@ fn letters(text: &str) -> String {
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
+            // Some fonts have the ring of "å" or the "o" of "1º" where degrees belong.
+            '˚' | 'º' if is_degree(&out, c, rest.peek()) => out.push('°'),
             _ if let Some(plain) = own_shape(c) => out.push(plain),
             // LaTeX's other shapes of π and ρ. In phonetics these signs are below a letter.
             '\u{31f}' if !out.ends_with(char::is_alphabetic) => out.push('ϖ'),
@@ -271,6 +273,18 @@ fn letters(text: &str) -> String {
         }
     }
     out
+}
+
+/// Does "°" belong here, as in "37 °C" and "90°"? "1º" is "first" in Spanish.
+fn is_degree(before: &str, sign: char, next: Option<&char>) -> bool {
+    let is_unit = matches!(next, Some('C' | 'F'));
+    let alone = sign == '˚' && !next.is_some_and(|c| c.is_alphabetic());
+    let number = if is_unit {
+        before.trim_end_matches(' ')
+    } else {
+        before
+    };
+    (is_unit || alone) && number.ends_with(|c: char| c.is_ascii_digit())
 }
 
 fn line_is_empty(text: &str) -> bool {
@@ -460,7 +474,7 @@ mod tests {
             // Letters of a font that doesn't say which.
             ("a \u{f048}\u{f069} b", "a \u{f048}\u{f069} b"),
             // Maths, and accents that stand alone.
-            ("x² ≤ ½ on ˜M, at 20 ˚C", "x² ≤ ½ on ˜M, at 20 ˚C"),
+            ("x² ≤ ½ on ˜M, at 20 ˚C", "x² ≤ ½ on ˜M, at 20 °C"),
             ("5´ to 3´ end, and it´s", "5´ to 3´ end, and it´s"),
         ] {
             assert_eq!(repaired(&[printed]), [text]);
@@ -494,6 +508,13 @@ mod tests {
         let mut page = ["In \u{f731}\u{f739}\u{f738}\u{f734}, N\u{f761}\u{f774}\u{f76f}, \u{31f} = \u{33a}, t\u{31f}".into()];
         repair(&mut page);
         assert_eq!(page[0], "In 1984, NATO, ϖ = ϱ, t\u{31f}");
+    }
+
+    #[test]
+    fn degrees_have_their_own_sign() {
+        let mut page = ["36 ˚C, 31.4˚C, 90˚, 20 ºC, 1º, 5 ˚A, ˚C".to_string()];
+        repair(&mut page);
+        assert_eq!(page[0], "36 °C, 31.4°C, 90°, 20 °C, 1º, 5 Å, ˚C");
     }
 
     #[test]
