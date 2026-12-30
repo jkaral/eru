@@ -1297,8 +1297,23 @@ pub fn is_hidden(path: &Path, root: &Path) -> bool {
         || names
             .windows(2)
             .any(|n| n[0] == "logseq" && (n[1] == "bak" || n[1] == "version-files"))
+        || names[..names.len().saturating_sub(1)].iter().any(|n| {
+            BY_PROGRAMS.iter().any(|p| n.eq_ignore_ascii_case(p))
+        })
         || is_template(path, root)
 }
+
+/// Folders with nothing of the student's own: parts of programs, and what was thrown away on a USB
+/// stick or a home server.
+const BY_PROGRAMS: [&str; 7] = [
+    "node_modules",
+    "site-packages",
+    "__MACOSX",
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    "#recycle",
+    "@eaDir",
+];
 
 /// Is this note in the folder Obsidian takes its templates from? The settings of the vault name
 /// that folder. It also has to be called something like "Templates": some students keep their
@@ -2466,6 +2481,15 @@ mod tests {
         index()?;
         assert_eq!(db.page_count()?, 0);
         Ok(())
+    }
+
+    #[test]
+    fn leaves_out_folders_of_programs_and_the_recycle_bin() {
+        let root = Path::new("/notes/node_modules");
+        let hidden = |p: &str| is_hidden(&root.join(p), root);
+        assert!(hidden("Website/node_modules/marked/README.md"));
+        assert!(hidden("$Recycle.Bin/S-1-5/$R1.pdf") && hidden("#recycle/Bio.pdf"));
+        assert!(!hidden("node_modules.md") && !hidden("Website/README.md"));
     }
 
     #[test]
