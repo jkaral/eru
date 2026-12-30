@@ -398,6 +398,21 @@ fn what_an_ai_app_saves_is_there_the_next_time() {
 }
 
 #[test]
+fn the_overview_names_what_the_student_got_wrong() {
+    let pc = Computer::with_notes(&[("Trees.md", "Red-black trees stay balanced.")]);
+    pc.eru(&["index"]);
+    let mut app = App::connect(&pc);
+    for (topic, confidence) in [("Deleting", 15), ("Rotations", 95)] {
+        let how = json!({ "notebook": "Trees", "topic": topic, "confidence": confidence });
+        app.call("save_confidence", how);
+    }
+    let overview: Value = serde_json::from_str(&app.call("get_study_overview", json!({}))).unwrap();
+    let topics = overview["topics_not_solid_yet"].as_array().unwrap();
+    assert_eq!(topics.len(), 1, "{topics:?}");
+    assert_eq!(topics[0]["topic"], "Deleting");
+}
+
+#[test]
 fn a_question_from_an_ai_app_waits_in_the_window() {
     let pc = Computer::with_notes(&[("Trees.md", "Red-black trees stay balanced.")]);
     pc.eru(&["index"]);

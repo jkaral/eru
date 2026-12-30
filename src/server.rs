@@ -621,19 +621,9 @@ impl Eru {
             })
             .map_err(internal)?;
         let o = look(&db, &plan()).map_err(internal)?;
-        let unsure: Vec<Value> = o
-            .topics
-            .iter()
-            .filter(|t| t.confidence < review::SOLID)
-            .take(limit)
-            .map(|t| {
-                json!({ "topic": t.topic, "notebook": t.notebook, "page": t.page,
-                        "confidence": t.confidence, "note": t.note, "last_reviewed": t.at })
-            })
-            .collect();
         answer(
             json!({ "pages": spots.iter().take(limit).collect::<Vec<_>>(),
-                       "topics_not_solid_yet": unsure }),
+                       "topics_not_solid_yet": not_solid(&o.topics, limit) }),
         )
     }
 
@@ -1026,8 +1016,19 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
         "days_before_the_exams": review.exams.days.iter().take(14).collect::<Vec<_>>(),
         "due_for_review": review.due().iter().take(15).collect::<Vec<_>>(),
         "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).collect::<Vec<_>>(),
+        "topics_not_solid_yet": not_solid(&review.topics, 10),
         "confidence_in_shaky_topics": review.confidence,
     }))
+}
+
+/// What the user didn't know well the last time, the least known first.
+fn not_solid(topics: &[review::Topic], most: usize) -> Vec<Value> {
+    let topics = topics.iter().filter(|t| t.confidence < review::SOLID);
+    let as_json = |t: &review::Topic| {
+        json!({ "topic": t.topic, "notebook": t.notebook, "page": t.page,
+                "confidence": t.confidence, "note": t.note, "last_reviewed": t.at })
+    };
+    topics.take(most).map(as_json).collect()
 }
 
 #[prompt_router]
