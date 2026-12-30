@@ -55,6 +55,10 @@ pub struct Plan {
     /// What they are studying now. Empty means everything.
     #[serde(default)]
     pub areas: Vec<Area>,
+    /// What they said about the areas they don't study now, such as the date of an exam. It is
+    /// there again when they choose one of them again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<Area>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -223,6 +227,11 @@ mod tests {
                 name: "CS 101".into(),
                 emphasis: Emphasis::Most,
                 exam: NaiveDate::from_ymd_opt(2027, 4, 21),
+            }],
+            aside: vec![Area {
+                name: "BIO 110".into(),
+                emphasis: Emphasis::Normal,
+                exam: NaiveDate::from_ymd_opt(2027, 4, 23),
             }],
         };
         let text = toml::to_string_pretty(&cfg).unwrap();

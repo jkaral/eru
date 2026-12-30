@@ -347,6 +347,14 @@ async function exam(browser) {
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after choosing another area'));
+  // "Everything" is one click away from the areas, and must not cost the date either.
+  await page.locator('[data-area=""]').click();
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).plan.areas.length === 0);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  if ((await page.locator('#review').innerText()).includes('in 6 days')) problem('exam: an area that is not studied still has its exam');
+  await page.locator('[data-area]', { hasText: 'BIO 110' }).click();
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after looking at everything'));
 }
 
 // Copilot and Muse can't connect to eru, so the report is copied and their site opens.
