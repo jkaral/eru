@@ -168,7 +168,7 @@ pub fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
         .unwrap_or_else(|_| Err(anyhow::anyhow!("this file is damaged or unusual")))
 }
 
-fn from_the_disk(e: &anyhow::Error) -> bool {
+pub fn from_the_disk(e: &anyhow::Error) -> bool {
     e.chain()
         .filter_map(|c| c.downcast_ref::<std::io::Error>())
         .any(|e| e.raw_os_error().is_some())
