@@ -36,10 +36,31 @@ enum Piece {
     Greek(&'static str),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
     Fraction(char),
-    /// "1000", which the page writes with commas or without, unlike the search. The word index
+    /// "10000", which the page writes as "10,000" or "10 000", unlike the search. The word index
     /// finds the way it was typed.
-    Number { digits: String, commas: bool },
+    Number { digits: String, typed: Grouping },
 }
+
+/// What a big number has between every three digits.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Grouping {
+    None,
+    Commas,
+    Spaces,
+}
+
+impl Grouping {
+    fn of(number: &str) -> Self {
+        match number.chars().find(|c| !c.is_ascii_digit()) {
+            None => Self::None,
+            Some(',') => Self::Commas,
+            Some(_) => Self::Spaces,
+        }
+    }
+}
+
+/// The spaces people and programs write between them: also those that never end a line.
+const NARROW: [char; 4] = [' ', '\u{a0}', '\u{2009}', '\u{202f}'];
 
 /// The fractions that have a sign of their own.
 const FRACTIONS: [(char, char, char); 7] = [
@@ -152,10 +173,10 @@ impl Piece {
             }
         }
         for (_, typed) in numbers(query) {
-            let digits = typed.replace(',', "");
+            let digits: String = typed.chars().filter(char::is_ascii_digit).collect();
             if digits.len() > 3 {
-                let commas = digits.len() == typed.len();
-                add(Piece::Number { digits, commas });
+                let typed = Grouping::of(typed);
+                add(Piece::Number { digits, typed });
             }
         }
         out
@@ -168,7 +189,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
-            Piece::Number { digits, commas } => number_at(text, digits, *commas).is_some(),
+            Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
     }
 
@@ -179,7 +200,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Fraction(sign) => fraction_at(text, *sign),
-            Piece::Number { digits, commas } => number_at(text, digits, *commas),
+            Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) => {
                 let (mut short, mut from) = (String::new(), vec![]);
                 squeeze(text, |at, c| {
@@ -254,13 +275,21 @@ fn fraction_at(text: &str, sign: char) -> Option<(usize, usize)> {
 }
 
 /// Whole numbers, and where they start. The commas in "12,345" belong to it, those in "1,2" and
-/// "1,2345" don't make a number. What stands behind a point is left out too.
+/// "1,2345" don't make a number. What stands behind a point is left out too. The spaces in
+/// "12 345" belong to it as well, but not those in "2026 100" or "12 345 6".
 fn numbers(text: &str) -> Vec<(usize, &str)> {
     let mut out = vec![];
     let mut at = 0;
     while let Some(start) = text[at..].find(|c: char| c.is_ascii_digit()) {
         let from = at + start;
         let run = &text[from..];
+        if let Some(spaced) = spaced_number(run)
+            && !text[..from].ends_with(|c: char| c.is_alphanumeric())
+        {
+            out.push((from, spaced));
+            at = from + spaced.len();
+            continue;
+        }
         let end = run.find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.'));
         let run = &run[..end.unwrap_or(run.len())];
         at = from + run.len();
@@ -276,13 +305,32 @@ fn numbers(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// The number with these digits, written with commas or without.
-fn number_at(text: &str, digits: &str, commas: bool) -> Option<(usize, usize)> {
+/// "12 345 678" at the start of a text.
+fn spaced_number(text: &str) -> Option<&str> {
+    let digits = |t: &str| t.bytes().take_while(u8::is_ascii_digit).count();
+    let mut end = digits(text);
+    let first = end;
+    while let Some(space) = text[end..].chars().next().filter(|c| NARROW.contains(c)) {
+        let from = end + space.len_utf8();
+        match digits(&text[from..]) {
+            0 => break,
+            3 => end = from + 3,
+            _ => return None,
+        }
+    }
+    let goes_on = text[end..].starts_with(|c: char| c.is_alphabetic());
+    (end > first && first <= 3 && !text.starts_with('0') && !goes_on).then_some(&text[..end])
+}
+
+/// The number with these digits, written in another way than it was `typed`.
+fn number_at(text: &str, digits: &str, typed: Grouping) -> Option<(usize, usize)> {
     numbers(text)
         .into_iter()
         .find(|(_, n)| {
-            let all = n.bytes().filter(|b| *b != b',');
-            n.contains(',') == commas && all.eq(digits.bytes())
+            let all = n.bytes().filter(u8::is_ascii_digit);
+            // Only the index knows words, and "12 345" is two of them.
+            let same = Grouping::of(n) == typed && typed != Grouping::Spaces;
+            !same && all.eq(digits.bytes())
         })
         .map(|(at, n)| (at, at + n.len()))
 }
@@ -941,6 +989,14 @@ mod tests {
             ("1,000", "about 10000 joules", false),
             ("1,000", "about 0.1000 joules", false),
             ("how much is 25000?", "It costs 25,000.", true),
+            ("10000", "about 10 000 people", true),
+            ("10,000", "about 10 000 people", true),
+            ("10 000", "about 10000 people", true),
+            ("10 000", "about 10,000 people", true),
+            ("1 500 000", "about 1\u{202f}500\u{202f}000 people", true),
+            ("10000", "from 1 10 000 100 1", false),
+            ("2026100", "in 2026 100 people", false),
+            ("1200", "marks 1 200 30", false),
         ]);
         assert!(numbers("1,00 12,3456 0,5 1000,5 x1000").is_empty());
     }
