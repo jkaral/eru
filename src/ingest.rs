@@ -2326,6 +2326,14 @@ mod tests {
             (course.to_string(), notebooks.to_vec())
         };
         assert_eq!(look(&cfg)?, expected("BIO"));
+        // Where the lesson is that has no notes yet.
+        let planned_in = || -> Result<String> {
+            let all = db.saved_lessons()?.into_iter();
+            Ok(all
+                .filter(|l| l.title == "Next week")
+                .map(|l| l.course)
+                .collect())
+        };
         // Twice, and then back to the first name.
         for (from, to) in [
             ("BIO", "Biology"),
@@ -2335,6 +2343,7 @@ mod tests {
             std::fs::rename(dir.path().join(from), dir.path().join(to))?;
             index(&cfg, &db)?;
             assert_eq!(look(&cfg)?, expected(to));
+            assert_eq!(planned_in()?, to);
         }
         // One note that moves doesn't take the course along.
         std::fs::rename(
@@ -2343,6 +2352,13 @@ mod tests {
         )?;
         index(&cfg, &db)?;
         assert_eq!(look(&cfg)?, ("BIO".into(), vec!["BIO/Osmosis".into()]));
+        // Neither does the last one, because Art was there already.
+        std::fs::rename(
+            dir.path().join("BIO/Osmosis.md"),
+            dir.path().join("Art/Osmosis.md"),
+        )?;
+        index(&cfg, &db)?;
+        assert_eq!(planned_in()?, "BIO");
         Ok(())
     }
 
