@@ -2,6 +2,8 @@
 //! The search then also looks for the words in the notes that are spelled almost the same, and
 //! "nonlinear" finds "non-linear".
 
+mod verbs;
+
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -156,6 +158,14 @@ impl Db {
             {
                 out.push(' ');
                 out.push_str(other);
+            }
+        }
+        for word in words(query).take(MOST) {
+            for other in verbs::forms(&word.to_lowercase()) {
+                if !words(&out).any(|w| w.eq_ignore_ascii_case(other)) && self.is_written(other)? {
+                    out.push(' ');
+                    out += other;
+                }
             }
         }
         for word in words(query).take(MOST) {
@@ -599,6 +609,17 @@ mod tests {
                 assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
             }
         }
+        for (asked, written) in [
+            ("teaching", "He taught"),
+            ("price growth rose", "They rise"),
+        ] {
+            let db = notes(&[written]);
+            let q = db.with_close_words(asked).unwrap();
+            assert_eq!(db.search(&q, None, 5).unwrap().len(), 1, "{asked}: {q}");
+        }
+        // Nothing is added that isn't in the notes.
+        let db = notes(&["He taught"]);
+        assert_eq!(db.with_close_words("bought").unwrap(), "bought");
         // A search that doesn't use these words stays as it was.
         let db = notes(&["osmosis volcano"]);
         assert_eq!(
