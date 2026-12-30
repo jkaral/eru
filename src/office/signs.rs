@@ -17,8 +17,43 @@ pub fn text(node: Node) -> String {
         Some((font, only_signs)) => in_font(text, font, only_signs),
         None => text.to_string(),
     };
-    let power = is_raised(style) && is_power(&text) && !run.is_some_and(follows_raised);
-    if power { format!("^{text}") } else { text }
+    let is_first = |same: fn(Node) -> bool| same(style) && !run.is_some_and(|r| follows(r, same));
+    if is_first(is_raised) && is_power(&text) {
+        return format!("^{text}");
+    }
+    let next_to = |next: Option<Node>| next.filter(|n| named(n, "r")).map(written);
+    let before = run.and_then(|r| next_to(r.prev_sibling_element()));
+    if !is_first(is_lowered) || !is_base(&before.unwrap_or_default(), &text) {
+        return text;
+    }
+    let after = run.and_then(|r| next_to(r.next_sibling_element()));
+    let whole = text.chars().all(char::is_alphanumeric);
+    // "log_2 8" and "log_28" are two things.
+    let close = whole && after.is_some_and(|a| a.starts_with(char::is_alphanumeric));
+    match whole {
+        true => format!("_{text}{}", if close { " " } else { "" }),
+        false => format!("_({text})"),
+    }
+}
+
+/// The letters of a run, whatever they look like.
+fn written(run: Node) -> String {
+    let texts = run.children().filter(|n| named(n, "t"));
+    texts.filter_map(|t| t.text()).collect()
+}
+
+/// Would these small letters below the line be read wrong without a "_"? "1010" in the binary
+/// system is no 10102, and the logarithm of 8 with the base 2 is no "log28". "H2O" reads well.
+pub fn is_base(before: &str, letters: &str) -> bool {
+    const NAMES: [&str; 9] = [
+        "lim", "log", "max", "min", "sup", "inf", "argmin", "argmax", "arg",
+    ];
+    let word = before
+        .rsplit(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    let number = letters.starts_with(|c: char| c.is_ascii_digit());
+    NAMES.contains(&word) || number && before.ends_with(|c: char| c.is_ascii_digit())
 }
 
 /// Does this mean something else when it stands above the line? "1st" and "2e" read well without a
@@ -147,17 +182,27 @@ fn sign(c: char, font: &str) -> Option<char> {
 fn is_raised(style: Node) -> bool {
     let word = child(style, "vertAlign").and_then(|v| value(v, "val")) == Some("superscript");
     let slide = value(style, "baseline").is_some_and(|b| b.parse().is_ok_and(|b: i32| b > 0));
-    // Some programs move the text up instead, by half points.
-    let moved = child(style, "position").and_then(|p| value(p, "val")?.parse().ok());
-    word || slide || moved.is_some_and(|up: i32| up > 3)
+    word || slide || moved(style) > 3
+}
+
+fn is_lowered(style: Node) -> bool {
+    let word = child(style, "vertAlign").and_then(|v| value(v, "val")) == Some("subscript");
+    let slide = value(style, "baseline").is_some_and(|b| b.parse().is_ok_and(|b: i32| b < 0));
+    word || slide || moved(style) < 0
+}
+
+/// Some programs move the text up or down instead, by half points.
+fn moved(style: Node) -> i32 {
+    let by = child(style, "position").and_then(|p| value(p, "val")?.parse().ok());
+    by.unwrap_or_default()
 }
 
 /// Does this run go on with the small text of the one before?
-fn follows_raised(run: Node) -> bool {
+fn follows(run: Node, same: fn(Node) -> bool) -> bool {
     run.prev_sibling_element()
         .filter(|before| named(before, "r"))
         .and_then(|before| child(before, "rPr"))
-        .is_some_and(is_raised)
+        .is_some_and(same)
 }
 
 #[cfg(test)]

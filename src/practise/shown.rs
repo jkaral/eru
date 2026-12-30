@@ -503,9 +503,13 @@ fn below<'a>(before: &str, from: &'a str, stands_on: bool) -> Option<(&'a str, &
     let word_ends = |c: char| !c.is_alphanumeric() && c != '_';
     let word = before.rsplit(word_ends).next()?;
     let one = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+    let number = !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
     let names = ["lim", "log", "max", "min", "sup", "inf", "argmin", "argmax"];
-    let stands_on =
-        stands_on || before.ends_with(['∫', '∑', '∏', '∮']) || one || names.contains(&word);
+    let stands_on = stands_on
+        || before.ends_with(['∫', '∑', '∏', '∮'])
+        || one
+        || number
+        || names.contains(&word);
     let (low, after) = in_brackets(from)
         .unwrap_or_else(|| from.split_at(from.find(word_ends).unwrap_or(from.len())));
     let short = !low.is_empty() && low.chars().count() <= 12 && !low.contains('_');
@@ -750,6 +754,7 @@ mod tests {
             ("∑_(i=1)^9 α", "∑<sub>i=1</sub><sup>9</sup> α"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
+            ("1010_2 is 10_10", "1010<sub>2</sub> is 10<sub>10</sub>"),
             (
                 "snake_case, my_x, x_1_2, e^(f(x)), e^(f(x)",
                 "snake_case, my_x, x_1_2, e<sup>f(x)</sup>, e^(f(x)",
