@@ -2,6 +2,7 @@
 //! only. Later the same page becomes the desktop app's window.
 
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -15,8 +16,8 @@ use crate::config::{Area, Config, Emphasis, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
 use crate::{
-    connect, detect, drive, embed, exams, ingest, lessons, practise, reader, review, setup, update,
-    watch,
+    connect, detect, drive, embed, exams, ingest, lessons, office, practise, reader, review, setup,
+    update, watch,
 };
 
 const PAGE: &str = include_str!("ui.html");
@@ -626,9 +627,14 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
         .iter()
         .zip(value["cards"].as_array_mut().into_iter().flatten())
     {
+        let text = if office::is_office(Path::new(&c.notebook)) {
+            practise::shown::office(&c.text)
+        } else {
+            practise::shown::note(&c.text)
+        };
         card["shown"] = json!({
             "heading": practise::shown::line(&c.heading),
-            "text": practise::shown::note(&c.text),
+            "text": text,
             "answer": c.question.as_ref().map(|q| practise::shown::note(&q.answer)),
         });
     }
