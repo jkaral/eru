@@ -61,6 +61,22 @@ const FORMS: &[(&str, &str)] = &[
     ("aluminium", "aluminum"),
     ("caesium", "cesium"),
     ("sulphate", "sulfate"),
+    ("criterion", "criteria"),
+    ("phenomenon", "phenomena"),
+    ("bacterium", "bacteria"),
+    ("mitochondrion", "mitochondria"),
+    ("hypothesis", "hypotheses"),
+    ("diagnosis", "diagnoses"),
+    ("stimulus", "stimuli"),
+    ("bacillus", "bacilli"),
+    ("leukaemia", "leukemia"),
+    ("behaviour", "behavior"),
+    ("centre", "center"),
+    ("analyse", "analyze"),
+    ("catalyse", "catalyze"),
+    ("faeces", "feces"),
+    ("ww1", "wwi"),
+    ("ww2", "wwii"),
 ];
 
 struct Missing {
@@ -468,6 +484,54 @@ mod tests {
             let q = db.with_close_words(search).unwrap();
             let hits = db.search(&q, None, 5).unwrap();
             assert_eq!(!hits.is_empty(), found, "{search} -> {page}: {q}");
+        }
+    }
+
+    #[test]
+    fn plurals_and_other_spellings_are_searched_together() {
+        let both = [
+            ("criterion", "criteria"),
+            ("phenomenon", "phenomena"),
+            ("bacterium", "bacteria"),
+            ("mitochondrion", "mitochondria"),
+            ("hypothesis", "hypotheses"),
+            ("diagnosis", "diagnoses"),
+            ("stimulus", "stimuli"),
+            ("bacillus", "bacilli"),
+            ("leukaemia", "leukemia"),
+            ("behaviour", "behavior"),
+            ("centre", "center"),
+            ("analyse", "analyze"),
+            ("catalyse", "catalyze"),
+            ("faeces", "feces"),
+            ("ww1", "wwi"),
+            ("ww2", "wwii"),
+        ];
+        let found = |search: &str, pages: &[&str]| {
+            let db = notes(pages);
+            let q = db.with_close_words(search).unwrap();
+            db.search(&q, None, 5).unwrap().len()
+        };
+        for (one, other) in both {
+            for (search, second) in [(one, other), (other, one)] {
+                let pages = [format!("two {second}"), format!("the {search} here")];
+                let pages = pages.each_ref().map(|p| p.as_str());
+                assert_eq!(found(search, &pages), 2, "{search} and {second}");
+            }
+        }
+        for (search, page, hits) in [
+            ("stimuli", "two stimulus", 1),
+            ("WW2", "Causes of WWII", 1),
+            ("causes of ww2", "Peace after WWII", 1),
+            ("hypothesis", "two hypotheses", 1),
+            ("ww2", "the ww2 front", 1),
+            ("ww1", "Causes of WWII", 0),
+            ("wwi", "Causes of WWII", 0),
+            ("wwii", "Trenches in WWI", 0),
+            ("hypothesis", "a hypothetical case", 0),
+            ("centre", "a central force", 0),
+        ] {
+            assert_eq!(found(search, &[page]), hits, "{search} -> {page}");
         }
     }
 }
