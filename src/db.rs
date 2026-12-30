@@ -1832,9 +1832,13 @@ fn query_words(q: &str) -> Vec<&str> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    let common = |w: &str| COMMON.contains(&w.to_lowercase().as_str());
-    let all = words.iter().all(|w| common(w));
-    words.into_iter().filter(|w| all || !common(w)).collect()
+    let all = words.iter().all(|w| is_common(w));
+    words.into_iter().filter(|w| all || !is_common(w)).collect()
+}
+
+/// "The", "how" and other words that say nothing about a page.
+pub fn is_common(word: &str) -> bool {
+    COMMON.contains(&word.to_lowercase().as_str())
 }
 
 #[cfg(test)]
