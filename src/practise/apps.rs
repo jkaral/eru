@@ -8,14 +8,48 @@ pub fn without_app_marks(text: &str) -> String {
     let text = without_notion(text);
     let text = without_comments(&text);
     let is_drawing = text.contains(EXCALIDRAW);
+    let has_cards = text.lines().any(is_card);
     let mut out = String::with_capacity(text.len());
+    let (mut in_box, mut in_query, mut before) = (false, false, "");
     for (line, code) in marked_up(&text) {
         let title = line.trim_start_matches('#').trim();
         if code {
-            out += line;
-        } else if is_drawing
-            && (line.contains(EXCALIDRAW)
-                || (line.starts_with('#') && EXCALIDRAW_TITLES.contains(&title)))
+            // A list that Obsidian makes: the note has only the question for it.
+            in_query |= is_query(line);
+            if !in_query {
+                out += line;
+            }
+            before = line;
+            continue;
+        }
+        in_query = false;
+        // What is in a box has four spaces before it, and would be code.
+        in_box &= line.trim().is_empty() || line.starts_with("    ") || line.starts_with('\t');
+        let line = match line.strip_prefix("    ").or(line.strip_prefix('\t')) {
+            Some(inside) if in_box => inside,
+            _ => line,
+        };
+        let is_defined = !before.trim().is_empty() && line.starts_with(": ");
+        // "What is ATP?", then "?" alone, then the answer.
+        let is_asked = before.trim_end().ends_with('?') && before.trim() != "?";
+        let line = if is_defined {
+            line[2..].trim_start()
+        } else {
+            line
+        };
+        before = line;
+        let line = without_fields(line);
+        let line = line.as_str();
+        let of_drawing = line.contains(EXCALIDRAW)
+            || (line.starts_with('#') && EXCALIDRAW_TITLES.contains(&title));
+        if let Some(name) = box_name(line) {
+            in_box = !line.starts_with(':');
+            if !name.is_empty() {
+                out += &format!("**{name}**\n\n");
+            }
+        } else if PLACES.contains(&line.trim().to_lowercase().as_str())
+            || ((has_cards || is_asked) && line.trim() == "?")
+            || (is_drawing && of_drawing)
         {
         } else if let Some((before, after)) = special_box(line) {
             out += before;
@@ -72,6 +106,80 @@ fn without_notion(text: &str) -> String {
         (are_names && known).then(|| format!("{title}\n{}", &rest[end..]))
     };
     after_title().unwrap_or_else(|| text.to_string())
+}
+
+/// Where the app puts a table of contents or begins a new page.
+const PLACES: [&str; 5] = ["[toc]", "[[toc]]", "[[_toc_]]", "\\pagebreak", "\\newpage"];
+
+/// "```dataview", which stands for a list Obsidian makes.
+fn is_query(line: &str) -> bool {
+    let name = line.trim().trim_start_matches('`');
+    name.len() < line.trim().len() && ["dataview", "dataviewjs", "tasks", "query"].contains(&name)
+}
+
+/// The title of a coloured box, as in ":::tip Remember" and `!!! note "Remember"`. It is empty for
+/// one without a title, and for the ":::" at its end.
+fn box_name(line: &str) -> Option<&str> {
+    let line = line.trim_end();
+    if let Some(after) = line.strip_prefix(":::") {
+        let after = after.trim_start_matches(':').trim_start();
+        let is_kind = |c: char| c.is_ascii_lowercase() || c == '-';
+        let name = after.trim_start_matches(is_kind);
+        // "::: {.callout-note}", and "::: Water" isn't a box.
+        let is_box = name.is_empty() || name.starts_with([' ', '[', '{']);
+        return is_box.then(|| match name.trim() {
+            n if n.starts_with('{') => "",
+            n => n.trim_matches(['[', ']']),
+        });
+    }
+    let after = ["!!! ", "??? ", "???+ "]
+        .iter()
+        .find_map(|m| line.strip_prefix(m))?;
+    let kind = after.split(' ').next()?;
+    let is_kind = !kind.is_empty() && kind.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+    let title = after[kind.len()..].trim();
+    let is_title =
+        title.is_empty() || (title.len() > 1 && title.starts_with('"') && title.ends_with('"'));
+    (is_kind && is_title).then(|| title.trim_matches('"'))
+}
+
+/// "ATP::A carrier of energy", as Obsidian's cards are written. In code it is "std::sort".
+fn is_card(line: &str) -> bool {
+    let line = line.trim().trim_start_matches(['-', '*', ' ']);
+    let Some((front, back)) = line.split_once("::") else {
+        return false;
+    };
+    let is_text = !line.contains([';', '(', '<', '`', '&']) && !line.contains("std::");
+    let back = back.trim_start_matches(':');
+    is_text
+        && front.starts_with(char::is_uppercase)
+        && front.split(' ').count() <= 6
+        && (back.contains(' ') || back.starts_with(char::is_uppercase))
+}
+
+/// "topic:: cells" is a field for Obsidian's Dataview, "ATP::a carrier" a card to learn, and
+/// "^[like this]" a footnote in the text.
+fn without_fields(line: &str) -> String {
+    let mut line = line.to_string();
+    if let Some(at) = line.find("::") {
+        let after = line[at..].trim_start_matches(':');
+        let is_name = line[..at].ends_with(|c: char| c.is_alphanumeric() || c == ')');
+        let marks = line.len() - at - after.len();
+        if is_name && marks <= 3 && (after.starts_with(' ') || is_card(&line)) {
+            line = format!("{}: {}", &line[..at], after.trim_start_matches(' '));
+        }
+    }
+    while let Some(at) = line
+        .find("^[")
+        .filter(|at| line[..*at].matches('$').count().is_multiple_of(2))
+    {
+        let Some(end) = line[at..].find(']') else {
+            break;
+        };
+        let note = format!(" ({})", &line[at + 2..at + end]);
+        line.replace_range(at..=at + end, &note);
+    }
+    line
 }
 
 /// "%% only for myself %%", over any number of lines.
@@ -166,6 +274,23 @@ mod tests {
                 "# Enzymes\n\nCreated: December 3, 2026 4:00 PM\nReviewed: No\n\nThey are proteins\n",
                 "# Enzymes\n\nThey are proteins\n",
             ),
+            (
+                ":::tip Remember\nATP is energy\n:::\n::: {.callout-note}\nCells\n:::\n",
+                "**Remember**\n\nATP is energy\nCells\n",
+            ),
+            (
+                "!!! note \"Heads up\"\n    Cells divide\n\n    - twice\n\n??? question\n    Why\nNo box\n",
+                "**Heads up**\n\nCells divide\n\n- twice\n\nWhy\nNo box\n",
+            ),
+            ("Osmosis\n: Water moves\n", "Osmosis\nWater moves\n"),
+            (
+                "[TOC]\ntopic:: cells\n```dataview\nLIST FROM #bio\n```\nWet^[like rain] air\n",
+                "topic: cells\nWet (like rain) air\n",
+            ),
+            (
+                "Mitosis::One nucleus divides\nMeiosis:::Two\nWhat is ATP?\n?\nEnergy\n",
+                "Mitosis: One nucleus divides\nMeiosis: Two\nWhat is ATP?\nEnergy\n",
+            ),
             ("They work %%ask about this%% fast\n", "They work  fast\n"),
             ("one\n%%\nmine\n\nalone\n%%\ntwo\n", "one\n\ntwo\n"),
             (
@@ -197,6 +322,10 @@ mod tests {
             "```matlab\n%% part 1\nx = 1\n%% part 2\n```\n",
             "a gain of 5%% or so\n",
             "f((a + b)) and $x^{{2 a}}$\n",
+            "Use std::vector for it, and f :: Int -> Int\n",
+            "::: Water\n!!! Important\n??? no idea\nWhy\n?\n",
+            "    x = 1\n    y = 2\n",
+            ": what is this\n$x^[2]$\n",
             "- [1] Smith, 2004\n- [x] done\n",
         ] {
             assert_eq!(without_app_marks(note), note);

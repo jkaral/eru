@@ -503,6 +503,7 @@ fn heading(text: &str) -> String {
     // The reader's doubts, and where a cell of its tables ends.
     let text = apps::without_app_marks(without_properties(text)).replace("[?]", "");
     let text = text.replace("</td><td>", " · ").replace("</th><th>", " · ");
+    let text = shown::named_signs(&text);
     let says = |raw: &str| {
         let line = shown_line(raw);
         let long = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
@@ -1355,6 +1356,12 @@ mod tests {
             ("#biology #exam\n# Osmosis", "Osmosis"),
             ("[toc]\n# Osmosis", "Osmosis"),
             ("<!-- made in 2026 -->\n# Osmosis", "Osmosis"),
+            ("# R&amp;D&nbsp;costs", "R&D costs"),
+            (
+                "Mitosis::Division of the nucleus",
+                "Mitosis: Division of the nucleus",
+            ),
+            (":::note\nOsmosis moves water\n:::", "Osmosis moves water"),
             ("%% to do %%\n# Osmosis", "Osmosis"),
             ("```python\nx = 1\n```\nLoops", "Loops"),
             ("#1 rule of osmosis", "1 rule of osmosis"),

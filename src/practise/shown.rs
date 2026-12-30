@@ -511,7 +511,7 @@ fn without_tags(html: &str) -> String {
     let mut out = String::new();
     let mut rest = html;
     while let Some(at) = rest.find('<') {
-        out += &escape(&rest[..at]);
+        out += &escape(&named_signs(&rest[..at]));
         rest = &rest[at..];
         if let Some(after) = tag(rest) {
             let whole = &rest[..rest.len() - after.len()];
@@ -541,13 +541,34 @@ fn without_tags(html: &str) -> String {
             rest = &rest[1..];
         }
     }
-    out += &escape(rest);
+    out += &escape(&named_signs(rest));
     // A block of HTML comes line by line.
     match out.strip_suffix('\n') {
         Some("") => String::new(),
         Some(line) => format!("{line}<br>"),
         None => out,
     }
+}
+
+/// "&nbsp;" and the other names HTML has for signs. Next to a tag nothing else turns them back.
+pub fn named_signs(text: &str) -> String {
+    const NAMES: [(&str, &str); 12] = [
+        ("&nbsp;", " "),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&apos;", "'"),
+        ("&rarr;", "→"),
+        ("&times;", "×"),
+        ("&deg;", "°"),
+        ("&ndash;", "–"),
+        ("&mdash;", "—"),
+        // The last one, so that "&amp;lt;" stays "&lt;".
+        ("&amp;", "&"),
+    ];
+    let all = NAMES.iter().filter(|_| text.contains('&'));
+    all.fold(text.to_string(), |t, (name, sign)| t.replace(name, sign))
 }
 
 fn escape(text: &str) -> String {
