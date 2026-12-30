@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::finding::{plain, starred, whole, whole_snippet};
+use crate::finding::{plain, short_names, starred, whole, whole_snippet};
 use crate::ingest::{is_flagged, settle, unless_it_panics};
 use crate::practise::shown::Printed;
 use crate::typed::without_properties;
@@ -1833,7 +1833,9 @@ fn gist(text: &str) -> String {
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
 /// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
-    let words = query_words(q).into_iter().map(|w| format!("\"{w}\""));
+    let others = short_names::others(q).into_iter().map(|(_, other)| other);
+    let words = query_words(q).into_iter().chain(others);
+    let words = words.map(|w| format!("\"{w}\""));
     words.collect::<Vec<_>>().join(" OR ")
 }
 

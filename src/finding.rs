@@ -4,6 +4,7 @@
 
 mod glued;
 mod places;
+pub mod short_names;
 mod topped;
 mod whole;
 
@@ -637,7 +638,14 @@ impl Db {
         notebook: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        self.with_pieces(&Piece::all_in(query), notebook, limit)
+        // "Carbon dioxide" is on the page as CO₂.
+        let formulas = short_names::others(query)
+            .into_iter()
+            .map(|(_, other)| other);
+        let formulas =
+            formulas.filter(|n| n.contains(|c: char| c.is_ascii_digit()) && !n.contains(' '));
+        let all = [query].into_iter().chain(formulas).collect::<Vec<_>>();
+        self.with_pieces(&Piece::all_in(&all.join(" ")), notebook, limit)
     }
 
     /// The pages with ∫, for someone who searches "integral". Pages that have the word itself are
@@ -757,12 +765,16 @@ impl Db {
 
     /// The first page of notebooks that have every word of the search in their name or course.
     pub fn named(&self, query: &str) -> Result<Vec<SearchHit>> {
-        let query = plain(query);
+        let short = plain(query);
+        let mut names = vec![short.clone()];
+        for (one, other) in short_names::others(query) {
+            names.push(short.replace(one, other));
+        }
         // They come with the last changed one first.
         let found = self
             .notebooks()?
             .into_iter()
-            .filter(|n| has_words(&n.notebook, &query));
+            .filter(|n| names.iter().any(|name| has_words(&n.notebook, name)));
         let mut hits = vec![];
         for n in found.take(NAMED) {
             let pages = self.read_pages(&n.notebook, 0, i64::MAX)?;
@@ -1962,6 +1974,27 @@ mod tests {
             first(&notes(&chapters), "chapter 6 thermo"),
             "Phys/Thermo Ch. 6"
         );
+    }
+
+    #[test]
+    fn finds_what_has_a_short_name() {
+        for (search, text) in [
+            ("ww2", "World War II began in 1939"),
+            ("WWII", "The Second World War"),
+            ("second world war", "WW2 began in 1939"),
+            ("CO2 in plants", "They take in carbon dioxide"),
+            ("carbon dioxide", "CO₂ goes in"),
+            ("breadth-first search", "BFS uses a queue"),
+            ("EU law", "The European Union"),
+        ] {
+            let pages = [("other", "A war of words, 2 of them"), ("page", text)];
+            assert_eq!(first(&notes(&pages), search), "page", "{search} in {text}");
+        }
+        assert_eq!(
+            first(&notes(&[("Hist/World War II", "1939")]), "ww2"),
+            "Hist/World War II"
+        );
+        assert!(short_names::others("un arbre, us and them").is_empty());
     }
 
     #[test]
