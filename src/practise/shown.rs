@@ -152,18 +152,32 @@ fn next_formula(text: &str) -> Option<(Range<usize>, String)> {
     None
 }
 
-/// Markdown that would hide words people wrote: "[ATP]: energy" is a link to nowhere.
+/// Markdown that would hide words people wrote: "[ATP]: energy" is a link to nowhere. A table right
+/// below other words would be read as more of them, so it gets an empty line above it.
 fn readable(text: &str) -> String {
-    marked_up(text)
-        .map(|(line, code)| {
-            let start = line.trim_start();
-            if !code && start.starts_with('[') && start.contains("]:") {
-                format!("{}\\{start}", &line[..line.len() - start.len()])
-            } else {
-                line.to_string()
-            }
-        })
-        .collect()
+    let lines: Vec<(&str, bool)> = marked_up(text).collect();
+    let mut out = String::with_capacity(text.len() + 16);
+    for (i, (line, code)) in lines.iter().enumerate() {
+        let start = line.trim_start();
+        let space = &line[..line.len() - start.len()];
+        let above = i.checked_sub(1).map_or("", |i| lines[i].0.trim());
+        let is_table = start.starts_with('|') && lines.get(i + 1).is_some_and(|l| is_rule(l.0));
+        if !code && is_table && !above.is_empty() && !above.starts_with(['|', '>']) {
+            out.push('\n');
+        }
+        if !code && start.starts_with('[') && start.contains("]:") {
+            out += &format!("{space}\\{start}");
+        } else {
+            out += line;
+        }
+    }
+    out
+}
+
+/// "|---|:-:|", the line below the first row of a table.
+fn is_rule(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with('|') && line.contains('-') && line.chars().all(|c| "|-: ".contains(c))
 }
 
 fn element(tag: &TagEnd, head: bool) -> Option<&'static str> {
@@ -344,6 +358,11 @@ mod tests {
                 "> [!note]- Exam\n> Know it",
                 "<blockquote dir=\"auto\"><p>Exam<br>Know it</p></blockquote>",
             ),
+            (
+                "- acids\n| Acid |\n|---|\n| Citric |\n",
+                "<ul dir=\"auto\"><li>acids</li></ul><table dir=\"auto\"><tr><th>Acid</th></tr><tr><td>Citric</td></tr></table>",
+            ),
+            ("```\na\n| b |\n|---|\n```", "<pre>a\n| b |\n|---|\n</pre>"),
             (
                 "- [x] read\n- [ ] write",
                 "<ul dir=\"auto\"><li>☑ read</li><li>☐ write</li></ul>",
