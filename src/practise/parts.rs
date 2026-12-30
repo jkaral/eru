@@ -69,9 +69,21 @@ struct Section {
 }
 
 fn sections(body: &str) -> Vec<Section> {
-    let lines: Vec<(&str, Option<(usize, &str)>)> = marked_up(body)
-        .map(|(line, code)| (line, if code { None } else { title(line) }))
-        .collect();
+    let all: Vec<(&str, bool)> = marked_up(body).collect();
+    let mut lines: Vec<(&str, Option<(usize, &str)>)> = vec![];
+    let mut skip = false;
+    for (i, (line, code)) in all.iter().enumerate() {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        let above = i.checked_sub(1).map_or("", |i| all[i].0);
+        let below = all.get(i + 1).map_or("", |l| l.0);
+        let under = underlined(above, line, below).filter(|_| !code);
+        // The line below the words is part of the heading.
+        skip = under.is_some();
+        let title = if *code { None } else { title(line) };
+        lines.push((line, under.map(|level| (level, *line)).or(title)));
+    }
     // One heading above all others is the name of the note. It says nothing about a part.
     let levels = || lines.iter().filter_map(|(_, t)| t.map(|(level, _)| level));
     let top = levels().min().unwrap_or(0);
@@ -109,6 +121,21 @@ fn sections(body: &str) -> Vec<Section> {
         });
     }
     out
+}
+
+/// How high a heading is that has a line of "===" or "---" below it instead of "#" in front.
+fn underlined(above: &str, line: &str, below: &str) -> Option<usize> {
+    let words = line.trim();
+    let below = below.trim();
+    // The last line of a text, a point in a list or a row of a table is no heading.
+    let is_other = words.starts_with(['#', '>', '|', '-', '*', '+', '=', '`', '~'])
+        || line.starts_with("    ")
+        || line.starts_with('\t');
+    if words.is_empty() || is_other || !above.trim().is_empty() || below.len() < 2 {
+        return None;
+    }
+    let only = |mark: char| below.chars().all(|c| c == mark);
+    only('=').then_some(1).or_else(|| only('-').then_some(2))
 }
 
 /// Every line, and whether it's in a block of code, where "# " starts a comment.
@@ -215,6 +242,25 @@ mod tests {
         let note = "# Loops\n```for i in 1..3 {}``` runs it twice\n# Lists\n```\n# a comment\n```\n\
                     push adds one\n# Maps\nkeys and values";
         assert_eq!(names(note), ["Loops", "Lists", "Maps"]);
+    }
+
+    #[test]
+    fn a_line_below_the_words_makes_a_heading() {
+        let note = "Eigenvalues\n===========\n\nDefinition\n----------\nA scalar with Av = λv\n\n\
+                    Example\n---\nThe matrix has 2 and 3\n";
+        let found = parts(note);
+        assert_eq!(names(note), ["Definition", "Example"]);
+        assert_eq!(found[0].text, "A scalar with Av = λv");
+        // These lines are between two texts, or belong to a table, a list or code.
+        for text in [
+            "The first text\ngoes on here\n---\nand a second text begins",
+            "- one point in a list\n---\n- another point in a list",
+            "Term | Meaning\n--- | ---\nATP | the energy of a cell",
+            "```\n\nTitle\n-----\nthe rest of it\n\nOther\n-----\nmore\n```",
+            "Before the line\n\n---\n\nafter the line",
+        ] {
+            assert!(parts(text).is_empty(), "{text}");
+        }
     }
 
     #[test]
