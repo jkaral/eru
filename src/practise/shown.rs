@@ -256,7 +256,7 @@ fn readable(text: &str) -> String {
         if !code && is_table && !above.is_empty() && !above.starts_with(['|', '>']) {
             out.push('\n');
         }
-        if !code && start.starts_with('[') && start.contains("]:") {
+        if !code && start.starts_with('[') && start.contains("]:") && !is_address(start, text) {
             out += &format!("{space}\\{start}");
         } else if in_table && !code {
             out += &one_cell_each(line);
@@ -301,6 +301,13 @@ fn one_cell_each(row: &str) -> String {
         rest = &after[mark.len()..];
     }
     out + rest
+}
+
+/// "[1]: https://…", where the address of a "[link][1]" in the text stands.
+fn is_address(line: &str, text: &str) -> bool {
+    line.split_once("]:").is_some_and(|(name, address)| {
+        address.trim_start().starts_with("http") && text.contains(&format!("]{name}]"))
+    })
 }
 
 /// "|---|:-:|", the line below the first row of a table.
@@ -370,11 +377,11 @@ fn formula(latex: &str, block: bool) -> Option<String> {
     made(MathDisplay::Inline).or_else(|| lines()?)
 }
 
-/// Words with their ==highlights== and powers: 10^23, Ca^2+.
+/// Words with their ==highlights==, and what stands above or below the line: 10^23, Ca^2+, H~2~O.
 fn styled(words: &str) -> String {
     let mut out = String::with_capacity(words.len());
     let mut rest = words;
-    while let Some(at) = rest.find(['^', '=']) {
+    while let Some(at) = rest.find(['^', '=', '~']) {
         let (before, from) = rest.split_at(at);
         out += &escape(before);
         let bright = from.strip_prefix("==").and_then(|f| f.split_once("=="));
@@ -398,11 +405,22 @@ fn styled(words: &str) -> String {
             rest = after;
             continue;
         }
+        let low = from.strip_prefix('~').and_then(|f| f.split_once('~'));
+        let is_low = |low: &str| low.len() <= 4 && low.bytes().all(|b| b.is_ascii_alphanumeric());
+        if let Some((low, after)) = low.filter(|(low, _)| !low.is_empty() && is_low(low))
+            && before.ends_with(char::is_alphanumeric)
+        {
+            out += &format!("<sub>{low}</sub>");
+            rest = after;
+            continue;
+        }
         let stands_on = before.ends_with(|c: char| c.is_alphanumeric() || ")]".contains(c));
         let long = power(&from[1..]).filter(|_| stands_on && from.starts_with('^'));
         if let Some(long) = long {
             out += &format!("<sup>{}</sup>", escape(&from[1..=long]));
             rest = &from[1 + long..];
+            // Pandoc has a second one behind it: "x^2^".
+            rest = rest.strip_prefix('^').unwrap_or(rest);
         } else {
             out += &from[..1];
             rest = &from[1..];
@@ -773,6 +791,8 @@ mod tests {
         assert_eq!(note("$\\nosuchthing{1}$"), "<p>$\\nosuchthing{1}$</p>");
         for (from, to) in [
             ("6.02 × 10^23 atoms", "6.02 × 10<sup>23</sup> atoms"),
+            ("H~2~O and x^2^ is", "H<sub>2</sub>O and x<sup>2</sup> is"),
+            ("~5 g or ~6 g", "~5 g or ~6 g"),
             ("m s^-1", "m s<sup>-1</sup>"),
             ("Ca^2+ and Na^+", "Ca<sup>2+</sup> and Na<sup>+</sup>"),
             (
