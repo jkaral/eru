@@ -560,9 +560,17 @@ fn heading(text: &str) -> String {
     let text = text.replace("</td><td>", " · ").replace("</th><th>", " · ");
     let text = shown::named_signs(&text);
     let says = |raw: &str| {
-        let line = shown_line(raw);
-        let long = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
-        (long && !only_words_of(&line, &[LABELS])).then_some(line)
+        let line = shown_line(&raw.replace("&=", "="));
+        // "细胞" and "세포" are whole words, and a title can be "pH".
+        let letter = |c: char| 1 + usize::from(!c.is_ascii() && plain(&c.to_string()).len() > 2);
+        let letters = line.chars().filter(|c| c.is_alphabetic());
+        let least = if raw.starts_with('#') { 2 } else { 3 };
+        let long = letters.map(letter).sum::<usize>() >= least;
+        let is_mark = raw.starts_with("```")
+            || ["\\begin{", "\\end{"]
+                .iter()
+                .any(|m| raw.trim().starts_with(m));
+        (long && !is_mark && !only_words_of(&line, &[LABELS])).then_some(line)
     };
     let written = || {
         parts::marked_up(&text)
@@ -640,6 +648,10 @@ fn without_id(line: &str) -> &str {
             && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     };
+    // Below a table or a list it stands on a line of its own.
+    if line.trim().strip_prefix('^').is_some_and(is_id) {
+        return "";
+    }
     match line.trim_end().rsplit_once(" ^") {
         Some((before, id)) if is_id(id) => before,
         _ => line,
@@ -1515,7 +1527,21 @@ mod tests {
     fn the_heading_is_the_first_line_that_says_something() {
         assert_eq!(heading("12\n\n## **Cell division**\nmore"), "Cell division");
         assert_eq!(heading("$$\n= 3\n$$"), "");
+        assert_eq!(
+            heading("$$\n\\begin{aligned}\nc &= d\n\\end{aligned}\n$$\nForces"),
+            "Forces"
+        );
         assert_eq!(heading("$$F = ma$$"), "F = ma");
+        assert_eq!(heading("# pH\nHow sour it is"), "pH");
+        assert_eq!(heading("pH\nHow sour it is"), "How sour it is");
+        assert_eq!(heading("细胞\n细胞是生命的基本单位"), "细胞");
+        assert_eq!(heading("# 세포\n모든 생물"), "세포");
+        assert_eq!(heading("é1\nthe rest"), "the rest");
+        assert_eq!(heading("# G\n```mermaid\ngraph TD\n```"), "graph TD");
+        assert_eq!(
+            heading("$$\n\\begin{aligned}\nF &= ma\n\\end{aligned}\n$$\nForce"),
+            "F = ma"
+        );
         assert_eq!(heading("# Energy $E = mc^2$"), "Energy $E = mc^2$");
         assert_eq!(heading("$x^2$ and $y^2$"), "$x^2$ and $y^2$");
         for (line, says) in [
