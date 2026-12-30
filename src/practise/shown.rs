@@ -472,6 +472,11 @@ fn lowered(text: &str, in_pdf: bool) -> String {
                 .map(|(high, after)| ("sup", high, after))
         };
         if let Some((tag, small, after)) = small {
+            // Powers have powers too: "e^(−x^2)".
+            let small = match small.contains('^') {
+                true => lowered(small, true),
+                false => small.to_string(),
+            };
             out += &format!("<{tag}>{small}</{tag}>");
             rest = after;
         } else {
@@ -525,7 +530,7 @@ fn in_brackets(text: &str) -> Option<(&str, &str)> {
         open == 0
     })?;
     let (inside, after) = (&text[..end], &text[end + 1..]);
-    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/· ".contains(c);
+    let fits = |c: char| c.is_alphanumeric() || "()+-−–=,→∞/·^ ".contains(c);
     let small = !inside.trim().is_empty() && inside.chars().count() <= 20;
     (small && inside.chars().all(fits)).then_some((inside, after))
 }
@@ -752,6 +757,7 @@ mod tests {
                 "∫<sub>0</sub><sup>1</sup> x<sub>1</sub><sup>2</sup> dx",
             ),
             ("∑_(i=1)^9 α", "∑<sub>i=1</sub><sup>9</sup> α"),
+            ("e^(−x^2) = 1", "e<sup>−x<sup>2</sup></sup> = 1"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
             ("1010_2 is 10_10", "1010<sub>2</sub> is 10<sub>10</sub>"),

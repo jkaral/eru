@@ -34,6 +34,8 @@ pub struct Text {
     again: Option<usize>,
     /// Where the power begins that is being printed.
     power: Option<usize>,
+    /// How high the power is, how large its letters are, and whether its own power is printed now.
+    height: Option<(f64, f64, bool)>,
     /// Where small letters begin above the line behind a number: "2^n", or "2nd".
     unsure: Option<usize>,
     /// Those that need brackets.
@@ -702,6 +704,24 @@ impl OutputDev for Text {
                     }
                 }
                 (Place::Raised, Some(Place::Lowered)) => self.out.push('_'),
+                // The 2 of "e^(−x^2)".
+                (Place::Raised, Some(Place::Raised)) => {
+                    if let Some((y, large, above)) = &mut self.height {
+                        let was = std::mem::replace(
+                            above,
+                            size < *large * 0.9 && *y - down > *large * 0.2,
+                        );
+                        let sign = |c: char| c.is_alphanumeric() || "+-−(".contains(c);
+                        if *above
+                            && !was
+                            && letters.starts_with(sign)
+                            && self.out.ends_with(char::is_alphanumeric)
+                        {
+                            self.out.push('^');
+                            marked = true;
+                        }
+                    }
+                }
                 (Place::Line, Some(Place::Lowered)) if office::is_base(&self.out, letters) => {
                     self.out.push('_');
                     self.power = Some(self.out.len());
@@ -715,6 +735,9 @@ impl OutputDev for Text {
             if gap > size * 0.1 && !marked && !stretched {
                 self.gaps.push((self.out.len(), gap / size));
                 self.out.push(' ');
+            }
+            if place == Some(Place::Raised) && self.place != Place::Raised {
+                self.height = Some((down, size, false));
             }
             self.place = place.unwrap_or_default();
             if self.place == Place::Line {
@@ -848,6 +871,30 @@ mod tests {
             assert_eq!(print("2", above, " = 8"), read);
         }
         assert_eq!(print("10", "m", ""), "10^m");
+    }
+
+    #[test]
+    fn a_power_can_have_its_own_power() {
+        let print = |letters: &[(&str, f64, f64)]| {
+            let (mut text, mut x) = (Text::new(), 0.0);
+            for &(letters, y, size) in letters {
+                text.begin_word().unwrap();
+                for letter in letters.chars() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, 100.0 + y);
+                    text.output_character(&at, 0.5, 0.0, size, &letter.to_string())
+                        .unwrap();
+                    x += 0.5 * size;
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let whole = [("e", 0.0, 10.0), ("−x", 3.6, 7.0), ("2", 6.4, 5.0)];
+        assert_eq!(print(&whole), "e^(−x^2)");
+        let more = [("+y", 3.6, 7.0), ("3", 6.4, 5.0), (" = 0", 0.0, 10.0)];
+        assert_eq!(print(&[&whole[..], &more].concat()), "e^(−x^2+y^3) = 0");
+        // All of one size.
+        let flat = [("x", 0.0, 10.0), ("12", 3.6, 7.0), (" = 0", 0.0, 10.0)];
+        assert_eq!(print(&flat), "x^12 = 0");
     }
 
     #[test]
