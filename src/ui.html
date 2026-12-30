@@ -885,10 +885,13 @@ function save(name, text, type) {
 function studyReport(most = Infinity) {
   const s = stats;
   const list = (title, items) => items.length ? `\n## ${title}\n\n${items.slice(0, most).map((x) => '- ' + x).join('\n')}\n${items.length > most ? `- and ${items.length - most} more\n` : ''}` : '';
+  const { exams, days } = s.review.exams, on = (iso) => date(new Date(iso + 'T12:00'), { month: 'long', day: 'numeric' });
   return `# Study report, ${date(new Date(), { month: 'long', day: 'numeric', year: 'numeric' })}\n`
+    + list('Exams', exams.map((e) => `${e.area}: ${on(e.date)}, ${inDays(e.days_left)}`))
+    + list('Planned before the exams', days.slice(0, 14).map((d) => `${on(d.date)}: ${d.notebooks.map(named).join(', ')}`))
     + list('Due for review', s.due.map((d) => `${named(d.notebook)}: last opened ${plural(d.days_ago, 'day')} ago`))
     + list('Weak spots', s.weak_spots.map((w) => `${named(w.notebook)}, page ${w.page} (${w.flagged ? 'marked for review' : w.revisions + ' versions'})${w.snippet ? ': ' + gist(w.snippet) : ''}`))
-    + list('How well you knew it', s.topics.map((t) => `${t.topic} (${named(t.notebook)}): ${t.confidence}%${t.note ? '. ' + t.note : ''}`))
+    + list('How well you knew it, the shakiest first', [...s.topics].sort((a, b) => a.confidence - b.confidence).map((t) => `${t.topic} (${named(t.notebook)}): ${t.confidence}%${t.note ? '. ' + t.note : ''}`))
     + list('Not opened in a while', s.neglected.map((n) => `${named(n.notebook)}: ${plural(n.days_ago, 'day')} ago`));
 }
 $('#report').onclick = async () => {
