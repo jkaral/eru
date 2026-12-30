@@ -1,12 +1,52 @@
 //! The text of a printed page, which has a line for every line on the paper.
 
-use super::is_listed;
+use super::{is_listed, lowered};
 
 /// Shorter lines ended because the writer wanted it.
 const FULL: usize = 35;
 
-/// The same text with paragraphs instead of lines, and lists that Markdown knows.
+/// The same text with paragraphs instead of lines, and lists and formulas that Markdown knows.
+/// Programs stay as they are.
 pub fn as_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut blocks: Vec<(bool, String)> = vec![];
+    for block in text.split("\n\n") {
+        let further_in = block.lines().all(|l| l.starts_with("  "));
+        let goes_on = further_in && blocks.last().is_some_and(|b| b.0);
+        let program = goes_on || is_program(block);
+        match blocks.last_mut().filter(|b| b.0 == program) {
+            Some((_, last)) => {
+                *last += "\n\n";
+                *last += block;
+            }
+            None => blocks.push((program, block.to_string())),
+        }
+    }
+    for (program, block) in blocks {
+        if !out.is_empty() {
+            out += "\n\n";
+        }
+        if program {
+            out += &format!("```\n{}\n```", block.trim_matches('\n'));
+        } else {
+            // A star that is printed is a star.
+            let plain = lowered(&block, true).replace('*', "\\*");
+            out += &paragraphs(&plain).replace("\n\\* ", "\n* ");
+        }
+    }
+    out
+}
+
+/// Only the lines of a program begin further in, see `layout.rs`.
+fn is_program(block: &str) -> bool {
+    let ends = |l: &str| l.trim_end().ends_with([':', '{', '}', ';', ')', '(', ',']);
+    let deeper = |two: (&str, &str)| !two.0.starts_with("  ") && two.1.starts_with("  ");
+    let mut two = block.lines().zip(block.lines().skip(1));
+    let begins = two.any(|t| deeper(t) && ends(t.0));
+    begins && !block.contains("```")
+}
+
+fn paragraphs(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut above = "";
     let mut in_list = false;

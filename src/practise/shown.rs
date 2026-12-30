@@ -117,7 +117,7 @@ pub fn office(text: &str) -> String {
         in_list = listed;
         out += line;
     }
-    note(&lowered(&out))
+    note(&lowered(&out, false))
 }
 
 /// The text of a typed page of a PDF.
@@ -153,6 +153,11 @@ pub fn line(text: &str) -> String {
         rest = &rest[place.end..];
     }
     out + &styled(rest)
+}
+
+/// The same for a line of a PDF, where every small letter was printed as such.
+pub fn printed_line(text: &str) -> String {
+    lowered(&line(text), true).replace("\\_", "_")
 }
 
 /// The formulas in an excerpt from search, as they stand there and drawn. What was found stands
@@ -430,41 +435,62 @@ fn styled(words: &str) -> String {
 }
 
 /// Formulas of Word and PowerPoint have small letters below and above the line, which `office.rs`
-/// writes as "E_d" and "e^(-x)". In a note someone typed, "x_1" stays the way they typed it.
-fn lowered(text: &str) -> String {
+/// writes as "E_d" and "e^(-x)". In a note someone typed, "x_1" stays the way they typed it. In a
+/// PDF the power can come first ("x^2_i"), and every one of them was printed as such.
+fn lowered(text: &str, in_pdf: bool) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut rest = text;
     while let Some(at) = rest.find(['_', '^']) {
         let (before, from) = rest.split_at(at);
         out += before;
         let small = if from.starts_with('_') {
-            below(&text[..text.len() - from.len()], from).map(|(low, after)| ("sub", low, after))
+            let below_power = in_pdf && out.ends_with("</sup>");
+            let before = &text[..text.len() - from.len()];
+            below(before, from, below_power).map(|(low, after)| ("sub", low, after))
         } else {
-            let after_low = out.ends_with("</sub>");
-            let one = || power(&from[1..]).filter(|_| after_low);
+            let stands_on = |c: char| c.is_alphanumeric() || ")]′".contains(c);
+            let known = out.ends_with("</sub>") || in_pdf && out.ends_with(stands_on);
+            let one = || power(&from[1..]).filter(|_| known);
             in_brackets(&from[1..])
                 .or_else(|| Some(from[1..].split_at(one()?)))
+                .or_else(|| one_letter(&from[1..]).filter(|_| known && in_pdf))
                 .map(|(high, after)| ("sup", high, after))
         };
         if let Some((tag, small, after)) = small {
             out += &format!("<{tag}>{small}</{tag}>");
             rest = after;
         } else {
-            out += &from[..1];
+            // "_a_" would be slanted in Markdown.
+            out += if in_pdf && from.starts_with('_') {
+                "\\_"
+            } else {
+                &from[..1]
+            };
             rest = &from[1..];
         }
     }
     out + rest
 }
 
+/// "T" of "T a", and what is after it.
+fn one_letter(text: &str) -> Option<(&str, &str)> {
+    let mut signs = text.chars();
+    let first = signs
+        .next()
+        .filter(|c| c.is_alphabetic() || "∞∗*′".contains(*c))?;
+    let ends = !signs.next().is_some_and(char::is_alphanumeric);
+    ends.then(|| text.split_at(first.len_utf8()))
+}
+
 /// "d" of "E_d", and what is after it. Longer words with "_" in them are names in a program.
-fn below<'a>(before: &str, from: &'a str) -> Option<(&'a str, &'a str)> {
+fn below<'a>(before: &str, from: &'a str, stands_on: bool) -> Option<(&'a str, &'a str)> {
     let from = from.strip_prefix('_')?;
     let word_ends = |c: char| !c.is_alphanumeric() && c != '_';
     let word = before.rsplit(word_ends).next()?;
     let one = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+    let names = ["lim", "log", "max", "min", "sup", "inf", "argmin", "argmax"];
     let stands_on =
-        before.ends_with(['∫', '∑', '∏']) || one || ["lim", "log", "max", "min"].contains(&word);
+        stands_on || before.ends_with(['∫', '∑', '∏', '∮']) || one || names.contains(&word);
     let (low, after) = in_brackets(from)
         .unwrap_or_else(|| from.split_at(from.find(word_ends).unwrap_or(from.len())));
     let short = !low.is_empty() && low.chars().count() <= 12 && !low.contains('_');
@@ -709,8 +735,34 @@ mod tests {
             ),
             ("fill in ____ and _", "fill in ____ and _"),
         ] {
-            assert_eq!(lowered(typed), shown);
+            assert_eq!(lowered(typed, false), shown);
         }
+    }
+
+    #[test]
+    fn shows_the_formulas_of_a_pdf() {
+        for (text, shown) in [
+            (
+                "∑_(t=1)^T β^(t−i)_2 · g^2_t = ∑_j y_j",
+                "∑<sub>t=1</sub><sup>T</sup> β<sup>t−i</sup><sub>2</sub> · g<sup>2</sup><sub>t</sub> = ∑<sub>j</sub> y<sub>j</sub>",
+            ),
+            (
+                "min_G max_D V, x^n",
+                "min<sub>G</sub> max<sub>D</sub> V, x<sup>n</sup>",
+            ),
+            ("my_file_name.txt and a*b*c", "my_file_name.txt and a*b*c"),
+        ] {
+            assert_eq!(printed(text), format!("<p>{shown}</p>"));
+        }
+        assert_eq!(
+            printed_line("Why ∑_(i=1)^n my_x < 3"),
+            "Why ∑<sub>i=1</sub><sup>n</sup> my_x &lt; 3"
+        );
+        let program = "It sorts a list:\n\ndef f(items):\n    if a_b * c * d:\n        return 1\n\n    return 2\n\nDone_so_far";
+        assert_eq!(
+            printed(program),
+            "<p>It sorts a list:</p><pre>def f(items):\n    if a_b * c * d:\n        return 1\n\n    return 2\n</pre><p>Done_so_far</p>"
+        );
     }
 
     #[test]

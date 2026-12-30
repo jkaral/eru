@@ -634,8 +634,13 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
         } else {
             practise::shown::note(&c.text)
         };
+        let heading = if c.in_pdf && c.question.is_none() {
+            practise::shown::printed_line(&c.heading)
+        } else {
+            practise::shown::line(&c.heading)
+        };
         card["shown"] = json!({
-            "heading": practise::shown::line(&c.heading),
+            "heading": heading,
             "text": text,
             "answer": c.question.as_ref().map(|q| practise::shown::note(&q.answer)),
         });
