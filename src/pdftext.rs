@@ -44,6 +44,10 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
 /// Put the text of the pages of one PDF back into ordinary words.
 pub fn repair(pages: &mut [String]) {
     for page in pages.iter_mut() {
+        // The mark for where a word may be split is only printed where it is.
+        if page.contains("\u{ad}\n") {
+            *page = page.replace("\u{ad}\n", "-\n");
+        }
         if page.contains(printed) {
             *page = letters(page);
         }
@@ -263,6 +267,29 @@ mod tests {
         let mut pages: Vec<String> = pages.iter().map(|p| p.to_string()).collect();
         repair(&mut pages);
         pages
+    }
+
+    #[test]
+    fn joins_words_that_a_soft_hyphen_splits() {
+        for (printed, text) in [
+            ("The infor\u{ad}\nmation.", "The information.\n"),
+            ("The infor\u{ad}\n\nmation.", "The information.\n"),
+            // Some PDFs have this sign for every hyphen, so the word may really have one.
+            (
+                "A time-dependent wave. A time\u{ad}\ndependent field.",
+                "A time-dependent wave. A time-\ndependent field.",
+            ),
+            ("Anti\u{ad}\nSemitism", "Anti-\nSemitism"),
+            ("The infor-\nmation.", "The information.\n"),
+            (
+                "A time-dependent wave. A time-\ndependent field.",
+                "A time-dependent wave. A time-\ndependent field.",
+            ),
+            ("nico\u{2010}\ntinamide", "nicotinamide\n"),
+            ("a soft\u{ad}ware", "a software"),
+        ] {
+            assert_eq!(repaired(&[printed]), [text]);
+        }
     }
 
     #[test]
