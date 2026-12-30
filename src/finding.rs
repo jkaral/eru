@@ -3,6 +3,7 @@
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
 mod glued;
+mod whole;
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
@@ -12,6 +13,8 @@ use unicode_normalization::char::is_combining_mark;
 use crate::db::{Db, SearchHit};
 use crate::office::IN_PICTURES;
 use crate::typed::without_properties;
+
+pub use whole::{whole, whole_snippet};
 
 /// AI apps sometimes send whole paragraphs. The first things in them say enough.
 const MOST: usize = 32;
@@ -711,6 +714,7 @@ fn excerpt(text: &str, (from, to): (usize, usize)) -> String {
         Some(space) if end < text.len() => to + space,
         _ => end,
     };
+    let std::ops::Range { start, end } = whole(text, start..end, from..to);
     let found = &text[from..to];
     // Stars inside LaTeX would break it.
     let (left, right) = if found.is_empty() || found.contains(['\\', '{', '_']) {
