@@ -83,18 +83,31 @@ impl Text {
         self.close_up();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
-        let (mut out, mut start) = (String::with_capacity(self.out.len()), 0);
+        let mut lines = vec![];
+        let mut start = 0;
         for line in self.out.split_inclusive('\n') {
             let end = start + line.len();
             let mut inside = vec![];
             while let Some((at, wide)) = gaps.next_if(|(at, _)| *at < end) {
                 inside.push((at - start, wide));
             }
-            match spaced_out(line, &inside) {
-                Some(words) => out += &words,
-                None => out += line,
-            }
+            lines.push((line, inside));
             start = end;
+        }
+        let is_code: Vec<bool> = lines.iter().map(|(l, gaps)| is_code(l, gaps)).collect();
+        let mut out = String::with_capacity(self.out.len());
+        for (i, (line, gaps)) in lines.iter().enumerate() {
+            let beside = i.checked_sub(1).is_some_and(|i| is_code[i])
+                || is_code.get(i + 1).is_some_and(|c| *c);
+            let is_part = beside && line.is_ascii() && line.trim_end().ends_with([';', '{', '}']);
+            if is_code[i] || is_part {
+                out += &code(line, gaps);
+            } else {
+                match spaced_out(line, gaps) {
+                    Some(words) => out += &words,
+                    None => out += line,
+                }
+            }
         }
         out
     }
@@ -363,6 +376,39 @@ impl Text {
             None
         }
     }
+}
+
+/// Gaps in a program that are smaller than this aren't spaces.
+const NO_SPACE: f64 = 0.45;
+
+/// Is this a line of a program? LaTeX gives every letter of one the same room, so narrow letters
+/// are apart: "p r i n t ( 1 )". Its spaces are wider than those of other text.
+fn is_code(line: &str, gaps: &[(usize, f64)]) -> bool {
+    if gaps.len() < 4 || !line.is_ascii() {
+        return false;
+    }
+    let mut run = 0;
+    gaps.windows(2).any(|two| {
+        let [(from, first), (to, second)] = [two[0], two[1]];
+        let one_letter = to == from + 2 && line.as_bytes()[from + 1].is_ascii_lowercase();
+        run = if one_letter && first < 0.25 && second < NO_SPACE {
+            run + 1
+        } else {
+            0
+        };
+        run >= 3
+    })
+}
+
+/// A line of a program without the gaps that aren't spaces.
+fn code(line: &str, gaps: &[(usize, f64)]) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut from = 0;
+    for (at, _) in gaps.iter().filter(|g| g.1 < NO_SPACE) {
+        out += &line[from..*at];
+        from = at + 1;
+    }
+    out + &line[from..]
 }
 
 /// The words of a line such as "O S M O S I S", a heading with room between its letters. `gaps`
@@ -750,6 +796,18 @@ mod tests {
         assert_eq!(print(&example), "x^(i)");
         let charge = [(0.0, 100.0, 10.0, "Ca"), (10.0, 104.0, 6.0, "2+")];
         assert_eq!(print(&charge), "Ca^2+");
+    }
+
+    #[test]
+    fn a_program_has_its_words() {
+        let line = "S e r i a l . p r i n t ( 1 0 ) ; i n t\n";
+        let mut gaps: Vec<(usize, f64)> = (0..19).map(|i| (2 * i + 1, 0.13)).collect();
+        gaps[16].1 = 0.7;
+        assert!(is_code(line, &gaps));
+        assert_eq!(code(line, &gaps), "Serial.print(10); int\n");
+        let formula = "a b + c d = 1\n";
+        let gaps: Vec<(usize, f64)> = (0..6).map(|i| (2 * i + 1, 0.17)).collect();
+        assert!(!is_code(formula, &gaps));
     }
 
     #[test]
