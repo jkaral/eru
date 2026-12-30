@@ -31,7 +31,20 @@ enum Piece {
     Glued(String),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
+    /// ½, 1/2 or `\frac{1}{2}`, by the sign.
+    Fraction(char),
 }
+
+/// The fractions that have a sign of their own.
+const FRACTIONS: [(char, char, char); 7] = [
+    ('½', '1', '2'),
+    ('⅓', '1', '3'),
+    ('⅔', '2', '3'),
+    ('¼', '1', '4'),
+    ('¾', '3', '4'),
+    ('⅕', '1', '5'),
+    ('⅛', '1', '8'),
+];
 
 /// The English name, then the letter and its capital, and other signs for the same: "µ" on a
 /// keyboard isn't the Greek "μ". Omicron and upsilon look like o and u, so nobody writes them.
@@ -125,6 +138,11 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
+        for (sign, ..) in FRACTIONS {
+            if fraction_at(query, sign).is_some() {
+                add(Piece::Fraction(sign));
+            }
+        }
         out
     }
 
@@ -134,6 +152,7 @@ impl Piece {
             Piece::Letters(l) => text.contains(l),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
+            Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
         }
     }
 
@@ -143,6 +162,7 @@ impl Piece {
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
+            Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Formula(f) => {
                 let (mut short, mut from) = (String::new(), vec![]);
                 squeeze(text, |at, c| {
@@ -189,6 +209,31 @@ fn greek_at(text: &str, name: &str) -> Option<(usize, usize)> {
         at += word.len();
     }
     None
+}
+
+/// Where a fraction stands: its sign, "1/2" or LaTeX. "11/2" and the date 1/2/2027 are others.
+fn fraction_at(text: &str, sign: char) -> Option<(usize, usize)> {
+    let (_, above, below) = FRACTIONS.into_iter().find(|f| f.0 == sign)?;
+    if let Some(at) = text.find(sign) {
+        return Some((at, at + sign.len_utf8()));
+    }
+    let goes_on = |c: char| c.is_ascii_digit() || c == '/';
+    let typed = format!("{above}/{below}");
+    let typed = text.match_indices(&typed).find(|(at, _)| {
+        !text[..*at].ends_with(goes_on) && !text[at + typed.len()..].starts_with(goes_on)
+    });
+    if let Some((at, found)) = typed {
+        return Some((at, at + found.len()));
+    }
+    let latex = [
+        format!("frac{{{above}}}{{{below}}}"),
+        format!("frac{above}{below}"),
+    ];
+    latex.iter().find_map(|latex| {
+        let at = text.find(latex.as_str())?;
+        // From the backslash on.
+        Some((text[..at].rfind('\\').unwrap_or(at), at + latex.len()))
+    })
 }
 
 impl Db {
@@ -726,6 +771,29 @@ mod tests {
             ("3h", "seat H-3", false),
             ("3h", "it takes 3 h", true),
         ]);
+    }
+
+    #[test]
+    fn finds_a_fraction_however_it_is_written() {
+        check(&[
+            ("1/2", "spin ½ particles", true),
+            ("½", "spin 1/2 particles", true),
+            ("½", r"spin $\frac{1}{2}$ particles", true),
+            ("3/4", "¾ of them", true),
+            ("1/3", "⅓ of them", true),
+            ("1/2", r"spin $\frac{1}{2}$ particles", true),
+            ("1/2", "a 1/2 b", true),
+            ("½", r"spin $\tfrac12$ particles", true),
+            ("1/2", "¼ of them", false),
+        ]);
+        let inside = |query: &str, text: &str| {
+            let hits = notes(&[("page", text)]).written_inside(query, None, 8);
+            !hits.unwrap().is_empty()
+        };
+        assert!(inside("1/2", "a 1/2 b") && inside(r"$\frac{1}{2}$", "½"));
+        for other in ["11/2", "1/20", "on 1/2/2027", "3/1/2"] {
+            assert!(!inside("1/2", other) && !inside(other, "½"), "{other}");
+        }
     }
 
     #[test]
