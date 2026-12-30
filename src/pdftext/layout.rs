@@ -14,6 +14,8 @@ enum Place {
 
 #[derive(Default)]
 pub struct Text {
+    /// Where a space starts that stands right behind a letter, and where it is in `out`.
+    space: Option<((f64, f64), usize)>,
     pub out: String,
     /// Whether the PDF put the next sign somewhere itself.
     moved: bool,
@@ -148,8 +150,27 @@ impl OutputDev for Text {
         size: f64,
         letters: &str,
     ) -> Result<(), OutputError> {
+        // Many PDFs have this sign for every hyphen. One that isn't printed takes no room.
+        let letters = if letters == "\u{ad}" && width > 0.0 {
+            "-"
+        } else {
+            letters
+        };
         let (here, way) = ((at.m31, at.m32), Way::of(at));
         let size = size * (at.m11 * at.m22 - at.m12 * at.m21).abs().sqrt();
+        // Browsers write a space where a long word may be split but isn't, and go on at the same place.
+        let near = |a: (f64, f64)| (a.0 - here.0).hypot(a.1 - here.1) < size * 0.02;
+        if let Some((start, place)) = self.space.take()
+            && letters != " "
+            && near(start)
+            && place + 1 == self.out.len()
+        {
+            self.out.pop();
+            self.last = Some((here, way));
+        }
+        if letters == " " && self.last.is_some_and(|(end, _)| near(end)) {
+            self.space = Some((here, self.out.len()));
+        }
         let (x, down) = way.see(here);
         if self.moved {
             let last = self.last.filter(|(_, last)| last.is_like(way));
@@ -287,6 +308,20 @@ mod tests {
         assert_eq!(spread("ABCDEFGH", 2.0, 0.0), "A B C D E F G H");
         assert_eq!(spread("a+b=c+d=e+f", 0.2, 0.0), "a + b = c + d = e + f");
         assert_eq!(spread("ABCDE", 0.3, 0.0), "A B C D E");
+    }
+
+    #[test]
+    fn a_word_that_may_be_split_stays_whole() {
+        assert_eq!(
+            turned(0.0, &[(0.0, 0.0, "soft "), (20.0, 0.0, "ware")]),
+            "software"
+        );
+        assert_eq!(
+            turned(0.0, &[(0.0, 0.0, "soft "), (25.0, 0.0, "ware")]),
+            "soft ware"
+        );
+        // Every hyphen of some PDFs.
+        assert_eq!(turned(0.0, &[(0.0, 0.0, "well\u{ad}known")]), "well-known");
     }
 
     #[test]
