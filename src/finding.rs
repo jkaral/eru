@@ -32,6 +32,8 @@ enum Piece {
     Below(String),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
+    /// "dna", which stands in "DNAは" without a space.
+    Beside(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
     Glued(String),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
@@ -366,6 +368,9 @@ impl Piece {
                 add(Piece::Letters(two.iter().collect()));
             }
         }
+        for word in other_keyboard(query) {
+            add(Piece::Letters(word));
+        }
         glued::words(query).for_each(|word| add(Piece::Glued(word)));
         for word in query.split(|c: char| !c.is_ascii_alphabetic()) {
             if let Some((name, _)) = GREEK.iter().find(|(n, _)| word.eq_ignore_ascii_case(n)) {
@@ -419,6 +424,16 @@ impl Piece {
                 add(Piece::Number { digits, typed });
             }
         }
+        for word in query
+            .nfkc()
+            .collect::<String>()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+        {
+            let word = word.to_ascii_lowercase();
+            if word.len() >= 2 && !COMMON.contains(&word.as_str()) {
+                add(Piece::Beside(word));
+            }
+        }
         out
     }
 
@@ -440,6 +455,7 @@ impl Piece {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Letters(l) => text.contains(l),
+            Piece::Beside(word) => beside_at(text, word).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
@@ -453,6 +469,7 @@ impl Piece {
     /// Where it stands in the text of the page.
     fn place(&self, text: &str) -> Option<(usize, usize)> {
         match self {
+            Piece::Beside(word) => beside_at(text, word),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
@@ -627,6 +644,7 @@ impl Db {
             return Ok(vec![]);
         }
         let formulas = pieces.iter().any(|p| matches!(p, Piece::Formula(_)));
+        let beside = pieces.iter().any(|p| matches!(p, Piece::Beside(_)));
         let below = pieces.iter().any(|p| matches!(p, Piece::Below(_)));
         let mut stmt = self.conn.prepare(
             "SELECT id, text, handwritten, source_path FROM pages
@@ -642,7 +660,13 @@ impl Db {
             } else {
                 String::new()
             };
-            let has: Vec<bool> = pieces.iter().map(|p| p.is_in(text, &short)).collect();
+            // Most pages have only Latin letters.
+            let unspaced = beside && !text.is_ascii() && text.contains(without_spaces);
+            let has = |p: &Piece| match p {
+                Piece::Beside(_) => unspaced && p.is_in(text, &short),
+                _ => p.is_in(text, &short),
+            };
+            let has: Vec<bool> = pieces.iter().map(has).collect();
             all += 1;
             if has.contains(&true) {
                 for (on, has) in on.iter_mut().zip(&has) {
@@ -1053,6 +1077,48 @@ fn raised(query: &str) -> impl Iterator<Item = String> {
     out.into_iter()
 }
 
+/// Japanese keyboards also write "ＡＴＰ" and "ｺｰﾋｰ", and さくら is サクラ too. This has the other way
+/// to write each word of a search.
+fn other_keyboard(query: &str) -> Vec<String> {
+    let shifted = |word: &str, from: std::ops::RangeInclusive<char>, by: i32| -> String {
+        let shift = |c: char| char::from_u32((c as i32 + by) as u32).unwrap_or(c);
+        word.chars()
+            .map(|c| if from.contains(&c) { shift(c) } else { c })
+            .collect()
+    };
+    let mut out = vec![];
+    for word in query.split(|c: char| !(c.is_alphanumeric() || c == 'ー')) {
+        // One letter alone says too little.
+        if word.chars().count() < 2 {
+            continue;
+        }
+        let usual: String = word.nfkc().collect();
+        out.extend([
+            shifted(&usual, 'ァ'..='ヶ', -0x60),
+            shifted(&usual, 'ぁ'..='ゖ', 0x60),
+            usual,
+        ]);
+        out.retain(|other| other != word);
+    }
+    out
+}
+
+/// "DNA" in "DNAは" and "このDNA": nothing separates it from the Japanese, Chinese or Korean
+/// around it, so the word index has all of that as one word.
+fn beside_at(text: &str, word: &str) -> Option<(usize, usize)> {
+    let lower = text.to_ascii_lowercase();
+    lower
+        .match_indices(word)
+        .map(|(at, _)| (at, at + word.len()))
+        .find(|&(from, to)| {
+            let before = text[..from].chars().next_back();
+            let after = text[to..].chars().next();
+            let goes_on = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+            let beside = |c: Option<char>| c.is_some_and(without_spaces);
+            !goes_on(before) && !goes_on(after) && (beside(before) || beside(after))
+        })
+}
+
 /// "sin^2" and "tan^-1", which have the angle right behind them: sin²θ.
 fn is_function(formula: &str) -> bool {
     const NAMES: [&str; 11] = [
@@ -1239,6 +1305,20 @@ mod tests {
             ("m2", "is 5 m³", false),
             ("plus or minus", r"x = \frac{-b \pm \sqrt{D}}{2a}", true),
             ("±", r"so $\pm 3$", true),
+        ]);
+    }
+
+    #[test]
+    fn finds_words_from_other_keyboards() {
+        check(&[
+            ("ATP", "細胞のATPは大切", true),
+            ("dna structure", "DNAの構造", true),
+            ("ATP", "NATPは", false),
+            ("ＡＴＰ", "ATP is made here", true),
+            ("さくら", "サクラが咲く", true),
+            ("サイボウ", "さいぼうです", true),
+            ("ｺｰﾋｰ", "コーヒーを飲む", true),
+            ("さくら", "サカナ", false),
         ]);
     }
 
