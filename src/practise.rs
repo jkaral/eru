@@ -372,24 +372,39 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
 
 /// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
-    let text = without_properties(text);
+    // The reader's doubts, and where a cell of its tables ends.
+    let text = without_properties(text).replace("[?]", "");
+    let text = text.replace("</td><td>", " · ").replace("</th><th>", " · ");
     let says = |raw: &str| {
         let line = shown_line(raw);
         let long = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
         (long && !only_words_of(&line, &[LABELS])).then_some(line)
     };
     let written = || {
-        parts::marked_up(text)
-            .filter(|(raw, code)| !code && !only_markup(raw))
+        parts::marked_up(&text)
+            .filter(|(raw, code)| !code && !only_markup(raw) && drawing(raw).is_none())
             .filter_map(|(raw, _)| says(raw))
     };
     // "Lecture 5" is no topic, if there is anything else.
     let line = written()
         .find(|line| !only_words_of(line, &[LABELS, PLACES]))
         .or_else(|| written().next())
+        .or_else(|| text.lines().filter_map(drawing).find_map(says))
         .or_else(|| text.lines().find_map(says))
         .unwrap_or_default();
     cut(&line)
+}
+
+/// What the reader says about a drawing: "![A cell]" or "[Diagram: a cell]". The student drew it,
+/// but didn't write that.
+fn drawing(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let inside = line.strip_prefix("![").filter(|l| !l.starts_with('['));
+    let named = || line.strip_prefix('[').filter(|l| l.starts_with("Diagram"));
+    let inside = inside.or_else(named)?;
+    let inside = inside.strip_suffix(']').unwrap_or(inside);
+    // A picture with a file is one of a typed note.
+    (!inside.contains("](")).then_some(inside)
 }
 
 /// A line of only tags, `[toc]`, or one comment. A title that merely contains one of those stays.
@@ -414,6 +429,11 @@ fn only_markup(line: &str) -> bool {
 
 /// One line, without the marks around it.
 fn shown_line(raw: &str) -> String {
+    let row = raw.trim().strip_prefix("| ");
+    let row = row.and_then(|r| r.strip_suffix('|'));
+    let cells = row.map(|r| r.split(" | ").map(str::trim).filter(|c| !c.is_empty()));
+    let cells = cells.map(|c| c.collect::<Vec<_>>().join(" · "));
+    let raw = cells.as_deref().unwrap_or(raw);
     let l = marks_off(&plain(&plain_line(raw.trim_end_matches(['\n', '\r']))));
     let around = |c: char| c.is_whitespace() || "#*_>-•=".contains(c);
     let line = l.trim_matches(around);
@@ -528,9 +548,9 @@ fn web_link(text: &str) -> Option<(&str, &str)> {
 
 /// What comes behind an HTML tag. "a < b" has none.
 fn tag(text: &str) -> Option<&str> {
-    const TAGS: [&str; 18] = [
+    const TAGS: [&str; 24] = [
         "b", "i", "u", "em", "strong", "mark", "span", "font", "br", "p", "div", "img", "details",
-        "summary", "sub", "sup", "aside", "center",
+        "summary", "sub", "sup", "aside", "center", "table", "thead", "tbody", "tr", "td", "th",
     ];
     let (inside, after) = text.strip_prefix('<')?.split_once('>')?;
     let name = inside.trim_start_matches('/');
@@ -1024,6 +1044,22 @@ mod tests {
             ("- **ATP** from [[Glycolysis]]", "ATP from Glycolysis"),
             ("[Lecture 4](https://uni.edu/bio)", "Lecture 4"),
             ("![[cell.png]]\nThe cell", "The cell"),
+            // Handwriting, the way the reader writes it down.
+            ("# Malus[?]' law[?]", "Malus' law"),
+            ("$E = mc^2$[?]", "E = mc^2"),
+            ("![Light → polariser]\nMalus' law", "Malus' law"),
+            ("[Diagram: a cell]\nCells", "Cells"),
+            ("![A triangle ABC]", "A triangle ABC"),
+            ("[Diagram: a cell]", "Diagram: a cell"),
+            (
+                "| Acid | Where |\n|---|---|\n| Citric | lemons |",
+                "Acid · Where",
+            ),
+            (
+                "<table><tr><th>Acid</th><th>Where</th></tr></table>",
+                "Acid · Where",
+            ),
+            ("|abs| + |more|", "|abs| + |more|"),
             ("![A cell](cell.png)\nThe cell", "The cell"),
             (
                 "<details>\n<summary><b>Parsing</b> it</summary>",
