@@ -2,6 +2,7 @@
 //! text without spaces between them (Chinese, Japanese, Thai) or with endings stuck to them
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
+mod functions;
 mod glued;
 mod places;
 pub mod short_names;
@@ -35,6 +36,8 @@ enum Piece {
     Below(String),
     /// "x̄", which the page can write as `\bar{x}`.
     Topped(topped::Topped),
+    /// "nlogn", which the page writes as "n log n".
+    Function(functions::Function),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "dna", which stands in "DNAは" without a space.
@@ -313,6 +316,9 @@ impl Piece {
                 add(Piece::Below(short));
             }
         }
+        for function in functions::asked(query) {
+            add(Piece::Function(function));
+        }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
             let sides = word.split_once('^');
@@ -478,6 +484,7 @@ impl Piece {
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
+            Piece::Function(f) => functions::find(text, *f).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
@@ -494,6 +501,7 @@ impl Piece {
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Function(f) => functions::find(text, *f),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
