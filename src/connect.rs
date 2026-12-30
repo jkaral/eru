@@ -304,7 +304,12 @@ pub fn this_eru() -> Result<PathBuf> {
     if let Some(command) = crate::store::command() {
         return Ok(command);
     }
-    Ok(full_path(&std::env::current_exe()?)?)
+    let mut exe = std::env::current_exe()?;
+    // Linux says this when an update replaced the file while eru runs. The new one is there.
+    if let Some(updated) = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        exe = updated.into();
+    }
+    Ok(full_path(&exe)?)
 }
 
 /// Connect an app. Returns what the user should do next.

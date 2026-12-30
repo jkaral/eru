@@ -57,7 +57,11 @@ pub fn whole_snippet(text: &str, snippet: &str) -> String {
         &text[whole.start.min(from)..from],
         kept,
         &text[to..whole.end.max(to)],
-        if whole.end < text.len() { DOTS } else { "" },
+        if text[whole.end..].trim().is_empty() {
+            ""
+        } else {
+            DOTS
+        },
     ]
     .concat()
 }
@@ -134,6 +138,10 @@ mod tests {
         assert_eq!(
             whole_snippet(text, " … b}$$ is the \u{2}ratio\u{3} of both $x … "),
             " … $$\\frac{a}{b}$$ is the \u{2}ratio\u{3} of both $x^{2}$ … ",
+        );
+        assert_eq!(
+            whole_snippet("the ratio is $x^{2}$\n", "the \u{2}ratio\u{3} is $x … "),
+            "the \u{2}ratio\u{3} is $x^{2}$",
         );
         let same = " … is the \u{2}ratio\u{3} of … ";
         assert_eq!(whole_snippet(text, same), same);

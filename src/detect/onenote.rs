@@ -77,14 +77,20 @@ fn local(home: &Path) -> Vec<PathBuf> {
         })
     };
     // The name of the folder in between depends on the language.
-    walkdir::WalkDir::new(home.join("Documents"))
+    let mut all = walkdir::WalkDir::new(home.join("Documents"))
         .min_depth(1)
         .max_depth(2)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_dir() && has_list(e.path()))
-        .map(|e| e.into_path())
-        .collect()
+        .into_iter();
+    let mut found = vec![];
+    while let Some(entry) = all.next() {
+        let Ok(entry) = entry else { continue };
+        if entry.file_type().is_dir() && has_list(entry.path()) {
+            // Its section groups and its bin have a list too, and are no notebooks.
+            all.skip_current_dir();
+            found.push(entry.into_path());
+        }
+    }
+    found
 }
 
 /// The newest file of every section.
@@ -832,6 +838,21 @@ mod tests {
         file(&local.join("Open Notebook.onetoc2"), 1);
         file(&local.join("Cells (chapter 3).one"), 1);
         assert_eq!(places(h), ["Biology/Cells (chapter 3)"]);
+
+        // One that is right in Documents, with a section group and thrown away pages.
+        let local = h.join("Documents/Physics");
+        for folder in ["", "Labs", "OneNote_RecycleBin"] {
+            file(&local.join(folder).join("Open Notebook.onetoc2"), 1);
+            file(&local.join(folder).join("Light.one"), 1);
+        }
+        assert_eq!(
+            places(h),
+            [
+                "Biology/Cells (chapter 3)",
+                "Physics/Labs/Light",
+                "Physics/Light"
+            ]
+        );
     }
 
     #[test]

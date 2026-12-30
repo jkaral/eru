@@ -20,7 +20,8 @@ async function run(notes, plan, drive = '', written) {
   for (const [name, text] of Object.entries(notes)) {
     fs.mkdirSync(path.join(dir, 'notes', path.dirname(name)), { recursive: true });
     fs.writeFileSync(path.join(dir, 'notes', name), text);
-    if (written) fs.utimesSync(path.join(dir, 'notes', name), written, written);
+    const at = written?.[name] ?? written;
+    if (at instanceof Date) fs.utimesSync(path.join(dir, 'notes', name), at, at);
   }
   fs.mkdirSync(path.join(dir, 'eru/config'), { recursive: true });
   const text = JSON.stringify; // these strings read the same in TOML
@@ -90,6 +91,24 @@ async function removing(browser) {
   if (await button.innerText() !== 'Forget these notes?') problem(`removing: the button went back to “${await button.innerText()}”`);
   await button.click();
   await button.waitFor({ state: 'detached', timeout: 5000 }).catch(() => problem("removing: the folder can't be removed while eru reads"));
+}
+
+// A course from last year isn't the one to start with, and the bell says the same as the dashboard.
+async function finished(browser) {
+  const days = (n) => new Date(Date.now() - n * 864e5);
+  const home = await run({ 'OLD/Rome.md': '# Rome\nBuilt on seven hills.\n', 'BIO/Cells.md': '# Cells\nThe smallest unit of life.\n', 'CHEM/Acids.md': '# Acids\nThey give protons away.\n' }, true, '',
+    { 'OLD/Rome.md': days(200), 'BIO/Cells.md': days(9), 'CHEM/Acids.md': days(4) });
+  const page = await open(browser, home, 'finished', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
+  await page.evaluate(() => fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ style: 'steady', areas: [], settled: true }) }));
+  await page.reload();
+  const now = page.locator('#dash .now');
+  await now.waitFor();
+  const says = (await now.innerText()).replace(/\s+/g, ' ');
+  if (!says.includes('Start with Cells') || !says.includes('1 more is waiting') || says.includes('Rome')) problem(`finished: the dashboard says “${says}”`);
+  await page.locator('#bell').click();
+  if (!(await page.locator('#pop').innerText()).includes('Start with Cells')) problem(`finished: the bell says “${await page.locator('#pop').innerText()}”`);
 }
 
 // Settings says what is wrong, and stays whole: here nothing was written for half a year.
@@ -431,7 +450,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), removing(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

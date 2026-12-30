@@ -798,7 +798,11 @@ impl Eru {
         Parameters(a): Parameters<QuestionArgs>,
         ctx: Context,
     ) -> Result<CallToolResult, ErrorData> {
-        let detail = format!("{}, {} questions", a.notebook, a.questions.len());
+        let many = match a.questions.len() {
+            1 => "1 question".to_string(),
+            n => format!("{n} questions"),
+        };
+        let detail = format!("{}, {many}", a.notebook);
         let db = self.open(&ctx, "save_questions", &detail)?;
         let notebook = match lessons::find_notebook(&db, &a.notebook) {
             Ok(n) => n,

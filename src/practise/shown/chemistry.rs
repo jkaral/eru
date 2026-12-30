@@ -20,7 +20,15 @@ pub fn written_out(latex: &str) -> Option<String> {
 
 fn equation(text: &str) -> Option<String> {
     let mut out = String::from("{");
-    for word in text.split_whitespace() {
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        if let Some((arrow, after)) = arrow_with_words(rest) {
+            out += &arrow;
+            rest = after.trim_start();
+            continue;
+        }
+        let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        rest = after.trim_start();
         let part = match word {
             "->" => "\\longrightarrow ",
             "<-" => "\\longleftarrow ",
@@ -38,6 +46,39 @@ fn equation(text: &str) -> Option<String> {
         out += part;
     }
     Some(out + "}")
+}
+
+/// "->[heat]" or "<=>[above][below]", and what comes behind it.
+fn arrow_with_words(text: &str) -> Option<(String, &str)> {
+    let (arrow, rest) = [
+        ("<=>", "\\xrightleftharpoons"),
+        ("<->", "\\xleftrightarrow"),
+        ("->", "\\xrightarrow"),
+        ("<-", "\\xleftarrow"),
+    ]
+    .into_iter()
+    .find_map(|(sign, arrow)| Some((arrow, text.strip_prefix(sign)?)))?;
+    let (above, rest) = rest.strip_prefix('[')?.split_once(']')?;
+    let (below, rest) = match rest.strip_prefix('[') {
+        Some(below) => below.split_once(']')?,
+        None => ("", rest),
+    };
+    let below = match below.trim() {
+        "" => String::new(),
+        below => format!("[{}]", on_arrow(below)),
+    };
+    Some((
+        format!("{arrow}{below}{{{}}}", on_arrow(above.trim())),
+        rest,
+    ))
+}
+
+/// "H2SO4", "\Delta" or "100 °C".
+fn on_arrow(words: &str) -> String {
+    if words.contains('\\') {
+        return words.replace('$', "");
+    }
+    equation(words).unwrap_or_else(|| format!("\\text{{{words}}}"))
 }
 
 /// "2SO4^2-", "Ca(OH)2", "Na+" or "(aq)".
@@ -101,13 +142,21 @@ mod tests {
             ),
             ("O4^2-", r"\mathrm{O}_{4}^{2-}\, "),
             ("O4^{2-}", r"\mathrm{O}_{4}^{2-}\, "),
+            (
+                r"A ->[\Delta] B",
+                r"\mathrm{A}\, \xrightarrow{\Delta}\mathrm{B}\, ",
+            ),
+            (
+                "A <=>[H+][100 °C] B",
+                r"\mathrm{A}\, \xrightleftharpoons[\text{100 °C}]{{\mathrm{H}^{+}\, }}\mathrm{B}\, ",
+            ),
             ("(OH)2", r"(\mathrm{O}\mathrm{H})_{2}\, "),
         ] {
             let whole = written_out(&format!("a \\ce{{{from}}} b")).unwrap();
             assert_eq!(whole, format!("a {{{to}}} b"), "{from}");
         }
         assert_eq!(written_out("x^2").unwrap(), "x^2");
-        for odd in ["\\ce{H2", "\\ce{A ->[\\Delta] B}", "\\ce{^{2}", "\\ce{é}"] {
+        for odd in ["\\ce{H2", "\\ce{A ->[B}", "\\ce{^{2}", "\\ce{é}"] {
             assert_eq!(written_out(odd), None, "{odd}");
         }
     }
