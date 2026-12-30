@@ -1,7 +1,9 @@
 //! The text of a page, in the order in which the PDF prints it. Small letters above or below the
 //! line are part of a number or formula: without a sign for them, 10²³ would read as 1023.
 
-use pdf_extract::{MediaBox, OutputDev, OutputError, Transform};
+use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Transform};
+
+use super::fractions::{self, Bar, Sign};
 
 /// Where the last sign was, next to its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -26,6 +28,9 @@ pub struct Text {
     last: Option<(Point, Way)>,
     /// Where `out` got a space because of a gap, and how wide that gap was next to the letters.
     gaps: Vec<(usize, f64)>,
+    /// For the fractions: every sign on an ordinary line, and the thin lines that are drawn.
+    signs: Vec<Sign>,
+    bars: Vec<Bar>,
 }
 
 /// On the page, counted from the left and from the bottom.
@@ -62,7 +67,8 @@ impl Text {
     }
 
     /// The whole page.
-    pub fn finish(self) -> String {
+    pub fn finish(mut self) -> String {
+        self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
         let (mut out, mut start) = (String::with_capacity(self.out.len()), 0);
         for line in self.out.split_inclusive('\n') {
@@ -78,6 +84,124 @@ impl Text {
             start = end;
         }
         out
+    }
+
+    /// Put each fraction in one piece, on the line it belongs to.
+    fn write_fractions(&mut self) {
+        let (signs, bars) = (
+            std::mem::take(&mut self.signs),
+            std::mem::take(&mut self.bars),
+        );
+        if bars.is_empty() {
+            return;
+        }
+        let lines: Vec<(usize, f64, f64)> =
+            signs.iter().map(|s| (s.at.start, s.y, s.size)).collect();
+        let found = fractions::find(&self.out, signs, bars);
+        let old = std::mem::take(&mut self.out);
+        let mut gaps = std::mem::take(&mut self.gaps).into_iter().peekable();
+        let mut end = 0;
+        for fraction in found {
+            let place = lines.partition_point(|l| l.0 < fraction.at.start);
+            let on_line =
+                |l: &(usize, f64, f64)| (l.1 - fraction.y).abs() < l.2.max(fraction.size) * 0.5;
+            let before = place.checked_sub(1).and_then(|i| lines.get(i));
+            let after = lines.iter().skip(place).find(|l| l.0 >= fraction.at.end);
+            // What the PDF printed right before it.
+            let mut start = end;
+            while let Some((at, wide)) = gaps.next_if(|g| g.0 < fraction.at.start) {
+                if at >= start {
+                    self.out += &old[start..at];
+                    self.gaps.push((self.out.len(), wide));
+                    start = at;
+                }
+            }
+            self.out += &old[start..fraction.at.start];
+            while gaps.next_if(|g| g.0 < fraction.at.end).is_some() {}
+            let raised = before.is_some_and(|l| {
+                fraction.size < l.2 * 0.9 && (0.2..1.2).contains(&((fraction.y - l.1) / l.2))
+            });
+            if raised {
+                self.out
+                    .truncate(self.out.trim_end_matches(['\n', ' ', '^', '_']).len());
+                self.out += "^(";
+            } else if before.is_some_and(|l| on_line(l) || is_large(&old[l.0..], l, &fraction)) {
+                let words = self.out.trim_end_matches(['\n', ' ', '^', '_']).len();
+                let apart = self.out[words..].contains(char::is_whitespace)
+                    && !self.out[..words].ends_with(['(', '[', '/']);
+                self.out.truncate(words);
+                self.out.push_str(if apart { " " } else { "" });
+                if !apart && self.out.ends_with(char::is_alphanumeric) {
+                    self.out.push(' ');
+                }
+            } else if before.is_some() && !self.out.ends_with('\n') && !self.out.ends_with('^') {
+                self.out.truncate(self.out.trim_end().len());
+                self.out.push('\n');
+            }
+            // The gaps whose space is gone.
+            let long = self.out.len();
+            while self.gaps.pop_if(|g| g.0 >= long).is_some() {}
+            self.out += &fraction.text;
+            self.out += if raised { ")" } else { "" };
+            end = fraction.at.end;
+            if after.is_some_and(on_line) {
+                let rest = old[end..].trim_start_matches(['\n', ' ', '^', '_']);
+                let from = old.len() - rest.len();
+                let apart = old[end..from].contains(char::is_whitespace);
+                let sign = rest.starts_with([',', '.', ';', ':', ')']);
+                if apart && !sign || rest.starts_with(char::is_alphanumeric) {
+                    self.out.push(' ');
+                }
+                end = from;
+            }
+        }
+        for (at, wide) in gaps {
+            if at >= end {
+                self.out += &old[end..at];
+                self.gaps.push((self.out.len(), wide));
+                end = at;
+            }
+        }
+        self.out += &old[end..];
+    }
+
+    /// Remember the thin lines from left to right.
+    fn draw(&mut self, at: &Transform, path: &Path) {
+        let on_page = |x: f64, y: f64| {
+            (
+                x * at.m11 + y * at.m21 + at.m31,
+                x * at.m12 + y * at.m22 + at.m32,
+            )
+        };
+        let mut pen = None;
+        for op in &path.ops {
+            let (one, other) = match *op {
+                PathOp::MoveTo(x, y) => {
+                    pen = Some(on_page(x, y));
+                    continue;
+                }
+                PathOp::LineTo(x, y) => {
+                    let to = on_page(x, y);
+                    let Some(from) = pen.replace(to) else {
+                        continue;
+                    };
+                    (from, to)
+                }
+                PathOp::Rect(x, y, wide, high) => (on_page(x, y), on_page(x + wide, y + high)),
+                _ => {
+                    pen = None;
+                    continue;
+                }
+            };
+            let (wide, high) = ((one.0 - other.0).abs(), (one.1 - other.1).abs());
+            if wide > 2. && high < 1.6 && high < wide / 3. {
+                self.bars.push(Bar {
+                    from: one.0.min(other.0),
+                    to: one.0.max(other.0),
+                    y: (one.1 + other.1) / 2.,
+                });
+            }
+        }
     }
 
     /// Where a sign is, if it still belongs to the line. `gap` is how far it is from the last one.
@@ -127,6 +251,12 @@ fn spaced_out(line: &str, gaps: &[(usize, f64)]) -> Option<String> {
     let alone = signs * 5 <= pieces * 7;
     let word = words.split_whitespace().any(|w| w.chars().count() >= 4);
     (letters >= 6 && letters * 5 >= signs * 4 && alone && word).then_some(words)
+}
+
+/// LaTeX hangs large signs from the top of the line, so where they are says little.
+fn is_large(from: &str, &(_, y, size): &(usize, f64, f64), fraction: &fractions::Fraction) -> bool {
+    from.starts_with(['∫', '∑', '∏', '(', '[', '{', '|', '∮'])
+        && (y - fraction.y).abs() < size * 2.5
 }
 
 /// Do these small letters above the line mean something else there?
@@ -213,9 +343,14 @@ impl OutputDev for Text {
                 self.line = (here, size);
             }
         }
+        let start = self.out.len();
         self.out += letters;
         self.moved = false;
         let wide = width * size;
+        if way.0 > 0.99 && !letters.trim().is_empty() {
+            self.signs
+                .push(Sign::new(start..self.out.len(), here, wide, size));
+        }
         self.last = Some(((here.0 + wide * way.0, here.1 + wide * way.1), way));
         Ok(())
     }
@@ -239,6 +374,26 @@ impl OutputDev for Text {
         Ok(())
     }
     fn end_line(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
+    fn stroke(
+        &mut self,
+        at: &Transform,
+        _: &ColorSpace,
+        _: &[f64],
+        path: &Path,
+    ) -> Result<(), OutputError> {
+        self.draw(at, path);
+        Ok(())
+    }
+    fn fill(
+        &mut self,
+        at: &Transform,
+        _: &ColorSpace,
+        _: &[f64],
+        path: &Path,
+    ) -> Result<(), OutputError> {
+        self.draw(at, path);
         Ok(())
     }
 }
@@ -308,6 +463,55 @@ mod tests {
         assert_eq!(spread("ABCDEFGH", 2.0, 0.0), "A B C D E F G H");
         assert_eq!(spread("a+b=c+d=e+f", 0.2, 0.0), "a + b = c + d = e + f");
         assert_eq!(spread("ABCDE", 0.3, 0.0), "A B C D E");
+    }
+
+    #[test]
+    fn a_fraction_goes_on_the_line_it_belongs_to() {
+        let mut text = Text::new();
+        let mut print = |x: f64, y: f64, word: &str| {
+            text.begin_word().unwrap();
+            for (i, letter) in word.chars().enumerate() {
+                let x = x + 5.0 * i as f64;
+                let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+                text.output_character(&at, 0.5, 0.0, 10.0, &letter.to_string())
+                    .unwrap();
+            }
+        };
+        print(0.0, 100.0, "v = ");
+        print(20.0, 106.0, "a+b");
+        print(25.0, 93.0, "c");
+        print(40.0, 100.0, "and more");
+        print(0.0, 60.0, "The next line");
+        let path = Path {
+            ops: vec![PathOp::Rect(20.0, 102.3, 15.0, 0.4)],
+        };
+        text.draw(&Transform::identity(), &path);
+        assert_eq!(
+            text.finish().trim(),
+            "v = (a+b)/c and more\n\nThe next line"
+        );
+    }
+
+    #[test]
+    fn a_fraction_behind_gaps_does_not_lose_the_page() {
+        let mut text = Text::new();
+        let mut print = |x: f64, y: f64, letter: &str| {
+            text.begin_word().unwrap();
+            let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+            text.output_character(&at, 0.5, 0.0, 10.0, letter).unwrap();
+        };
+        // The gaps between these letters become spaces.
+        for i in 0..7 {
+            print(7.0 * f64::from(i), 100.0, if i < 6 { "α" } else { "(" });
+        }
+        print(49.0, 106.0, "δ");
+        print(49.0, 93.0, "β");
+        print(56.0, 100.0, "γ");
+        let path = Path {
+            ops: vec![PathOp::Rect(49.0, 102.3, 5.0, 0.4)],
+        };
+        text.draw(&Transform::identity(), &path);
+        assert_eq!(text.finish().trim(), "α α α α α α (δ/β γ");
     }
 
     #[test]
