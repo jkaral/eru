@@ -6,7 +6,7 @@
 //! they change. Google Docs and Slides aren't files, so Google makes a Word or PowerPoint file.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,9 @@ const SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 /// What Google's own documents, slides, shortcuts and so on are.
 const GOOGLE_MIME: &str = "application/vnd.google-apps.";
+/// What Google says about a file.
+const FIELDS: &str =
+    "id, name, mimeType, md5Checksum, modifiedTime, createdTime, shortcutDetails(targetId)";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DriveConfig {
@@ -56,6 +59,16 @@ pub struct RemoteFile {
     pub modified_time: Option<String>,
     #[serde(default)]
     pub created_time: Option<String>,
+    /// Only for a shortcut.
+    #[serde(default)]
+    pub shortcut_details: Option<Shortcut>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Shortcut {
+    /// The file or folder it leads to.
+    pub target_id: String,
 }
 
 impl RemoteFile {
@@ -281,10 +294,7 @@ fn list(token: &str, q: &str) -> Result<Vec<RemoteFile>> {
             .get(FILES_URL)
             .header("Authorization", &format!("Bearer {token}"))
             .query("q", q)
-            .query(
-                "fields",
-                "nextPageToken, files(id, name, mimeType, md5Checksum, modifiedTime, createdTime)",
-            )
+            .query("fields", format!("nextPageToken, files({FIELDS})"))
             .query("pageSize", "1000");
         if let Some(p) = &page {
             req = req.query("pageToken", p);
@@ -411,31 +421,95 @@ fn wanted(f: &RemoteFile) -> bool {
     f.mime_type == "application/pdf" || has_note_ending(&f.name)
 }
 
-/// Every wanted file below a folder, with its path relative to that folder.
+/// Every wanted file below a folder, with its path relative to that folder. Notes and folders that
+/// a shortcut leads to come last, so that a note that is in the folder itself keeps its place.
+/// `chosen` are the folders the user chose, which bring their own notes.
 fn walk(
     drive: &dyn Drive,
     folder_id: &str,
-    prefix: &Path,
+    chosen: &[DriveFolder],
     out: &mut Vec<(PathBuf, RemoteFile)>,
 ) -> Result<()> {
-    for f in drive.files_in(folder_id)? {
-        let mut name = safe_name(&f.name);
-        if f.mime_type == FOLDER_MIME {
-            walk(drive, &f.id, &prefix.join(name), out)?;
-        } else if wanted(&f) {
-            // Or eru wouldn't see that it's a note.
-            if let Some((_, ending)) = f.export() {
-                // Google keeps "Essay.docx" as the name of a Word file it turned into a document.
-                if !name.to_lowercase().ends_with(ending) {
-                    name.push_str(ending);
-                }
-            } else if !has_note_ending(&name) {
-                name.push_str(".pdf");
+    let mut seen = HashSet::new();
+    let mut shortcuts = VecDeque::new();
+    look_in(
+        drive,
+        folder_id,
+        Path::new(""),
+        &mut seen,
+        &mut shortcuts,
+        out,
+    )?;
+    while let Some((prefix, shortcut, target)) = shortcuts.pop_front() {
+        if seen.contains(&target) || chosen.iter().any(|c| c.id == target) {
+            continue;
+        }
+        let mut f = match drive.find(&target) {
+            Ok(f) => f,
+            Err(e) if is_gone(&e) => {
+                info!(name = %shortcut.name, "this shortcut leads nowhere");
+                continue;
             }
-            out.push((prefix.join(name), f));
+            Err(e) => return Err(e),
+        };
+        // It is called what the user called it, as long as that still says what it is.
+        let any_name = f.mime_type == FOLDER_MIME || f.export().is_some();
+        if any_name || Path::new(&f.name).extension() == Path::new(&shortcut.name).extension() {
+            f.name = shortcut.name;
+        }
+        f.created_time = shortcut.created_time;
+        if f.mime_type == FOLDER_MIME {
+            let inside = prefix.join(safe_name(&f.name));
+            look_in(drive, &f.id, &inside, &mut seen, &mut shortcuts, out)?;
+        } else {
+            out.extend(note(&prefix, f));
         }
     }
     Ok(())
+}
+
+/// A folder and those in it. `seen` are the folders that don't have to be looked at any more: a
+/// shortcut can lead back to where it is.
+fn look_in(
+    drive: &dyn Drive,
+    folder_id: &str,
+    prefix: &Path,
+    seen: &mut HashSet<String>,
+    shortcuts: &mut VecDeque<(PathBuf, RemoteFile, String)>,
+    out: &mut Vec<(PathBuf, RemoteFile)>,
+) -> Result<()> {
+    if !seen.insert(folder_id.to_string()) {
+        return Ok(());
+    }
+    for f in drive.files_in(folder_id)? {
+        if f.mime_type == FOLDER_MIME {
+            let inside = prefix.join(safe_name(&f.name));
+            look_in(drive, &f.id, &inside, seen, shortcuts, out)?;
+        } else if let Some(Shortcut { target_id }) = f.shortcut_details.clone() {
+            shortcuts.push_back((prefix.to_path_buf(), f, target_id));
+        } else {
+            out.extend(note(prefix, f));
+        }
+    }
+    Ok(())
+}
+
+/// Where a file goes, if it is one eru can read.
+fn note(prefix: &Path, f: RemoteFile) -> Option<(PathBuf, RemoteFile)> {
+    if !wanted(&f) {
+        return None;
+    }
+    let mut name = safe_name(&f.name);
+    // Or eru wouldn't see that it's a note.
+    if let Some((_, ending)) = f.export() {
+        // Google keeps "Essay.docx" as the name of a Word file it turned into a document.
+        if !name.to_lowercase().ends_with(ending) {
+            name.push_str(ending);
+        }
+    } else if !has_note_ending(&name) {
+        name.push_str(".pdf");
+    }
+    Some((prefix.join(name), f))
 }
 
 /// Drive lets files share a name. Here the oldest keeps it, and the next ones get a number.
@@ -603,8 +677,8 @@ fn remove_others(folders: &[DriveFolder], data_dir: &Path) -> Result<usize> {
 
 /// What eru asks of Google Drive, so that tests can answer instead.
 trait Drive {
-    /// Fails with 404 when a folder isn't there, or is in the bin.
-    fn find(&self, folder_id: &str) -> Result<()>;
+    /// Fails with 404 when a file or folder isn't there, or is in the bin.
+    fn find(&self, id: &str) -> Result<RemoteFile>;
     fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>>;
     fn download(&self, file: &RemoteFile, dest: &Path) -> Result<()>;
 }
@@ -643,8 +717,8 @@ struct Google<F> {
 }
 
 impl<F: Fn() -> Result<String>> Drive for Google<F> {
-    fn find(&self, folder_id: &str) -> Result<()> {
-        find(FILES_URL, &self.token.get()?, folder_id)
+    fn find(&self, id: &str) -> Result<RemoteFile> {
+        find(FILES_URL, &self.token.get()?, id)
     }
 
     fn files_in(&self, folder_id: &str) -> Result<Vec<RemoteFile>> {
@@ -677,11 +751,11 @@ fn mirror(
         }
         let local = root.join(name);
         let mut remote = vec![];
-        let mut result = walk(drive, &folder.id, Path::new(""), &mut remote);
+        let mut result = walk(drive, &folder.id, folders, &mut remote);
         // Google can also list a folder that is gone as an empty one. That must not empty it here.
         let had = state.get(&folder.id).is_some_and(|files| !files.is_empty());
         if result.is_ok() && remote.is_empty() && had {
-            result = drive.find(&folder.id);
+            result = drive.find(&folder.id).map(|_| ());
         }
         if let Err(e) = result {
             if !is_gone(&e) {
@@ -803,23 +877,35 @@ fn save_state(path: &Path, state: &State) -> Result<()> {
     Ok(std::fs::rename(new, path)?)
 }
 
-fn find(files_url: &str, token: &str, folder_id: &str) -> Result<()> {
+fn find(files_url: &str, token: &str, id: &str) -> Result<RemoteFile> {
     #[derive(Deserialize)]
-    struct Folder {
+    struct Found {
         #[serde(default)]
         trashed: bool,
+        #[serde(flatten)]
+        file: RemoteFile,
     }
-    let folder: Folder = agent()
-        .get(format!("{files_url}/{folder_id}"))
+    let mut resp = agent()
+        .get(format!("{files_url}/{id}"))
         .header("Authorization", &format!("Bearer {token}"))
-        .query("fields", "trashed")
-        .call()?
-        .body_mut()
-        .read_json()?;
-    if folder.trashed {
+        .query("fields", format!("trashed, {FIELDS}"))
+        .config()
+        // The answer says what is wrong.
+        .http_status_as_error(false)
+        .build()
+        .call()?;
+    let status = resp.status().as_u16();
+    if !resp.status().is_success() {
+        let why = resp.body_mut().read_to_string().unwrap_or_default();
+        // Not for this user, unless eru only asked too often.
+        let refused = status == 403 && !why.contains("ateLimitExceeded");
+        return Err(ureq::Error::StatusCode(if refused { 404 } else { status }).into());
+    }
+    let found: Found = resp.body_mut().read_json()?;
+    if found.trashed {
         return Err(ureq::Error::StatusCode(404).into());
     }
-    Ok(())
+    Ok(found.file)
 }
 
 fn download(files_url: &str, token: &str, file: &RemoteFile, dest: &Path) -> Result<()> {
@@ -937,6 +1023,7 @@ mod tests {
             md5_checksum: Some(md5.into()),
             modified_time: None,
             created_time: None,
+            shortcut_details: None,
         }
     }
 
@@ -1012,31 +1099,23 @@ mod tests {
     }
 
     impl Drive for Fake {
-        fn find(&self, folder: &str) -> Result<()> {
-            if self.gone.contains(&folder) {
+        fn find(&self, id: &str) -> Result<RemoteFile> {
+            if self.gone.contains(&id) {
                 return Err(ureq::Error::StatusCode(404).into());
             }
-            Ok(())
+            let known = self.files.iter().find(|f| f.1 == id);
+            Ok(remote(known.unwrap_or(&("", "", "", "folder"))))
         }
 
         fn files_in(&self, folder: &str) -> Result<Vec<RemoteFile>> {
             if let Some((_, status)) = self.refused.iter().find(|r| r.0 == folder) {
                 return Err(ureq::Error::StatusCode(*status).into());
             }
-            let inside = self.files.iter().filter(|f| f.0 == folder);
-            Ok(inside
-                .map(|(_, id, name, content)| RemoteFile {
-                    id: id.to_string(),
-                    name: name.to_string(),
-                    mime_type: match *content {
-                        "folder" => FOLDER_MIME.into(),
-                        _ if id.starts_with(GOOGLE_MIME) => id.to_string(),
-                        _ => "application/pdf".into(),
-                    },
-                    md5_checksum: Some(content.to_string()),
-                    modified_time: None,
-                    created_time: None,
-                })
+            Ok(self
+                .files
+                .iter()
+                .filter(|f| f.0 == folder)
+                .map(remote)
                 .collect())
         }
 
@@ -1052,6 +1131,26 @@ mod tests {
             let file = self.files.iter().find(|f| f.1 == id).unwrap();
             self.downloaded.borrow_mut().push(id.into());
             Ok(std::fs::write(dest, file.3)?)
+        }
+    }
+
+    /// What Google says about a file of `Fake`. The content of a shortcut is "to:" and an id.
+    fn remote(
+        (_, id, name, content): &(&'static str, &'static str, &'static str, &'static str),
+    ) -> RemoteFile {
+        let target = content.strip_prefix("to:");
+        RemoteFile {
+            name: name.to_string(),
+            mime_type: match *content {
+                "folder" => FOLDER_MIME.into(),
+                _ if target.is_some() => format!("{GOOGLE_MIME}shortcut"),
+                _ if id.starts_with(GOOGLE_MIME) => id.to_string(),
+                _ => "application/pdf".into(),
+            },
+            shortcut_details: target.map(|t| Shortcut {
+                target_id: t.into(),
+            }),
+            ..file(id, content)
         }
     }
 
@@ -1369,17 +1468,26 @@ mod tests {
                 (&stream).write_all(reply.as_bytes()).unwrap();
                 first
             });
-            let result = find(&url, "key", "b");
+            let result = find(&url, "key", "b").map(|_| ());
             let asked = google.join().unwrap();
-            assert!(asked.starts_with("GET /files/b?fields=trashed "), "{asked}");
+            assert!(
+                asked.starts_with("GET /files/b?fields=trashed%2C"),
+                "{asked}"
+            );
             Ok(result)
         };
-        assert!(ask("200 OK", r#"{"trashed": false}"#)?.is_ok());
-        assert!(is_gone(
-            &ask("200 OK", r#"{"trashed": true}"#)?.unwrap_err()
-        ));
+        let body = |trashed: bool| {
+            format!(
+                r#"{{"trashed": {trashed}, "id": "b", "name": "B", "mimeType": "{FOLDER_MIME}"}}"#
+            )
+        };
+        assert!(ask("200 OK", &body(false))?.is_ok());
+        assert!(is_gone(&ask("200 OK", &body(true))?.unwrap_err()));
         assert!(is_gone(&ask("404 Not Found", "{}")?.unwrap_err()));
         assert!(!is_gone(&ask("503 Unavailable", "{}")?.unwrap_err()));
+        assert!(is_gone(&ask("403 Forbidden", "{}")?.unwrap_err()));
+        let too_often = r#"{"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}"#;
+        assert!(!is_gone(&ask("403 Forbidden", too_often)?.unwrap_err()));
         Ok(())
     }
 
@@ -1487,6 +1595,67 @@ mod tests {
             ])
         );
         assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn brings_the_notes_that_shortcuts_lead_to() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let folders = [folder("g", "School"), folder("h", "Labs")];
+        let mut drive = Fake {
+            files: vec![
+                ("g", "s1", "Biology 1.2", "to:bio"),
+                ("g", "s2", "Week 1", "to:w1"),
+                // The note itself is here too, and keeps its name.
+                ("g", "s3", "Same note", "to:own"),
+                ("g", "own", "Own.pdf", "mine"),
+                // Leads to something that is gone, and to a folder that comes by itself.
+                ("g", "s4", "Old", "to:old"),
+                ("g", "s5", "Labs", "to:h"),
+                ("h", "l", "Lab.pdf", "lab"),
+                ("teacher", "bio", "BIO 110 (shared)", "folder"),
+                ("bio", "c", "Cells.pdf", "cells"),
+                // Back to where it is.
+                ("bio", "s6", "Around", "to:bio"),
+                ("bio", "s7", "Up", "to:g"),
+                ("bio", "s8", "Renamed.pdf", "to:x"),
+                ("teacher", "x", "X.pdf", "x"),
+                ("teacher", "w1", "Lecture.pdf", "first week"),
+            ],
+            gone: vec!["old"],
+            ..Default::default()
+        };
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 5);
+        let mut there = vec![
+            ("Labs/Lab.pdf", "lab"),
+            ("School/Biology 1.2/Cells.pdf", "cells"),
+            ("School/Biology 1.2/Renamed.pdf", "x"),
+            ("School/Lecture.pdf", "first week"),
+            ("School/Own.pdf", "mine"),
+        ];
+        assert_eq!(copied(dir.path()), pairs(&there));
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 0);
+        // The note behind a shortcut changes, although the shortcut doesn't.
+        drive.files[13].3 = "first week, more";
+        assert_eq!(mirror(&drive, &folders, dir.path(), &|| true)?.changed, 1);
+        there[3].1 = "first week, more";
+        assert_eq!(copied(dir.path()), pairs(&there));
+        // Google doesn't answer: that is no reason to remove anything.
+        drive.refused = vec![("bio", 503)];
+        assert!(mirror(&drive, &folders, dir.path(), &|| true).is_err());
+        assert_eq!(copied(dir.path()), pairs(&there));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_what_google_says_about_a_shortcut() -> Result<()> {
+        let list: FileList = serde_json::from_str(
+            r#"{"files": [{"id": "1", "name": "Cells", "mimeType": "application/vnd.google-apps.shortcut",
+                "shortcutDetails": {"targetId": "2"}}, {"id": "3", "name": "a.pdf", "mimeType": "application/pdf"}]}"#,
+        )?;
+        let target = |f: &RemoteFile| f.shortcut_details.as_ref().map(|s| s.target_id.clone());
+        assert_eq!(target(&list.files[0]).as_deref(), Some("2"));
+        assert_eq!(target(&list.files[1]), None);
         Ok(())
     }
 
