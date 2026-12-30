@@ -311,6 +311,15 @@ impl Piece {
             if sides.is_some_and(|(a, b)| !a.is_empty() && b.contains(char::is_alphanumeric)) {
                 add(Piece::Formula(word.into()));
             }
+            // "a^2+b^2" can have spaces on the page. "10^-3" and "Ca^2+" are one thing.
+            let parts: Vec<&str> = word.split(['+', '-']).collect();
+            let powers = parts.iter().filter(|part| {
+                part.split_once('^')
+                    .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+            });
+            if powers.clone().count() > 1 {
+                powers.for_each(|part| add(Piece::Formula(part.to_string())));
+            }
         }
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^-".contains(c))) {
             if let Some(isotope) = isotope_of(word) {
@@ -846,8 +855,16 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
                 if !text[..at].ends_with(is_raised) {
                     add(at, '^');
                 }
-                c.nfkd()
-                    .for_each(|c| add(at, if c == '−' { '-' } else { c }));
+                c.nfkd().for_each(|c| {
+                    add(
+                        at,
+                        if c == '−' {
+                            '-'
+                        } else {
+                            c.to_ascii_lowercase()
+                        },
+                    )
+                });
             }
             c => add(at, c.to_ascii_lowercase()),
         }
@@ -860,7 +877,7 @@ fn is_raised(c: char) -> bool {
     matches!(
         c,
         '²' | '³' | '¹' | '⁰' | '⁴'
-            ..='⁹' | '⁺' | '⁻' | 'ⁿ' | 'ⁱ' | 'ˣ' | 'ʸ' | 'ᵗ' | 'ᵏ' | 'ᵐ'
+            ..='⁹' | '⁺' | '⁻' | 'ⁿ' | 'ⁱ' | 'ˣ' | 'ʸ' | 'ᵗ' | 'ᵏ' | 'ᵐ' | 'ᵀ'
     )
 }
 
@@ -1228,6 +1245,21 @@ mod tests {
         ]);
         let db = notes(&[("page", "Light has mc² and nothing else")]);
         assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_powers_typed_without_spaces() {
+        for (query, text) in [
+            ("a^2+b^2", "so a² + b² is"),
+            ("a²+b²=c²", "so $a^2 + b^2 = c^2$ is"),
+            ("x^2-y^2", "so x² − y² is"),
+            ("A^T", "so Aᵀ is"),
+        ] {
+            row_inside(query, text, true);
+        }
+        for (query, text) in [("a^2+b^2", "so a + b is"), ("10^-3", "so 10³ is")] {
+            row_inside(query, text, false);
+        }
     }
 
     #[test]
