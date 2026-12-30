@@ -123,6 +123,8 @@ pub struct PageText {
     pub picture: Option<String>,
     #[serde(skip)]
     pub image_path: Option<String>,
+    #[serde(skip)]
+    pub in_pdf: bool,
 }
 
 /// One time an AI app used eru.
@@ -1458,7 +1460,8 @@ impl Db {
     pub fn read_pages(&self, notebook: &str, first: i64, last: i64) -> Result<Vec<PageText>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT page, text, handwritten, image_path, {ROUGH},
-             CASE WHEN {ROUGH} AND hash LIKE 'image:%' THEN substr(hash, 7, ?4) END FROM pages
+             CASE WHEN {ROUGH} AND hash LIKE 'image:%' THEN substr(hash, 7, ?4) END,
+             source_path LIKE '%.pdf' FROM pages
              WHERE notebook = ?1 AND page BETWEEN ?2 AND ?3 ORDER BY page, source_path"
         ))?;
         let rows = stmt.query_map(params![notebook, first, last, SHORT_ID as i64], |r| {
@@ -1469,6 +1472,7 @@ impl Db {
                 image_path: r.get(3)?,
                 rough_text: r.get(4)?,
                 picture: r.get(5)?,
+                in_pdf: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

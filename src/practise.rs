@@ -51,6 +51,8 @@ pub struct Card {
     /// The rest of a typed page. A handwritten one has its picture.
     pub text: String,
     pub image: Option<String>,
+    #[serde(skip)]
+    pub in_pdf: bool,
     /// A question an AI app wrote, with its answer.
     pub question: Option<Question>,
 }
@@ -168,6 +170,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             topic,
             text,
             image: p.image_path.clone(),
+            in_pdf: p.in_pdf,
             question,
         };
         let whole = parts.len() == 1;
