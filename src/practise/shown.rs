@@ -117,7 +117,7 @@ pub fn office(text: &str) -> String {
         in_list = listed;
         out += line;
     }
-    note(&out)
+    note(&lowered(&out))
 }
 
 /// The text of a typed page of a PDF.
@@ -411,6 +411,56 @@ fn styled(words: &str) -> String {
     out + &escape(rest)
 }
 
+/// Formulas of Word and PowerPoint have small letters below and above the line, which `office.rs`
+/// writes as "E_d" and "e^(-x)". In a note someone typed, "x_1" stays the way they typed it.
+fn lowered(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    while let Some(at) = rest.find(['_', '^']) {
+        let (before, from) = rest.split_at(at);
+        out += before;
+        let small = if from.starts_with('_') {
+            below(&text[..text.len() - from.len()], from).map(|(low, after)| ("sub", low, after))
+        } else {
+            let after_low = out.ends_with("</sub>");
+            let one = || power(&from[1..]).filter(|_| after_low);
+            in_brackets(&from[1..])
+                .or_else(|| Some(from[1..].split_at(one()?)))
+                .map(|(high, after)| ("sup", high, after))
+        };
+        if let Some((tag, small, after)) = small {
+            out += &format!("<{tag}>{small}</{tag}>");
+            rest = after;
+        } else {
+            out += &from[..1];
+            rest = &from[1..];
+        }
+    }
+    out + rest
+}
+
+/// "d" of "E_d", and what is after it. Longer words with "_" in them are names in a program.
+fn below<'a>(before: &str, from: &'a str) -> Option<(&'a str, &'a str)> {
+    let from = from.strip_prefix('_')?;
+    let word_ends = |c: char| !c.is_alphanumeric() && c != '_';
+    let word = before.rsplit(word_ends).next()?;
+    let one = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+    let stands_on =
+        before.ends_with(['∫', '∑', '∏']) || one || ["lim", "log", "max", "min"].contains(&word);
+    let (low, after) = in_brackets(from)
+        .unwrap_or_else(|| from.split_at(from.find(word_ends).unwrap_or(from.len())));
+    let short = !low.is_empty() && low.chars().count() <= 12 && !low.contains('_');
+    (stands_on && short).then_some((low, after))
+}
+
+/// "i=1" of "(i=1)^9", and what is after it.
+fn in_brackets(text: &str) -> Option<(&str, &str)> {
+    let (inside, after) = text.strip_prefix('(')?.split_once(')')?;
+    let fits = |c: char| c.is_alphanumeric() || "+-−–=,→∞/· ".contains(c);
+    let small = !inside.trim().is_empty() && inside.chars().count() <= 20;
+    (small && inside.chars().all(fits)).then_some((inside, after))
+}
+
 /// How much of this stands above the line: "23" of "23 atoms", "2+" of "2+ ions", "2" of "2+x".
 fn power(text: &str) -> Option<usize> {
     let sign = |t: &str| t.chars().next().filter(|c| "+-−–".contains(*c));
@@ -600,6 +650,28 @@ mod tests {
             table("| Bayes | $P(A|B)$ |")
         );
         assert!(table("| $5 | $10 |").contains("<td>$5</td><td>$10</td>"));
+    }
+
+    #[test]
+    fn shows_what_word_has_below_a_letter() {
+        for (typed, shown) in [
+            ("K_m and V_max", "K<sub>m</sub> and V<sub>max</sub>"),
+            ("|E_d|>1", "|E<sub>d</sub>|>1"),
+            (
+                "∫_0^1 x_1^2 dx",
+                "∫<sub>0</sub><sup>1</sup> x<sub>1</sub><sup>2</sup> dx",
+            ),
+            ("∑_(i=1)^9 α", "∑<sub>i=1</sub><sup>9</sup> α"),
+            ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
+            ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
+            (
+                "snake_case, my_x, x_1_2, e^(f(x))",
+                "snake_case, my_x, x_1_2, e^(f(x))",
+            ),
+            ("fill in ____ and _", "fill in ____ and _"),
+        ] {
+            assert_eq!(lowered(typed), shown);
+        }
     }
 
     #[test]
