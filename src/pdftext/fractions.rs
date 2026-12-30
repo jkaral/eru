@@ -242,7 +242,10 @@ impl Side {
         let mut power: Option<(usize, &Sign)> = None;
         for sign in signs {
             if let Some((start, first)) = power
-                && (sign.size > first.size * 1.1 || (sign.y - first.y).abs() > first.size * 0.3)
+                && (sign.size > first.size * 1.1
+                    || first.y - sign.y > first.size * 0.3
+                    // Smaller ones above it are its own power.
+                    || sign.y - first.y > first.size * 0.3 && sign.size > first.size * 0.9)
             {
                 end_power(&mut out, start);
                 power = None;
@@ -296,7 +299,7 @@ pub fn has_steps(power: &str) -> bool {
     // Not in "^2,3" and "^6-9", which are the numbers of sources.
     let some = inside.contains(char::is_alphabetic);
     let is_whole = inside.starts_with('(') && inside.ends_with(')');
-    let steps = signs.any(|c| "+−=/·×<>→".contains(c) || some && "-–,".contains(c));
+    let steps = signs.any(|c| "^+−=/·×<>→".contains(c) || some && "-–,".contains(c));
     // "x^2n" could be x^2 times n.
     let after = inside.trim_start_matches(['+', '−', '-', '–']);
     let several = after.len() < inside.len() || after.starts_with(|c: char| c.is_ascii_digit());
@@ -399,7 +402,9 @@ mod tests {
 
     #[test]
     fn only_powers_with_steps_get_brackets() {
-        for power in ["t−1", "1/2", "−1/2", "n-1", "i,j", "t=1", "2n", "−kt"] {
+        for power in [
+            "t−1", "1/2", "−1/2", "n-1", "i,j", "t=1", "2n", "−kt", "x^2",
+        ] {
             assert!(has_steps(power), "{power}");
         }
         for power in ["2−", "−3", "2,3", "6–9", "(t−1)", "n", "10", "−x", "th"] {
