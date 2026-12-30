@@ -45,6 +45,8 @@ enum Piece {
     Size(String, String),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
     Fraction(char),
+    /// "dy/dx", which the page writes as `\frac{dy}{dx}`, or "2/5" as ⅖.
+    Over(String, String),
     /// "10000", which the page writes as "10,000" or "10 000", unlike the search. The word index
     /// finds the way it was typed.
     Number { digits: String, typed: Grouping },
@@ -159,6 +161,54 @@ fn sign_at(text: &str, sign: usize) -> Option<(usize, usize)> {
             .contains(&name)
             .then_some((at, at + 1 + name.len()))
     })
+}
+
+/// One side of a fraction without what LaTeX puts around it: `{\Delta y}` and "Δy" are "deltay".
+fn bare_side(side: &str) -> String {
+    let mut out = String::new();
+    for c in side.chars() {
+        match GREEK.iter().find(|(_, signs)| signs.contains(&c)) {
+            Some((name, _)) => out += name,
+            None if c == '∂' => out += "partial",
+            None if c.is_alphanumeric() => out.extend(c.to_lowercase()),
+            None if "{}\\_ $,".contains(c) => {}
+            // "x^2" and "x+1" keep what makes them different.
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// Where one thing stands over another: `\frac{a}{b}`, or a sign such as ⅖.
+fn over_at(text: &str, above: &str, below: &str) -> Option<(usize, usize)> {
+    let latex = text.match_indices("frac{").find_map(|(at, start)| {
+        let (first, end) = in_braces(text, at + start.len() - 1)?;
+        let (second, end) = in_braces(text, end)?;
+        let same = bare_side(first) == above && bare_side(second) == below;
+        let from = text[..at].rfind('\\')?;
+        same.then_some((from, end))
+    });
+    latex.or_else(|| {
+        let signs = text.char_indices().filter(|(_, c)| matches!(c, '⅐'..='⅞'));
+        let mut same = signs.filter(|(_, c)| {
+            let typed: String = c.nfkd().collect();
+            typed.split_once('\u{2044}') == Some((above, below))
+        });
+        same.next().map(|(at, c)| (at, at + c.len_utf8()))
+    })
+}
+
+/// What is between the brackets that open here, and where it goes on behind them.
+fn in_braces(text: &str, at: usize) -> Option<(&str, usize)> {
+    let inside = text.get(at..)?.strip_prefix('{')?;
+    let mut open = 1;
+    for (i, c) in inside.char_indices() {
+        open += i32::from(c == '{') - i32::from(c == '}');
+        if open == 0 {
+            return Some((&inside[..i], at + 1 + i + 1));
+        }
+    }
+    None
 }
 
 /// "USA" and "PhD" are short for something, "us" and "Us" aren't.
@@ -322,6 +372,19 @@ impl Piece {
         for (_, a, b) in sizes(query) {
             add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
         }
+        for word in query.split(char::is_whitespace) {
+            // Of "f(x)/g(x)" nobody knows where the brackets end.
+            let word = word.trim_matches(|c: char| ".,;:?!$\"".contains(c));
+            if let Some((above, below)) = word.split_once('/')
+                && !(below.contains('/') || word.contains(['(', ')', '\\']))
+            {
+                let (above, below) = (bare_side(above), bare_side(below));
+                let is_side = |s: &str| (1..=12).contains(&s.len());
+                if is_side(&above) && is_side(&below) {
+                    add(Piece::Over(above, below));
+                }
+            }
+        }
         for (sign, ..) in FRACTIONS {
             if fraction_at(query, sign).is_some() {
                 add(Piece::Fraction(sign));
@@ -359,6 +422,7 @@ impl Piece {
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
+            Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
@@ -375,6 +439,7 @@ impl Piece {
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
                 .map(|(at, ..)| at),
+            Piece::Over(above, below) => over_at(text, above, below),
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) => {
@@ -1163,6 +1228,30 @@ mod tests {
         ]);
         let db = notes(&[("page", "Light has mc² and nothing else")]);
         assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_one_thing_over_another() {
+        for (query, text) in [
+            ("dy/dx", r"so $\frac{dy}{dx}$ is"),
+            ("Δy/Δx", r"so $\dfrac{\Delta y}{\Delta x}$ is"),
+            ("∂f/∂x", r"so $\frac{\partial f}{\partial x}$ is"),
+            ("what is a/b?", r"so $\frac{a}{b}$ is"),
+            ("x^2/2", r"so $\frac{x^{2}}{2}$ is"),
+            ("5/6", r"so $\frac{5}{6}$ is"),
+            ("2/5", "so ⅖ of it"),
+        ] {
+            row_inside(query, text, true);
+        }
+        for (query, text) in [
+            ("a/b", r"so $\frac{a}{bc}$ is"),
+            ("a/b", r"so $\frac{b}{a}$ is"),
+            ("2/5", "so ⅗ of it"),
+            ("and/or", "and then or"),
+            ("a/b", r"so $\frac{a}{b"),
+        ] {
+            row_inside(query, text, false);
+        }
     }
 
     #[test]
