@@ -236,17 +236,22 @@ fn with_dollars(text: &str) -> String {
 /// below other words would be read as more of them, so it gets an empty line above it.
 fn readable(text: &str) -> String {
     let lines: Vec<(&str, bool)> = marked_up(text).collect();
+    let mut in_table = false;
     let mut out = String::with_capacity(text.len() + 16);
     for (i, (line, code)) in lines.iter().enumerate() {
         let start = line.trim_start();
         let space = &line[..line.len() - start.len()];
         let above = i.checked_sub(1).map_or("", |i| lines[i].0.trim());
+        let rule_above = i.checked_sub(1).is_some_and(|i| is_rule(lines[i].0));
+        in_table = start.starts_with('|') && !code && (in_table || rule_above);
         let is_table = start.starts_with('|') && lines.get(i + 1).is_some_and(|l| is_rule(l.0));
         if !code && is_table && !above.is_empty() && !above.starts_with(['|', '>']) {
             out.push('\n');
         }
         if !code && start.starts_with('[') && start.contains("]:") {
             out += &format!("{space}\\{start}");
+        } else if in_table && !code {
+            out += &one_cell_each(line);
         } else if !code {
             // The end of the line is how Markdown knows where one stops.
             let words = without_id(line);
@@ -261,6 +266,33 @@ fn readable(text: &str) -> String {
         }
     }
     out
+}
+
+/// A row of a table in which "|" inside a formula doesn't start a new cell: P(A|B) and |x|. The last
+/// cells would be lost.
+fn one_cell_each(row: &str) -> String {
+    let mut out = String::with_capacity(row.len() + 8);
+    let mut rest = row;
+    while let Some((before, from)) = rest.find('$').map(|at| rest.split_at(at)) {
+        out += before;
+        let mark = if from.starts_with("$$") { "$$" } else { "$" };
+        let inside = &from[mark.len()..];
+        let formula = inside.find(mark).map(|end| inside.split_at(end));
+        // The two "$" of "| $5 | $10 |" are prices.
+        let formula = formula.filter(|(f, after)| {
+            let price = after[mark.len()..].starts_with(|c: char| c.is_ascii_digit());
+            !f.is_empty() && f.trim() == *f && !price
+        });
+        let Some((formula, after)) = formula else {
+            out += mark;
+            rest = inside;
+            continue;
+        };
+        let formula = formula.replace("\\|", "|").replace('|', "\\|");
+        out += &[mark, &formula, mark].concat();
+        rest = &after[mark.len()..];
+    }
+    out + rest
 }
 
 /// "|---|:-:|", the line below the first row of a table.
@@ -546,6 +578,20 @@ mod tests {
         );
         let table = "- one\n\n| a |\n| --- |\n| b |";
         assert_eq!(office(table), note(table));
+    }
+
+    #[test]
+    fn a_formula_in_a_table_can_have_a_line_in_it() {
+        let table = |row: &str| note(&format!("| Rule | Says |\n|---|---|\n{row}\n"));
+        let drawn = table("| Bayes | $P(A|B)$ and $|x|$ | ");
+        assert_eq!(drawn.matches("<td>").count(), 2, "{drawn}");
+        assert_eq!(drawn.matches("<math").count(), 2, "{drawn}");
+        // As the student may have written it for this reason.
+        assert_eq!(
+            table(r"| Bayes | $P(A\|B)$ |"),
+            table("| Bayes | $P(A|B)$ |")
+        );
+        assert!(table("| $5 | $10 |").contains("<td>$5</td><td>$10</td>"));
     }
 
     #[test]
