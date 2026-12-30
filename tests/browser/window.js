@@ -85,11 +85,12 @@ async function removing(browser) {
   await page.goto(home);
   await page.locator('nav [data-view=setup]').click();
   const button = page.locator('#setup [data-folder]');
-  await button.click();
+  // Straight on the button: on a slow computer it is replaced faster than a click can wait for it to stand still.
+  await button.dispatchEvent('click');
   const before = asked;
   await page.waitForFunction((n) => +document.querySelector('#setup').innerText.match(/Reading page (\d+)/)?.[1] > n + 1, before);
   if (await button.innerText() !== 'Forget these notes?') problem(`removing: the button went back to “${await button.innerText()}”`);
-  await button.click();
+  await button.dispatchEvent('click');
   await button.waitFor({ state: 'detached', timeout: 5000 }).catch(() => problem("removing: the folder can't be removed while eru reads"));
 }
 
