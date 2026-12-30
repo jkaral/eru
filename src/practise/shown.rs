@@ -11,14 +11,14 @@ use math_core::{LatexToMathML, MathCoreConfig, MathDisplay};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeWithOffset};
 
 use super::{parts::marked_up, tag};
-use crate::typed::without_properties;
+use crate::typed::{bracketed, without_properties};
 
 /// Nobody writes a longer formula.
 const LONGEST_FORMULA: usize = 4_000;
 
 /// A note, or a part of one.
 pub fn note(text: &str) -> String {
-    let text = readable(without_properties(text));
+    let text = readable(&with_dollars(without_properties(text)));
     let mut out = String::with_capacity(text.len() * 2);
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -126,8 +126,21 @@ pub fn formulas(text: &str) -> Vec<(&str, String)> {
     out
 }
 
-/// The first formula between dollar signs that can be drawn, and where it is.
+/// The first formula that can be drawn, and where it is.
 fn next_formula(text: &str) -> Option<(Range<usize>, String)> {
+    let mut at = 0;
+    let mut bracketed = std::iter::from_fn(|| {
+        let found = bracketed(&text[at..])?;
+        let place = at + found.place.start..at + found.place.end;
+        at = place.end;
+        Some((place, formula(&found.latex.replace("**", ""), false)))
+    });
+    let bracketed = bracketed.find_map(|(place, math)| Some((place, math?)));
+    let found = [bracketed, between_dollars(text)];
+    found.into_iter().flatten().min_by_key(|f| f.0.start)
+}
+
+fn between_dollars(text: &str) -> Option<(Range<usize>, String)> {
     let mut from = 0;
     while let Some(at) = text[from..].find('$') {
         let start = from + at;
@@ -150,6 +163,40 @@ fn next_formula(text: &str) -> Option<(Range<usize>, String)> {
         }
     }
     None
+}
+
+/// The formulas in `\(…\)` and `\[…\]` between dollar signs, which Markdown knows.
+fn with_dollars(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut words = String::new();
+    let add = |words: &mut String, out: &mut String| {
+        let mut rest = words.as_str();
+        while let Some(found) = bracketed(rest) {
+            let before = &rest[..found.place.start];
+            let mark = if found.block { "$$" } else { "$" };
+            *out += before;
+            // Between two ` it is code.
+            let line = before.rsplit('\n').next().unwrap_or_default();
+            if line.matches('`').count() % 2 == 1 {
+                *out += &rest[found.place.clone()];
+            } else {
+                *out += &[mark, found.latex.trim(), mark].concat();
+            }
+            rest = &rest[found.place.end..];
+        }
+        *out += rest;
+        words.clear();
+    };
+    for (line, code) in marked_up(text) {
+        if code {
+            add(&mut words, &mut out);
+            out += line;
+        } else {
+            words += line;
+        }
+    }
+    add(&mut words, &mut out);
+    out
 }
 
 /// Markdown that would hide words people wrote: "[ATP]: energy" is a link to nowhere. A table right
@@ -432,6 +479,28 @@ mod tests {
             assert!(drawn.contains(tag) && !drawn.contains('$'), "{drawn}");
         }
         assert!(note("$\\begin{align} a &= b \\\\ c &= d \\end{align}$").contains("<mtable"));
+        // The way AI apps write them.
+        for text in [
+            r"so \( E = mc^2 \) holds",
+            "so \\[\n  E = mc^2\n\\]\nholds",
+            "- one\n  \\[ E = mc^2 \\]",
+        ] {
+            let drawn = note(text);
+            let marks = ['\\', '$', '['];
+            assert!(
+                drawn.contains("<msup>") && !drawn.contains(marks),
+                "{drawn}"
+            );
+        }
+        let drawn = line(r"Why is \(x^2\) more than $x$?");
+        assert!(drawn.starts_with("Why is <math>") && drawn.matches("<math").count() == 2);
+        assert_eq!(
+            note(r"see \[1\] and \(or not\)"),
+            "<p>see [1] and (or not)</p>"
+        );
+        assert_eq!(note(r"`\(x^2\)`"), r"<p><code>\(x^2\)</code></p>");
+        let rows = r"$$\begin{matrix} 1 \\[2pt] 2 \end{matrix}$$ and \(y^2\)";
+        assert_eq!(note(rows).matches("<math").count(), 2);
         // What can't be drawn is shown as it was typed.
         assert_eq!(note("$\\nosuchthing{1}$"), "<p>$\\nosuchthing{1}$</p>");
         for (from, to) in [

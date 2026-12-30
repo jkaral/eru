@@ -3,13 +3,15 @@
 
 use std::ops::Range;
 
+use crate::typed::bracketed;
+
 /// An excerpt grows by this much at most, in bytes. It stops before a longer formula.
 const LONGEST: usize = 240;
 
 /// Where an excerpt starts and ends so that it cuts no formula. What was found stays in it.
 pub fn whole(text: &str, excerpt: Range<usize>, found: Range<usize>) -> Range<usize> {
     let (mut start, mut end) = (excerpt.start, excerpt.end);
-    for formula in between_dollars(text) {
+    for formula in formulas(text) {
         let short = formula.len() <= LONGEST;
         if formula.start < start && start < formula.end {
             if short {
@@ -67,7 +69,7 @@ pub fn whole_snippet(text: &str, snippet: &str) -> String {
 }
 
 /// Formulas as eru's reader and Markdown apps write them. "$5 and $10" are prices.
-fn between_dollars(text: &str) -> Vec<Range<usize>> {
+fn formulas(text: &str) -> Vec<Range<usize>> {
     let mut found = vec![];
     let mut from = 0;
     while let Some(at) = text[from..].find('$') {
@@ -89,6 +91,11 @@ fn between_dollars(text: &str) -> Vec<Range<usize>> {
             found.push(start..end);
             from = end;
         }
+    }
+    let mut at = 0;
+    while let Some(formula) = bracketed(&text[at..]) {
+        found.push(at + formula.place.start..at + formula.place.end);
+        at += formula.place.end;
     }
     found
 }
@@ -114,6 +121,7 @@ mod tests {
         );
         assert_eq!(cut("so |here $x^|2$ it is"), "here $x^2$");
         assert_eq!(cut("|here $|$x^2$$ it is"), "here $$x^2$$");
+        assert_eq!(cut(r"|here \(x^|2\) it is"), r"here \(x^2\)");
         // What was found is in the formula itself.
         assert_eq!(cut("a $$\\te|xt{here} + |1$$ b"), "$$\\text{here} + 1$$");
         // Too long to show.

@@ -2,6 +2,7 @@
 //! AI apps would read them all, and searches would show them.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 /// Unbroken letters from here on can be data. The longest words and web addresses are shorter, or
 /// have other signs in them.
@@ -135,6 +136,47 @@ pub fn is_empty(text: &str) -> bool {
 /// The tag for flashcards of Obsidian's Spaced Repetition, in the text or in the properties.
 pub fn has_flashcards(text: &str) -> bool {
     text.to_lowercase().contains("flashcard")
+}
+
+/// A formula between `\(` and `\)`, or `\[` and `\]` for one on its own line: where it is, and what
+/// is inside. This is how AI apps write them when someone copies an answer into their notes.
+pub struct Bracketed<'a> {
+    pub place: Range<usize>,
+    pub latex: &'a str,
+    pub block: bool,
+}
+
+/// The first one in a text.
+pub fn bracketed(text: &str) -> Option<Bracketed<'_>> {
+    let mut from = 0;
+    while let Some(at) = text[from..].find('\\') {
+        let start = from + at;
+        let rest = &text[start + 1..];
+        // What stands behind a backslash belongs to it: "\\\\[2pt]" is a new line in a matrix.
+        from = start + 1 + rest.chars().next().map_or(0, char::len_utf8);
+        let (close, block) = match rest.as_bytes().first() {
+            Some(b'(') => ("\\)", false),
+            Some(b'[') => ("\\]", true),
+            _ => continue,
+        };
+        let inside = &text[from..];
+        let Some(length) = inside.find(close) else {
+            continue;
+        };
+        let latex = &inside[..length];
+        // Some apps write "\[1\]" for "[1]".
+        let is_formula = latex.contains(['\\', '^', '_', '=', '+', '<', '>'])
+            || !block && latex.trim().chars().count() == 1;
+        if is_formula && !latex.contains(['$', '`']) && !latex.contains("\n\n") {
+            let place = start..from + length + close.len();
+            return Some(Bracketed {
+                place,
+                latex,
+                block,
+            });
+        }
+    }
+    None
 }
 
 pub fn has_data(text: &str) -> bool {
