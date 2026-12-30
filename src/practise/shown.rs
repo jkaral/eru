@@ -3,6 +3,7 @@
 //! pictures in a note never do.
 
 mod chemistry;
+mod commands;
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -304,12 +305,15 @@ fn after_kind(words: &str) -> &str {
 
 fn formula(latex: &str, block: bool) -> Option<String> {
     static MATHS: LazyLock<Option<LatexToMathML>> =
-        LazyLock::new(|| LatexToMathML::new(MathCoreConfig::default(), vec![]).ok());
+        LazyLock::new(|| LatexToMathML::new(MathCoreConfig::default(), commands::all()).ok());
     // eru's window opens no links from notes.
     if latex.len() > LONGEST_FORMULA || latex.contains("\\href") || latex.contains("\\url") {
         return None;
     }
-    let latex = chemistry::written_out(latex.trim())?;
+    if !commands::is_clear(latex) {
+        return None;
+    }
+    let latex = commands::lined_up(chemistry::written_out(latex.trim())?);
     let made = |display| {
         let made = MATHS.as_ref()?.convert_with_local_state(&latex, display);
         made.ok().map(|m| m.mathml)
@@ -595,6 +599,28 @@ mod tests {
             assert!(drawn.contains(tag) && !drawn.contains('$'), "{drawn}");
         }
         assert!(note("$\\begin{align} a &= b \\\\ c &= d \\end{align}$").contains("<mtable"));
+        for known in [
+            r"\SI{5}{m}",
+            r"\qty{9.81}{m/s^2}",
+            r"\pu{5 mol}",
+            r"\dv{x}{t} + \pdv{f}{x}",
+            r"\int x \dd x",
+            r"\abs{x} = \norm{x}",
+            r"\sum_{\substack{i\\j}} x",
+            r"z \in \C, q \in \Q",
+            r"\eval{x^2}_0",
+            r"\cancelto{0}{x}",
+            r"\widetilde{x} + \pmb{y} \mbox{ if } x",
+            r"\sech x",
+            r"\begin{split} a &= b \\ &= c \end{split}",
+            r"\begin{eqnarray} a &=& b \end{eqnarray}",
+            r"\begin{alignat}{2} a &= b \end{alignat}",
+        ] {
+            let drawn = note(&format!("$${known}$$"));
+            assert!(drawn.contains("<math") && !drawn.contains('$'), "{known}");
+        }
+        // One thing in brackets is d/dx, and not a fraction with what comes behind it.
+        assert_eq!(note(r"$\dv{x} f$"), r"<p>$\dv{x} f$</p>");
         // The way AI apps write them.
         for text in [
             r"so \( E = mc^2 \) holds",
