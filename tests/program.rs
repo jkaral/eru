@@ -271,6 +271,20 @@ fn an_ai_app_finds_and_reads_indexed_notes() {
 
 /// Many people keep a whole course in one Markdown file, which is one page to eru.
 #[test]
+fn the_terminal_says_what_happened() {
+    let pc = Computer::with_notes(&[("BIO/Cells.md", "# Cells\nThe smallest unit of life.")]);
+    assert_eq!(
+        pc.eru(&["index"]).trim(),
+        "1 page changed, 1 page in total."
+    );
+    let said = pc.eru(&["drive", "sync"]);
+    assert!(
+        said.contains("0 files changed.") && said.contains("eru drive login"),
+        "{said}"
+    );
+}
+
+#[test]
 fn an_ai_app_reads_a_very_long_note_to_its_end() {
     let chapter = |n: usize| {
         let filler = "The lecture went over this slowly, with an example. ".repeat(40);
