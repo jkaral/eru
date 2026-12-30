@@ -94,6 +94,32 @@ pub fn note(text: &str) -> String {
     out
 }
 
+/// The text of a slide or a Word document. A line below a list there is a paragraph of its own. In
+/// Markdown it would go on in the last point.
+pub fn office(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut in_list = false;
+    for line in text.split_inclusive('\n') {
+        let listed = is_listed(line);
+        if in_list && !listed && !line.trim().is_empty() {
+            out.push('\n');
+        }
+        in_list = listed;
+        out += line;
+    }
+    note(&out)
+}
+
+/// "- ATP", "2. ATP", "b) ATP" or "iv. ATP", the way `office.rs` writes a point of a list.
+fn is_listed(line: &str) -> bool {
+    let line = line.trim_start();
+    let Some((sign, _)) = line.split_once(' ') else {
+        return false;
+    };
+    let number = sign.strip_suffix(['.', ')']);
+    sign == "-" || number.is_some_and(|n| n.len() <= 4 && n.chars().all(char::is_alphanumeric))
+}
+
 /// One line, such as a question or a heading.
 pub fn line(text: &str) -> String {
     let text = text.trim();
@@ -455,6 +481,18 @@ mod tests {
             assert_eq!(note(from), to, "{from}");
         }
         assert_eq!(note("---\ntags: a\n---\nCells"), "<p>Cells</p>");
+    }
+
+    #[test]
+    fn a_line_below_a_list_on_a_slide_stands_alone() {
+        let slide = "Glucose\n  - splits\n  - twice\nThen pyruvate\n1. one\n2. two\nEnd";
+        assert_eq!(
+            office(slide),
+            "<p>Glucose</p><ul dir=\"auto\"><li>splits</li><li>twice</li></ul><p>Then pyruvate</p>\
+             <ol dir=\"auto\" start=\"1\"><li>one</li><li>two</li></ol><p>End</p>"
+        );
+        let table = "- one\n\n| a |\n| --- |\n| b |";
+        assert_eq!(office(table), note(table));
     }
 
     #[test]
