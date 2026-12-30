@@ -908,9 +908,21 @@ fn formula(node: Node, depth: usize) -> String {
             .chars()
             .map(plain_letter)
             .collect(),
+        // Without a line, one above the other: how many ways there are to choose k of n.
+        "f" if sign("type").as_deref() == Some("noBar") => {
+            format!("{} choose {}", group("num"), group("den"))
+        }
         "f" => format!("{}/{}", group("num"), group("den")),
         "sSup" => part("e") + &with("^", "sup"),
         "sSub" => part("e") + &with("_", "sub"),
+        // ¹⁴₆C
+        "sPre" => with("^", "sup") + &with("_", "sub") + &part("e"),
+        // x̄, v⃗ and ŷ. The sign goes behind the letter it stands on.
+        "acc" => part("e") + &sign("chr").unwrap_or("\u{302}".into()),
+        "bar" => {
+            let above = sign("pos").as_deref() == Some("top");
+            part("e") + if above { "\u{305}" } else { "\u{332}" }
+        }
         "sSubSup" => part("e") + &with("_", "sub") + &with("^", "sup"),
         "limLow" => part("e") + &with("_", "lim"),
         "limUpp" => part("e") + &with("^", "lim"),
@@ -957,7 +969,13 @@ fn formula(node: Node, depth: usize) -> String {
                     }
                 })
                 .collect();
-            rows.join("; ")
+            let rows = rows.join("; ");
+            // A "&" in lines says where they stand under each other.
+            if named(&node, "eqArr") {
+                rows.replace('&', "")
+            } else {
+                rows
+            }
         }
         name if name.ends_with("Pr") => String::new(),
         _ => all(),
@@ -1339,6 +1357,47 @@ pub mod tests {
             read("Maths.docx", &[word(&body)])?,
             ["So (-b±√(b^2-4ac))/(2a)\n∑_(i=1)^9 α"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn signs_around_a_letter_stay_in_a_formula() -> Result<()> {
+        let e = |t: &str| format!("<m:e><m:r><m:t>{t}</m:t></m:r></m:e>");
+        for (formula, says) in [
+            (
+                format!(
+                    r#"<m:acc><m:accPr><m:chr m:val="&#x20D7;"/></m:accPr>{}</m:acc>"#,
+                    e("F")
+                ),
+                "F\u{20d7}",
+            ),
+            (format!("<m:acc><m:accPr/>{}</m:acc>", e("y")), "y\u{302}"),
+            (
+                format!(
+                    r#"<m:bar><m:barPr><m:pos m:val="top"/></m:barPr>{}</m:bar>"#,
+                    e("x")
+                ),
+                "x\u{305}",
+            ),
+            (
+                r#"<m:d><m:dPr/><m:e><m:f><m:fPr><m:type m:val="noBar"/></m:fPr><m:num><m:r><m:t>n</m:t></m:r></m:num><m:den><m:r><m:t>k</m:t></m:r></m:den></m:f></m:e></m:d>"#.into(),
+                "(n choose k)",
+            ),
+            (
+                format!(
+                    "<m:sPre><m:sPrePr/><m:sub><m:r><m:t>6</m:t></m:r></m:sub><m:sup><m:r><m:t>14</m:t></m:r></m:sup>{}</m:sPre>",
+                    e("C")
+                ),
+                "^14_6C",
+            ),
+            (
+                format!("<m:eqArr>{}{}</m:eqArr>", e("x&amp;=2"), e("y&amp;=3")),
+                "x=2; y=3",
+            ),
+        ] {
+            let body = format!("<w:p><m:oMath>{formula}</m:oMath></w:p>");
+            assert_eq!(read("Maths.docx", &[word(&body)])?, [says]);
+        }
         Ok(())
     }
 
