@@ -192,12 +192,35 @@ const PARTS: [&str; 109] = [
 
 /// Is this folder only a part of the course it is in?
 fn is_part(folder: &str) -> bool {
-    let words: Vec<String> = folder
-        .split(|c: char| !c.is_alphabetic())
+    PARTS.contains(&only_letters(folder).as_str()) || has_topic(folder)
+}
+
+/// "Week 3 - Cells" and "Chapter 2. Enzymes": a part with a number, and what it is about.
+fn has_topic(folder: &str) -> bool {
+    // Many students have a folder for each of these, with the course behind it.
+    const TIMES: [&str; 8] = [
+        "autumn", "block", "fall", "semester", "spring", "summer", "term", "winter",
+    ];
+    let Some(number) = folder.find(|c: char| c.is_ascii_digit()) else {
+        return false;
+    };
+    let (part, rest) = folder.split_at(number);
+    let part = only_letters(part);
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    !part.is_empty()
+        && PARTS.contains(&part.as_str())
+        && !TIMES.contains(&part.as_str())
+        && rest.trim_start().starts_with(['-', '–', '—', ':', '.'])
+}
+
+/// The words of a name in small letters, without numbers and signs.
+fn only_letters(name: &str) -> String {
+    let words = name.split(|c: char| !c.is_alphabetic());
+    let words: Vec<String> = words
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect();
-    PARTS.contains(&words.join(" ").as_str())
+    words.join(" ")
 }
 
 /// Notion puts 32 letters and numbers behind the name of every page and folder it exports.
@@ -710,6 +733,26 @@ mod tests {
         }
         assert_eq!(course_of("Semester 1/Biology/Cells", "/n/a.pdf"), "Biology");
         assert_eq!(course_of("Semester 1/Cells", "/n/a.pdf"), "Semester 1");
+    }
+
+    #[test]
+    fn a_week_with_a_topic_is_part_of_the_course() {
+        for (notebook, course) in [
+            ("Biology/Week 3 - Cells/Notes", "Biology"),
+            ("Biology/Lecture 05 – Osmosis/Slides", "Biology"),
+            ("Biology/Chapter 2. Enzymes/Notes", "Biology"),
+            ("Biology/Problem Set 4: Genes/Notes", "Biology"),
+            ("Biology/Week 3/Notes", "Biology"),
+            ("Week 3 - Cells/Notes", "Week 3 - Cells"),
+            ("Biology/Unit 4 Chemistry/Notes", "Unit 4 Chemistry"),
+            ("Biology/Class - Mammals/Notes", "Class - Mammals"),
+            ("Science/2026 - Physics/Notes", "2026 - Physics"),
+            // What stands behind these is often the course.
+            ("School/Semester 1 - Biology/Notes", "Semester 1 - Biology"),
+            ("School/Fall 2026: Biology/Notes", "Fall 2026: Biology"),
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
+        }
     }
 
     #[test]
