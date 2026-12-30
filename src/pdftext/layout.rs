@@ -29,6 +29,8 @@ pub struct Text {
     line: (Point, f64),
     /// Where the last sign on that line ends.
     base: Point,
+    /// The next sign when the last one was printed a second time.
+    again: Option<usize>,
     /// Where the power begins that is being printed.
     power: Option<usize>,
     /// Those that need brackets.
@@ -313,6 +315,37 @@ impl Text {
         (on && fits && !sign.is_whitespace()).then(|| [sign, mark].into_iter().nfc().collect())
     }
 
+    /// Is this letter on the page at this place already? Some programs print a word twice to make it
+    /// bold, or to give it a shadow.
+    fn is_there(&mut self, letters: &str, here: Point, size: f64, way: Way) -> bool {
+        const FAR: usize = 300;
+        if letters == " " && self.again.is_some() {
+            return true;
+        }
+        let back = self.last.is_some_and(|(end, last)| {
+            last.is_like(way) && way.see(here).0 < way.see(end).0 - size * 0.1
+        });
+        let is_same = |s: &Sign| {
+            self.out.get(s.at.clone()) == Some(letters)
+                && (s.from - here.0).abs() < size * 0.08
+                && (s.y - here.1).abs() < size * 0.08
+        };
+        let next = self
+            .again
+            .filter(|i| self.signs.get(*i).is_some_and(is_same));
+        let found = next.or_else(|| {
+            let some = back && way.0 > 0.99;
+            let from = self.signs.len().saturating_sub(FAR);
+            let found = self.signs[from..]
+                .iter()
+                .rposition(is_same)
+                .filter(|_| some)?;
+            Some(from + found)
+        });
+        self.again = found.map(|i| i + 1);
+        found.is_some()
+    }
+
     /// Does this start right behind the last letter of the line, where something else is already?
     fn is_over(&self, x: f64, size: f64, way: Way) -> bool {
         (x - way.see(self.base).0).abs() < size * 0.15
@@ -495,6 +528,9 @@ impl OutputDev for Text {
         }
         if letters == " " && self.last.is_some_and(|(end, _)| near(end)) {
             self.space = Some((here, self.out.len()));
+        }
+        if self.is_there(letters, here, size, way) {
+            return Ok(());
         }
         let (x, down) = way.see(here);
         if self.moved {
@@ -808,6 +844,30 @@ mod tests {
         let formula = "a b + c d = 1\n";
         let gaps: Vec<(usize, f64)> = (0..6).map(|i| (2 * i + 1, 0.17)).collect();
         assert!(!is_code(formula, &gaps));
+    }
+
+    #[test]
+    fn a_word_that_is_printed_twice_is_there_once() {
+        let print = |words: &[(f64, &str)]| {
+            let mut text = Text::new();
+            for (x, word) in words {
+                text.begin_word().unwrap();
+                for (i, letter) in word.chars().enumerate() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x + 5.0 * i as f64, 100.0);
+                    text.output_character(&at, 0.5, 0.0, 10.0, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        assert_eq!(
+            print(&[(0.0, "Cell wall"), (0.4, "Cell wall"), (45.0, ", all")]),
+            "Cell wall, all"
+        );
+        assert_eq!(
+            print(&[(0.0, "a"), (0.3, "a"), (5.0, "l"), (5.3, "l"), (10.0, "l")]),
+            "all"
+        );
     }
 
     #[test]
