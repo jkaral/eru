@@ -304,10 +304,12 @@ fn is_power(before: &str, letters: &str) -> bool {
         return false;
     };
     let on = last.is_alphanumeric() || matches!(last, ')' | ']' | '}' | '|');
+    // The number of a source or a footnote stands behind these too.
+    let behind = first.is_ascii_digit() && matches!(last, '.' | ',' | ';' | '%' | '"' | '”' | '’');
     let number = first.is_ascii_digit() || matches!(first, '+' | '-' | '−' | '–');
     // "1st" and "2e" read well without it, "e^x" and "2^k" don't.
     let letter = first.is_alphabetic() && (!last.is_numeric() || "kijx".contains(letters));
-    on && (number || letter)
+    behind || on && (number || letter)
 }
 
 impl OutputDev for Text {
@@ -320,7 +322,7 @@ impl OutputDev for Text {
         letters: &str,
     ) -> Result<(), OutputError> {
         // Many PDFs have this sign for every hyphen. One that isn't printed takes no room.
-        let letters = if letters == "\u{ad}" && width > 0.0 {
+        let mut letters = if letters == "\u{ad}" && width > 0.0 {
             "-"
         } else {
             letters
@@ -362,7 +364,10 @@ impl OutputDev for Text {
                     }
                 }
                 (Place::Line | Place::Lowered, Some(Place::Raised)) => {
-                    if is_power(&self.out, letters) {
+                    if letters == "o" && self.out.trim_end().ends_with(|c: char| c.is_ascii_digit())
+                    {
+                        letters = "°";
+                    } else if is_power(&self.out, letters) {
                         self.out.push('^');
                         marked = true;
                     }
@@ -535,6 +540,35 @@ mod tests {
             text.finish().trim(),
             "v = (a+b)/c and more\n\nThe next line"
         );
+    }
+
+    #[test]
+    fn small_signs_above_the_line_are_numbers_of_sources_and_degrees() {
+        let print = |words: &[(f64, f64, f64, &str)]| {
+            let mut text = Text::new();
+            for (x, y, size, word) in words {
+                text.begin_word().unwrap();
+                for (i, letter) in word.chars().enumerate() {
+                    let x = x + size * 0.5 * i as f64;
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, *y);
+                    text.output_character(&at, 0.5, 0.0, *size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let source = [(0.0, 100.0, 10.0, "by 49%"), (30.0, 104.0, 6.0, "10. ")];
+        assert_eq!(print(&source), "by 49%^10.");
+        let words = [(0.0, 100.0, 10.0, "cost."), (25.0, 104.0, 6.0, "11")];
+        assert_eq!(print(&words), "cost.^11");
+        let heat = [
+            (0.0, 100.0, 10.0, "37 "),
+            (15.0, 104.0, 6.0, "o"),
+            (18.0, 100.0, 10.0, "C"),
+        ];
+        assert_eq!(print(&heat), "37 °C");
+        let words = [(0.0, 100.0, 10.0, "n"), (5.0, 104.0, 6.0, "o")];
+        assert_eq!(print(&words), "n^o");
     }
 
     #[test]
