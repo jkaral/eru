@@ -433,8 +433,9 @@ fn shown_line(raw: &str) -> String {
     let row = row.and_then(|r| r.strip_suffix('|'));
     let cells = row.map(|r| r.split(" | ").map(str::trim).filter(|c| !c.is_empty()));
     let cells = cells.map(|c| c.collect::<Vec<_>>().join(" · "));
-    let raw = cells.as_deref().unwrap_or(raw);
+    let raw = without_id(cells.as_deref().unwrap_or(raw));
     let l = marks_off(&plain(&plain_line(raw.trim_end_matches(['\n', '\r']))));
+    let l = slanted_off(&l);
     let around = |c: char| c.is_whitespace() || "#*_>-•=".contains(c);
     let line = l.trim_matches(around);
     // One formula is a heading without its "$". In "Energy $E$" they belong to a part.
@@ -446,6 +447,67 @@ fn shown_line(raw: &str) -> String {
         line
     };
     line.trim_matches(around).to_string()
+}
+
+/// A line without the name Obsidian gives a paragraph for links to it: "The cell cycle ^a1b2c3".
+fn without_id(line: &str) -> &str {
+    let is_id = |id: &str| {
+        id.len() > 2
+            && id.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    match line.trim_end().rsplit_once(" ^") {
+        Some((before, id)) if is_id(id) => before,
+        _ => line,
+    }
+}
+
+/// A line without the stars or underscores around *words* that lean over, the lines through
+/// ~~words~~, and the numbers of footnotes. In a formula they mean something else.
+fn slanted_off(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (i, text) in line.split('$').enumerate() {
+        if i > 0 {
+            out.push('$');
+        }
+        if i % 2 == 1 {
+            out += text;
+            continue;
+        }
+        let mut rest = text;
+        while let Some(at) = rest.find(['*', '_', '~', '[']) {
+            out += &rest[..at];
+            rest = &rest[at..];
+            let note = rest.strip_prefix("[^").and_then(|r| r.split_once(']'));
+            if let Some((_, after)) = note.filter(|(name, _)| {
+                !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-')
+            }) {
+                rest = after;
+                continue;
+            }
+            let mark = ["~~", "*", "_"].into_iter().find(|m| rest.starts_with(m));
+            let starts = !out.ends_with(char::is_alphanumeric);
+            let found = mark.filter(|_| starts).and_then(|mark| {
+                let (inside, after) = rest[mark.len()..].split_once(mark)?;
+                let ends = !after.starts_with(char::is_alphanumeric);
+                let fits = !inside.is_empty() && inside.trim() == inside;
+                (ends && fits).then_some((inside, after))
+            });
+            if let Some((inside, after)) = found {
+                out += inside;
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix("__") {
+                // `__init__` in Python.
+                out += "__";
+                rest = after;
+            } else {
+                out += &rest[..1];
+                rest = &rest[1..];
+            }
+        }
+        out += rest;
+    }
+    out
 }
 
 /// The words of a date, a page number or a blank name.
@@ -603,7 +665,8 @@ fn plain_line(line: &str) -> String {
         {
             let tag = &rest[..end];
             if !tag.is_empty() && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                s = rest[end + 1..].to_string();
+                // "[!note]+" is a box that can be folded.
+                s = rest[end + 1..].trim_start_matches(['+', '-']).to_string();
                 continue;
             }
         }
@@ -929,6 +992,17 @@ mod tests {
             ("the interval [0, 1]", "the interval [0, 1]"),
             ("2 * 3 * 4 = 24 steps", "2 * 3 * 4 = 24 steps"),
             ("x_1 and x_2 are roots", "x_1 and x_2 are roots"),
+            ("## The *cell* cycle ^a1b2c3", "The cell cycle"),
+            (
+                "## Phases[^1] of _mitosis_ (*short*)",
+                "Phases of mitosis (short)",
+            ),
+            ("~~Old~~ new theory", "Old new theory"),
+            ("> [!warning]+ Exam trap", "Exam trap"),
+            ("snake_case and a*b*c", "snake_case and a*b*c"),
+            ("What __init__ does", "What __init__ does"),
+            ("10 ^23 and x ^2", "10 ^23 and x ^2"),
+            ("Why $a_1 * b_2 * c$ is *big*", "Why $a_1 * b_2 * c$ is big"),
         ];
         for (page, want) in rows {
             assert_eq!(heading(page), want, "{page}");
