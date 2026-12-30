@@ -67,6 +67,8 @@ struct Missing {
     word: Vec<char>,
     /// How many letters may be different.
     allowed: usize,
+    /// Same word with accents removed, so a hyphen or an apostrophe can be put back.
+    plain: String,
 }
 
 impl Db {
@@ -89,8 +91,21 @@ impl Db {
             }
         }
         let mut missing: Vec<Missing> = vec![];
+        // A digit stays a digit: only a hyphen or an apostrophe may be put back, and only for
+        // three signs or more. "h2" is left alone, and "covid19" is not "covid-20".
+        let mut numbers: Vec<String> = vec![];
         for word in words(query).take(MOST) {
             let letters = lower(word);
+            if letters.iter().any(|c| c.is_ascii_digit()) {
+                let plain = crate::finding::plain(word);
+                if letters.len() >= 3
+                    && !numbers.iter().any(|n| n == &plain)
+                    && !self.is_written(word)?
+                {
+                    numbers.push(plain);
+                }
+                continue;
+            }
             if letters.len() >= SHORTEST
                 && letters.iter().all(|c| c.is_alphabetic())
                 && !missing.iter().any(|m| m.word == letters)
@@ -100,10 +115,11 @@ impl Db {
                 missing.push(Missing {
                     word: letters,
                     allowed,
+                    plain: crate::finding::plain(word),
                 });
             }
         }
-        if missing.is_empty() {
+        if missing.is_empty() && numbers.is_empty() {
             return Ok(out);
         }
         // For every missing word: the words like it, with how many letters differ and how often
@@ -111,22 +127,30 @@ impl Db {
         let mut close: Vec<HashMap<Vec<char>, (usize, usize)>> =
             vec![HashMap::new(); missing.len()];
         let mut halves: Vec<Option<(String, String)>> = vec![None; missing.len()];
+        let mut number_halves: Vec<Option<(String, String)>> = vec![None; numbers.len()];
         let mut pages = self.conn.prepare("SELECT text FROM pages")?;
         let mut rows = pages.query([])?;
         while let Some(row) = rows.next()? {
             let text = row.get_ref(0)?.as_str()?;
-            for (first, second) in hyphened(text) {
-                for (m, halves) in missing.iter().zip(&mut halves) {
-                    if halves.is_none()
-                        && first.len() + second.len() >= m.word.len()
-                        && lower(first)
-                            .into_iter()
-                            .chain(lower(second))
-                            .eq(m.word.iter().copied())
-                    {
-                        *halves = Some((first.into(), second.into()));
+            // Most pages have neither, and this loop runs over every page.
+            if has_join(text) {
+                for (first, second) in hyphened(text) {
+                    let mut joined = crate::finding::plain(first);
+                    joined.push_str(&crate::finding::plain(second));
+                    for (m, halves) in missing.iter().zip(&mut halves) {
+                        if halves.is_none() && joined == m.plain {
+                            *halves = Some((first.into(), second.into()));
+                        }
+                    }
+                    for (want, halves) in numbers.iter().zip(&mut number_halves) {
+                        if halves.is_none() && joined == *want {
+                            *halves = Some((first.into(), second.into()));
+                        }
                     }
                 }
+            }
+            if missing.is_empty() {
+                continue;
             }
             for word in words(text) {
                 for (m, close) in missing.iter().zip(&mut close) {
@@ -164,6 +188,9 @@ impl Db {
                 out.extend(word);
             }
         }
+        for (first, second) in number_halves.into_iter().flatten() {
+            out += &format!(" {first} {second}");
+        }
         Ok(out)
     }
 
@@ -195,10 +222,22 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-/// Words with a hyphen in them, also when the second half is on the next line.
+fn is_join(c: char) -> bool {
+    matches!(
+        c,
+        '-' | '\u{ad}' | '\u{2010}' | '\u{2011}' | '\'' | '\u{2019}'
+    )
+}
+
+/// A hyphen or an apostrophe that can be ignored when the two halves are one word.
+fn has_join(text: &str) -> bool {
+    text.contains(is_join)
+}
+
+/// Words with a hyphen or an apostrophe in them, also when the second half is on the next line.
 fn hyphened(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.char_indices()
-        .filter(|(_, c)| matches!(c, '-' | '\u{ad}' | '\u{2010}' | '\u{2011}'))
+        .filter(|(_, c)| is_join(*c))
         .filter_map(|(at, c)| {
             let after = &text[at + c.len_utf8()..];
             let after = after.trim_start_matches('\r');
@@ -408,5 +447,27 @@ mod tests {
         let hits = crate::embed::search(nothing, &db, "mitochondria", None, 5).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.contains("**mitochondna**"));
+    }
+
+    #[test]
+    fn a_hyphen_or_an_apostrophe_is_still_the_word() {
+        let rows = [
+            ("covid19", "the covid-19 virus", true),
+            ("cox2", "the COX-2 enzyme", true),
+            ("il6", "the IL-6 level", true),
+            ("lhopital", "use L'Hôpital here", true),
+            ("lhopital", "use L\u{2019}Hôpital here", true),
+            ("dalembert", "D'Alembert solved it", true),
+            ("covid-19", "the covid19 virus", true),
+            ("nonlinear", "a non-linear term", true),
+            ("covid19", "the covid-20 virus", false),
+            ("h2", "part h-2", false),
+        ];
+        for (search, page, found) in rows {
+            let db = notes(&[page]);
+            let q = db.with_close_words(search).unwrap();
+            let hits = db.search(&q, None, 5).unwrap();
+            assert_eq!(!hits.is_empty(), found, "{search} -> {page}: {q}");
+        }
     }
 }
