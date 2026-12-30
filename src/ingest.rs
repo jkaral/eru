@@ -201,7 +201,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
                 .into_iter()
                 .zip(images)
                 .map(|(text, image)| RawPage {
-                    text,
+                    text: pdftext::as_typed(text),
                     needs_reading: image.is_some(),
                     unspelled: false,
                     image,
@@ -212,7 +212,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         });
     }
     if !is_pdf(path) {
-        let text = typed::without_data(&decode(&std::fs::read(path)?));
+        let text = typed::without_data(&pdftext::as_typed(decode(&std::fs::read(path)?)));
         return Ok(Extracted {
             path: path.to_path_buf(),
             raw: vec![RawPage {

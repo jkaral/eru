@@ -1021,7 +1021,7 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
     }))
 }
 
-/// What the user didn't know well the last time, the least known first.
+/// What the user didn't know well the last time, the latest first.
 fn not_solid(topics: &[review::Topic], most: usize) -> Vec<Value> {
     let topics = topics.iter().filter(|t| t.confidence < review::SOLID);
     let as_json = |t: &review::Topic| {
