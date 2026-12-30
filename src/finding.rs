@@ -778,12 +778,15 @@ impl Db {
             names.push(short.replace(one, other));
         }
         // They come with the last changed one first.
-        let found = self
-            .notebooks()?
-            .into_iter()
-            .filter(|n| names.iter().any(|name| has_words(&n.notebook, name)));
+        let mut found = self.notebooks()?;
+        found.retain(|n| names.iter().any(|name| has_words(&n.notebook, name)));
+        // The very name comes first, then one with the same words.
+        found.sort_by_key(|n| {
+            let whole = plain(&n.notebook).contains(&short);
+            (!whole, !has_same_words(&n.notebook, &short))
+        });
         let mut hits = vec![];
-        for n in found.take(NAMED) {
+        for n in found.into_iter().take(NAMED) {
             let pages = self.read_pages(&n.notebook, 0, i64::MAX)?;
             hits.extend(pages.into_iter().next().map(|p| SearchHit {
                 notebook: n.notebook,
@@ -837,9 +840,15 @@ fn pieces(text: &str) -> Vec<String> {
     out
 }
 
-/// Does the name of a notebook, with its folders, have every word of this `plain` text?
-/// "week3" is the words "week" and "3" next to each other.
+/// Does the name of a notebook, with its folders, have every word of this `plain` text? Lectures
+/// and days can have another name: "lec 5" for "Lecture 5".
 pub fn has_words(notebook: &str, text: &str) -> bool {
+    let (name, wanted) = (pieces(&plain(notebook)), pieces(text));
+    has_same_words(notebook, text) || places::is_named(&name, &wanted)
+}
+
+/// The same with the very words. "week3" is the words "week" and "3" next to each other.
+fn has_same_words(notebook: &str, text: &str) -> bool {
     let name = pieces(&plain(notebook));
     let wanted: Vec<Vec<String>> = text
         .split(|c: char| !c.is_alphanumeric())
@@ -847,7 +856,7 @@ pub fn has_words(notebook: &str, text: &str) -> bool {
         .map(pieces)
         .collect();
     let has = |word: &Vec<String>| name.windows(word.len()).any(|got| got == word.as_slice());
-    !wanted.is_empty() && (wanted.iter().all(has) || places::is_named(&name, &wanted.concat()))
+    !wanted.is_empty() && wanted.iter().all(has)
 }
 
 /// Did the student write this page? The same as `OWN` in `db.rs`.
@@ -1982,6 +1991,17 @@ mod tests {
             ("pset 3", "CS/Problem Set 3", true),
             ("Kap. 3", "Bio/Kapitel 3", true),
             ("übung 2", "Mathe/Uebung 02", true),
+            ("act 3 scene 2", "Lit/Act III Scene 2", true),
+            ("october 5", "Bio/2026-10-05 Lecture", true),
+            ("5th of october", "Bio/2026-10-05 Lecture", true),
+            ("lecture oct 5", "Bio/2026-10-05 Lecture", true),
+            ("5 october", "Bio/05.10.2026", true),
+            ("october 5", "Bio/10-5-2026", true),
+            ("Oct 12, 2026", "Bio/20261012", true),
+            ("12 octobre", "Bio/Oct 12", true),
+            ("october 5", "Bio/2026-10-15", false),
+            ("october 5", "Bio/2026-05-11", false),
+            ("october 5", "Bio/Lecture 5", false),
             ("lec 5", "Bio/Lecture 15", false),
             ("chapter 5", "Bio/Lecture 5", false),
             ("lec 5 osmosis", "Bio/Lecture 5", false),
@@ -1990,6 +2010,9 @@ mod tests {
         ] {
             assert_eq!(has_words(name, &plain(search)), found, "{search} in {name}");
         }
+        let days = [("Bio/05.10.2026", "Lipids"), ("Bio/2026-10-05", "Enzymes")];
+        assert_eq!(first(&notes(&days), "2026-10-05"), "Bio/2026-10-05");
+        assert_eq!(first(&notes(&days), "05.10.2026"), "Bio/05.10.2026");
         let lectures = [4, 5, 6].map(|n| (format!("Bio/Lecture {n}"), "Osmosis in cells"));
         let lectures = lectures
             .each_ref()
