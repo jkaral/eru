@@ -10,6 +10,12 @@ pub fn as_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut above = "";
     let mut in_list = false;
+    // Two lists next to each other on a slide share their lines.
+    let one_each = |line: &str| match line.trim_start().starts_with('•') {
+        true => line.replace(" •", "\n•"),
+        false => line.to_string(),
+    };
+    let text = text.lines().map(one_each).collect::<Vec<_>>().join("\n");
     for line in text.lines().map(str::trim_end) {
         let words = line.trim_start();
         let point = point(words, in_list);
@@ -85,6 +91,10 @@ mod tests {
             (
                 "• bullet\n– nested\n• a point that needs more than one line\nof the paper\nThe end",
                 "- bullet\n  - nested\n- a point that needs more than one line of the paper\n\nThe end",
+            ),
+            (
+                "• left\n• two • right\n9:00 • Room 3",
+                "- left\n- two\n- right\n\n9:00 • Room 3",
             ),
             ("The end\n– or not", "The end\n– or not"),
             (
