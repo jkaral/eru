@@ -33,6 +33,8 @@ pub struct Text {
     again: Option<usize>,
     /// Where the power begins that is being printed.
     power: Option<usize>,
+    /// Where small letters begin above the line behind a number: "2^n", or "2nd".
+    unsure: Option<usize>,
     /// Those that need brackets.
     powers: Vec<std::ops::Range<usize>>,
     /// How far each line is below the one before, and where it has an empty line above it.
@@ -409,6 +411,21 @@ impl Text {
 
     /// "e^x−1" would be another number than "e^(x−1)".
     fn end_power(&mut self) {
+        if let Some(start) = self.unsure.take()
+            && self.out.get(start..).is_some_and(is_variable)
+        {
+            self.out.insert(start, '^');
+            for sign in self.signs.iter_mut().rev() {
+                if sign.at.start < start {
+                    break;
+                }
+                sign.at = sign.at.start + 1..sign.at.end + 1;
+            }
+            for gap in self.gaps.iter_mut().filter(|g| g.0 >= start) {
+                gap.0 += 1;
+            }
+            self.power = Some(start + 1);
+        }
         let Some(start) = self.power.take() else {
             return;
         };
@@ -584,10 +601,21 @@ fn is_power(before: &str, letters: &str) -> bool {
     // The number of a source or a footnote stands behind these too.
     let behind = first.is_ascii_digit() && matches!(last, '.' | ',' | ';' | '%' | '"' | '”' | '’');
     let number = first.is_ascii_digit() || matches!(first, '+' | '-' | '−' | '–');
-    // "1st" and "2e" read well without it, "e^x" and "2^k" don't.
-    let letter = first.is_alphabetic() && (!last.is_numeric() || "kijx".contains(letters));
+    // Behind a number it depends on all of them: see `is_variable`.
+    let letter = first.is_alphabetic() && !last.is_numeric();
     // The number of an example: "x^(i)" would read as a function without it.
     behind || on && (number || letter || first == '(')
+}
+
+/// Do these small letters above a number make a power, as in "2^n", "3^(x+1)" and "2^(log n)"? "1st",
+/// "2ième" and "5e" read well without, and "45a" has a footnote.
+fn is_variable(letters: &str) -> bool {
+    let letters = letters.trim_end();
+    let word = letters.split(|c: char| !c.is_alphabetic()).next();
+    word.is_some_and(|w| match w {
+        "log" | "ln" => true,
+        _ => matches!(w.len(), 1 | 2) && w.chars().all(|c| "ijkmnpxtN".contains(c)),
+    })
 }
 
 impl OutputDev for Text {
@@ -665,6 +693,9 @@ impl OutputDev for Text {
                     } else if is_power(&self.out, letters) {
                         self.out.push('^');
                         self.power = Some(self.out.len());
+                        marked = true;
+                    } else if self.out.ends_with(|c: char| c.is_ascii_digit()) {
+                        self.unsure = Some(self.out.len());
                         marked = true;
                     }
                 }
@@ -780,6 +811,36 @@ mod tests {
             x += 5.0;
         }
         text.finish().trim().to_string()
+    }
+
+    #[test]
+    fn a_letter_above_a_number_is_a_power_unless_it_counts() {
+        let print = |number: &str, above: &str, behind: &str| {
+            let (mut text, mut x) = (Text::new(), 0.0);
+            for (letters, y, size) in [(number, 0.0, 10.0), (above, 4.0, 7.0), (behind, 0.0, 10.0)]
+            {
+                text.begin_word().unwrap();
+                for letter in letters.chars() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, 100.0 + y);
+                    text.output_character(&at, 0.5, 0.0, size, &letter.to_string())
+                        .unwrap();
+                    x += 0.5 * size;
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        for (above, read) in [
+            ("n", "2^n = 8"),
+            ("kt", "2^kt = 8"),
+            ("n+1", "2^(n+1) = 8"),
+            ("nd", "2nd = 8"),
+            ("e", "2e = 8"),
+            ("ième", "2ième = 8"),
+            ("a", "2a = 8"),
+        ] {
+            assert_eq!(print("2", above, " = 8"), read);
+        }
+        assert_eq!(print("10", "m", ""), "10^m");
     }
 
     #[test]
