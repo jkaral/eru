@@ -1,6 +1,7 @@
 //! What note apps put in a note that isn't the student's own text. It is of no use when practising.
 
 use super::parts::marked_up;
+use super::without_id;
 
 /// The note without Notion's properties, Obsidian's comments, the texts around an Excalidraw
 /// drawing, and Logseq's references to other blocks.
@@ -38,7 +39,10 @@ pub fn without_app_marks(text: &str) -> String {
             line
         };
         before = line;
-        let line = without_fields(line);
+        let line = match without_id(line) {
+            left if left.len() < line.len() => without_fields(left) + "\n",
+            _ => without_fields(line),
+        };
         let line = line.as_str();
         let of_drawing = line.contains(EXCALIDRAW)
             || (line.starts_with('#') && EXCALIDRAW_TITLES.contains(&title));
@@ -164,6 +168,8 @@ fn without_fields(line: &str) -> String {
     if let Some(at) = line.find("::") {
         let after = line[at..].trim_start_matches(':');
         let is_name = line[..at].ends_with(|c: char| c.is_alphanumeric() || c == ')');
+        // Anki's "{{c1::ATP}}" is for `without_logseq`.
+        let is_name = is_name && !line[..at].contains("{{");
         let marks = line.len() - at - after.len();
         if is_name && marks <= 3 && (after.starts_with(' ') || is_card(&line)) {
             line = format!("{}: {}", &line[..at], after.trim_start_matches(' '));
@@ -304,6 +310,14 @@ mod tests {
             (
                 "- [/] half\n- the {{c1::cell}} has {{c2::ATP::a carrier}}\n",
                 "- [ ] half\n- the cell has ATP\n",
+            ),
+            (
+                "The {{c1::Cell}} makes {{c2::ATP::a carrier}}\n",
+                "The Cell makes ATP\n",
+            ),
+            (
+                "A cell divides ^a1b2c3\n\n| a |\n\n^the-table\n2 ^3\n",
+                "A cell divides\n\n| a |\n\n\n2 ^3\n",
             ),
             (
                 "- {{embed [[Kinetics]]}}\n- {{query (todo now)}}\n- The {{cloze cell}} wall\n",
