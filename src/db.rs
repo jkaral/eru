@@ -197,6 +197,11 @@ const IN_NAME: f64 = 1.0;
 /// it. Their own page came first for 93% of the questions without this and for 95% with 1.0. When it
 /// counted for printed pages too, that fell to 83%.
 const TOGETHER: f64 = 1.0;
+/// How much more a page of the student counts when the search is a heading on it. With 1.5 their own
+/// page came first for 97% of the questions, which was 95%, and for all of the ones with a typing
+/// mistake, which was 90%.
+const HEADING: f64 = 1.5;
+const NEAR_THE_TOP: usize = 50;
 /// The same for search by meaning, added to a score that is mostly between 0.56 and 0.73.
 const OWN_MEANING: f32 = 0.05;
 
@@ -1144,7 +1149,7 @@ impl Db {
         }
         let together = self.pages_with_all(&together(query))?;
         // The best scores are the lowest.
-        let mut found: Vec<(f64, i64)> = rows
+        let mut found: Vec<(f64, i64, bool)> = rows
             .iter()
             .map(|(id, name, score, own)| {
                 let words = in_names.iter().filter(|w| w.notebooks.contains(name));
@@ -1155,10 +1160,23 @@ impl Db {
                 let first = if asked { OWN_WORDS } else { 1.0 };
                 let next = together.iter().filter(|(_, on)| asked && on.contains(id));
                 let next: f64 = next.map(|(share, _)| TOGETHER * share).sum();
-                (score * first * (1.0 + IN_NAME * says) * (1.0 + next), *id)
+                let score = score * first * (1.0 + IN_NAME * says) * (1.0 + next);
+                (score, *id, asked)
             })
             .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let by_score =
+            |a: &(f64, i64, bool), b: &(f64, i64, bool)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        found.sort_by(by_score);
+        // Reading the headings of every page would take long, and the best ones are near the top.
+        let wanted: Vec<String> = query_words(query).into_iter().map(plain).collect();
+        let mut text = self
+            .conn
+            .prepare_cached("SELECT text FROM pages WHERE id = ?1")?;
+        for (score, id, _) in found.iter_mut().filter(|f| f.2).take(NEAR_THE_TOP) {
+            let text: Option<String> = text.query_row([*id], |r| r.get(0)).optional()?;
+            *score *= 1.0 + HEADING * text.map_or(0.0, |text| in_heading(&text, &wanted));
+        }
+        found.sort_by(by_score);
         found.truncate(limit.max(0) as usize);
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT p.notebook, p.page, snippet(pages_fts, 0, char(2), char(3), ' … ', 24), p.image_path,
@@ -1167,7 +1185,7 @@ impl Db {
              WHERE pages_fts MATCH ?1 AND pages_fts.rowid = ?2",
         ))?;
         let mut hits = vec![];
-        for (_, id) in found {
+        for (_, id, _) in found {
             let hit = stmt.query_row(params![fts_query, id], |r| {
                 let (text, snippet): (String, String) = (r.get(5)?, r.get(2)?);
                 Ok(SearchHit {
@@ -1856,6 +1874,39 @@ fn to_fts_query(q: &str) -> String {
     let words = query_words(q).into_iter().chain(others).chain(decimals(q));
     let words = words.map(|w| format!("\"{w}\""));
     words.collect::<Vec<_>>().join(" OR ")
+}
+
+/// How much of a search is in one heading of the page, and how much of the heading that is: 1 when
+/// they are the same.
+fn in_heading(text: &str, wanted: &[String]) -> f64 {
+    const LONGEST: usize = 80;
+    let lines = without_properties(text)
+        .lines()
+        .filter(|l| !l.trim().is_empty());
+    // Handwriting and slides have their title in the first line. One line alone is no title.
+    let titled = lines.clone().nth(1).is_some();
+    let is_heading = |(i, l): &(usize, &str)| *i == 0 && titled || l.starts_with('#');
+    let headings = lines.enumerate().filter(is_heading);
+    let share = |(_, line): (usize, &str)| {
+        let heading: Vec<String> = query_words(line).into_iter().map(plain).collect();
+        let is_in = |all: &[String], word: &String| all.iter().any(|w| same_word(w, word));
+        let of = |some: &[String], all: &[String]| {
+            some.iter().filter(|w| is_in(all, w)).count() as f64 / some.len().max(1) as f64
+        };
+        of(&heading, wanted) * of(wanted, &heading)
+    };
+    let short = headings.filter(|(_, l)| l.chars().count() <= LONGEST);
+    short.map(share).fold(0.0, f64::max)
+}
+
+/// The same but for its ending: "limits" and "limit".
+fn same_word(one: &str, other: &str) -> bool {
+    let (short, long) = if one.len() < other.len() {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    long.starts_with(short) && long.len() - short.len() <= if short.len() > 3 { 2 } else { 0 }
 }
 
 /// Words that belong together say more next to each other than one here and one there: "price
