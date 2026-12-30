@@ -723,12 +723,17 @@ pub fn index_files(
     }
     let mut todo = vec![];
     for path in with_their_files(cfg, db, paths)? {
-        let hidden = cfg.root_for(&path).is_none_or(|r| is_hidden(&path, r));
-        if hidden || !is_supported(&path) {
+        let Some(root) = cfg.root_for(&path) else {
+            continue;
+        };
+        if is_hidden(&path, root) || !is_supported(&path) {
             continue;
         }
         if !path.exists() {
-            db.remove_file(&path.to_string_lossy())?;
+            // Without its whole folder, the drive isn't connected, and its notes stay.
+            if root.is_dir() && matches!(path.try_exists(), Ok(false)) {
+                db.remove_file(&path.to_string_lossy())?;
+            }
         } else if changed_on_disk(db, &path)? {
             todo.push(path);
         }
@@ -2406,6 +2411,40 @@ mod tests {
         // The drive went away, which looks the same.
         std::fs::remove_file(notes.join("Todo.md"))?;
         assert_eq!(index(&["Somewhere"])?, ["Todo"]);
+        Ok(())
+    }
+
+    /// Some systems report every file on a drive that is taken out as deleted.
+    #[test]
+    fn a_drive_that_goes_away_does_not_delete_its_notes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let notes = dir.path().join("notes");
+        let cfg = Config {
+            folders: vec![notes.clone()],
+            data_dir: dir.path().join("data"),
+            ..test_cfg(dir.path())
+        };
+        let db = Db::open_in_memory()?;
+        std::fs::create_dir_all(&notes)?;
+        let files = [notes.join("Trees.md"), notes.join("Graphs.md")];
+        for file in &files {
+            std::fs::write(file, "Red-black trees")?;
+        }
+        let index = || index_files(&cfg, &db, &Reader::None, settings_time(), files.clone());
+        index()?;
+        assert_eq!(db.page_count()?, 2);
+        let away = dir.path().join("away");
+        std::fs::rename(&notes, &away)?;
+        index()?;
+        assert_eq!(db.page_count()?, 2);
+        // It is back, and now the student deletes one note and then the last one.
+        std::fs::rename(&away, &notes)?;
+        std::fs::remove_file(&files[0])?;
+        index()?;
+        assert_eq!(db.page_count()?, 1);
+        std::fs::remove_file(&files[1])?;
+        index()?;
+        assert_eq!(db.page_count()?, 0);
         Ok(())
     }
 
