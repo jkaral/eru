@@ -593,13 +593,16 @@ fn stands_in(name: &str, wanted: &str) -> bool {
 pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     let all: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
     let name = name.trim();
-    let wanted = plain(name);
-    let ending = wanted.rsplit_once('.').filter(|(_, e)| ENDINGS.contains(e));
-    let wanted = ending.map_or(wanted.as_str(), |(name, _)| name);
+    let whole = plain(name);
+    let ending = whole.rsplit_once('.').filter(|(_, e)| ENDINGS.contains(e));
+    let wanted = ending.map_or(whole.as_str(), |(name, _)| name);
     if let Some(n) = all.iter().find(|n| *n == name) {
         return Ok(n.clone());
     }
-    let tests: [&dyn Fn(&str) -> bool; 5] = [
+    let tests: [&dyn Fn(&str) -> bool; 7] = [
+        // Slides and documents have it in their name: they can be there as a PDF too.
+        &|n| plain(n) == whole,
+        &|n| plain(short(n)) == whole,
         &|n| plain(n) == wanted,
         &|n| plain(short(n)) == wanted,
         &|n| stands_in(&plain(n), wanted),
@@ -646,6 +649,13 @@ mod tests {
             "{many}"
         );
         assert!(find_notebook(&db, "").is_err());
+        // The same lecture as slides and as a PDF.
+        add(&db, "CHEM/Acids", 1, "words")?;
+        add(&db, "CHEM/Acids.pptx", 1, "words")?;
+        assert_eq!(find_notebook(&db, "acids.pptx")?, "CHEM/Acids.pptx");
+        assert_eq!(find_notebook(&db, "chem/acids.PPTX")?, "CHEM/Acids.pptx");
+        assert_eq!(find_notebook(&db, "Acids.pdf")?, "CHEM/Acids");
+        assert_eq!(find_notebook(&db, "acids")?, "CHEM/Acids");
         Ok(())
     }
 
