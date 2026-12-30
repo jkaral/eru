@@ -395,13 +395,14 @@ Blocks.logo($('.logo'));
 // ---- Moving around ----
 const TITLES = { review: 'What to look at next', agents: 'AI Apps', setup: 'Settings', search: 'Results' };
 let view = 'dash', state, stats, ai, books = [], front = 0;
-let asked = 0, got = '', stale = false;
+let asked = 0, newest = 0, got = '', stale = false;
 // Everything the screens show. Says whether anything is different from last time.
 async function load() {
   const turn = ++asked;
   const all = await Promise.all([api('/api/state'), api('/api/stats'), api('/api/notebooks'), api('/api/calls')]);
-  // A slower, older answer must not replace a newer one.
-  if (turn !== asked) return false;
+  // A slower, older answer must not replace a newer one. But don't wait for the last one that was asked for: on a busy computer there is always another on its way.
+  if (turn < newest) return false;
+  newest = turn;
   const now = JSON.stringify(all), fresh = now !== got;
   got = now; stale ||= fresh;
   [state, stats, { notebooks: books }, ai] = all;
@@ -456,7 +457,8 @@ async function show(v) {
   if (v !== 'search') await refresh();
 }
 // After the user changed something: wait for the result, then draw it.
-async function changed() { await load(); draw(); }
+// What was asked for before the change doesn't have it yet.
+async function changed() { newest = asked + 1; await load(); draw(); }
 // Drawing replaces the buttons, so put the keyboard back where it was.
 function focusKey(a) {
   if (!a?.closest('.view')) return '';
@@ -1167,7 +1169,8 @@ function watch() {
 }
 
 // If eru can't start (say, a mistake in its settings file), say why instead of staying blank.
-const start = () => load().then(() => { view = state.counts.pages ? 'dash' : 'setup'; $(`nav [data-view=${view}]`).classList.add('on'); draw(); if (!state.plan.onboarded) welcome(); }).catch((e) => {
+// Someone may have chosen a screen before the first answer: then they stay there.
+const start = () => load().then(() => { if (!$('nav button.on')) { view = state.counts.pages ? 'dash' : 'setup'; $(`nav [data-view=${view}]`).classList.add('on'); } draw(); if (!state.plan.onboarded) welcome(); }).catch((e) => {
   $('#h1').textContent = "eru couldn't load"; $('#report').hidden = true; $('#dash').classList.add('on');
   $('#dash').innerHTML = `<div class="panel empty"><p class="muted">${esc(e.message)}</p><button class="btn" id="again">Try again</button></div>`; $('#again').onclick = () => location.reload();
 });
