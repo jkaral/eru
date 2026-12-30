@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use crate::added;
 use crate::corrections::{self, CORRECTED};
-use crate::finding::{plain, starred};
+use crate::finding::{plain, starred, whole, whole_snippet};
 use crate::ingest::{is_flagged, settle, unless_it_panics};
 use crate::typed::without_properties;
 use crate::{history, pdftext, practise, typed};
@@ -1151,17 +1151,18 @@ impl Db {
         found.truncate(limit.max(0) as usize);
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT p.notebook, p.page, snippet(pages_fts, 0, char(2), char(3), ' … ', 24), p.image_path,
-                    {BY_HAND}
+                    {BY_HAND}, p.text
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND pages_fts.rowid = ?2",
         ))?;
         let mut hits = vec![];
         for (_, id) in found {
             let hit = stmt.query_row(params![fts_query, id], |r| {
+                let (text, snippet): (String, String) = (r.get(5)?, r.get(2)?);
                 Ok(SearchHit {
                     notebook: r.get(0)?,
                     page: r.get(1)?,
-                    snippet: starred(&r.get::<_, String>(2)?),
+                    snippet: starred(&whole_snippet(&text, &snippet)),
                     image_path: r.get(3)?,
                     handwritten: r.get(4)?,
                 })
@@ -1710,11 +1711,14 @@ impl Db {
                 let found = hit.query_row(params![id], |r| {
                     let text: String = r.get(2)?;
                     let words: Vec<&str> = without_properties(&text).split_whitespace().collect();
-                    let more = if words.len() > 32 { " …" } else { "" };
+                    let first = words[..words.len().min(32)].join(" ").len();
+                    let words = words.join(" ");
+                    let end = whole(&words, 0..first, 0..0).end;
+                    let more = if end < words.len() { " …" } else { "" };
                     Ok(SearchHit {
                         notebook: r.get(0)?,
                         page: r.get(1)?,
-                        snippet: words[..words.len().min(32)].join(" ") + more,
+                        snippet: words[..end].trim_end().to_string() + more,
                         image_path: r.get(3)?,
                         handwritten: r.get(4)?,
                     })

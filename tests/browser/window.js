@@ -49,10 +49,11 @@ const drawn = (page, view) => page.waitForFunction((v) => document.querySelector
 
 // Search results and weak spots draw formulas, and leave prices alone.
 async function formulas(browser) {
-  const maths = await run({ 'PHY/Waves.md': 'The speed is $v = \\frac{\\lambda}{T_{period}}$, a book is $5 or $6 ??\n' }, true);
+  const maths = await run({ 'PHY/Waves.md': 'The speed is $v = \\frac{\\lambda}{T_{period}}$, a book is $5 or $6 ??\n',
+    'MATH/Angles.md': `The tangent of an angle: $$\\frac{\\sin a}{\\cos a} + ${'1 + '.repeat(12)}\\frac{2}{3}$$ and so on for every other angle there is.\n` }, true);
   const page = await open(browser, maths, 'formulas', { viewport: { width: 1200, height: 800 } });
   await page.goto(maths);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
   await page.reload();
   await page.locator('#q').fill('speed');
   await page.locator('#search mfrac').waitFor({ timeout: 15000 }).catch(() => problem("search doesn't draw a formula"));
@@ -60,6 +61,12 @@ async function formulas(browser) {
   await page.locator('#q').fill('period');
   await page.locator('#search mark mfrac').waitFor({ timeout: 5000 }).catch(() => problem("search doesn't mark a formula with what was found"));
   if (await page.locator('#search mark').count() !== 1) problem('search marks more than the formula with what was found');
+  // The excerpt would end, or start, in the middle of this one.
+  for (const words of ['tangent', 'every']) {
+    await page.locator('#q').fill(words);
+    await page.locator('#search mark', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => {});
+    if (await page.locator('#search mfrac').count() !== 2) problem(`search for “${words}” cuts a formula: “${await page.locator('#search .hit p').innerText()}”`);
+  }
   await page.locator('nav [data-view=review]').click();
   await page.locator('#review .weak mfrac').waitFor({ timeout: 5000 }).catch(() => problem("a weak spot doesn't draw a formula"));
 }
