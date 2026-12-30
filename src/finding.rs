@@ -39,6 +39,8 @@ enum Piece {
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
     Sign(usize),
+    /// "3x3", written 3×3, 3 x 3 or `3 \times 3`.
+    Size(String, String),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
     Fraction(char),
     /// "10000", which the page writes as "10,000" or "10 000", unlike the search. The word index
@@ -157,6 +159,36 @@ fn sign_at(text: &str, sign: usize) -> Option<(usize, usize)> {
     })
 }
 
+/// The sizes in a text, "3x4" or "m × n", with where each one stands. "2x" is no size, and neither
+/// is "2 x 3" in the middle of longer numbers or words.
+fn sizes(text: &str) -> impl Iterator<Item = ((usize, usize), &str, &str)> {
+    let signs = text.char_indices().filter_map(|(at, c)| match c {
+        '×' | 'x' | 'X' => Some((at, at + c.len_utf8())),
+        '\\' if text[at..].starts_with("\\times") => Some((at, at + "\\times".len())),
+        _ => None,
+    });
+    let is_side = |side: &str| {
+        let is_number = side.bytes().all(|b| b.is_ascii_digit());
+        !side.is_empty() && side.len() <= 5 && is_number
+            || matches!(side, "m" | "n" | "p" | "k" | "M" | "N")
+    };
+    let is_letter = |c: char| c.is_alphanumeric();
+    signs.filter_map(move |(from, to)| {
+        let before = text[..from].trim_end_matches(' ');
+        let after = text[to..].trim_start_matches(' ');
+        // "3x 3" is three times x.
+        if (before.len() == from) != (after.len() == text.len() - to) {
+            return None;
+        }
+        let a = &before[before.trim_end_matches(is_letter).len()..];
+        let b = &after[..after.len() - after.trim_start_matches(is_letter).len()];
+        let place = (before.len() - a.len(), text.len() - after.len() + b.len());
+        let goes_on = |c: char| ".,".contains(c);
+        let alone = !before[..place.0].ends_with(goes_on);
+        (is_side(a) && is_side(b) && alone).then_some((place, a, b))
+    })
+}
+
 impl Piece {
     fn all_in(query: &str) -> Vec<Piece> {
         let mut out = vec![];
@@ -248,6 +280,9 @@ impl Piece {
         for sign in (0..SIGNS.len()).filter(|i| sign_at(query, *i).is_some()) {
             add(Piece::Sign(sign));
         }
+        for (_, a, b) in sizes(query) {
+            add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
+        }
         for (sign, ..) in FRACTIONS {
             if fraction_at(query, sign).is_some() {
                 add(Piece::Fraction(sign));
@@ -284,6 +319,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
+            Piece::Size(..) => self.place(text).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
@@ -296,6 +332,9 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Size(a, b) => sizes(text)
+                .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
+                .map(|(at, ..)| at),
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) => {
@@ -1084,6 +1123,28 @@ mod tests {
         ]);
         let db = notes(&[("page", "Light has mc² and nothing else")]);
         assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_the_size_of_a_matrix() {
+        for (query, text) in [
+            ("3x3 matrix", "a 3×3 matrix"),
+            ("3×3", "a 3x3 matrix"),
+            ("3 x 3", "a 3×3 matrix"),
+            ("3x3", r"a $3 \times 3$ matrix"),
+            ("mxn", "an m × n matrix"),
+        ] {
+            row_inside(query, text, true);
+        }
+        for (query, text) in [
+            ("3x3", "so 3x + 3 is"),
+            ("3x3", "a 13×3 matrix"),
+            ("3x3", "a 3×30 matrix"),
+            ("3x3", "it is 1.3 × 3"),
+            ("max", "an m×n matrix"),
+        ] {
+            row_inside(query, text, false);
+        }
     }
 
     #[test]
