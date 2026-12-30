@@ -21,6 +21,8 @@ pub fn find(text: &str, signs: &mut Vec<Sign>, bars: &[Bar]) {
         if let Some((range, found)) = limits(text, signs, bars, i) {
             i = range.start;
             signs.splice(range, [found]);
+        } else if text[signs[i].at.clone()].contains(has_limits) {
+            far_limits(text, signs, i);
         }
         i += 1;
     }
@@ -107,11 +109,7 @@ fn limits(
     let mut out: String = signs[at..end].iter().map(read).collect();
     for (mark, side) in [('_', below), ('^', above)] {
         if let Some(side) = side {
-            out.push(mark);
-            out += &match side.text.chars().count() {
-                1 => side.text.clone(),
-                _ => format!("({})", side.text),
-            };
+            out += &written(mark, side);
         }
     }
     let found = Sign {
@@ -123,6 +121,71 @@ fn limits(
         text: Some(out),
     };
     Some((first..last, found))
+}
+
+/// Word prints what stands above and below a sign behind everything that it adds up.
+fn far_limits(text: &str, signs: &mut Vec<Sign>, at: usize) {
+    const FAR: usize = 80;
+    let sign = &signs[at];
+    let (size, middle) = (sign.size, sign.from + sign.to);
+    let small = |i: usize| signs[i].size < size * 0.9 && signs[i].text.is_none();
+    let most = signs.len().min(at + FAR);
+    let mut rows: Vec<(std::ops::Range<usize>, Side)> = vec![];
+    let mut i = at + 1;
+    while i < most && rows.len() < 2 {
+        let mut next = i + 1;
+        while next < signs.len() && small(next) && is_next(&signs[next - 1], &signs[next]) {
+            next += 1;
+        }
+        // Not the small letters of a word in the next line.
+        let alone = !is_next(&signs[i - 1], &signs[i])
+            && !signs
+                .get(next)
+                .is_some_and(|s| is_next(&signs[next - 1], s));
+        if small(i) && alone {
+            let row: Vec<&Sign> = signs[i..next].iter().collect();
+            let belongs = |s: &Side| {
+                let far = (s.y - sign.y).abs() / size;
+                let in_middle = (s.from + s.to - middle).abs() < size * 0.6;
+                let beside = (s.from - sign.to).abs() < size * 0.06;
+                in_middle && (0.4..1.8).contains(&far) || beside && (0.2..1.3).contains(&far)
+            };
+            if let Some(row) = Side::of(text, signs, &row).filter(belongs) {
+                rows.push((i..next, row));
+            }
+        }
+        i = next;
+    }
+    let mut out = text[sign.at.clone()].to_string();
+    let y = sign.y;
+    rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let sides = match rows.as_slice() {
+        [(_, one)] => vec![one],
+        [(_, low), (_, high)] if low.y < y && high.y > y => vec![low, high],
+        _ => return,
+    };
+    for side in sides {
+        out += &written(if side.y < y { '_' } else { '^' }, side);
+    }
+    signs[at].text = Some(out);
+    // Nothing is left where they were.
+    let mut rows: Vec<_> = rows.into_iter().map(|r| r.0).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.start));
+    for row in rows {
+        let mut gone = signs[row.start].clone();
+        gone.at.end = signs[row.end - 1].at.end;
+        gone.text = Some(String::new());
+        (gone.y, gone.size) = (y, size);
+        signs.splice(row, [gone]);
+    }
+}
+
+/// "_(i=1)" or "^n".
+fn written(mark: char, side: &Side) -> String {
+    match side.text.chars().count() {
+        1 => format!("{mark}{}", side.text),
+        _ => format!("{mark}({})", side.text),
+    }
 }
 
 /// Do two small signs stand next to each other?
@@ -184,6 +247,30 @@ mod tests {
         ];
         assert_eq!(printed(&one), ["∑_k"]);
         assert!(printed(&[(5., 100., 10., "∑a")]).is_empty());
+        let word = [
+            (5., 98., 10., "∑"),
+            (14., 100., 10., "a+b"),
+            (6., 111., 6., "n"),
+            (3., 88., 6., "i=1"),
+        ];
+        assert_eq!(printed(&word), ["∑_(i=1)^n", "", ""]);
+        let in_line = [
+            (5., 100., 10., "∑"),
+            (10., 100., 10., "a"),
+            (10., 104., 6., "N"),
+            (10., 97., 6., "n=1"),
+            (30., 100., 10., "b"),
+        ];
+        assert_eq!(printed(&in_line), ["∑_(n=1)^N", "", ""]);
+        // The small letters of the next line.
+        let next = [
+            (5., 100., 10., "∑"),
+            (10., 100., 10., "a"),
+            (0., 88., 10., "x"),
+            (5., 86., 6., "i"),
+            (9., 88., 10., "b"),
+        ];
+        assert!(printed(&next).is_empty());
     }
 
     #[test]
