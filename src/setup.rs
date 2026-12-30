@@ -151,6 +151,7 @@ pub fn run(yes: bool) -> Result<()> {
         }
         let path = folder_path(&extra, &home);
         match full_path(&path) {
+            Ok(path) if cfg.folders.contains(&path) => println!("  That folder is chosen already."),
             Ok(path) if path.is_dir() => cfg.folders.push(path),
             _ => println!("  That isn't a folder on this computer."),
         }
@@ -274,7 +275,9 @@ fn setup_drive(p: &Prompt, cfg: &mut Config) -> Result<()> {
         for (i, f) in candidates.into_iter().enumerate() {
             if (picked.is_empty() && i == 0) || picked.contains(&(i + 1)) {
                 println!("  Using {}", f.name);
-                d.folders.push(f);
+                if !d.folders.contains(&f) {
+                    d.folders.push(f);
+                }
             }
         }
     }
