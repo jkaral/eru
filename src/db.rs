@@ -1807,7 +1807,7 @@ impl Db {
 /// What a weak page is about, in a line or two: from the line the user marked, if there is one.
 /// Lines to write on, page numbers and rules say nothing, so they are left out.
 fn gist(text: &str) -> String {
-    let says_something = |l: &&str| l.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    let says_something = |l: &&str| practise::letters(l, char::is_alphabetic) >= 3;
     let lines: Vec<&str> = without_properties(text)
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "._-".contains(c)))
@@ -2281,6 +2281,7 @@ mod tests {
         // With the heading it is under, unless it is one.
         let note = "# Cells\n## Osmosis\nWater moves.\n> But why??\n## Mitosis";
         assert_eq!(gist(note), "Osmosis: But why??\n## Mitosis");
+        assert_eq!(gist("# 细胞\n为什么??"), "细胞: 为什么??");
         let table = "# Cells\n| Ribosome | what?? |\n| Nucleus | DNA |";
         assert_eq!(gist(table), "Cells: Ribosome | what?? |\n| Nucleus | DNA |");
         assert_eq!(gist("# Cells\n## Osmosis??\nWater"), "## Osmosis??\nWater");

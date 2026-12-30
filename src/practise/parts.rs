@@ -38,7 +38,7 @@ pub fn parts(note: &str) -> Vec<Part> {
             EMPTY
         };
         let marked = section.marked || is_flagged(&section.text);
-        if letters(&section.text) < least && !marked {
+        if letters(&section.text, char::is_alphanumeric) < least && !marked {
             continue;
         }
         for (i, text) in pieces(&section.text).into_iter().enumerate() {
