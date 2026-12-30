@@ -114,6 +114,7 @@ fn unknown(c: char) -> bool {
 fn printed(c: char) -> bool {
     matches!(c, 'ﬀ'..='ﬆ' | '\u{ad}')
         || shape(c)
+        || in_maths(c)
         || empty(c)
         || mark(c).is_some()
         || office::is_private(c)
@@ -122,6 +123,11 @@ fn printed(c: char) -> bool {
 /// Hebrew and Arabic letters the way they look at one place in a word.
 fn shape(c: char) -> bool {
     matches!(c, '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+}
+
+/// Letters of Word's formulas. "𝑥" is another sign than "x", so nobody could find it by typing.
+fn in_maths(c: char) -> bool {
+    matches!(c, '\u{1d400}'..='\u{1d7ff}' | 'ℎ')
 }
 
 /// Codes that show nothing. The database ends a text at the first one.
@@ -161,12 +167,12 @@ pub fn as_typed(text: String) -> String {
         '\u{200b}' => !between_words,
         _ => matches!(c, '\u{ad}' | '\u{2060}' | '\u{feff}'),
     };
-    if !text.contains(|c| joined(c) || wide(c) || unseen(c)) {
+    if !text.contains(|c| joined(c) || wide(c) || in_maths(c) || unseen(c)) {
         return text;
     }
     let mut out = String::with_capacity(text.len());
     for c in text.chars().filter(|c| !unseen(*c)) {
-        if joined(c) || wide(c) {
+        if joined(c) || wide(c) || in_maths(c) {
             out.extend(c.nfkc());
         } else {
             out.push(c);
@@ -180,7 +186,7 @@ fn letters(text: &str) -> String {
     let mut rest = text.chars().peekable();
     while let Some(c) = rest.next() {
         match c {
-            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) => out.extend(c.nfkc()),
+            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) || in_maths(c) => out.extend(c.nfkc()),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
@@ -328,6 +334,7 @@ mod tests {
             "photosynthesis, zerowidth"
         );
         assert_eq!(typed("ＤＮＡ ２"), "DNA 2");
+        assert_eq!(typed("𝐸 = ℎ𝑓, 𝛼 in ℝ, 𝗯𝗼𝗹𝗱"), "E = hf, α in ℝ, bold");
         for same in [
             "x² ½ …",
             "می\u{200c}خواهم",
@@ -347,6 +354,7 @@ mod tests {
             ),
             ("Schr¨odinger and Poincar´e", "Schrödinger and Poincaré"),
             ("soft\u{ad}ware", "software"),
+            ("𝐸 = 𝑚𝑐^2 and 𝛼", "E = mc^2 and α"),
             // Lists from Word, and signs from its fonts.
             (
                 "\u{f0b7} one\n\u{f0a7} two\n \u{f076} three",
