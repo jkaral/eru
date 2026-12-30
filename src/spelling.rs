@@ -7,10 +7,14 @@ use std::collections::HashMap;
 use anyhow::Result;
 use rusqlite::params;
 
-use crate::db::Db;
+use crate::db::{Db, is_common};
 
 /// Shorter words have too many others that differ by one letter.
 const SHORTEST: usize = 5;
+/// The beginning of a word says enough from this length on: "bio", "chem".
+const BEGINS: usize = 3;
+/// How many words to try that begin like that.
+const BEGUN: usize = 5;
 /// From this length on, two letters may be wrong.
 const LONG: usize = 8;
 /// How many words to try for one that isn't in the notes.
@@ -173,12 +177,19 @@ impl Db {
                 }
                 continue;
             }
-            if letters.len() >= SHORTEST
+            // "How" is not the beginning of "however".
+            let common = letters.len() < SHORTEST && is_common(word);
+            if letters.len() >= BEGINS
+                && !common
                 && letters.iter().all(|c| c.is_alphabetic())
                 && !missing.iter().any(|m| m.word == letters)
                 && !self.is_written(word)?
             {
-                let allowed = if letters.len() >= LONG { 2 } else { 1 };
+                let allowed = match letters.len() {
+                    ..SHORTEST => 0,
+                    SHORTEST..LONG => 1,
+                    _ => 2,
+                };
                 missing.push(Missing {
                     word: letters,
                     allowed,
@@ -193,6 +204,8 @@ impl Db {
         // they are written.
         let mut close: Vec<HashMap<Vec<char>, (usize, usize)>> =
             vec![HashMap::new(); missing.len()];
+        // The words that begin like it, for someone who hasn't typed all of it.
+        let mut begun: Vec<HashMap<Vec<char>, usize>> = vec![HashMap::new(); missing.len()];
         let mut halves: Vec<Option<(String, String)>> = vec![None; missing.len()];
         let mut number_halves: Vec<Option<(String, String)>> = vec![None; numbers.len()];
         let mut pages = self.conn.prepare("SELECT text FROM pages")?;
@@ -220,7 +233,10 @@ impl Db {
                 continue;
             }
             for word in words(text) {
-                for (m, close) in missing.iter().zip(&mut close) {
+                for ((m, close), begun) in missing.iter().zip(&mut close).zip(&mut begun) {
+                    if begins(&m.word, word) {
+                        *begun.entry(lower(word)).or_default() += 1;
+                    }
                     if !could_be(m, word) {
                         continue;
                     }
@@ -236,24 +252,24 @@ impl Db {
                 }
             }
         }
-        for (close, halves) in close.into_iter().zip(halves) {
+        for ((close, begun), halves) in close.into_iter().zip(begun).zip(halves) {
             if let Some((first, second)) = halves {
                 out += &format!(" {first} {second}");
+                continue;
+            }
+            if !begun.is_empty() {
+                let begun = begun.into_iter().map(|(word, times)| (times, word));
+                push_most(&mut out, begun.collect(), BEGUN);
                 continue;
             }
             let Some(least) = close.values().map(|(wrong, _)| *wrong).min() else {
                 continue;
             };
-            let mut best: Vec<_> = close
+            let best = close
                 .into_iter()
                 .filter(|(_, (wrong, _))| *wrong == least)
-                .map(|(word, (_, times))| (times, word))
-                .collect();
-            best.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            for (_, word) in best.into_iter().take(TRIES) {
-                out.push(' ');
-                out.extend(word);
-            }
+                .map(|(word, (_, times))| (times, word));
+            push_most(&mut out, best.collect(), TRIES);
         }
         for (first, second) in number_halves.into_iter().flatten() {
             out += &format!(" {first} {second}");
@@ -268,6 +284,21 @@ impl Db {
             .prepare_cached("SELECT 1 FROM pages_fts WHERE pages_fts MATCH ?1 LIMIT 1")?
             .exists(params![format!("\"{word}\"")])?)
     }
+}
+
+/// Add the words that are written most often.
+fn push_most(out: &mut String, mut words: Vec<(usize, Vec<char>)>, most: usize) {
+    words.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, word) in words.into_iter().take(most) {
+        out.push(' ');
+        out.extend(word);
+    }
+}
+
+/// Is this the beginning of the word? With one more letter it is another word: "WWII".
+fn begins(start: &[char], word: &str) -> bool {
+    let mut letters = word.chars().flat_map(char::to_lowercase);
+    start.iter().all(|c| letters.next() == Some(*c)) && letters.nth(1).is_some()
 }
 
 /// The other listed form of this word, when it has one.
@@ -478,8 +509,8 @@ mod tests {
         assert_eq!(q("mitosis accelerating"), "mitosis accelerating");
         // So do words that are simply not in the notes, short words and numbers.
         assert_eq!(
-            q("osmosis volcano velo 12345"),
-            "osmosis volcano velo 12345"
+            q("osmosis volcano vela 12345"),
+            "osmosis volcano vela 12345"
         );
         assert_eq!(
             q("\"; DROP -- 'velocityy"),
@@ -612,6 +643,27 @@ mod tests {
         let db = notes(&["the colour of it", "the color wheel"]);
         let q = db.with_close_words("colour").unwrap();
         assert_eq!(db.search(&q, None, 5).unwrap().len(), 2, "{q}");
+    }
+
+    #[test]
+    fn finds_a_word_from_its_beginning() {
+        for (asked, written) in [
+            ("mitoch", "The mitochondria make ATP"),
+            ("photosyn", "Photosynthesis in leaves"),
+            ("bio", "Biology is about life"),
+            ("lin alg", "the basics of linear algebra"),
+        ] {
+            let db = notes(&[written, "The kidney filters blood"]);
+            let q = db.with_close_words(asked).unwrap();
+            let hits = db.search(&q, None, 5).unwrap();
+            assert_eq!(hits.len(), 1, "{asked}: {q}");
+        }
+        // It is a word of its own already, or too short to say something.
+        let db = notes(&["a cell in cellulose", "to be or to begin"]);
+        assert_eq!(db.with_close_words("cell").unwrap(), "cell");
+        assert_eq!(db.with_close_words("or b").unwrap(), "or b");
+        let db = notes(&["However, the theory is therefore right"]);
+        assert_eq!(db.with_close_words("how theo").unwrap(), "how theo theory");
     }
 
     #[test]
