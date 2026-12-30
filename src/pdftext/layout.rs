@@ -180,7 +180,10 @@ impl OutputDev for Text {
                 (Place::Raised, Some(Place::Lowered)) => self.out.push('_'),
                 _ => {}
             }
-            if gap > size * 0.1 && !marked {
+            // Where lines are stretched to fill the paper, there is a gap next to every space too.
+            let has_space = self.out.ends_with(' ') || letters.starts_with(' ');
+            let stretched = has_space && gap < size;
+            if gap > size * 0.1 && !marked && !stretched {
                 self.gaps.push((self.out.len(), gap / size));
                 self.out.push(' ');
             }
@@ -284,6 +287,22 @@ mod tests {
         assert_eq!(spread("ABCDEFGH", 2.0, 0.0), "A B C D E F G H");
         assert_eq!(spread("a+b=c+d=e+f", 0.2, 0.0), "a + b = c + d = e + f");
         assert_eq!(spread("ABCDE", 0.3, 0.0), "A B C D E");
+    }
+
+    #[test]
+    fn stretched_lines_have_one_space_between_their_words() {
+        let words = ["the", " ", "cell", " ", "wall"];
+        let gaps = [0.0, 0.0, 0.3, 0.0, 0.3];
+        let mut letters = vec![];
+        for (word, gap) in words.iter().zip(gaps) {
+            for (at, _) in word.char_indices() {
+                letters.push((if at == 0 { gap } else { 0.0 }, &word[at..=at]));
+            }
+        }
+        assert_eq!(one_by_one(&letters), "the cell wall");
+        // The next column of a table.
+        letters.extend([(0.0, " "), (3.0, "7")]);
+        assert_eq!(one_by_one(&letters), "the cell wall  7");
     }
 
     #[test]
