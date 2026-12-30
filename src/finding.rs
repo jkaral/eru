@@ -117,6 +117,18 @@ impl Piece {
                 add(Piece::Formula(word.into()));
             }
         }
+        // In "E=mc2" people leave out the "^". Elsewhere "o2" is oxygen.
+        if query.contains('=') {
+            let typed = squeezed(query);
+            for word in typed.split(|c: char| !(c.is_ascii_alphanumeric() || c == '^')) {
+                let letters = word.trim_end_matches(|c: char| c.is_ascii_digit());
+                let power = &word[letters.len()..];
+                let is_word = letters.bytes().all(|b| b.is_ascii_lowercase());
+                if power.len() == 1 && !letters.is_empty() && is_word {
+                    add(Piece::Formula(format!("{letters}^{power}")));
+                }
+            }
+        }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
             let sides = word.split_once('^');
@@ -918,6 +930,20 @@ mod tests {
         for other in ["11/2", "1/20", "on 1/2/2027", "3/1/2"] {
             assert!(!inside("1/2", other) && !inside(other, "½"), "{other}");
         }
+    }
+
+    #[test]
+    fn finds_an_equation_typed_without_its_powers() {
+        check(&[
+            ("E=mc2", "so E = mc² for light", true),
+            ("E = mc2", r"$E = mc^{2}$", true),
+            ("a2 + b2 = c2", "then a² + b² = c²", true),
+            ("E=mc2", "so E = mc2 for light", true),
+            // Oxygen isn't o squared.
+            ("O2", "o² there", false),
+        ]);
+        let db = notes(&[("page", "Light has mc² and nothing else")]);
+        assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
     }
 
     #[test]
