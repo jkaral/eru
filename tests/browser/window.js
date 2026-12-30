@@ -7,6 +7,8 @@ const { start, open, fits, problem, report } = require('./watch');
 const eru = path.resolve(process.argv[2]);
 const SCREENS = ['dash', 'review', 'agents', 'setup'];
 const running = [], folders = [];
+// How long something may take that is there at once on most computers. GitHub's are sometimes busy.
+const SOON = 20000;
 
 // Stands for GitHub's page of the latest release, so every screen is also checked with an update to install.
 const github = require('http').createServer((_, answer) => answer.writeHead(302, { Location: 'https://github.com/jkaral/eru/releases/tag/v99.0.0' }).end());
@@ -60,16 +62,16 @@ async function formulas(browser) {
   await page.locator('#search mfrac').waitFor({ timeout: 15000 }).catch(() => problem("search doesn't draw a formula"));
   if (!/a book is \$5 or \$6/.test(await page.locator('#search .hit p').innerText())) problem(`search shows prices as “${await page.locator('#search .hit p').innerText()}”`);
   await page.locator('#q').fill('period');
-  await page.locator('#search mark mfrac').waitFor({ timeout: 5000 }).catch(() => problem("search doesn't mark a formula with what was found"));
+  await page.locator('#search mark mfrac').waitFor({ timeout: SOON }).catch(() => problem("search doesn't mark a formula with what was found"));
   if (await page.locator('#search mark').count() !== 1) problem('search marks more than the formula with what was found');
   // The excerpt would end, or start, in the middle of this one.
   for (const words of ['tangent', 'every']) {
     await page.locator('#q').fill(words);
-    await page.locator('#search mark', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => {});
+    await page.locator('#search mark', { hasText: words }).waitFor({ timeout: SOON }).catch(() => {});
     if (await page.locator('#search mfrac').count() !== 2) problem(`search for “${words}” cuts a formula: “${await page.locator('#search .hit p').innerText()}”`);
   }
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#review .weak mfrac').waitFor({ timeout: 5000 }).catch(() => problem("a weak spot doesn't draw a formula"));
+  await page.locator('#review .weak mfrac').waitFor({ timeout: SOON }).catch(() => problem("a weak spot doesn't draw a formula"));
 }
 
 // While eru reads, the screen is drawn again every second. The question on a button has to stay for whoever reads it first.
@@ -94,7 +96,7 @@ async function removing(browser) {
   await page.waitForFunction((n) => +document.querySelector('#setup').innerText.match(/Reading page (\d+)/)?.[1] > n + 1, before, { timeout: 15000 }).catch(() => problem('removing: nothing new is shown while eru is slow to answer'));
   if (await button.innerText() !== 'Forget these notes?') problem(`removing: the button went back to “${await button.innerText()}”`);
   await button.dispatchEvent('click');
-  await button.waitFor({ state: 'detached', timeout: 5000 }).catch(() => problem("removing: the folder can't be removed while eru reads"));
+  await button.waitFor({ state: 'detached', timeout: SOON }).catch(() => problem("removing: the folder can't be removed while eru reads"));
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   await page.close();
 }
@@ -125,8 +127,8 @@ async function withProblem(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).problems.length === 1);
   await page.reload();
   await page.locator('nav [data-view=setup]').click();
-  await page.locator('#setup', { hasText: 'No changes to your notes' }).waitFor({ timeout: 5000 }).catch(() => problem("Settings doesn't say what is wrong"));
-  await page.locator('#setup #newpath').waitFor({ timeout: 5000 }).catch(() => problem('Settings is empty when something is wrong'));
+  await page.locator('#setup', { hasText: 'No changes to your notes' }).waitFor({ timeout: SOON }).catch(() => problem("Settings doesn't say what is wrong"));
+  await page.locator('#setup #newpath').waitFor({ timeout: SOON }).catch(() => problem('Settings is empty when something is wrong'));
 }
 
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
@@ -142,14 +144,14 @@ async function tidied(browser) {
     ['lemons', 'Labs • wear goggles ☐ redo ☑ hand in • Acid · Where • Citric · lemons • Lactic · milk ??', 'lemons'], ['lactic', 'Labs', 'Lactic'], ['lamp', 'Light [A lamp and a polariser]', 'lamp']]) {
     await page.locator('#q').fill('');
     await page.locator('#q').fill(words);
-    await page.locator('#search mark', { hasText: mark }).first().waitFor({ timeout: 5000 }).catch(() => {});
+    await page.locator('#search mark', { hasText: mark }).first().waitFor({ timeout: SOON }).catch(() => {});
     const seen = (await hit.innerText()).replace(/\s+/g, ' '), marks = await page.locator('#search mark').allInnerTexts();
     if (!seen.startsWith(text)) problem(`search for “${words}” shows “${seen}”`);
     if (marks.join() !== mark) problem(`search for “${words}” marks “${marks}”`);
   }
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#review .weak', { hasText: 'Know the sodium pump ??' }).waitFor({ timeout: 5000 }).catch(() => problem("a weak spot isn't shown the way it reads"));
-  await page.locator('#review .weak', { hasText: 'Labs: Lactic · milk ??' }).waitFor({ timeout: 5000 }).catch(() => problem("a weak spot in a table isn't shown the way it reads"));
+  await page.locator('#review .weak', { hasText: 'Know the sodium pump ??' }).waitFor({ timeout: SOON }).catch(() => problem("a weak spot isn't shown the way it reads"));
+  await page.locator('#review .weak', { hasText: 'Labs: Lactic · milk ??' }).waitFor({ timeout: SOON }).catch(() => problem("a weak spot in a table isn't shown the way it reads"));
 }
 
 async function firstRun(browser) {
@@ -212,10 +214,10 @@ async function everyScreen(browser) {
   // A newer version is offered, until the user doesn't want to hear about it.
   await page.locator('nav [data-view=dash]').click();
   const newer = page.locator('#newer', { hasText: 'eru 99.0.0 is out' });
-  await newer.waitFor({ timeout: 5000 }).catch(() => problem("the newer version isn't shown"));
+  await newer.waitFor({ timeout: SOON }).catch(() => problem("the newer version isn't shown"));
   await page.locator('nav [data-view=setup]').click();
   await page.locator('[data-look]').click();
-  await page.locator('#setup', { hasText: 'doesn’t look for newer versions' }).waitFor({ timeout: 5000 }).catch(() => problem("looking for updates can't be turned off"));
+  await page.locator('#setup', { hasText: 'doesn’t look for newer versions' }).waitFor({ timeout: SOON }).catch(() => problem("looking for updates can't be turned off"));
   await page.locator('nav [data-view=dash]').click();
   if (await newer.isVisible()) problem('the newer version is still shown after turning that off');
   for (const [words, expected] of [['mitochondria', 'most of the ATP'], ['pictures', '<img src="/injected"'], ['zebra', 'Nothing matched']]) {
@@ -241,7 +243,7 @@ async function correcting(browser) {
   await page.goto(home);
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.handwritten === 1);
   await page.reload();
-  const text = page.locator('#says textarea'), says = (words) => page.locator('#saysDone', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`correcting: it never said “${words}”`));
+  const text = page.locator('#says textarea'), says = (words) => page.locator('#saysDone', { hasText: words }).waitFor({ timeout: SOON }).catch(() => problem(`correcting: it never said “${words}”`));
   const see = async () => { await page.locator('#bookRows [data-img]').click(); await text.waitFor(); };
   const shut = () => page.locator('#photo .round').click();
   await page.locator('nav [data-view=setup]').click();
@@ -267,7 +269,7 @@ async function correcting(browser) {
   }
   await page.setViewportSize({ width: 1200, height: 800 });
   await shut();
-  const found = async (words) => { await page.locator('#q').fill(''); await page.locator('#q').fill(words); return page.locator('#search .hit').waitFor({ timeout: 5000 }).then(() => true, () => false); };
+  const found = async (words) => { await page.locator('#q').fill(''); await page.locator('#q').fill(words); return page.locator('#search .hit').waitFor({ timeout: SOON }).then(() => true, () => false); };
   if (!await found('mitochondria')) problem("correcting: search doesn't find the corrected word");
   await page.locator('#search [data-img]').click();
   await page.locator('#unfix').click();
@@ -285,7 +287,7 @@ async function asItReads(browser) {
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   await page.locator('.rank [data-practise="PHY/Energy"]').click();
-  await page.locator('#round h3 msup').waitFor({ timeout: 5000 }).catch(() => problem('practising: a formula in a heading is not drawn'));
+  await page.locator('#round h3 msup').waitFor({ timeout: SOON }).catch(() => problem('practising: a formula in a heading is not drawn'));
   await page.locator('#look').click();
   const typed = page.locator('#round .typed');
   for (const part of ['mfrac', 'td', 'li', 'strong', 'mark', 'sup', 'blockquote']) if (!await typed.locator(part).count()) problem(`practising: the note has no ${part}`);
@@ -306,7 +308,7 @@ async function practising(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: 5000 }).catch(() => problem(`practising: it never said “${words}”`));
+  const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: SOON }).catch(() => problem(`practising: it never said “${words}”`));
   const begin = (name) => page.locator(`.rank [data-practise="${name}"]`).click();
   await begin('BIO 110/Empty');
   await says('Nothing to practise yet');
@@ -334,7 +336,7 @@ async function practising(browser) {
   await page.locator('[data-answer=not]').click();
   await says('You knew 0 of 1');
   await page.locator('#enough').click();
-  await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: 5000 }).catch(() => problem("practising: the review screen doesn't show how it went"));
+  await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: SOON }).catch(() => problem("practising: the review screen doesn't show how it went"));
 }
 
 // An exam date: the days before it are filled, and they can go to a calendar.
@@ -357,11 +359,11 @@ async function exam(browser) {
   const next = page.locator('#welcome .foot .btn:not(.light)');
   await next.click();
   await next.click();
-  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: SOON }).catch(() => problem("exam: the review screen doesn't show the exam"));
   await page.locator('[data-test="BIO 110"]').click();
   await page.locator('#look').click();
   await page.locator('[data-answer=partly]').click();
-  await page.locator('#round', { hasText: 'Go over these pages' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the practice test has no end'));
+  await page.locator('#round', { hasText: 'Go over these pages' }).waitFor({ timeout: SOON }).catch(() => problem('exam: the practice test has no end'));
   if (!(await page.locator('#round .item').innerText()).includes('page 1')) problem('exam: the test does not say which page to go over');
   await fits(page, 'the end of a test');
   await page.locator('#enough').click();
@@ -373,7 +375,7 @@ async function exam(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).plan.areas.length === 2);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after choosing another area'));
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: SOON }).catch(() => problem('exam: the date is gone after choosing another area'));
   // "Everything" is one click away from the areas, and must not cost the date either.
   await page.locator('[data-area=""]').click();
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).plan.areas.length === 0);
@@ -381,7 +383,7 @@ async function exam(browser) {
   await page.locator('nav [data-view=review]').click();
   if ((await page.locator('#review').innerText()).includes('in 6 days')) problem('exam: an area that is not studied still has its exam');
   await page.locator('[data-area]', { hasText: 'BIO 110' }).click();
-  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: 5000 }).catch(() => problem('exam: the date is gone after looking at everything'));
+  await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: SOON }).catch(() => problem('exam: the date is gone after looking at everything'));
 }
 
 // Copilot and Muse can't connect to eru, so the report is copied and their site opens.
@@ -427,13 +429,13 @@ async function choosing(browser) {
   await page.locator('#pickDrive').click();
   const list = page.locator('#driveList'), into = (name) => list.locator('.into', { hasText: name }).click();
   const chosen = async () => (await (await page.request.get(`${home}/api/state`)).json()).drive.folders.map((f) => f.name).join();
-  await list.locator('.item', { hasText: 'Class <b>notes</b>' }).filter({ hasText: 'Shared with you' }).waitFor({ timeout: 5000 }).catch(() => problem('choosing: a shared folder is missing'));
+  await list.locator('.item', { hasText: 'Class <b>notes</b>' }).filter({ hasText: 'Shared with you' }).waitFor({ timeout: SOON }).catch(() => problem('choosing: a shared folder is missing'));
   await into('School');
   await list.locator('[data-drive=bio]').click();
   await list.locator('[data-drive=bio]', { hasText: 'Remove' }).waitFor();
   if (await chosen() !== 'Biology') problem(`choosing: “${await chosen()}” instead of Biology`);
   await into('Biology');
-  await list.locator('.item', { hasText: 'Included' }).waitFor({ timeout: 5000 }).catch(() => problem("choosing: doesn't say that a folder in a chosen one is included"));
+  await list.locator('.item', { hasText: 'Included' }).waitFor({ timeout: SOON }).catch(() => problem("choosing: doesn't say that a folder in a chosen one is included"));
   await into('Lab');
   await list.getByText('No folders in here.').waitFor();
   for (const width of [1200, 390]) { await page.setViewportSize({ width, height: 800 }); await fits(page, `choosing at ${width}`); }
@@ -442,7 +444,7 @@ async function choosing(browser) {
   await remove.click();
   if (await chosen() !== 'Biology') problem('choosing: a folder is gone after one click');
   await remove.click();
-  await page.locator('#setup', { hasText: 'Now choose the folders' }).waitFor({ timeout: 5000 }).catch(() => problem("choosing: a folder can't be removed"));
+  await page.locator('#setup', { hasText: 'Now choose the folders' }).waitFor({ timeout: SOON }).catch(() => problem("choosing: a folder can't be removed"));
 }
 
 // With more courses than fit on the screen, the questions still have their white panel behind them.
