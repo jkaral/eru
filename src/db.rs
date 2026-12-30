@@ -1833,8 +1833,20 @@ fn gist(text: &str) -> String {
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
 /// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
-    let words = query_words(q).into_iter().map(|w| format!("\"{w}\""));
+    let words = query_words(q).into_iter().chain(decimals(q));
+    let words = words.map(|w| format!("\"{w}\""));
     words.collect::<Vec<_>>().join(" OR ")
+}
+
+/// "3.5" is two words to the index. Next to each other they say more than a 3 and a 5 somewhere.
+fn decimals(q: &str) -> impl Iterator<Item = &str> {
+    let is_digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    q.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .map(|w| w.trim_matches(['.', ',']))
+        .filter(move |w| {
+            w.split_once(['.', ','])
+                .is_some_and(|(a, b)| is_digits(a) && is_digits(b))
+        })
 }
 
 /// "Chemistry energy" is about the energy in the chemistry notes, also on pages that don't say
