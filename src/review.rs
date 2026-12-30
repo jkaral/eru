@@ -82,6 +82,7 @@ pub struct Item {
 pub struct AreaInfo {
     pub name: String,
     pub chosen: bool,
+    /// For an area that isn't chosen, this and the exam are what the student said before.
     pub emphasis: Emphasis,
     pub exam: Option<NaiveDate>,
     pub notebooks: usize,
@@ -329,11 +330,19 @@ pub fn overview<Tz: TimeZone>(
         .map(|c| {
             let mine = || by_area.get(&key(&c.course)).into_iter().flatten();
             let emphasis = chosen.get(&key(&c.course));
+            let aside = plan.aside.iter().find(|a| key(&a.name) == key(&c.course));
+            let aside = aside.filter(|_| emphasis.is_none());
             AreaInfo {
                 name: c.course.clone(),
                 chosen: emphasis.is_some(),
-                emphasis: emphasis.copied().unwrap_or_default(),
-                exam: exams.get(&key(&c.course)).copied(),
+                emphasis: emphasis
+                    .copied()
+                    .or(aside.map(|a| a.emphasis))
+                    .unwrap_or_default(),
+                exam: exams
+                    .get(&key(&c.course))
+                    .copied()
+                    .or(aside.and_then(|a| a.exam)),
                 notebooks: mine().count(),
                 days_ago: mine().map(|i| i.days_ago).min(),
                 weak_pages: mine().map(|i| i.weak_pages).sum(),

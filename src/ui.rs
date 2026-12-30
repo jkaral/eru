@@ -11,7 +11,7 @@ use chrono::{Duration, Local, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::{Area, Config, Plan, Style, full_path};
+use crate::config::{Area, Config, Emphasis, Plan, Style, full_path};
 use crate::db::{self, Db};
 use crate::http::{self, Request, Response};
 use crate::{
@@ -826,11 +826,20 @@ fn set_plan(body: &str) -> Result<Value> {
         }
     }
     change_config(|cfg| {
+        let said = |a: &Area| a.exam.is_some() || a.emphasis != Emphasis::default();
+        let mut aside: Vec<Area> = vec![];
+        for a in cfg.plan.areas.iter().chain(&cfg.plan.aside) {
+            let same = |b: &Area| b.name.to_lowercase() == a.name.to_lowercase();
+            if said(a) && !areas.iter().chain(&aside).any(same) {
+                aside.push(a.clone());
+            }
+        }
         cfg.plan = Plan {
             onboarded: true,
             settled: arg.settled || cfg.plan.settled,
             style: arg.style,
             areas,
+            aside,
         };
         if let Some(n) = arg.name {
             cfg.name = n.trim().chars().take(40).collect();

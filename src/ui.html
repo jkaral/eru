@@ -1084,7 +1084,7 @@ async function finish(skip) {
 function drawWelcome(turned) {
   const w = wiz, [pic, aside, title, text] = PAGES[w.at], last = w.at === (w.only ? 2 : PAGES.length - 1), first = w.at === (w.only ? 1 : 0), idx = state.index;
   // Courses eru found since this step was opened.
-  stats.review.areas.forEach((a) => { if (!w.areas.some((b) => b.name.toLowerCase() === a.name.toLowerCase())) w.areas.push({ name: a.name, emphasis: a.emphasis, on: false }); });
+  stats.review.areas.forEach((a) => { if (!w.areas.some((b) => b.name.toLowerCase() === a.name.toLowerCase())) w.areas.push({ name: a.name, emphasis: a.emphasis, exam: a.exam, on: false }); });
   const folderRow = (label, path, added) => `<div class="item"><div>${esc(label)}<div class="muted small path">${esc(path)}</div></div>${added ? '<span class="tag ok">Added</span>' : `<button type="button" class="btn sm" data-wadd="${esc(path)}">Add</button>`}</div>`;
   const body = [
     () => `<div class="rows">${state.detected.map((f) => folderRow(f.label, f.path, f.added)).join('')}${state.folders.filter((p) => !state.detected.some((x) => x.path === p)).map((p) => folderRow('Folder', p, true)).join('')}</div>
