@@ -6,6 +6,7 @@ mod fractions;
 mod layout;
 mod limits;
 mod lines;
+mod nuclides;
 mod rtl;
 mod widths;
 
@@ -33,7 +34,8 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
         unless_it_panics(|| {
             let mut page = layout::Text::new();
             pdf_extract::output_doc_page(&doc, &mut page, n)?;
-            Ok(rtl::in_reading_order(&doc, n, page.finish())?)
+            let text = nuclides::marked(&page.finish());
+            Ok(rtl::in_reading_order(&doc, n, text)?)
         })
     };
     let numbers: Vec<u32> = doc.get_pages().into_keys().collect();

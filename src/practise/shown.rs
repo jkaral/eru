@@ -509,6 +509,9 @@ fn isotope<'a>(before: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
     let one = element.len() - small.len() == 1;
     let end = small.trim_start_matches(|c: char| c.is_ascii_lowercase());
     let fits = one && small.len() - end.len() <= 1 && !end.starts_with(char::is_alphabetic);
+    // "^238_92 U" has its protons too.
+    let protons = element.strip_prefix('_');
+    let fits = fits || protons.is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit()));
     let starts = !before.ends_with(|c: char| c.is_alphanumeric() || c == '>');
     ((1..=3).contains(&number) && fits && starts).then(|| text.split_at(number))
 }
@@ -802,6 +805,7 @@ mod tests {
                 "^14C and ^235U, see ^1Abc",
                 "<sup>14</sup>C and <sup>235</sup>U, see ^1Abc",
             ),
+            ("^238_92 U", "<sup>238</sup><sub>92</sub> U"),
             ("k_−1, P_(A|B)", "k<sub>−1</sub>, P<sub>A|B</sub>"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
