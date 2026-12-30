@@ -431,6 +431,27 @@ fn the_window_shows_notes_written_while_it_is_open() {
     assert_eq!(window.json("/api/state")["counts"]["pages"], 2);
 }
 
+/// Linux replaces the program while it runs. Windows can't, and a Mac keeps its old path.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_window_stays_whole_when_an_update_replaces_eru() {
+    let pc = Computer::with_notes(&[("Physics.md", "Inertia keeps things moving.")]);
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_eru"));
+    let installed = built.with_file_name(format!("eru-installed-{}", std::process::id()));
+    std::fs::hard_link(built, &installed).unwrap();
+    let mut command = Command::new(&installed);
+    command.args(["ui", "--app"]).env("ERU_HOME", pc.home());
+    command.env("ERU_LATEST", "http://127.0.0.1:1");
+    let window = Window::start(command);
+    let before = window.get("/api/state", "").0;
+    std::fs::remove_file(&installed).unwrap();
+    std::fs::hard_link(built, &installed).unwrap();
+    let after = window.get("/api/state", "");
+    std::fs::remove_file(&installed).unwrap();
+    assert_eq!(before, 200);
+    assert_eq!(after.0, 200, "{}", after.1);
+}
+
 #[test]
 fn the_button_reads_notes_when_google_drive_does_not_work() {
     let pc = Computer::with_notes(&[("Physics.md", "Inertia keeps things moving.")]);
