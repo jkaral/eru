@@ -143,6 +143,13 @@ impl Db {
                 out += &parts;
             }
         }
+        // "Lecture5" and "lecture 5", "BIO110" and "BIO 110", "sin30" and "sin 30°".
+        for other in numbered(query).take(MOST) {
+            if self.is_written(&other)? {
+                out.push(' ');
+                out += &other;
+            }
+        }
         for word in words(query).take(MOST) {
             if let Some(other) = other_form(word)
                 && !words(&out).any(|w| w.eq_ignore_ascii_case(other))
@@ -452,6 +459,26 @@ fn side_by_side(text: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(move |(first, second)| is_word(first) && is_word(second))
 }
 
+/// The other way to write each word with a number behind it: with a space, or without one.
+fn numbered(text: &str) -> impl Iterator<Item = String> {
+    /// "CO2" and "O2" are formulas, so of the short words only these count.
+    const SHORT: [&str; 6] = ["ln", "ph", "ex", "ch", "eq", "pg"];
+    let is_name = |w: &str| {
+        w.chars().all(char::is_alphabetic)
+            && (w.chars().count() >= 3 || SHORT.iter().any(|s| w.eq_ignore_ascii_case(s)))
+    };
+    let apart = words(text).filter_map(move |word| {
+        let (name, number) = word.split_at(word.find(|c: char| c.is_ascii_digit())?);
+        is_name(name).then(|| format!("{name} {number}"))
+    });
+    let is_number = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
+    let together = words(text)
+        .zip(words(text).skip(1))
+        .filter(move |(name, number)| is_name(name) && is_number(number))
+        .map(|(name, number)| format!("{name}{number}"));
+    apart.chain(together)
+}
+
 fn lower(word: &str) -> Vec<char> {
     word.chars().flat_map(char::to_lowercase).collect()
 }
@@ -707,6 +734,29 @@ mod tests {
         // "A part" and "apart" are something else.
         let db = notes(&["a part of it is apart"]);
         assert_eq!(db.with_close_words("a part").unwrap(), "a part");
+    }
+
+    #[test]
+    fn a_number_can_stand_right_behind_a_word() {
+        for (asked, written) in [
+            ("lecture5", "Lecture 5: cells"),
+            ("week 3", "Week3 is about cells"),
+            ("fig3", "Fig. 3 shows it"),
+            ("bio 110", "BIO110 with Dr. Lee"),
+            ("sin30", "so sin 30° is a half"),
+            ("cos 2x", "so cos2x is"),
+            ("ln2", "ln 2 is 0.693"),
+            ("ph 7", "at pH7 it stops"),
+        ] {
+            let db = notes(&[written, "5 and 3, 110, 30 and 2x, 2 and 7"]);
+            let nothing = Path::new("/no/search/model");
+            let hits = crate::embed::search(nothing, &db, asked, None, 5).unwrap();
+            assert_eq!(hits[0].page, 1, "{asked}");
+        }
+        // A formula stays one.
+        let db = notes(&["2 mol of CO, 2 of H"]);
+        assert_eq!(db.with_close_words("CO2").unwrap(), "CO2");
+        assert_eq!(db.with_close_words("lecture5").unwrap(), "lecture5");
     }
 
     #[test]
