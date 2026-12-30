@@ -193,7 +193,7 @@ const IN_NAME: f64 = 1.0;
 const OWN_MEANING: f32 = 0.05;
 
 /// Words that say nothing about what someone looks for.
-const COMMON: &[&str] = &[
+pub const COMMON: &[&str] = &[
     "a", "about", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do", "does", "for",
     "from", "had", "has", "have", "how", "i", "in", "is", "it", "its", "me", "my", "of", "on",
     "or", "our", "should", "so", "that", "the", "their", "there", "these", "they", "this", "to",
