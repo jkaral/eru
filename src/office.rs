@@ -719,21 +719,32 @@ impl Writer {
             out.push_str("\n\n");
         }
         let mut rows: Vec<Vec<String>> = vec![];
+        let mut above: Vec<String> = vec![];
         for row in unwrapped(node, "tr") {
             let mut cells = vec![];
+            let mut blank = true;
             for cell in unwrapped(row, "tc") {
                 let mut words = String::new();
                 self.write(cell, depth + 1, &mut words);
-                cells.push(one_line(&words).replace('|', "\\|"));
+                let words = one_line(&words).replace('|', "\\|");
+                blank &= words.is_empty();
+                // The table shows the name of a group once, but every row needs it.
+                cells.push(match above.get(cells.len()) {
+                    Some(above) if words.is_empty() && goes_on(cell) && is_name(above) => {
+                        above.clone()
+                    }
+                    _ => words,
+                });
                 // A cell over several columns. On a slide, the others are there too.
                 let wide = child(cell, "tcPr").and_then(|p| child(p, "gridSpan"));
                 let wide = wide.and_then(|w| value(w, "val")?.parse().ok());
                 let more = wide.unwrap_or(1usize).clamp(1, WIDEST) - 1;
                 cells.extend(std::iter::repeat_n(String::new(), more));
             }
-            if !cells.iter().all(String::is_empty) {
-                rows.push(cells);
+            if !blank {
+                rows.push(cells.clone());
             }
+            above = cells;
         }
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
         for (i, cells) in rows.iter_mut().enumerate() {
@@ -745,6 +756,20 @@ impl Writer {
         }
         out.push('\n');
     }
+}
+
+/// Is this cell part of the one above it?
+fn goes_on(cell: Node) -> bool {
+    let in_word = child(cell, "tcPr").and_then(|p| child(p, "vMerge"));
+    match in_word {
+        Some(merge) => value(merge, "val") != Some("restart"),
+        None => matches!(value(cell, "vMerge"), Some("1" | "true")),
+    }
+}
+
+/// Short enough to say again. Some students have a page of notes in one such cell.
+fn is_name(words: &str) -> bool {
+    words.chars().count() <= 80 && !words.contains("[Picture")
 }
 
 /// Word's tables have at most 63 columns.
@@ -1035,6 +1060,68 @@ pub mod tests {
                 "## 1.1 Membranes\n\n## 1.2 Transport\n1. Name the phases\n  a) of mitosis\n  b) of meiosis\n2. Draw a cell\n\n\
               | Morning |  |  |\n| --- | --- | --- |\n| Mon | Bio | Lab |"
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_cell_merged_downwards_is_repeated() -> Result<()> {
+        let word_cell = |merge: &str, words: &str| {
+            format!("<w:tc><w:tcPr>{merge}</w:tcPr><w:p><w:r><w:t>{words}</w:t></w:r></w:p></w:tc>")
+        };
+        let (start, more) = (r#"<w:vMerge w:val="restart"/>"#, "<w:vMerge/>");
+        let body = [
+            "<w:tbl><w:tr>",
+            &word_cell("", "Part"),
+            &word_cell("", "Bone"),
+            "</w:tr><w:tr>",
+            &word_cell(start, "Arm"),
+            &word_cell("", "Ulna"),
+            "</w:tr><w:tr>",
+            &word_cell(more, ""),
+            &word_cell("", "Radius"),
+            // Nothing of its own, so it isn't a row to read.
+            "</w:tr><w:tr>",
+            &word_cell(more, ""),
+            &word_cell("", ""),
+            // Empty, but not merged.
+            "</w:tr><w:tr>",
+            &word_cell("", ""),
+            &word_cell("", "Femur"),
+            "</w:tr></w:tbl>",
+        ]
+        .concat();
+        let table =
+            "| Part | Bone |\n| --- | --- |\n| Arm | Ulna |\n| Arm | Radius |\n|  | Femur |";
+        assert_eq!(read("Bones.docx", &[word(&body)])?, [table]);
+        let long = "Arm and what is in it. ".repeat(9);
+        let pages = read("Long.docx", &[word(&body.replace("Arm", &long))])?;
+        assert_eq!(pages[0].matches(long.trim()).count(), 1);
+
+        let cell = |merge: &str, words: &str| {
+            format!(
+                "<a:tc {merge}><a:txBody><a:p><a:r><a:t>{words}</a:t></a:r></a:p></a:txBody></a:tc>"
+            )
+        };
+        let rows = [
+            "<a:tbl><a:tr>",
+            &cell(r#"rowSpan="2" gridSpan="2""#, "Arm"),
+            &cell(r#"rowSpan="2" hMerge="1""#, ""),
+            &cell("", "Ulna"),
+            "</a:tr><a:tr>",
+            &cell(r#"gridSpan="2" vMerge="1""#, ""),
+            &cell(r#"hMerge="1" vMerge="1""#, ""),
+            &cell("", "Radius"),
+            "</a:tr></a:tbl>",
+        ]
+        .concat();
+        let doc = format!(r#"<x xmlns:a="a">{rows}</x>"#);
+        let doc = Document::parse(&doc)?;
+        let mut out = String::new();
+        Writer::default().write(doc.root_element(), 0, &mut out);
+        assert_eq!(
+            out.trim(),
+            "| Arm |  | Ulna |\n| --- | --- | --- |\n| Arm |  | Radius |"
         );
         Ok(())
     }
