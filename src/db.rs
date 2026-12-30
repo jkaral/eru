@@ -8,8 +8,9 @@ use crate::added;
 use crate::corrections::{self, CORRECTED};
 use crate::finding::{plain, starred, whole, whole_snippet};
 use crate::ingest::{is_flagged, settle, unless_it_panics};
+use crate::practise::shown::Printed;
 use crate::typed::without_properties;
-use crate::{history, pdftext, practise, typed};
+use crate::{history, office, pdftext, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -1454,6 +1455,26 @@ impl Db {
                 })
             })
             .collect()
+    }
+
+    /// Whether the text of a page is from a printed PDF or an office file, not from notes.
+    pub fn printed_in(&self, notebook: &str, page: i64) -> Result<Option<Printed>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT source_path FROM pages
+             WHERE notebook = ?1 AND page = ?2
+             AND (image_path IS NULL OR source_path NOT LIKE '%.pdf') ORDER BY source_path",
+        )?;
+        let path: Option<String> = stmt
+            .query_row(params![notebook, page], |r| r.get(0))
+            .optional()?;
+        Ok(path.and_then(|path| {
+            if office::is_office(Path::new(&path)) {
+                return Some(Printed::Office);
+            }
+            path.to_lowercase()
+                .ends_with(".pdf")
+                .then_some(Printed::Pdf)
+        }))
     }
 
     /// The pages of a notebook from `first` to `last`, in full.

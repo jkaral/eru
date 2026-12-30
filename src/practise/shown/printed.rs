@@ -1,6 +1,6 @@
 //! The text of a printed page, which has a line for every line on the paper.
 
-use super::{is_listed, lowered};
+use super::{escape, is_listed, lowered};
 
 /// Shorter lines ended because the writer wanted it.
 const FULL: usize = 35;
@@ -35,6 +35,30 @@ pub fn as_markdown(text: &str) -> String {
         }
     }
     out
+}
+
+/// What has small letters above or below the line in an excerpt from search, as it stands there and
+/// drawn. What was found stands between two stars.
+pub fn formulas(text: &str, in_pdf: bool) -> Vec<(&str, String)> {
+    let small = |word: &str| {
+        let drawn = lowered(&escape(&word.replace("**", "")), in_pdf).replace("\\_", "_");
+        drawn.contains("<su").then_some(drawn)
+    };
+    text.split_whitespace()
+        .filter(|word| word.contains(['_', '^']))
+        .map(|word| {
+            let whole = |w: &&str| w.matches("**").count().is_multiple_of(2);
+            let (from, to) = (word.strip_prefix("**"), word.strip_suffix("**"));
+            let inside = from.and_then(|w| w.strip_suffix("**"));
+            [inside.filter(|w| !w.contains("**")), Some(word), from, to]
+                .into_iter()
+                .flatten()
+                .find(whole)
+                .unwrap_or(word)
+        })
+        .filter(|word| word.matches("**").count() % 2 == 0)
+        .filter_map(|word| Some((word, small(word)?)))
+        .collect()
 }
 
 /// Only the lines of a program begin further in, see `layout.rs`.
