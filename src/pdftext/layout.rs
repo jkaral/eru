@@ -7,6 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::fractions::{self, Bar, Fraction, Sign};
 use super::limits;
+use crate::office;
 
 /// Where the last sign was, next to its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -592,20 +593,6 @@ fn is_large(from: &str, &(_, y, size): &(usize, f64, f64), fraction: &Fraction) 
         && (y - fraction.y).abs() < size * 2.5
 }
 
-/// Would these small letters below the line be read wrong without a "_"? "1010" in the binary
-/// system is no 10102, and the logarithm of 8 with the base 2 is no "log28". "H2O" reads well.
-fn needs_mark(before: &str, letters: &str) -> bool {
-    const NAMES: [&str; 9] = [
-        "lim", "log", "max", "min", "sup", "inf", "argmin", "argmax", "arg",
-    ];
-    let word = before
-        .rsplit(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or_default();
-    let number = letters.starts_with(|c: char| c.is_ascii_digit());
-    NAMES.contains(&word) || number && before.ends_with(|c: char| c.is_ascii_digit())
-}
-
 /// Do these small letters above the line mean something else there?
 fn is_power(before: &str, letters: &str) -> bool {
     let (Some(last), Some(first)) = (before.chars().last(), letters.chars().next()) else {
@@ -723,7 +710,7 @@ impl OutputDev for Text {
                     }
                 }
                 (Place::Raised, Some(Place::Lowered)) => self.out.push('_'),
-                (Place::Line, Some(Place::Lowered)) if needs_mark(&self.out, letters) => {
+                (Place::Line, Some(Place::Lowered)) if office::is_base(&self.out, letters) => {
                     self.out.push('_');
                     self.power = Some(self.out.len());
                     marked = true;

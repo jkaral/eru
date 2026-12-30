@@ -6,7 +6,7 @@ mod charts;
 mod numbers;
 mod pictures;
 mod signs;
-pub use signs::{in_formula, in_pdf, is_power, is_private, piece};
+pub use signs::{in_formula, in_pdf, is_base, is_power, is_private, piece};
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -1270,6 +1270,7 @@ pub mod tests {
         let run =
             |style: &str, text: &str| format!("<w:r><w:rPr>{style}</w:rPr><w:t>{text}</w:t></w:r>");
         let raised = r#"<w:vertAlign w:val="superscript"/>"#;
+        let lowered = r#"<w:vertAlign w:val="subscript"/>"#;
         let greek = r#"<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>"#;
         let body = [
             "<w:p>".to_string(),
@@ -1285,9 +1286,15 @@ pub mod tests {
             run("", " on the 1"),
             run(raised, "st"),
             run("", " day, H"),
-            run(r#"<w:vertAlign w:val="subscript"/>"#, "2"),
+            run(lowered, "2"),
             run("", "O, x"),
             run(r#"<w:position w:val="8"/>"#, "n"),
+            run("", ", 1010"),
+            run(lowered, "2"),
+            run("", ", log"),
+            run(lowered, "2"),
+            run("", "8, lim"),
+            run(lowered, "x→0"),
             r#"<w:r><w:endnoteReference w:id="2"/></w:r></w:p>"#.into(),
         ];
         let notes = |list: &str, text: &str| {
@@ -1307,7 +1314,7 @@ pub mod tests {
         assert_eq!(
             pages,
             [
-                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n[2]\n\n\
+                "Heat → more ΔΓ[1]\n6.02 × 10^23 Ca^2+ on the 1st day, H2O, x^n, 1010_2, log_2 8, lim_(x→0)[2]\n\n\
               Footnotes:\n[1] At 298 K\n[2] Atkins, p. 12"
             ]
         );
