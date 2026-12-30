@@ -5,6 +5,7 @@
 mod fractions;
 mod layout;
 mod limits;
+mod lines;
 mod rtl;
 mod widths;
 
@@ -26,6 +27,7 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
         doc.decrypt("")?;
     }
     widths::repair(&mut doc);
+    lines::repair(&mut doc);
     let read = |n: u32| {
         unless_it_panics(|| {
             let mut page = layout::Text::new();
