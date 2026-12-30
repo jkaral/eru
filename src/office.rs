@@ -607,6 +607,48 @@ fn note(node: Node) -> Option<(&'static str, String)> {
     Some((list, value(node, "id")?.to_string()))
 }
 
+/// How the Japanese or Chinese words in a paragraph are said, when Word shows that above them:
+/// " (東京 とうきょう, 食 た)". It goes behind the paragraph, because between the letters of a word
+/// nobody would find the word any more.
+fn readings(paragraph: Node) -> String {
+    let words = |node: Option<Node>| -> String {
+        let texts = node.into_iter().flat_map(|n| n.descendants());
+        let texts = texts.filter(|n| named(n, "t"));
+        texts.filter_map(|t| t.text()).collect()
+    };
+    let mut found: Vec<(String, String)> = vec![];
+    let mut before = None;
+    for ruby in paragraph.descendants().filter(|n| named(n, "ruby")) {
+        // Not those of a text box in it.
+        if ruby.ancestors().find(|n| named(n, "p")) != Some(paragraph) {
+            continue;
+        }
+        let (word, said) = (words(child(ruby, "rubyBase")), words(child(ruby, "rt")));
+        let run = ruby.parent();
+        // Many people do this letter by letter.
+        let goes_on = before.is_some() && run.and_then(|r| r.prev_sibling_element()) == before;
+        before = run;
+        match found.last_mut() {
+            Some(last) if goes_on => {
+                last.0 += &word;
+                last.1 += &said;
+            }
+            _ => found.push((word, said)),
+        }
+    }
+    let mut list: Vec<String> = vec![];
+    for (word, said) in found {
+        let line = format!("{} {}", word.trim(), said.trim());
+        if !said.trim().is_empty() && !list.contains(&line) {
+            list.push(line);
+        }
+    }
+    if list.is_empty() {
+        return String::new();
+    }
+    format!(" ({})", list.join(", "))
+}
+
 impl Writer {
     fn text_of(&self, node: Node) -> String {
         let mut out = String::new();
@@ -635,6 +677,7 @@ impl Writer {
             "p" => {
                 let mut words = String::new();
                 inner(&mut words);
+                words += &readings(node);
                 self.paragraph(node, &words, out);
             }
             "tbl" => self.table(node, depth, out),
@@ -670,6 +713,8 @@ impl Writer {
                     self.write(first, depth + 1, out);
                 }
             }
+            // How a word is said, in small letters above it. `readings` has it.
+            "rt" if node.parent().is_some_and(|r| named(&r, "ruby")) => {}
             // Settings, and text that was moved somewhere else.
             "pPr" | "rPr" | "tblPr" | "moveFrom" => {}
             _ => inner(out),
@@ -1003,6 +1048,33 @@ pub mod tests {
                 "# Cell division\n\n## Mitosis\n\nOne cell becomes\ntwo.\n  - Prophase\n\n\
               | Phase | a\\|b |\n| --- | --- |\n| Ana phase |  |\n\nIn a box"
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn small_letters_above_a_word_stay_out_of_it() -> Result<()> {
+        let run = |words: &str| format!("<w:r><w:t>{words}</w:t></w:r>");
+        let above = |word: &str, said: &str| {
+            format!(
+                "<w:r><w:ruby><w:rubyPr/><w:rt>{}</w:rt><w:rubyBase>{}</w:rubyBase></w:ruby></w:r>",
+                run(said),
+                run(word)
+            )
+        };
+        let line = [
+            above("東", "とう"),
+            above("京", "きょう"),
+            run("で"),
+            above("食", "た"),
+            run("べる。"),
+            above("食", "た"),
+            run("べた。"),
+        ];
+        let body = format!("<w:p>{}</w:p><w:p>{}</w:p>", line.concat(), run("rt"));
+        assert_eq!(
+            read("Japanese.docx", &[word(&body)])?,
+            ["東京で食べる。食べた。 (東京 とうきょう, 食 た)\nrt"]
         );
         Ok(())
     }
