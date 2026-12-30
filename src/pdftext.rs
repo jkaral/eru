@@ -133,6 +133,13 @@ fn in_maths(c: char) -> bool {
     matches!(c, '\u{1d400}'..='\u{1d7ff}' | 'ℎ')
 }
 
+/// The letters that one of these stands for.
+fn ordinary(c: char) -> impl Iterator<Item = char> {
+    // Word's font for formulas has its h at a place that no letter has.
+    let c = if c == '\u{1d455}' { 'h' } else { c };
+    c.nfkc()
+}
+
 /// Codes that show nothing. The database ends a text at the first one.
 fn empty(c: char) -> bool {
     c.is_control() && !c.is_whitespace()
@@ -176,7 +183,7 @@ pub fn as_typed(text: String) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().filter(|c| !unseen(*c)) {
         if joined(c) || wide(c) || in_maths(c) {
-            out.extend(c.nfkc());
+            out.extend(ordinary(c));
         } else {
             out.push(c);
         }
@@ -189,7 +196,7 @@ fn letters(text: &str) -> String {
     let mut rest = text.chars().peekable();
     while let Some(c) = rest.next() {
         match c {
-            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) || in_maths(c) => out.extend(c.nfkc()),
+            _ if matches!(c, 'ﬀ'..='ﬆ') || shape(c) || in_maths(c) => out.extend(ordinary(c)),
             // Marks where a word may be split. It isn't printed.
             '\u{ad}' => {}
             _ if empty(c) => {}
@@ -338,6 +345,7 @@ mod tests {
         );
         assert_eq!(typed("ＤＮＡ ２"), "DNA 2");
         assert_eq!(typed("𝐸 = ℎ𝑓, 𝛼 in ℝ, 𝗯𝗼𝗹𝗱"), "E = hf, α in ℝ, bold");
+        assert_eq!(typed("𝑤\u{1d455}𝑒𝑛 𝑘 = 0"), "when k = 0");
         for same in [
             "x² ½ …",
             "می\u{200c}خواهم",
