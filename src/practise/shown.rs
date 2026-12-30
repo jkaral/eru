@@ -469,6 +469,7 @@ fn lowered(text: &str, in_pdf: bool) -> String {
             in_brackets(&from[1..])
                 .or_else(|| Some(from[1..].split_at(one()?)))
                 .or_else(|| one_letter(&from[1..]).filter(|_| known && in_pdf))
+                .or_else(|| isotope(&out, &from[1..]))
                 .or_else(|| with_greek(&from[1..]).filter(|_| known || out.ends_with(stands_on)))
                 .map(|(high, after)| {
                     // The derivative "f^(n)" isn't the power "f^n".
@@ -496,6 +497,20 @@ fn lowered(text: &str, in_pdf: bool) -> String {
         }
     }
     out + rest
+}
+
+/// "14" of "^14C", and what is after it.
+fn isotope<'a>(before: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
+    let element = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let (number, small) = (
+        text.len() - element.len(),
+        element.trim_start_matches(|c: char| c.is_ascii_uppercase()),
+    );
+    let one = element.len() - small.len() == 1;
+    let end = small.trim_start_matches(|c: char| c.is_ascii_lowercase());
+    let fits = one && small.len() - end.len() <= 1 && !end.starts_with(char::is_alphabetic);
+    let starts = !before.ends_with(|c: char| c.is_alphanumeric() || c == '>');
+    ((1..=3).contains(&number) && fits && starts).then(|| text.split_at(number))
 }
 
 /// "iθ" of "iθ = 1", and what is after it.
@@ -783,6 +798,10 @@ mod tests {
                 "e<sup>iθ</sup> = 1, f<sup>(n)</sup>(x), R<sup>n×m</sup>",
             ),
             ("CnH_(2n+2)", "CnH<sub>2n+2</sub>"),
+            (
+                "^14C and ^235U, see ^1Abc",
+                "<sup>14</sup>C and <sup>235</sup>U, see ^1Abc",
+            ),
             ("k_−1, P_(A|B)", "k<sub>−1</sub>, P<sub>A|B</sub>"),
             ("lim_(x→0) e^(-x)", "lim<sub>x→0</sub> e<sup>-x</sup>"),
             ("log_2 8 and 10^23", "log<sub>2</sub> 8 and 10^23"),
