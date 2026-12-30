@@ -654,7 +654,7 @@ $('#says textarea').onclick = (e) => { if (e.target.selectionStart === e.target.
 function notices() {
   const list = state.problems.map((p) => [p.title, p.text, 'setup']), due = stats.due.length;
   if (state.index.running) list.push(['Reading your notes', state.index.message, 'setup']);
-  if (due) list.push([`${plural(due, 'notebook')} due for review`, `Start with ${short(stats.due[0].notebook)}.`, 'review']);
+  if (due) list.push([`${plural(due, 'notebook')} due for review`, `Start with ${short(upNext().notebook)}.`, 'review']);
   if (state.counts.unread) list.push([`${plural(state.counts.unread, 'handwritten page')} not read yet`, state.reader.ready ? (state.index.running ? 'eru is reading your handwriting now.' : state.index.waiting ? 'eru reads them while you take a break.' : 'Read your notes again to pick them up.') : 'Turn on the handwriting reader to search them.', 'setup']);
   state.apps.filter((a) => a.status === 'moved').forEach((a) => list.push([`${a.name} can't find eru`, 'eru was moved. Connect the app again.', 'agents']));
   if (!state.apps.some((a) => a.status !== 'off')) list.push(['No AI app connected', 'Connect one so it can use your notes.', 'agents']);
@@ -705,9 +705,9 @@ function nowPanel() {
     return `<div class="garden now"><div class="say"><h2>${next[0]}</h2><p>${esc(next[1])}</p><div class="btns" style="flex-wrap:wrap">${next[3]}<button class="btn light" id="settle">Hide these steps</button></div></div>
       <div class="first"><ol>${all.map((s) => `<li class="${s[2] ? 'did' : s === next ? 'cur' : ''}">${s[2] ? icon('check') : '<i></i>'}${s[0]}<span class="vh">${s[2] ? ', done' : ''}</span></li>`).join('')}</ol><div class="bed"><div class="grow">${swatch('e', `data-done="${done / all.length}"`)}</div><small>${done} of ${all.length} done</small></div></div></div>`;
   }
-  const { items } = stats.review, due = items.filter((i) => i.overdue >= 0), first = upNext(), exam = stats.review.exams.exams[0];
+  const { items } = stats.review, due = items.filter(isDue), first = upNext(), exam = stats.review.exams.exams[0];
   if (!first) return '';
-  const beds = (due.length ? due : items).slice(0, 3), n = esc(short(first.notebook));
+  const beds = [first, ...(due.length ? due : items).filter((i) => i !== first)].slice(0, 3), n = esc(short(first.notebook));
   return `<div class="garden now"><div class="say"><h2>${due.length ? `Start with ${n}` : 'You’re all caught up'}</h2><p>${due.length ? `Last opened ${ago(first.days_ago)}.${due.length > 1 ? ` ${due.length - 1} more ${due.length === 2 ? 'is' : 'are'} waiting.` : ''}` : `Want to get ahead? Take ${n}.`}${exam ? ` Your ${esc(exam.area)} exam is ${inDays(exam.days_left)}.` : ''}</p>
       <div class="btns" style="flex-wrap:wrap"><button class="btn" data-copy="${esc(QUIZ(`my ${first.notebook} notes`))}">${icon('copy')}Copy a quiz prompt</button><button class="btn light" data-seen="${esc(first.notebook)}">${icon('check')}Reviewed</button></div></div>
     <div class="beds">${beds.map((i) => `<div class="bed">${cover(short(i.notebook), inkOf(i))}<small>${Ago(i.days_ago)}</small></div>`).join('')}</div></div>`;
@@ -771,10 +771,12 @@ let since = 0;
 // ---- Exams ----
 const isoDay = () => new Date().toLocaleDateString('sv');
 const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
+// Notebooks of finished courses are late too, but not due.
 // What the exams ask for today, then what is due, then whatever was left alone the longest.
+const isDue = (i) => stats.due.some((d) => d.notebook === i.notebook);
 function upNext() {
   const { items, exams } = stats.review, today = exams.days.find((d) => d.date === isoDay());
-  return items.find((i) => i.notebook === today?.notebooks[0]) || items.find((i) => i.overdue >= 0) || items[0];
+  return items.find((i) => i.notebook === today?.notebooks[0]) || items.find(isDue) || items.find((i) => i.overdue < 0) || items[0];
 }
 function examPanel() {
   const { exams, days } = stats.review.exams;
@@ -795,9 +797,9 @@ function drawReview() {
   // Due ones first; when nothing is due, whatever was left alone the longest.
   const next = upNext();
   const shown = items.filter((i) => i.days_ago >= since), left = (n) => items.filter((i) => i.days_ago >= n).length;
-  const facts = (i) => [i.area !== short(i.notebook) && i.area, i.weak_pages && plural(i.weak_pages, 'weak page'), i.confidence != null && `${i.confidence}% sure`, i.overdue > 0 ? `${plural(i.overdue, 'day')} late` : i.overdue === 0 && 'due today'].filter(Boolean).join(' · ');
+  const facts = (i) => [i.area !== short(i.notebook) && i.area, i.weak_pages && plural(i.weak_pages, 'weak page'), i.confidence != null && `${i.confidence}% sure`, isDue(i) && (i.overdue > 0 ? `${plural(i.overdue, 'day')} late` : 'due today')].filter(Boolean).join(' · ');
   el.innerHTML = `<div class="garden">
-      <div class="say">${next ? `<h2>${next.overdue >= 0 ? 'Start with' : 'Get ahead on'} ${esc(short(next.notebook))}</h2><p>Last opened ${ago(next.days_ago)}${facts(next) ? '. ' + esc(facts(next)) : ''}</p>
+      <div class="say">${next ? `<h2>${isDue(next) ? 'Start with' : 'Get ahead on'} ${esc(short(next.notebook))}</h2><p>Last opened ${ago(next.days_ago)}${facts(next) ? '. ' + esc(facts(next)) : ''}</p>
         <div class="btns" style="flex-wrap:wrap"><button class="btn" data-practise="${esc(next.notebook)}">Practise</button><button class="btn light" data-copy="${esc(QUIZ(`my ${next.notebook} notes`))}">${icon('copy')}Copy a quiz prompt</button><button class="btn light" data-seen="${esc(next.notebook)}">${icon('check')}Reviewed</button></div>` : '<h2>No notes in these areas yet</h2><p>Pick another area below, or add notes for this one.</p>'}</div>
       <div class="beds">${beds.map((a) => `<div class="bed">${cover(a.name, inkOf({ name: a.name, area: a.name }))}<small>${a.days_ago == null ? 'No notes yet' : Ago(a.days_ago)}</small></div>`).join('')}</div></div>
     ${examPanel()}<div class="panel" style="margin-bottom:var(--gap)"><div class="head"><h2>What are you studying?</h2><div class="btns">${stats.review.exams.exams.length ? '' : '<button class="link" data-test="" style="margin-right:0">Practice test</button>'}<button class="link" id="editPlan">Plan and exams</button></div></div>
