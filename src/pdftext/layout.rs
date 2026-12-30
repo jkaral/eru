@@ -160,15 +160,26 @@ impl Text {
             }
             self.out += &old[start..fraction.at.start];
             while gaps.next_if(|g| g.0 < fraction.at.end).is_some() {}
+            if fraction.text.is_empty() {
+                // It is with its sign already.
+                self.out.truncate(self.out.trim_end_matches(EDGES).len());
+                let long = self.out.len();
+                while self.gaps.pop_if(|g| g.0 >= long).is_some() {}
+                let rest = old[fraction.at.end..].trim_start_matches(EDGES);
+                end = old.len() - rest.len();
+                let next = lines.iter().find(|l| l.0 >= end);
+                let on = next.is_some_and(on_line);
+                self.out.push(if on { ' ' } else { '\n' });
+                continue;
+            }
             let raised = before.filter(|_| !large).is_some_and(|l| {
                 fraction.size < l.2 * 0.9 && (0.2..1.2).contains(&((fraction.y - l.1) / l.2))
             });
             if raised {
-                self.out
-                    .truncate(self.out.trim_end_matches(['\n', ' ', '^', '_']).len());
+                self.out.truncate(self.out.trim_end_matches(EDGES).len());
                 self.out += "^(";
             } else if before.is_some_and(|l| on_line(&l) || is_large(&old[l.0..], &l, &fraction)) {
-                let words = self.out.trim_end_matches(['\n', ' ', '^', '_']).len();
+                let words = self.out.trim_end_matches(EDGES).len();
                 let apart = self.out[words..].contains(char::is_whitespace)
                     && !self.out[..words].ends_with(['(', '[', '/']);
                 self.out.truncate(words);
@@ -188,7 +199,7 @@ impl Text {
             end = fraction.at.end;
             last = Some((fraction.at.start, fraction.y, fraction.size));
             if after.is_some_and(|l| on_line(l) || is_large(&old[l.0..], l, &fraction)) {
-                let rest = old[end..].trim_start_matches(['\n', ' ', '^', '_']);
+                let rest = old[end..].trim_start_matches(EDGES);
                 let from = old.len() - rest.len();
                 let apart = old[end..from].contains(char::is_whitespace);
                 let sign = rest.starts_with([',', '.', ';', ':', ')']);
@@ -322,6 +333,9 @@ fn spaced_out(line: &str, gaps: &[(usize, f64)]) -> Option<String> {
     let word = words.split_whitespace().any(|w| w.chars().count() >= 4);
     (letters >= 6 && letters * 5 >= signs * 4 && alone && word).then_some(words)
 }
+
+/// What stands between the pieces of a formula that came apart.
+const EDGES: [char; 4] = ['\n', ' ', '^', '_'];
 
 /// LaTeX hangs large signs from the top of the line, so where they are says little.
 fn is_large(from: &str, &(_, y, size): &(usize, f64, f64), fraction: &fractions::Fraction) -> bool {
