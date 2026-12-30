@@ -3,7 +3,7 @@
 
 use super::fractions::{AXIS, Bar, Side, Sign};
 
-fn has_limits(c: char) -> bool {
+pub fn has_limits(c: char) -> bool {
     matches!(c, '∑' | '∏' | '∐' | '∫' | '∬' | '∮' | '⋃' | '⋂')
 }
 

@@ -104,8 +104,12 @@ impl Text {
         let (mut end, mut last) = (0, None);
         for fraction in found {
             let place = lines.partition_point(|l| l.0 < fraction.at.start);
+            // LaTeX has "∑" in one size only, so it can be smaller than the letters beside it.
+            // It hangs from the top of the line.
+            let large = fraction.text.starts_with(limits::has_limits);
+            let room = if large { 1.0 } else { 0.5 };
             let on_line =
-                |l: &(usize, f64, f64)| (l.1 - fraction.y).abs() < l.2.max(fraction.size) * 0.5;
+                |l: &(usize, f64, f64)| (l.1 - fraction.y).abs() < l.2.max(fraction.size) * room;
             // Right behind another one, it's the line of that one that counts.
             let before = match last.filter(|_| old[end..fraction.at.start].trim().is_empty()) {
                 Some(before) => Some(before),
@@ -123,7 +127,7 @@ impl Text {
             }
             self.out += &old[start..fraction.at.start];
             while gaps.next_if(|g| g.0 < fraction.at.end).is_some() {}
-            let raised = before.is_some_and(|l| {
+            let raised = before.filter(|_| !large).is_some_and(|l| {
                 fraction.size < l.2 * 0.9 && (0.2..1.2).contains(&((fraction.y - l.1) / l.2))
             });
             if raised {
@@ -496,6 +500,22 @@ mod tests {
             text.finish().trim(),
             "v = (a+b)/c and more\n\nThe next line"
         );
+    }
+
+    #[test]
+    fn a_sum_in_larger_text_is_no_power() {
+        let mut text = Text::new();
+        for (x, y, size, sign) in [
+            (0.0, 100.0, 12.0, "="),
+            (12.0, 111.0, 10.0, "∑"),
+            (15.0, 88.0, 8.0, "k"),
+            (24.0, 100.0, 12.0, "a"),
+        ] {
+            text.begin_word().unwrap();
+            let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+            text.output_character(&at, 0.5, 0.0, size, sign).unwrap();
+        }
+        assert_eq!(text.finish().trim(), "= ∑_k a");
     }
 
     #[test]
