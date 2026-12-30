@@ -109,15 +109,17 @@ impl Piece {
             }
         }
         let short = squeezed(query);
+        // "2.5" is one number.
         let tokens: Vec<&str> = short
-            .split(|c: char| !c.is_alphanumeric())
+            .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == ','))
+            .map(|w| w.trim_matches(['.', ',']))
             .filter(|w| !w.is_empty())
             .collect();
         for (i, token) in tokens.iter().enumerate() {
             if let Some(amount) = amount_of(token) {
                 add(Piece::Formula(amount));
             }
-            if token.chars().all(|c| c.is_ascii_digit())
+            if token.chars().all(is_digit_or_point)
                 && let Some(unit) = tokens.get(i + 1).copied().filter(|u| is_unit(u))
             {
                 add(Piece::Formula(format!("{token}{unit}")));
@@ -598,16 +600,11 @@ fn find_isotope(text: &str, isotope: &str) -> Option<(usize, usize)> {
 
 /// "10km" and "10 km" are the same amount. The unit is the whole word, so "10km" is not "10 kmol".
 fn find_amount(text: &str, formula: &str) -> Option<(usize, usize)> {
-    let split = formula.find(|c: char| !c.is_ascii_digit())?;
+    let split = formula.find(|c: char| !is_digit_or_point(c))?;
     let (num, unit) = formula.split_at(split);
     (!num.is_empty() && is_unit(unit)).then_some(())?;
     text.match_indices(num)
-        .filter(|(at, _)| {
-            text[..*at]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !c.is_ascii_digit())
-        })
+        .filter(|(at, _)| !in_number(&text[..*at]))
         .find_map(|(at, _)| {
             let rest = &text[at + num.len()..];
             let gap = rest.len() - rest.trim_start().len();
@@ -621,17 +618,31 @@ fn find_amount(text: &str, formula: &str) -> Option<(usize, usize)> {
         })
 }
 
+fn is_digit_or_point(c: char) -> bool {
+    c.is_ascii_digit() || c == '.' || c == ','
+}
+
+/// Is a number still going on here? The "5 km" in "1.5 km" is another amount.
+fn in_number(before: &str) -> bool {
+    let digits = before.trim_end_matches(['.', ',']);
+    before.len() - digits.len() <= 1 && digits.ends_with(|c: char| c.is_ascii_digit())
+}
+
 /// A number and one of the units people write right after it. A lone "a" is a word, not amperes.
 fn is_unit(word: &str) -> bool {
     const UNITS: &[&str] = &[
         "km", "m", "cm", "mm", "nm", "kg", "g", "mg", "l", "ml", "s", "ms", "min", "h", "hz",
         "khz", "mhz", "j", "kj", "n", "pa", "kpa", "v", "mv", "ma", "w", "kw", "k", "mol", "ev",
+        "μm", "µm", "um", "pm", "dm", "ft", "μg", "µg", "ug", "ng", "lb", "lbs", "dl", "μl", "µl",
+        "ul", "μs", "µs", "ns", "ghz", "cal", "kcal", "mj", "kn", "mpa", "gpa", "atm", "bar",
+        "mbar", "torr", "mmhg", "kv", "mw", "gw", "kwh", "mmol", "nmol", "kmol", "kev", "mev",
+        "gev", "kb", "mb", "gb", "tb", "ppm", "rpm", "db",
     ];
     UNITS.contains(&word)
 }
 
 fn amount_of(token: &str) -> Option<String> {
-    let split = token.find(|c: char| !c.is_ascii_digit())?;
+    let split = token.find(|c: char| !is_digit_or_point(c))?;
     let (num, unit) = token.split_at(split);
     (!num.is_empty() && is_unit(unit)).then(|| format!("{num}{unit}"))
 }
@@ -654,7 +665,11 @@ fn find_formula(text: &str, formula: &str) -> Option<(usize, usize)> {
         .map(|(at, _)| (at, at + formula.len()))
         .find(|&(from, to)| {
             let mut before = &text[..from];
-            if !formula.starts_with(|c: char| c.is_ascii_digit()) {
+            if formula.starts_with(|c: char| c.is_ascii_digit()) {
+                if in_number(before) {
+                    return false;
+                }
+            } else {
                 // "3co2" is three of them. In "c2h6", the 2 belongs to the c.
                 before = before.trim_end_matches(|c: char| c.is_ascii_digit());
             }
@@ -877,6 +892,34 @@ mod tests {
         assert!(inside("sin^2", "sin²x") && inside("tan^-1", "tan⁻¹x"));
         for other in ["sin²⁰", "sin^20", "sin^20x", "arcsin²x", "cos²x"] {
             assert!(!inside("sin^2", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn finds_an_amount_with_and_without_a_space() {
+        for (query, text) in [
+            ("5 mmol", "add 5mmol of acid"),
+            ("250 kcal", "it gives 250kcal"),
+            ("250kcal", "it gives 250 kcal"),
+            ("3 GHz", "runs at 3GHz"),
+            ("8GB", "8 GB of memory"),
+            ("2.5 km", "a run of 2.5km"),
+            ("2.5km", "a run of 2.5 km"),
+            ("10 μm", "a cell is 10µm wide"),
+            ("how far is 5 km?", "about 5km."),
+        ] {
+            let hits = notes(&[("page", text)]).written_inside(query, None, 8);
+            assert!(!hits.unwrap().is_empty(), "{query}");
+        }
+        for (query, text) in [
+            ("5 km", "a run of 1.5 km"),
+            ("5 km", "a run of 1.5km"),
+            ("5 km", "a run of 2,5 km"),
+            ("3 bar", "3 bars"),
+            ("5 mmol", "5 mm"),
+        ] {
+            let hits = notes(&[("page", text)]).written_inside(query, None, 8);
+            assert!(hits.unwrap().is_empty(), "{query}: {text}");
         }
     }
 
