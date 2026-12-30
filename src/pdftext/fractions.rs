@@ -296,7 +296,7 @@ pub fn has_steps(power: &str) -> bool {
     // Not in "^2,3" and "^6-9", which are the numbers of sources.
     let some = inside.contains(char::is_alphabetic);
     let is_whole = inside.starts_with('(') && inside.ends_with(')');
-    let steps = signs.any(|c| "+−=/·×<>".contains(c) || some && "-–,".contains(c));
+    let steps = signs.any(|c| "+−=/·×<>→".contains(c) || some && "-–,".contains(c));
     steps && !is_whole && !inside.contains('\n')
 }
 

@@ -575,6 +575,20 @@ fn is_large(from: &str, &(_, y, size): &(usize, f64, f64), fraction: &Fraction) 
         && (y - fraction.y).abs() < size * 2.5
 }
 
+/// Would these small letters below the line be read wrong without a "_"? "1010" in the binary
+/// system is no 10102, and the logarithm of 8 with the base 2 is no "log28". "H2O" reads well.
+fn needs_mark(before: &str, letters: &str) -> bool {
+    const NAMES: [&str; 9] = [
+        "lim", "log", "max", "min", "sup", "inf", "argmin", "argmax", "arg",
+    ];
+    let word = before
+        .rsplit(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    let number = letters.starts_with(|c: char| c.is_ascii_digit());
+    NAMES.contains(&word) || number && before.ends_with(|c: char| c.is_ascii_digit())
+}
+
 /// Do these small letters above the line mean something else there?
 fn is_power(before: &str, letters: &str) -> bool {
     let (Some(last), Some(first)) = (before.chars().last(), letters.chars().next()) else {
@@ -633,7 +647,16 @@ impl OutputDev for Text {
             let gap = x - end;
             let place = self.next_place(gap, (x, down), size, way);
             let place = place.filter(|_| letters != "•");
-            if place != Some(Place::Raised) {
+            if place != Some(self.place) {
+                // "log_2 8" and "log_28" are two things.
+                let below = self.place == Place::Lowered && self.power.is_some();
+                if below
+                    && place == Some(Place::Line)
+                    && self.out.ends_with(char::is_alphanumeric)
+                    && letters.starts_with(char::is_alphanumeric)
+                {
+                    self.out.push(' ');
+                }
                 self.end_power();
             }
             let mut marked = false;
@@ -669,6 +692,11 @@ impl OutputDev for Text {
                     }
                 }
                 (Place::Raised, Some(Place::Lowered)) => self.out.push('_'),
+                (Place::Line, Some(Place::Lowered)) if needs_mark(&self.out, letters) => {
+                    self.out.push('_');
+                    self.power = Some(self.out.len());
+                    marked = true;
+                }
                 _ => {}
             }
             // Where lines are stretched to fill the paper, there is a gap next to every space too.
@@ -923,6 +951,39 @@ mod tests {
         assert_eq!(print(&example), "x^(i)");
         let charge = [(0.0, 100.0, 10.0, "Ca"), (10.0, 104.0, 6.0, "2+")];
         assert_eq!(print(&charge), "Ca^2+");
+        // Below the line, only where it would be another number without a mark.
+        let below = |one, small, next| {
+            print(&[
+                (0.0, 100.0, 10.0, one),
+                (20.0, 97.0, 6.0, small),
+                (29.0, 100.0, 10.0, next),
+            ])
+        };
+        assert_eq!(below("1010", "2", " = 10"), "1010_2 = 10");
+        assert_eq!(
+            print(&[
+                (0.0, 100.0, 10.0, "log"),
+                (15.0, 97.0, 6.0, "2"),
+                (18.0, 100.0, 10.0, "8")
+            ]),
+            "log_2 8"
+        );
+        assert_eq!(
+            print(&[
+                (0.0, 100.0, 10.0, "lim"),
+                (15.0, 97.0, 6.0, "x→0"),
+                (24.0, 100.0, 10.0, " x")
+            ]),
+            "lim_(x→0) x"
+        );
+        assert_eq!(
+            print(&[
+                (0.0, 100.0, 10.0, "H"),
+                (5.0, 97.0, 6.0, "2"),
+                (8.0, 100.0, 10.0, "O")
+            ]),
+            "H2O"
+        );
     }
 
     #[test]
