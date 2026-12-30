@@ -1150,6 +1150,12 @@ fn raised(query: &str) -> impl Iterator<Item = String> {
         {
             out.push(format!("{word}^{power}"));
         }
+        // "R2" and "chi2" in statistics. "O2" is oxygen, and "x2" is x₂.
+        match word.as_str() {
+            "r2" => out.push("r^2".into()),
+            "chi2" => out.push("χ^2".into()),
+            _ => {}
+        }
         let unit = word.trim_start_matches(|c: char| c.is_ascii_digit());
         if let Some(unit) = unit.strip_suffix(['2', '3'])
             && MEASURES.contains(&unit)
@@ -1379,6 +1385,9 @@ mod tests {
     fn finds_powers_typed_without_a_small_number() {
         check(&[
             ("x squared", "so x² is", true),
+            ("R2", "an R² of 0.9", true),
+            ("chi2", "the χ² test", true),
+            ("O2", "O² is", false),
             ("R squared", "$R^2$ is 0.9", true),
             ("x cubed", "so x³ is", true),
             ("x cubed", "so x² is", false),
