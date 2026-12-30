@@ -413,7 +413,10 @@ impl Text {
     /// "e^x−1" would be another number than "e^(x−1)".
     fn end_power(&mut self) {
         if let Some(start) = self.unsure.take()
-            && self.out.get(start..).is_some_and(is_variable)
+            && self
+                .out
+                .get(start..)
+                .is_some_and(crate::office::is_variable)
         {
             self.out.insert(start, '^');
             for sign in self.signs.iter_mut().rev() {
@@ -602,21 +605,10 @@ fn is_power(before: &str, letters: &str) -> bool {
     // The number of a source or a footnote stands behind these too.
     let behind = first.is_ascii_digit() && matches!(last, '.' | ',' | ';' | '%' | '"' | '”' | '’');
     let number = first.is_ascii_digit() || matches!(first, '+' | '-' | '−' | '–');
-    // Behind a number it depends on all of them: see `is_variable`.
+    // Behind a number it depends on all of them: see `office::is_variable`.
     let letter = first.is_alphabetic() && !last.is_numeric();
     // The number of an example: "x^(i)" would read as a function without it.
     behind || on && (number || letter || first == '(')
-}
-
-/// Do these small letters above a number make a power, as in "2^n", "3^(x+1)" and "2^(log n)"? "1st",
-/// "2ième" and "5e" read well without, and "45a" has a footnote.
-fn is_variable(letters: &str) -> bool {
-    let letters = letters.trim_end();
-    let word = letters.split(|c: char| !c.is_alphabetic()).next();
-    word.is_some_and(|w| match w {
-        "log" | "ln" => true,
-        _ => matches!(w.len(), 1 | 2) && w.chars().all(|c| "ijkmnpxtN".contains(c)),
-    })
 }
 
 impl OutputDev for Text {

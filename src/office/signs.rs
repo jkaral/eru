@@ -5,6 +5,7 @@
 use roxmltree::Node;
 
 use super::{child, named, value};
+use crate::pdftext::has_steps;
 
 /// The text of a run, the way it looks.
 pub fn text(node: Node) -> String {
@@ -18,8 +19,19 @@ pub fn text(node: Node) -> String {
         None => text.to_string(),
     };
     let is_first = |same: fn(Node) -> bool| same(style) && !run.is_some_and(|r| follows(r, same));
-    if is_first(is_raised) && is_power(&text) {
-        return format!("^{text}");
+    if let Some(run) = run.filter(|_| is_raised(style)) {
+        // Word cuts "n+1" in pieces when it checks the spelling.
+        let (whole, is_last) = whole(run, is_raised);
+        if !is_power(&whole) {
+            return text;
+        }
+        let steps = has_steps(&whole);
+        let open = match (is_first(is_raised), steps) {
+            (true, true) => "^(",
+            (true, false) => "^",
+            _ => "",
+        };
+        return format!("{open}{text}{}", if steps && is_last { ")" } else { "" });
     }
     let next_to = |next: Option<Node>| next.filter(|n| named(n, "r")).map(written);
     let before = run.and_then(|r| next_to(r.prev_sibling_element()));
@@ -59,8 +71,18 @@ pub fn is_base(before: &str, letters: &str) -> bool {
 /// Does this mean something else when it stands above the line? "1st" and "2e" read well without a
 /// sign for it, "x^n" doesn't.
 pub fn is_power(raised: &str) -> bool {
-    raised.starts_with(|c: char| c.is_ascii_digit() || "+-−–".contains(c))
-        || ["n", "m", "k", "i", "j", "x", "t"].contains(&raised)
+    raised.starts_with(|c: char| c.is_ascii_digit() || "+-−–".contains(c)) || is_variable(raised)
+}
+
+/// Do these small letters make a power, as in "2^n", "3^(x+1)" and "2^(log n)"? "1st", "2ième" and
+/// "5e" read well without, and "45a" has a footnote.
+pub fn is_variable(letters: &str) -> bool {
+    let letters = letters.trim();
+    let word = letters.split(|c: char| !c.is_alphabetic()).next();
+    word.is_some_and(|w| match w {
+        "log" | "ln" => true,
+        _ => matches!(w.len(), 1 | 2) && w.chars().all(|c| "ijkmnpxtNT".contains(c)),
+    })
 }
 
 /// Word's "Insert symbol", as in `<w:sym w:font="Symbol" w:char="F061"/>`.
@@ -195,6 +217,25 @@ fn is_lowered(style: Node) -> bool {
 fn moved(style: Node) -> i32 {
     let by = child(style, "position").and_then(|p| value(p, "val")?.parse().ok());
     by.unwrap_or_default()
+}
+
+/// All the small text that this run is a part of, and whether it ends here.
+fn whole<'a, 'b>(run: Node<'a, 'b>, same: fn(Node) -> bool) -> (String, bool) {
+    let mut first = run;
+    while follows(first, same)
+        && let Some(before) = first.prev_sibling_element()
+    {
+        first = before;
+    }
+    let next = |r: &Node<'a, 'b>| {
+        let next = r.next_sibling_element().filter(|n| named(n, "r"))?;
+        child(next, "rPr").is_some_and(same).then_some(next)
+    };
+    let all: Vec<Node> = std::iter::successors(Some(first), next).collect();
+    (
+        all.iter().copied().map(written).collect(),
+        all.last() == Some(&run),
+    )
 }
 
 /// Does this run go on with the small text of the one before?
