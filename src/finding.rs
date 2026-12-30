@@ -33,6 +33,9 @@ enum Piece {
     Greek(&'static str),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
     Fraction(char),
+    /// "1000", which the page writes with commas or without, unlike the search. The word index
+    /// finds the way it was typed.
+    Number { digits: String, commas: bool },
 }
 
 /// The fractions that have a sign of their own.
@@ -143,6 +146,13 @@ impl Piece {
                 add(Piece::Fraction(sign));
             }
         }
+        for (_, typed) in numbers(query) {
+            let digits = typed.replace(',', "");
+            if digits.len() > 3 {
+                let commas = digits.len() == typed.len();
+                add(Piece::Number { digits, commas });
+            }
+        }
         out
     }
 
@@ -153,6 +163,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
+            Piece::Number { digits, commas } => number_at(text, digits, *commas).is_some(),
         }
     }
 
@@ -163,6 +174,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Fraction(sign) => fraction_at(text, *sign),
+            Piece::Number { digits, commas } => number_at(text, digits, *commas),
             Piece::Formula(f) => {
                 let (mut short, mut from) = (String::new(), vec![]);
                 squeeze(text, |at, c| {
@@ -234,6 +246,40 @@ fn fraction_at(text: &str, sign: char) -> Option<(usize, usize)> {
         // From the backslash on.
         Some((text[..at].rfind('\\').unwrap_or(at), at + latex.len()))
     })
+}
+
+/// Whole numbers, and where they start. The commas in "12,345" belong to it, those in "1,2" and
+/// "1,2345" don't make a number. What stands behind a point is left out too.
+fn numbers(text: &str) -> Vec<(usize, &str)> {
+    let mut out = vec![];
+    let mut at = 0;
+    while let Some(start) = text[at..].find(|c: char| c.is_ascii_digit()) {
+        let from = at + start;
+        let run = &text[from..];
+        let end = run.find(|c: char| !(c.is_ascii_digit() || c == ',' || c == '.'));
+        let run = &run[..end.unwrap_or(run.len())];
+        at = from + run.len();
+        let number = run.split('.').next().unwrap_or_default();
+        let number = number.trim_end_matches(',');
+        let mut groups = number.split(',');
+        let first = groups.next().unwrap_or_default();
+        let fits = groups.all(|g| g.len() == 3) && (first.len() <= 3 || first == number);
+        if fits && !text[..from].ends_with(|c: char| c.is_alphanumeric()) {
+            out.push((from, number));
+        }
+    }
+    out
+}
+
+/// The number with these digits, written with commas or without.
+fn number_at(text: &str, digits: &str, commas: bool) -> Option<(usize, usize)> {
+    numbers(text)
+        .into_iter()
+        .find(|(_, n)| {
+            let all = n.bytes().filter(|b| *b != b',');
+            n.contains(',') == commas && all.eq(digits.bytes())
+        })
+        .map(|(at, n)| (at, at + n.len()))
 }
 
 impl Db {
@@ -828,6 +874,28 @@ mod tests {
         for other in ["sin²⁰", "sin^20", "sin^20x", "arcsin²x", "cos²x"] {
             assert!(!inside("sin^2", other), "{other}");
         }
+    }
+
+    #[test]
+    fn finds_a_big_number_with_and_without_commas() {
+        check(&[
+            ("1000", "about 1,000 joules", true),
+            ("1,000", "about 1000 joules", true),
+            ("25000", "about 25,000 people", true),
+            ("1,000,000", "about 1000000 people", true),
+            ("1,000", "about 1,000 joules", true),
+            ("1000", "about 1000 joules", true),
+            ("1000", "about 11,000 joules", false),
+            ("1000", "at 1,0001 there", false),
+            ("12", "the point (1,2)", false),
+            ("1000", "about 1,000,000 people", false),
+            ("1000", "about 2,1,000 joules", false),
+            ("1000", "it was 1,000, or more", true),
+            ("1,000", "about 10000 joules", false),
+            ("1,000", "about 0.1000 joules", false),
+            ("how much is 25000?", "It costs 25,000.", true),
+        ]);
+        assert!(numbers("1,00 12,3456 0,5 1000,5 x1000").is_empty());
     }
 
     #[test]
