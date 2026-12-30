@@ -400,7 +400,38 @@ fn rename_notebook(conn: &Connection, gone: &str, source: &str, new: &str) -> Re
             "INSERT OR REPLACE INTO kept (name, value) VALUES (?1, ?2)",
             params![renamed(&from), to],
         )?;
+        move_planned(conn, source, &from, &to)?;
     }
+    Ok(())
+}
+
+/// Lessons that were planned without any notes follow when the whole course has another name. One
+/// note that moves to another course doesn't take them along.
+fn move_planned(conn: &Connection, source: &str, from: &str, to: &str) -> Result<()> {
+    let planned: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lessons WHERE course = ?1 AND notebook IS NULL)",
+        params![from],
+        |r| r.get(0),
+    )?;
+    if !planned {
+        return Ok(());
+    }
+    let mut stmt =
+        conn.prepare("SELECT DISTINCT notebook, source_path FROM pages WHERE source_path != ?1")?;
+    let others = stmt.query_map(params![source], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for other in others {
+        let (notebook, path) = other?;
+        let course = course_of(&notebook, &path).to_lowercase();
+        if course == from.to_lowercase() || course == to.to_lowercase() {
+            return Ok(());
+        }
+    }
+    conn.execute(
+        "UPDATE OR IGNORE lessons SET course = ?2 WHERE course = ?1 AND notebook IS NULL",
+        params![from, to],
+    )?;
     Ok(())
 }
 
