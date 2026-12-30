@@ -728,9 +728,11 @@ impl Writer {
                 self.write(cell, depth + 1, &mut words);
                 let words = one_line(&words).replace('|', "\\|");
                 blank &= words.is_empty();
-                // The table shows the words once for all rows of such a cell, each row needs them.
+                // The table shows the name of a group once, but every row needs it.
                 cells.push(match above.get(cells.len()) {
-                    Some(above) if words.is_empty() && goes_on(cell) => above.clone(),
+                    Some(above) if words.is_empty() && goes_on(cell) && is_name(above) => {
+                        above.clone()
+                    }
                     _ => words,
                 });
                 // A cell over several columns. On a slide, the others are there too.
@@ -763,6 +765,11 @@ fn goes_on(cell: Node) -> bool {
         Some(merge) => value(merge, "val") != Some("restart"),
         None => matches!(value(cell, "vMerge"), Some("1" | "true")),
     }
+}
+
+/// Short enough to say again. Some students have a page of notes in one such cell.
+fn is_name(words: &str) -> bool {
+    words.chars().count() <= 80 && !words.contains("[Picture")
 }
 
 /// Word's tables have at most 63 columns.
@@ -1087,6 +1094,9 @@ pub mod tests {
         let table =
             "| Part | Bone |\n| --- | --- |\n| Arm | Ulna |\n| Arm | Radius |\n|  | Femur |";
         assert_eq!(read("Bones.docx", &[word(&body)])?, [table]);
+        let long = "Arm and what is in it. ".repeat(9);
+        let pages = read("Long.docx", &[word(&body.replace("Arm", &long))])?;
+        assert_eq!(pages[0].matches(long.trim()).count(), 1);
 
         let cell = |merge: &str, words: &str| {
             format!(
