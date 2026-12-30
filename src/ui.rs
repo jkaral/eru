@@ -931,6 +931,7 @@ fn start_index() -> Result<Value> {
                 // It stopped early, and the watcher continues with the new settings.
                 Ok(_) if watch::settings_time() != settings => String::new(),
                 Ok(0) => "Everything is up to date.".into(),
+                Ok(1) => "Done: 1 page updated.".into(),
                 Ok(n) => format!("Done: {n} pages updated."),
                 Err(e) => format!("Stopped: {e}"),
             };
