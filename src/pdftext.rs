@@ -260,19 +260,29 @@ fn line_is_empty(text: &str) -> bool {
     text.trim_end_matches(' ').ends_with('\n')
 }
 
-/// Do the codes on this page come from the formulas of Word's old editor? There are more signs such
-/// as "=" and "×" among them than letters then.
+/// Do the codes on this page come from the formulas of Word's old editor? There are signs such as
+/// "=" and "×" among them then, and no words.
 fn has_formulas(text: &str) -> bool {
-    let (mut signs, mut letters) = (0, 0);
-    for c in text.chars().filter(|c| office::is_private(*c)) {
-        match c as u32 - 0xf000 {
-            0x41..=0x5a | 0x61..=0x7a => letters += 1,
-            0x28..=0x2d | 0x3c..=0x3e | 0xa3 | 0xb1..=0xb4 | 0xb6 | 0xb9..=0xbb => signs += 1,
-            0xd1 | 0xd7 | 0xe5..=0xf2 | 0xf6..=0xfe => signs += 1,
-            _ => {}
+    let (mut signs, mut all, mut run) = (0, 0, 0);
+    for c in text.chars() {
+        let code = if office::is_private(c) {
+            c as u32 - 0xf000
+        } else {
+            0
+        };
+        let is_letter = matches!(code, 0x41..=0x5a | 0x61..=0x7a);
+        run = if is_letter { run + 1 } else { 0 };
+        if run > 3 {
+            return false;
         }
+        all += usize::from(code > 0x20);
+        signs += usize::from(matches!(
+            code,
+            0x28..=0x2d | 0x3c..=0x3e | 0xa3 | 0xb1..=0xb4 | 0xb6 | 0xb9..=0xbb | 0xd1 | 0xd7
+                | 0xe5..=0xf2 | 0xf6..=0xfe
+        ));
     }
-    signs >= 3 && signs > letters
+    signs > 0 && all >= 3
 }
 
 /// The text without the halves of split words, which would count as words.
@@ -448,8 +458,11 @@ mod tests {
         ];
         repair(&mut page);
         assert_eq!(page[0], "a() b\nx=−α × 2");
+        let mut angles = ["(\u{f066}\u{f02c} \u{f079}\u{f029}".to_string()];
+        repair(&mut angles);
+        assert_eq!(angles[0], "(φ, ψ)");
         // Letters of a font that doesn't say which.
-        let page = ["\u{f054}\u{f068}\u{f065}\u{f03d}".to_string()];
+        let page = ["\u{f054}\u{f068}\u{f065}\u{f06e}\u{f03d}".to_string()];
         let mut same = page.clone();
         repair(&mut same);
         assert_eq!(same, page);
