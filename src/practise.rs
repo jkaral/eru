@@ -695,10 +695,13 @@ fn slanted_off(line: &str) -> String {
                 continue;
             }
             let mark = ["~~", "*", "_"].into_iter().find(|m| rest.starts_with(m));
-            let starts = !out.ends_with(char::is_alphanumeric);
+            // "∫_0^1 x and lim_(x→0)" are formulas.
+            let sum = rest.starts_with('_') && out.ends_with(['∫', '∮', '∑', '∏']);
+            let starts = !out.ends_with(char::is_alphanumeric) && !sum;
             let found = mark.filter(|_| starts).and_then(|mark| {
                 let (inside, after) = rest[mark.len()..].split_once(mark)?;
-                let ends = !after.starts_with(char::is_alphanumeric);
+                let index = mark == "_" && after.starts_with('(');
+                let ends = !after.starts_with(char::is_alphanumeric) && !index;
                 let fits = !inside.is_empty() && inside.trim() == inside;
                 (ends && fits).then_some((inside, after))
             });
@@ -1553,6 +1556,11 @@ mod tests {
             "Forces"
         );
         assert_eq!(heading("$$F = ma$$"), "F = ma");
+        assert_eq!(
+            heading("∫_0^1 f(x) and lim_(x→0) x"),
+            "∫_0^1 f(x) and lim_(x→0) x"
+        );
+        assert_eq!(heading("_Cells_ and a |_b_| c"), "Cells and a |b| c");
         assert_eq!(heading("# pH\nHow sour it is"), "pH");
         assert_eq!(heading("pH\nHow sour it is"), "How sour it is");
         assert_eq!(heading("细胞\n细胞是生命的基本单位"), "细胞");
