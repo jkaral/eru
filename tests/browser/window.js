@@ -74,6 +74,21 @@ async function formulas(browser) {
   await page.locator('#review .weak mfrac').waitFor({ timeout: SOON }).catch(() => problem("a weak spot doesn't draw a formula"));
 }
 
+// Search results read like the note, without the signs its app keeps in it.
+async function results(browser) {
+  const id = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
+  const home = await run({ [`BIO ${id}/Cells ${id}.md`]: `# Cells\n\n<aside>\nRemember: the ==mitochondrion== makes \`ATP\`[^1] ^abc123\n\n</aside>\n\n![[cell.png]]\n- {{embed [[Kinetics]]}}\n- ((63f1a2b3-1234-4abc-9abc-0123456789ab)) as x^2 < 3\n- see [the book](https://example.org/a/long/address/of/a/book/about/cells/and/more)\n` }, true);
+  const page = await open(browser, home, 'results', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.reload();
+  await page.locator('#q').fill('mitochondrion');
+  await page.locator('#search mark').waitFor({ timeout: SOON }).catch(() => problem('search finds nothing between ==signs=='));
+  const [name, text] = [await page.locator('#search .hit .muted').innerText(), (await page.locator('#search .hit p').innerText()).replace(/\s+/g, ' ').trim()];
+  if (name !== 'BIO/Cells, page 1') problem(`search calls a page from Notion “${name}”`);
+  if (text !== '… the mitochondrion makes ATP • Kinetics • as x^2 < 3 • see the book …') problem(`search shows a note as “${text}”`);
+}
+
 // While eru reads, the screen is drawn again every second. The question on a button has to stay for whoever reads it first.
 async function removing(browser) {
   const home = await run({ 'BIO/Cells.md': '# Cells\nThe smallest unit of life.\n' }, true);
@@ -466,7 +481,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
