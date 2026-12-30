@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, params};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::db::{Db, SearchHit};
+use crate::db::{COMMON, Db, SearchHit};
 use crate::office::IN_PICTURES;
 use crate::typed::without_properties;
 
@@ -28,6 +28,8 @@ const OWN: f64 = 1.5;
 enum Piece {
     /// "h2so4", without what LaTeX puts around it. "^14c" is an isotope.
     Formula(String),
+    /// "ka" or "vmax", which the page writes as K_a or $V_{max}$.
+    Below(String),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
@@ -129,6 +131,15 @@ impl Piece {
                 }
             }
         }
+        for word in query.split(|c: char| !(c.is_alphanumeric() || "_{}".contains(c))) {
+            let short = squeezed(word);
+            let is_word = short.bytes().all(|b| b.is_ascii_alphabetic());
+            // "an" is a word, "a_n" isn't.
+            let is_common = !word.contains('_') && COMMON.contains(&short.as_str());
+            if is_word && (2..=6).contains(&short.len()) && !is_common {
+                add(Piece::Below(short));
+            }
+        }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
             let sides = word.split_once('^');
@@ -197,6 +208,7 @@ impl Piece {
     fn is_in(&self, text: &str, squeezed: &str) -> bool {
         match self {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
+            Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
@@ -214,15 +226,12 @@ impl Piece {
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) => {
-                let (mut short, mut from) = (String::new(), vec![]);
-                squeeze(text, |at, c| {
-                    short.push(c);
-                    from.resize(short.len(), at);
-                });
+                let (short, from) = squeezed_from(text);
                 let at = find_formula_or_ion(&short, f)?;
                 let last = from[at.1 - 1];
                 Some((from[at.0], last + text[last..].chars().next()?.len_utf8()))
             }
+            Piece::Below(word) => below_at(text, word),
         }
     }
 }
@@ -360,6 +369,7 @@ impl Db {
             return Ok(vec![]);
         }
         let formulas = pieces.iter().any(|p| matches!(p, Piece::Formula(_)));
+        let below = pieces.iter().any(|p| matches!(p, Piece::Below(_)));
         let mut stmt = self.conn.prepare(
             "SELECT id, text, handwritten, source_path FROM pages
              WHERE ?1 IS NULL OR notebook = ?1",
@@ -369,7 +379,7 @@ impl Db {
         let mut found: Vec<(i64, bool, Vec<bool>)> = vec![];
         while let Some(row) = rows.next()? {
             let text = row.get_ref(1)?.as_str()?;
-            let short = if formulas {
+            let short = if formulas || below && has_below(text) {
                 squeezed(text)
             } else {
                 String::new()
@@ -532,6 +542,34 @@ fn squeezed(text: &str) -> String {
     out
 }
 
+/// The same, and where each byte of it comes from.
+fn squeezed_from(text: &str) -> (String, Vec<usize>) {
+    let (mut short, mut from) = (String::new(), vec![]);
+    squeeze(text, |at, c| {
+        short.push(c);
+        from.resize(short.len(), at);
+    });
+    (short, from)
+}
+
+/// Can something in this text stand below the line?
+fn has_below(text: &str) -> bool {
+    text.contains(['_', '<']) || text.contains(is_lowered)
+}
+
+/// Where "ka" stands as K_a, Kₐ or K<sub>a</sub>. The word index finds the ones that are typed Ka.
+fn below_at(text: &str, word: &str) -> Option<(usize, usize)> {
+    let (short, from) = squeezed_from(text);
+    let goes_on = |c: char| c.is_alphanumeric();
+    short.match_indices(word).find_map(|(at, _)| {
+        let end = at + word.len();
+        let alone = !short[..at].ends_with(goes_on) && !short[end..].starts_with(goes_on);
+        let last = from[end - 1];
+        let to = last + text[last..].chars().next()?.len_utf8();
+        (alone && has_below(&text[from[at]..to])).then_some((from[at], to))
+    })
+}
+
 /// Calls `add` with each letter that stays, and where it comes from.
 fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
     let mut at = 0;
@@ -567,6 +605,7 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
             }
             '−' | '–' => add(at, '-'),
             '₀'..='₉' => add(at, char::from(b'0' + (c as u32 - '₀' as u32) as u8)),
+            c if is_lowered(c) => c.nfkd().for_each(|c| add(at, c)),
             c if is_raised(c) => {
                 if !text[..at].ends_with(is_raised) {
                     add(at, '^');
@@ -582,7 +621,16 @@ fn squeeze(text: &str, mut add: impl FnMut(usize, char)) {
 
 /// "10²³" has two of them, and is 10^23.
 fn is_raised(c: char) -> bool {
-    matches!(c, '²' | '³' | '¹' | '⁰' | '⁴'..='⁹' | '⁺' | '⁻')
+    matches!(
+        c,
+        '²' | '³' | '¹' | '⁰' | '⁴'
+            ..='⁹' | '⁺' | '⁻' | 'ⁿ' | 'ⁱ' | 'ˣ' | 'ʸ' | 'ᵗ' | 'ᵏ' | 'ᵐ'
+    )
+}
+
+/// The letters below the line, as in Kₐ and xₙ.
+fn is_lowered(c: char) -> bool {
+    matches!(c, 'ₐ'..='ₜ' | 'ᵢ'..='ᵥ' | 'ⱼ')
 }
 
 /// "Fe3+" and Fe^3+ are the same ion. The charge is one digit with a sign, and nothing goes on
@@ -944,6 +992,38 @@ mod tests {
         ]);
         let db = notes(&[("page", "Light has mc² and nothing else")]);
         assert!(!db.written_inside("E=mc2", None, 8).unwrap().is_empty());
+    }
+
+    #[test]
+    fn finds_letters_below_the_line() {
+        for (query, text) in [
+            ("Ka", "$K_a$ is small"),
+            ("Ka", "Kₐ is small"),
+            ("Ka", "K<sub>a</sub> is small"),
+            ("pKa of water", "the $pK_{a}$ is 15.7"),
+            ("Vmax", r"then $V_{\text{max}}$ is reached"),
+            ("vmax", "then V_max is reached"),
+            ("a_n", "so aₙ converges"),
+            ("e^x", "the function eˣ grows"),
+            ("x^n", "the power xⁿ"),
+        ] {
+            row_inside(query, text, true);
+        }
+        for (query, text) in [
+            ("Ka", "Ka is found by the word index"),
+            ("Ka", "$K_{ab}$ and pK_a"),
+            ("an", "the sequence a_n"),
+            ("cat", "c a_t"),
+        ] {
+            row_inside(query, text, false);
+        }
+        let db = notes(&[("page", r"so $K_a = 5$"), ("other", "Water boils")]);
+        assert_eq!(first(&db, "Ka"), "page");
+    }
+
+    fn row_inside(query: &str, text: &str, found: bool) {
+        let hits = notes(&[("page", text)]).written_inside(query, None, 8);
+        assert_eq!(!hits.unwrap().is_empty(), found, "{query} in {text}");
     }
 
     #[test]
