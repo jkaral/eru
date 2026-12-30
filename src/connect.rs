@@ -95,6 +95,9 @@ enum Format {
     Muse,
 }
 
+/// VS Code's own file, which it calls the older way.
+const VSCODE: Format = Format::Json("servers");
+
 /// What Muse Code called its servers before. It starts no server at all when a file has both names.
 const MUSE_OLD: &str = "mcp_servers";
 
@@ -149,10 +152,10 @@ impl Dirs {
             }
             "cursor" => (vec![self.home.join(".cursor").join("mcp.json")], json),
             "claude-code" => (vec![self.home.join(".claude.json")], json),
-            "vscode" => (
-                vec![self.config.join("Code").join("User").join("mcp.json")],
-                Format::Json("servers"),
-            ),
+            "vscode" => match self.moved_in_vscode() {
+                Some(file) => (vec![file], json),
+                None => (vec![self.vscode()], VSCODE),
+            },
             "gemini-cli" => {
                 let home = env_dir("GEMINI_CLI_HOME").unwrap_or_else(|| self.home.clone());
                 (vec![home.join(".gemini").join("settings.json")], json)
@@ -183,6 +186,30 @@ impl Dirs {
             files.retain(|f| f.exists());
         }
         Ok((files, format))
+    }
+
+    fn vscode(&self) -> PathBuf {
+        self.config.join("Code").join("User").join("mcp.json")
+    }
+
+    /// VS Code can move its servers to the file of Copilot, and takes them out of its own. None
+    /// when eru isn't in there. Older versions of VS Code don't read that file.
+    fn moved_in_vscode(&self) -> Option<PathBuf> {
+        let dir = env_dir("COPILOT_HOME").unwrap_or_else(|| self.home.join(".copilot"));
+        let file = dir.join("mcp-config.json");
+        let text = std::fs::read_to_string(&file).ok()?;
+        let settings = parse_with_comments(text.trim_start_matches('\u{feff}')).ok()?;
+        settings["mcpServers"]["eru"].is_object().then_some(file)
+    }
+
+    /// VS Code would show eru twice if it stayed in the old file as well.
+    fn take_out_of_old_vscode(&self) -> Result<()> {
+        let old = self.vscode();
+        if self.moved_in_vscode().is_some() && command_in(&old, VSCODE).is_some() {
+            edit(&old, VSCODE, None)
+                .with_context(|| format!("Couldn't change {}", old.display()))?;
+        }
+        Ok(())
     }
 
     /// Would Windows put this file in a private copy that only eru sees? It does that with files
@@ -289,6 +316,9 @@ pub fn run(app: &str) -> Result<String> {
     if files.iter().any(|f| dirs.hidden_if_created(f)) {
         bail!("{} has no settings file yet. {}", info.name, info.first);
     }
+    if app == "vscode" {
+        dirs.take_out_of_old_vscode()?;
+    }
     if app != "claude-code" || !claude_code_add(&exe) {
         for file in &files {
             edit(file, format, Some(&exe))
@@ -303,6 +333,9 @@ pub fn disconnect(app: &str) -> Result<()> {
     let (files, format) = dirs.files(app)?;
     if app == "claude-code" {
         claude_code_remove();
+    }
+    if app == "vscode" {
+        dirs.take_out_of_old_vscode()?;
     }
     let commands = dirs.commands(app)?;
     for (file, _) in files.iter().zip(commands).filter(|(_, c)| c.is_some()) {
@@ -804,6 +837,60 @@ mod tests {
             text.starts_with("disabled_mcp_servers = [\"x\"]\n"),
             "{text}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn follows_eru_to_copilots_own_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dirs = Dirs {
+            home: dir.path().into(),
+            config: dir.path().join("Roaming"),
+            local: dir.path().join("Local"),
+        };
+        let start = || Some(dirs.commands("vscode").unwrap()[0].clone()?.0);
+        let (old, new) = (dirs.vscode(), dir.path().join(".copilot/mcp-config.json"));
+        std::fs::create_dir_all(new.parent().unwrap())?;
+        let other = r#"{"mcpServers":{"git":{"command":"git"}}}"#;
+
+        // In neither file, also when Copilot's has other servers: the one every version knows.
+        std::fs::write(&new, other)?;
+        assert_eq!(start(), None);
+        assert_eq!(dirs.files("vscode")?.0, std::slice::from_ref(&old));
+
+        // Only in the old one.
+        edit(&old, VSCODE, Some("/old"))?;
+        dirs.take_out_of_old_vscode()?;
+        assert_eq!(start().as_deref(), Some("/old"));
+
+        // In both: the old one goes, and the other servers stay.
+        let moved = r#"{"mcpServers":{"git":{"command":"git"},"eru":{"type":"stdio","command":"/new","args":["serve"],"tools":["*"]}}}"#;
+        std::fs::write(&new, moved)?;
+        assert_eq!(start().as_deref(), Some("/new"));
+        dirs.take_out_of_old_vscode()?;
+        assert_eq!(command_in(&old, VSCODE), None);
+
+        // Only in the new one: connecting again keeps the rest, disconnecting takes it out.
+        let (files, format) = dirs.files("vscode")?;
+        assert_eq!(files, std::slice::from_ref(&new));
+        edit(&new, format, Some("/newer"))?;
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&new)?)?;
+        assert_eq!(
+            now,
+            serde_json::from_str::<Value>(&moved.replace("/new", "/newer"))?
+        );
+        edit(&new, format, None)?;
+        assert_eq!(start(), None);
+        let now: Value = serde_json::from_str(&std::fs::read_to_string(&new)?)?;
+        assert_eq!(now, serde_json::from_str::<Value>(other)?);
+
+        // Turned off there, so it isn't connected. Connecting must still use that file.
+        std::fs::write(
+            &new,
+            moved.replace("\"tools\"", "\"enabled\":false,\"tools\""),
+        )?;
+        assert_eq!(start(), None);
+        assert_eq!(dirs.files("vscode")?.0, [new]);
         Ok(())
     }
 
