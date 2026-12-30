@@ -640,7 +640,7 @@ impl Db {
     /// again. Arabic and Hebrew were backwards and spread headings had no words, and only the file
     /// tells how those go.
     pub fn repair_pdf_text(&self) -> Result<()> {
-        const DONE: &str = "pdf_text_repaired_3";
+        const DONE: &str = "pdf_text_repaired_4";
         // Pages with less have a picture already, because eru reads those.
         const LITTLE: usize = 20;
         if self.kept(DONE)?.is_some() {
