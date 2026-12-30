@@ -87,9 +87,14 @@ fn dropped_backslashes(answer: &str) -> String {
     out
 }
 
-/// A path pasted into setup: quotes off, `~` is the home folder, and on a Mac or Linux without the
+/// "/" or "C:\", which has programs and settings on it. A USB stick or "G:\" has not.
+pub fn is_whole_computer(path: &Path, home: &Path) -> bool {
+    path.parent().is_none() && home.starts_with(path)
+}
+
+/// A path pasted into setup or the window: quotes off, `~` is the home folder, and on a Mac or Linux without the
 /// backslashes of a dragged folder.
-fn folder_path(answer: &str, home: &Path) -> PathBuf {
+pub fn folder_path(answer: &str, home: &Path) -> PathBuf {
     let answer = answer.trim();
     let (answer, quoted) = match answer
         .strip_prefix('"')
@@ -152,6 +157,9 @@ pub fn run(yes: bool) -> Result<()> {
         let path = folder_path(&extra, &home);
         match full_path(&path) {
             Ok(path) if cfg.folders.contains(&path) => println!("  That folder is chosen already."),
+            Ok(path) if is_whole_computer(&path, &home) => {
+                println!("  That's the whole computer. Choose the folder your notes are in.");
+            }
             Ok(path) if path.is_dir() => cfg.folders.push(path),
             _ => println!("  That isn't a folder on this computer."),
         }
@@ -329,6 +337,18 @@ mod tests {
                 PathBuf::from("/tmp/My Notes")
             );
         }
+    }
+
+    #[test]
+    fn a_stick_is_not_the_whole_computer() {
+        let (computer, home, stick) = if cfg!(windows) {
+            (r"C:\", r"C:\Users\me", r"E:\")
+        } else {
+            ("/", "/home/me", "/media/me/stick")
+        };
+        let is_whole = |path| is_whole_computer(Path::new(path), Path::new(home));
+        assert!(is_whole(computer));
+        assert!(!is_whole(stick) && !is_whole(home));
     }
 
     #[test]

@@ -753,10 +753,21 @@ fn undo_correction(body: &str) -> Result<Value> {
 
 fn edit_folders(body: &str, add: bool) -> Result<Value> {
     let arg: PathArg = serde_json::from_str(body)?;
-    let path = std::path::PathBuf::from(arg.path.trim().trim_matches('"'));
     if add {
+        let home = home();
+        let as_it_is = Path::new(&arg.path);
+        let path = if as_it_is.is_dir() {
+            as_it_is.to_path_buf()
+        } else {
+            setup::folder_path(&arg.path, &home)
+        };
         let path =
             full_path(&path).map_err(|_| anyhow!("That folder doesn't exist on this computer."))?;
+        if setup::is_whole_computer(&path, &home) {
+            return Err(anyhow!(
+                "That's the whole computer. Choose the folder your notes are in."
+            ));
+        }
         if !path.is_dir() {
             return Err(anyhow!("That's a file, not a folder."));
         }
@@ -766,7 +777,8 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
             }
         })?;
     } else {
-        let cfg = change_config(|cfg| cfg.folders.retain(|f| f != &path))?;
+        let path = Path::new(&arg.path);
+        let cfg = change_config(|cfg| cfg.folders.retain(|f| f != path))?;
         ingest::forget_outside(&cfg, &Db::open(&cfg.db_path())?)?;
     }
     Ok(json!({ "ok": true }))
