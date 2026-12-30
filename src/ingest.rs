@@ -110,7 +110,8 @@ pub fn is_flagged_in(text: &str, has_flashcards: bool) -> bool {
             let start = l.trim_start_matches(|c: char| !c.is_alphabetic());
             start.starts_with("review:")
                 || start.starts_with("to review:")
-                || unsure(l)
+                // In a table, every cell can have its own.
+                || l.split('|').any(unsure)
                 || l.trim() == "?"
         })
 }
@@ -1400,6 +1401,8 @@ mod tests {
             "~~Krebs cycle??~~",
             "Krebs cycle ?? ^a1b2c3",
             "Krebs cycle ?? #bio",
+            "| Krebs cycle ?? | makes NADH |",
+            "Krebs cycle | **makes NADH??** | matrix",
         ] {
             assert!(is_flagged(line), "{line}");
         }
@@ -1407,6 +1410,7 @@ mod tests {
             "a ?? b",
             "Krebs cycle ? #bio/cell",
             "x ?? <y>",
+            "| a ?? b | why? |",
             "https://example.org/?q=??&x=1",
         ] {
             assert!(!is_flagged(line), "{line}");

@@ -319,10 +319,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const icon = (n) => `<svg class="i" aria-hidden="true"><use href="#${n}-i"/></svg>`;
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 // Notion puts 32 letters and numbers behind the name of every page it exports.
-// A piece of a typed note without the signs of Markdown: tags at the top, links, headings, quotes.
+// A piece of a typed note without the signs of Markdown: tags at the top, links, headings, quotes, lists, tables.
 const tidy = (text) => text.replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
   .replace(/!?\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g, '$1').replace(/!?\[([^\[\]]+)\]\(<?(?:https?:|[\w./%-]+\.\w+)[^()\s]*\)/g, '$1')
-  .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '').trim();
+  .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+  .replace(/^[ \t]*(?:[-*+][ \t]+)?\[(?:\*\*)?([ xX])(?:\*\*)?\][ \t]+/gm, (_, box) => box === ' ' ? '☐ ' : '☑ ').replace(/^[ \t]*[-*+][ \t]+/gm, '• ')
+  .replace(/^[ \t]*\|?[ \t]*:?-{3,}[-:| \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*\|[ \t].*|^.*[ \t]\|[ \t]*$/gm, (row) => '• ' + row.replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/g, '').replace(/[ \t]+\|(?:[ \t]+\|)*[ \t]+/g, ' · '))
+  .trim();
 const words = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
 // What was found comes between stars, but so does what is bold in the note.
 const marked = (text, q) => {
