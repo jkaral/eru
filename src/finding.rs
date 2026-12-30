@@ -3,6 +3,7 @@
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
 mod glued;
+mod places;
 mod topped;
 mod whole;
 
@@ -735,6 +736,25 @@ impl Db {
         Ok(hits)
     }
 
+    /// Does a search say which lecture or chapter it is about?
+    pub fn asks_for_place(query: &str) -> bool {
+        places::has_one(&pieces(&plain(query)))
+    }
+
+    /// The words that notebooks have in their names for the lecture or chapter in a search: "lecture"
+    /// for "lec 5".
+    pub fn words_for_places(&self, query: &str) -> Result<Vec<String>> {
+        if !Self::asks_for_place(query) {
+            return Ok(vec![]);
+        }
+        let wanted = pieces(&plain(query));
+        let mut stmt = self.conn.prepare("SELECT DISTINCT notebook FROM pages")?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let names = names.map(|name| Ok(pieces(&plain(&name?))));
+        let names = names.collect::<Result<Vec<_>>>()?;
+        Ok(places::other_words(&names, &wanted))
+    }
+
     /// The first page of notebooks that have every word of the search in their name or course.
     pub fn named(&self, query: &str) -> Result<Vec<SearchHit>> {
         let query = plain(query);
@@ -807,10 +827,8 @@ pub fn has_words(notebook: &str, text: &str) -> bool {
         .filter(|w| !w.is_empty())
         .map(pieces)
         .collect();
-    !wanted.is_empty()
-        && wanted
-            .iter()
-            .all(|word| name.windows(word.len()).any(|got| got == word.as_slice()))
+    let has = |word: &Vec<String>| name.windows(word.len()).any(|got| got == word.as_slice());
+    !wanted.is_empty() && (wanted.iter().all(has) || places::is_named(&name, &wanted.concat()))
 }
 
 /// Did the student write this page? The same as `OWN` in `db.rs`.
@@ -1902,6 +1920,48 @@ mod tests {
         }
         let hit = db.written_inside("ממברנה", None, 1).unwrap().remove(0);
         assert!(hit.snippet.contains("**ובממברנה**"), "{}", hit.snippet);
+    }
+
+    #[test]
+    fn finds_a_lecture_however_it_is_called() {
+        for (search, name, found) in [
+            ("lec 5", "Bio/Lecture 5", true),
+            ("lec5", "Bio/Lecture 05", true),
+            ("L5", "Bio/Lecture 5", true),
+            ("lecture 7", "Bio/Lec07", true),
+            ("5th lecture", "Bio/Lecture 5", true),
+            ("the third chapter", "Hist/Chapter 3", true),
+            ("chapter three", "Hist/Ch. 3 - War", true),
+            ("chapter iii", "Hist/Chapter 3", true),
+            ("chapter 6 thermo", "Phys/Thermo Ch. 6", true),
+            ("hw4", "Week 4/Homework 4", true),
+            ("problem set 3", "CS/PSet3", true),
+            ("pset 3", "CS/Problem Set 3", true),
+            ("Kap. 3", "Bio/Kapitel 3", true),
+            ("übung 2", "Mathe/Uebung 02", true),
+            ("lec 5", "Bio/Lecture 15", false),
+            ("chapter 5", "Bio/Lecture 5", false),
+            ("lec 5 osmosis", "Bio/Lecture 5", false),
+            ("lecture", "Bio/Lec 5", false),
+            ("three laws", "Phys/3 laws", false),
+        ] {
+            assert_eq!(has_words(name, &plain(search)), found, "{search} in {name}");
+        }
+        let lectures = [4, 5, 6].map(|n| (format!("Bio/Lecture {n}"), "Osmosis in cells"));
+        let lectures = lectures
+            .each_ref()
+            .map(|(name, text)| (name.as_str(), *text));
+        assert_eq!(first(&notes(&lectures), "osmosis lec 5"), "Bio/Lecture 5");
+        assert_eq!(first(&notes(&lectures), "lecture five"), "Bio/Lecture 5");
+        // Also when others have more of the words on their pages.
+        let chapters = [
+            ("Hist/Chapter 6", "Chapter 6"),
+            ("Phys/Thermo Ch. 6", "Heat"),
+        ];
+        assert_eq!(
+            first(&notes(&chapters), "chapter 6 thermo"),
+            "Phys/Thermo Ch. 6"
+        );
     }
 
     #[test]
