@@ -321,9 +321,26 @@ fn spellings(word: &str) -> Vec<String> {
         ('ö', "oe"),
         ('ü', "ue"),
     ];
+    /// Letters with a line or without a dot, which count as others than the plain ones.
+    const LINED: [(char, &str); 5] = [('ø', "o"), ('ø', "oe"), ('ł', "l"), ('đ', "d"), ('ı', "i")];
     let mut out: Vec<String> = vec![];
+    for (sign, letters) in LINED {
+        let lined = sign.to_string();
+        // Every place, or only the first: "Łukasiewicz", "Bjørn Olsen".
+        for other in [
+            word.replace(sign, letters),
+            word.replace(letters, &lined),
+            word.replacen(letters, &lined, 1),
+        ] {
+            if other != word && !out.contains(&other) {
+                out.push(other);
+            }
+        }
+    }
     // "Four" and "for" are two words.
     if word.chars().count() >= SHORTEST {
+        // "Photosynthese" and "Fotosynthese" are both right in German.
+        out.extend([word.replace("ph", "f"), word.replacen('f', "ph", 1)]);
         for (one, other) in ENDS {
             for (from, to) in [(one, other), (other, one)] {
                 out.extend(word.strip_suffix(from).map(|w| format!("{w}{to}")));
@@ -576,6 +593,13 @@ mod tests {
             ("Müller", "Mueller cells"),
             ("Mueller", "Müller cells"),
             ("Schroedinger", "the Schrödinger equation"),
+            ("Orsted", "Ørsted found it"),
+            ("Oersted", "Ørsted found it"),
+            ("Ørsted", "Oersted found it"),
+            ("lodz", "Łódź miasto"),
+            ("Łukasiewicz", "Lukasiewicz logic"),
+            ("Fotosynthese", "die Photosynthese"),
+            ("Photosynthese", "die Fotosynthese"),
         ] {
             let db = notes(&[&format!("{asked} here"), written]);
             let q = db.with_close_words(asked).unwrap();
