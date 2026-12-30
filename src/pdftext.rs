@@ -2,6 +2,7 @@
 //! accent next to its letter, and split words over two lines. Then nobody finds "definition",
 //! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
+mod fractions;
 mod layout;
 mod rtl;
 mod widths;
@@ -71,9 +72,10 @@ pub fn repair(pages: &mut [String]) {
     }
 }
 
-/// Is this the same text, read better? Spaces, new lines and the signs for powers don't count.
+/// Is this the same text, read better? Spaces, new lines and the signs for powers and
+/// fractions don't count.
 pub fn same_words(a: &str, b: &str) -> bool {
-    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_".contains(*c));
+    let words = |text| str::chars(text).filter(|c| !c.is_whitespace() && !"^_()/".contains(*c));
     words(a).eq(words(b))
 }
 
