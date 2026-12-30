@@ -78,13 +78,15 @@ async function withProblem(browser) {
 
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
 async function tidied(browser) {
-  const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n' }, true);
+  const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n',
+    'CHEM/Labs.md': '# Labs\n- wear **goggles**\n- [ ] redo\n- [x] hand in\n\n| Acid | Where |\n|------|:-----:|\n| Citric | lemons |\n| Lactic | milk ?? |\n\nWhen |x| < 3 and |y|\n' }, true);
   const page = await open(browser, home, 'tidied', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 2);
   await page.reload();
   const hit = page.locator('#search .hit p');
-  for (const [words, text, mark] of [['membranes', 'Membranes The lipid bilayer keeps ions out, see osmosis. Exam Know the sodium pump ??', 'Membranes'], ['bio', 'tags: [bio] Membranes The lipid', 'bio']]) {
+  for (const [words, text, mark] of [['membranes', 'Membranes The lipid bilayer keeps ions out, see osmosis. Exam Know the sodium pump ??', 'Membranes'], ['bio', 'tags: [bio] Membranes The lipid', 'bio'],
+    ['lemons', 'Labs • wear goggles ☐ redo ☑ hand in • Acid · Where • Citric · lemons • Lactic · milk ??', 'lemons'], ['lactic', 'Labs', 'Lactic']]) {
     await page.locator('#q').fill('');
     await page.locator('#q').fill(words);
     await page.locator('#search mark', { hasText: mark }).first().waitFor({ timeout: 5000 }).catch(() => {});
@@ -94,6 +96,7 @@ async function tidied(browser) {
   }
   await page.locator('nav [data-view=review]').click();
   await page.locator('#review .weak', { hasText: 'Know the sodium pump ??' }).waitFor({ timeout: 5000 }).catch(() => problem("a weak spot isn't shown the way it reads"));
+  await page.locator('#review .weak', { hasText: 'Labs: Lactic · milk ??' }).waitFor({ timeout: 5000 }).catch(() => problem("a weak spot in a table isn't shown the way it reads"));
 }
 
 async function firstRun(browser) {

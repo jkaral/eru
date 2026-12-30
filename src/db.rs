@@ -1783,8 +1783,8 @@ fn gist(text: &str) -> String {
     let heading = heading.filter(|_| !lines[from].starts_with('#'));
     let mut text = lines[from..].join("\n");
     if let Some(heading) = heading {
-        // A quote starts at the start of a line.
-        text = format!("{heading}: {}", text.trim_start_matches(['>', ' ']));
+        // Quotes and tables start at the start of a line.
+        text = format!("{heading}: {}", text.trim_start_matches(['>', '|', ' ']));
     }
     text.chars().take(240).collect()
 }
@@ -2233,6 +2233,8 @@ mod tests {
         // With the heading it is under, unless it is one.
         let note = "# Cells\n## Osmosis\nWater moves.\n> But why??\n## Mitosis";
         assert_eq!(gist(note), "Osmosis: But why??\n## Mitosis");
+        let table = "# Cells\n| Ribosome | what?? |\n| Nucleus | DNA |";
+        assert_eq!(gist(table), "Cells: Ribosome | what?? |\n| Nucleus | DNA |");
         assert_eq!(gist("# Cells\n## Osmosis??\nWater"), "## Osmosis??\nWater");
         assert_eq!(
             gist("---\ntags: [bio]\ncreated: today\n---\n# Cells"),
