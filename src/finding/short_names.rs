@@ -231,11 +231,68 @@ dag/directed acyclic graph
 nfa/nondeterministic finite automaton
 alu/arithmetic logic unit
 lifo/last in first out
-tdd/test driven development";
+tdd/test driven development
+pk/primary key
+fk/foreign key
+1nf/first normal form
+2nf/second normal form
+3nf/third normal form
+bcnf/boyce codd normal form
+erd/entity relationship diagram
+1 to many/one to many
+1 to 1/one to one
+circle of fifths/circle of 5ths
+css/cascading style sheets
+html/hypertext markup language
+http/hypertext transfer protocol
+url/uniform resource locator
+dbms/database management system
+crud/create read update delete
+json/javascript object notation
+xml/extensible markup language
+vpn/virtual private network
+ide/integrated development environment
+mvc/model view controller
+ip address/internet protocol address
+se/standard error
+sem/standard error of the mean
+glm/generalized linear model/generalised linear model
+roc/receiver operating characteristic
+auc/area under the curve
+5 ht/serotonin
+paracetamol/acetaminophen
+adrenaline/epinephrine
+noradrenaline/norepinephrine
+salbutamol/albuterol
+ach/acetylcholine
+gi/gastrointestinal
+iv/intravenous
+crispr/clustered regularly interspaced short palindromic repeats
+sds page/polyacrylamide gel electrophoresis
+elisa/enzyme linked immunosorbent assay
+lod/limit of detection
+ibs/irritable bowel syndrome
+ibd/inflammatory bowel disease
+als/amyotrophic lateral sclerosis
+csf/cerebrospinal fluid
+bbb/blood brain barrier
+ans/autonomic nervous system
+pfc/prefrontal cortex
+swot/strengths weaknesses opportunities threats
+b2b/business to business
+b2c/business to consumer
+ipo/initial public offering
+gnp/gross national product
+aggregate demand/ad curve
+qe/quantitative easing
+naacp/national association for the advancement of colored people
+kkk/ku klux klan
+ira/irish republican army";
 
 /// Short names that are also words of a language or parts of a name, like "Mrs".
-const WORDS: [&str; 10] = [
-    "led", "mad", "etc", "mrs", "gad", "dag", "ped", "gan", "eps", "std",
+const WORDS: [&str; 16] = [
+    "ide", "ach", "als", "ans", "ira", "sem", "led", "mad", "etc", "mrs", "gad", "dag", "ped",
+    "gan", "eps", "std",
 ];
 
 /// Each name that a search has, and another name for it.
@@ -362,6 +419,18 @@ mod tests {
             ("LED", "a light-emitting diode", true),
             ("who led the army", "a light-emitting diode", false),
             ("light emitting diode", "she led us", false),
+            ("primary key", "Each table has a PK", true),
+            ("fk", "a foreign key points there", true),
+            ("circle of 5ths", "The circle of fifths", true),
+            ("ww1", "World War 1 began", true),
+            ("serotonin", "5-HT is made here", true),
+            ("1 to many", "a one-to-many relation", true),
+            (
+                "an ide for java",
+                "an integrated development environment",
+                false,
+            ),
+            ("paracetamol", "Acetaminophen is safe", true),
         ] {
             let found = others(query).iter().any(|(_, o)| find(text, o).is_some());
             assert_eq!(found, yes, "{query} in {text}");
