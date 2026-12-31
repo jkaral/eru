@@ -958,6 +958,12 @@ impl<'a> Job<'a> {
         let quick = self.db.quick_pictures()?;
         let known = self.db.sources()?.into_iter().map(PathBuf::from);
         let names = Names::new(self.cfg, known.chain(todo.iter().cloned()));
+        // A file that a new one takes the name from takes its scores along first.
+        let taken: HashSet<String> = todo.iter().map(|f| names.of(f)).collect();
+        self.db.rename_notebooks(|source, old| {
+            let path = Path::new(source);
+            (taken.contains(old) || todo.iter().any(|f| f == path)).then(|| names.of(path))
+        })?;
         // Small batches keep memory low while still using every CPU core.
         for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
             if (self.stop)() {
@@ -1172,6 +1178,7 @@ impl<'a> Job<'a> {
         self.queue.retain(|f| stamp(&f.path) == Some(f.stamp));
         let todo = changed_files(self.cfg, self.db)?;
         if todo.is_empty() {
+            name_notebooks(self.cfg, self.db)?;
             return Ok(0);
         }
         self.queue.retain(|f| !todo.contains(&f.path));
@@ -1260,7 +1267,6 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
             db.remove_file(&source)?;
         }
     }
-    name_notebooks(cfg, db)?;
     db.forget_old_last_reads()?;
     db.forget_long_gone()?;
     db.forget_old_corrections()
@@ -1268,9 +1274,12 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
 
 /// Give every notebook the name it has now. That changes when the student chooses other folders, or
 /// when another file with the same name comes or goes.
+///
+/// Only after new files are saved: one of them can be a file that is gone, under another name, and
+/// it finds its scores by the old one.
 fn name_notebooks(cfg: &Config, db: &Db) -> Result<()> {
     let names = Names::new(cfg, db.sources()?.into_iter().map(PathBuf::from));
-    db.rename_notebooks(|source| {
+    db.rename_notebooks(|source, _| {
         let path = Path::new(source);
         cfg.root_for(path).map(|_| names.of(path))
     })
@@ -2528,6 +2537,15 @@ mod tests {
         ];
         assert_eq!(names(&db), both);
         assert_eq!(db.recalls()?[0].notebook, "Biology/Lecture 1");
+        // The same for a typed note that a PDF takes the name from.
+        std::fs::write(two.join("Acids.md"), "Acids give away protons")?;
+        index(&cfg, &db)?;
+        quiz(&db, "Acids", 1)?;
+        write_drawing(&two.join("Acids.pdf"), &[70])?;
+        index(&cfg, &db)?;
+        assert!(db.recalls()?.iter().any(|r| r.notebook == "Acids.md"));
+        std::fs::remove_file(two.join("Acids.md"))?;
+        std::fs::remove_file(two.join("Acids.pdf"))?;
         index(&cfg, &db)?;
         assert_eq!(names(&db), both);
 
