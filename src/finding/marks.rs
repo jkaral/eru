@@ -7,10 +7,14 @@ pub enum Mark {
     SecondDerivative,
     InverseMatrix,
     Transpose,
+    CrossProduct,
+    DotProduct,
+    OneToMany,
+    ManyToMany,
 }
 use Mark::*;
 
-const NAMES: [(&str, Mark); 9] = [
+const NAMES: [(&str, Mark); 15] = [
     ("absolute value", AbsoluteValue),
     ("modulus of", AbsoluteValue),
     ("second derivative", SecondDerivative),
@@ -20,6 +24,12 @@ const NAMES: [(&str, Mark); 9] = [
     ("inverse of a matrix", InverseMatrix),
     ("transpose", Transpose),
     ("transposed", Transpose),
+    ("cross product", CrossProduct),
+    ("vector product", CrossProduct),
+    ("dot product", DotProduct),
+    ("scalar product", DotProduct),
+    ("one to many", OneToMany),
+    ("many to many", ManyToMany),
 ];
 
 /// Quantities that a page often has only as a sign, and how a student would type that.
@@ -71,6 +81,13 @@ pub fn find(text: &str, mark: Mark) -> Option<(usize, usize)> {
         SecondDerivative => derived_twice(text),
         InverseMatrix => behind_a_matrix(text, &["⁻¹", "^-1", "^{-1}", "^−1", "^{−1}"]),
         Transpose => behind_a_matrix(text, &["ᵀ", "^T", "^{T}", "^\\top", "^{\\top}", "ᵗ"]),
+        CrossProduct => between_vectors(text, &["×", "\\times", "⨯"]),
+        DotProduct => between_vectors(text, &["·", "•", "⋅", "\\cdot", "∙"]),
+        OneToMany => ratio(text, &["1:N", "1:n", "1:M", "1:m", "1..*", "1-N", "1 : N"]),
+        ManyToMany => ratio(
+            text,
+            &["M:N", "N:M", "m:n", "n:m", "M:M", "N:N", "M-N", "M : N"],
+        ),
     }
 }
 
@@ -113,6 +130,85 @@ fn between_bars(text: &str) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+/// "a × b" and `\vec{a} \cdot \vec{b}`. "3 × 4" are numbers, "m × n" is the size of a matrix, and
+/// "5 N·m" a unit.
+fn between_vectors(text: &str, signs: &[&str]) -> Option<(usize, usize)> {
+    signs.iter().find_map(|sign| {
+        text.match_indices(sign).find_map(|(at, _)| {
+            let end = at + sign.len();
+            let from = vector_before(&text[..at])?;
+            let to = end + vector(&text[end..])?;
+            Some((from, to))
+        })
+    })
+}
+
+/// Where the vector that ends here starts.
+fn vector_before(text: &str) -> Option<usize> {
+    let short = text.trim_end_matches([' ', '}']);
+    let start = short.trim_end_matches(|c: char| !(c.is_whitespace() || "$(=,+".contains(c)));
+    let from = start.len();
+    // `\vec a`
+    let from = match start.trim_end().strip_suffix("\\vec") {
+        Some(before) => before.len(),
+        None => from,
+    };
+    // With no space, "N·m" is a unit.
+    let is_apart = text.ends_with([' ', '}']) || text.ends_with(is_arrow);
+    let before = text[..from].trim_end();
+    let counted = before.ends_with(|c: char| c.is_ascii_digit());
+    let long = vector(&text[from..])?;
+    (is_apart && !counted && text[from + long..].trim().is_empty()).then_some(from)
+}
+
+/// The arrow or line that stands on a letter.
+fn is_arrow(c: char) -> bool {
+    matches!(
+        c,
+        '\u{20d0}'..='\u{20d7}' | '\u{302}' | '\u{304}' | '\u{305}'
+    )
+}
+
+/// How long the vector at the start of this text is, with the spaces in front of it.
+fn vector(text: &str) -> Option<usize> {
+    let mut rest = text.trim_start_matches(' ');
+    let mut open = 0;
+    for command in [
+        "\\vec",
+        "\\mathbf",
+        "\\overrightarrow",
+        "\\hat",
+        "\\boldsymbol",
+        "\\bm",
+    ] {
+        if let Some(inside) = rest.strip_prefix(command) {
+            rest = inside.trim_start_matches(' ');
+            if let Some(inside) = rest.strip_prefix('{') {
+                (rest, open) = (inside, 1);
+            }
+        }
+    }
+    let letter = rest.chars().next()?;
+    ("abcdruvwxyABEFLPQprs".contains(letter)).then_some(())?;
+    rest = rest[letter.len_utf8()..].trim_start_matches(is_arrow);
+    if open > 0 {
+        rest = rest.strip_prefix('}')?;
+    }
+    (!rest.starts_with(char::is_alphanumeric)).then_some(text.len() - rest.len())
+}
+
+/// "1:N" on its own.
+fn ratio(text: &str, signs: &[&str]) -> Option<(usize, usize)> {
+    let goes_on = |c: char| c.is_alphanumeric() || c == ':';
+    signs.iter().find_map(|sign| {
+        let places = text.match_indices(sign);
+        let mut places = places.map(|(at, _)| (at, at + sign.len()));
+        places.find(|(from, to)| {
+            !text[..*from].ends_with(goes_on) && !text[*to..].starts_with(goes_on)
+        })
+    })
 }
 
 /// f″(x), f''(x), y″ and d²y/dx².
@@ -207,6 +303,45 @@ mod tests {
                 &["Aᵀ swaps", "$A^T$", r"$B^{\top}$"],
                 &["e^T", "AT"],
             ),
+            (
+                CrossProduct,
+                &[
+                    "a × b",
+                    "é τ = r × F",
+                    r"$\vec{a} \times \vec{b}$",
+                    r"\vec a \times \vec b",
+                    "a⃗ × b⃗",
+                    "(u × v)",
+                ],
+                &[
+                    "3 × 4",
+                    "an m × n matrix",
+                    "6.6 × 10",
+                    "× b",
+                    "a ×",
+                    "×",
+                    "cat × dog",
+                    "2 a × b",
+                ],
+            ),
+            (
+                DotProduct,
+                &["a · b = 0", r"$\mathbf{a} \cdot \mathbf{b}$", "W = F · d"],
+                &[
+                    "5 N·m",
+                    "J·s",
+                    "5 A · s",
+                    "Monday · Tuesday",
+                    "a · 3",
+                    "é · é",
+                ],
+            ),
+            (
+                OneToMany,
+                &["a 1:N relation", "(1:n)", "é 1..*"],
+                &["11:N", "1:Nitrogen", "1:2"],
+            ),
+            (ManyToMany, &["an M:N relation"], &["DM:N", "3:4"]),
         ] {
             for text in yes {
                 let (from, to) = find(text, mark).unwrap_or_else(|| panic!("{mark:?} in {text}"));

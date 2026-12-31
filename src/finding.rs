@@ -558,8 +558,8 @@ impl Piece {
             add(Piece::Century(found));
         }
         for (_, other) in short_names::others(query) {
-            // Those are looked for as formulas.
-            if !other.contains(|c: char| c.is_ascii_digit()) {
+            // "H2O" is looked for as a formula.
+            if other.contains(' ') || !other.contains(|c: char| c.is_ascii_digit()) {
                 add(Piece::Named(other));
             }
         }
