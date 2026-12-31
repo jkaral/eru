@@ -82,7 +82,7 @@ pub fn repair(pages: &mut [String]) {
 /// fractions don't count.
 pub fn same_words(a: &str, b: &str) -> bool {
     fn words(text: &str) -> impl Iterator<Item = char> {
-        let signs = |c: char| c.is_whitespace() || "^_()/".contains(c) || mark(c).is_some();
+        let signs = |c: char| c.is_whitespace() || "^_()/`".contains(c) || mark(c).is_some();
         let plain = text
             .nfd()
             .filter(move |c| !signs(*c) && !is_combining_mark(*c));
@@ -134,7 +134,7 @@ fn printed(c: char) -> bool {
         || office::is_private(c)
         || office::piece(c).is_some()
         || own_shape(c).is_some()
-        || matches!(c, '\u{31f}' | '\u{33a}' | 'º')
+        || matches!(c, '\u{31f}' | '\u{33a}' | 'º' | '`')
 }
 
 /// Digits and capitals with a shape of their own: "1984" with some digits below the line, and small
@@ -247,6 +247,10 @@ fn letters(text: &str) -> String {
             // LaTeX's other shapes of π and ρ. In phonetics these signs are below a letter.
             '\u{31f}' if !out.ends_with(char::is_alphabetic) => out.push('ϖ'),
             '\u{33a}' if !out.ends_with(char::is_alphabetic) => out.push('ϱ'),
+            '`' if let Some(letter) = under_grave(&out, &mut rest.clone()) => {
+                rest.next();
+                out.push(letter);
+            }
             _ if office::is_private(c) => {
                 // More of them together are ordinary letters of a font that doesn't say which.
                 let next = rest.peek().copied().unwrap_or('\n');
@@ -276,6 +280,14 @@ fn letters(text: &str) -> String {
         }
     }
     out
+}
+
+/// The "è" of "Amp`ere". The same sign is a quote, and stands around code: then there is no letter in
+/// front of it, or another one of them behind the letter.
+fn under_grave(before: &str, after: &mut impl Iterator<Item = char>) -> Option<char> {
+    let letter = after.next().filter(|c| "aeiouAEIOU".contains(*c))?;
+    let alone = before.ends_with(char::is_alphabetic) && after.next() != Some('`');
+    alone.then(|| unicode_normalization::char::compose(letter, '\u{300}'))?
 }
 
 /// Does "°" belong here, as in "37 °C" and "90°"? "1º" is "first" in Spanish.
@@ -482,6 +494,25 @@ mod tests {
         ] {
             assert_eq!(repaired(&[printed]), [text]);
         }
+    }
+
+    #[test]
+    fn a_grave_accent_goes_on_its_letter() {
+        for (printed, text) in [
+            ("Amp`ere", "Ampère"),
+            ("d´ej`a vu", "déjà vu"),
+            ("Poincar´e", "Poincaré"),
+            ("`a", "`a"),
+            ("type `a` here", "type `a` here"),
+            ("x`a` here", "x`a` here"),
+            ("the ``end''", "the ``end''"),
+            ("5`a", "5`a"),
+            ("it´s", "it´s"),
+            ("the`cell'", "the`cell'"),
+        ] {
+            assert_eq!(repaired(&[printed]), [text]);
+        }
+        assert!(same_words("Amp`ere", "Ampère"));
     }
 
     #[test]
