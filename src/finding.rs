@@ -8,6 +8,7 @@ mod functions;
 mod glued;
 mod labels;
 mod places;
+mod plus_signs;
 pub mod short_names;
 mod topped;
 mod whole;
@@ -53,6 +54,8 @@ enum Piece {
     Beside(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
     Glued(String),
+    /// "c++", which is only a C to the word index.
+    PlusSigns(String),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
@@ -545,6 +548,9 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
+        for found in plus_signs::asked(query) {
+            add(Piece::PlusSigns(found));
+        }
         for sign in (0..SIGNS.len()).filter(|i| sign_at(query, *i).is_some()) {
             add(Piece::Sign(sign));
         }
@@ -636,6 +642,7 @@ impl Piece {
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
+            Piece::PlusSigns(asked) => plus_signs::find(text, asked).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
@@ -656,6 +663,7 @@ impl Piece {
             Piece::Counted(asked) => counted::find(text, asked),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
+            Piece::PlusSigns(asked) => plus_signs::find(text, asked),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
@@ -1586,6 +1594,18 @@ mod tests {
     fn first(db: &Db, query: &str) -> String {
         let hits = embed::search(Path::new("/no/search/model"), db, query, None, 8).unwrap();
         hits.first().map_or(String::new(), |h| h.notebook.clone())
+    }
+
+    #[test]
+    fn finds_programming_languages_by_their_signs() {
+        for (query, text, other) in [
+            ("c++", "a C++ program", "a C program in C"),
+            ("c# class", "a class in C#", "a class in C, a class"),
+            ("c++ pointers", "pointers in C++", "pointers in C, pointers"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     /// The handwriting reader writes LaTeX, people type "CO2", and typed notes have all kinds.
