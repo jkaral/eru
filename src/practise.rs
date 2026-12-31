@@ -811,6 +811,7 @@ fn heading(text: &str) -> String {
     let text = text.replace("</td><td>", " · ").replace("</th><th>", " · ");
     let text = shown::named_signs(&text);
     let says = |raw: &str| {
+        let raw = explained(raw).unwrap_or(raw);
         let line = shown_line(&raw.replace("&=", "="));
         // A title can be "pH".
         let least = if raw.starts_with('#') { 2 } else { 3 };
@@ -834,6 +835,42 @@ fn heading(text: &str) -> String {
         .or_else(|| text.lines().find_map(says))
         .unwrap_or_default();
     cut(&line)
+}
+
+/// Words in front of a line that aren't what it is about.
+const LABEL_WORDS: [&str; 10] = [
+    "note",
+    "nb",
+    "important",
+    "remember",
+    "tip",
+    "warning",
+    "key point",
+    "key idea",
+    "definition",
+    "def",
+];
+
+/// What a line explains: of "- **Osmosis**: water moves to the salt" only "Osmosis". The rest is what
+/// the student has to remember.
+fn explained(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let start = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let start = start.trim_start_matches(['-', '+', '.', ')', '•', ' ']);
+    let start = start.strip_prefix("* ").unwrap_or(start).trim_start();
+    ["**", "=="].iter().find_map(|mark| {
+        let (name, rest) = start.strip_prefix(mark)?.split_once(mark)?;
+        let whole = name.trim_end().len();
+        let colon = name.trim_end().strip_suffix(':');
+        let rest = rest.trim_start();
+        let signs = [":", "- ", "– ", "— ", "= "];
+        let explains = signs.iter().any(|sign| rest.starts_with(sign));
+        let has_more = rest.chars().filter(|c| c.is_alphabetic()).count() > 2;
+        let name = colon.unwrap_or(name);
+        // "**Note:** see the book"
+        let says = !general::is_general(name) && !LABEL_WORDS.contains(&&*name.to_lowercase());
+        (has_more && says && (explains || name.len() < whole)).then_some(name)
+    })
 }
 
 /// What the reader says about a drawing: "![A cell]" or "[Diagram: a cell]". The student drew it,
@@ -2070,6 +2107,12 @@ mod tests {
             ("> [!note] Enzymes", "Enzymes"),
             ("1. **Mitosis** and meiosis", "1. Mitosis and meiosis"),
             ("==Osmosis== moves water", "Osmosis moves water"),
+            ("- **Osmosis**: water moves to the salt", "Osmosis"),
+            ("**Osmosis:** water moves to the salt", "Osmosis"),
+            ("1. ==Osmosis== – water moves", "Osmosis"),
+            ("* **Osmosis** = water moves", "Osmosis"),
+            ("**Osmosis**:", "Osmosis:"),
+            ("**Note:** see the book", "Note: see the book"),
             ("the interval [0, 1]", "the interval [0, 1]"),
             ("2 * 3 * 4 = 24 steps", "2 * 3 * 4 = 24 steps"),
             ("x_1 and x_2 are roots", "x_1 and x_2 are roots"),
