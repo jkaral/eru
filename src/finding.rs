@@ -49,6 +49,11 @@ enum Piece {
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
     Sign(usize),
+    /// Ω, % or °C, which someone asked for by name. The number is its place in `UNITS`.
+    Unit(usize),
+    /// "h2o" for someone who typed "h20", or the other way around, and the place of what they typed
+    /// among the pieces of the search.
+    Swapped(String, usize),
     /// "usa", which the page writes as U.S.A. or USA.
     Initials(String),
     /// "3x3", written 3×3, 3 x 3 or `3 \times 3`.
@@ -178,6 +183,54 @@ const SIGNS: &[(&[char], &[&str], &[&str])] = &[
     (&['∝'], &["propto"], &["proportional"]),
     (&['≡'], &["equiv"], &["congruent"]),
 ];
+
+/// Units and signs that people ask for by name, as the page has them. Unlike a sign, they don't
+/// ask for their names: "Ω" is omega too.
+const UNITS: &[(&[&str], &[&str])] = &[
+    (&["Ω", "\u{2126}", "\\Omega"], &["ohm", "ohms"]),
+    (&["%"], &["percent", "per cent"]),
+    (
+        &[
+            "°C",
+            "° C",
+            "℃",
+            "^\\circ C",
+            "^{\\circ}C",
+            "^\\circ\\text{C}",
+        ],
+        &["celsius"],
+    ),
+    (&["Å", "\u{212b}"], &["angstrom", "angstroms"]),
+    (
+        &["µm", "μm", "\\mu m"],
+        &["micrometer", "micrometers", "micrometre", "micrometres"],
+    ),
+    (&["≈", "\\approx"], &["approximately"]),
+    (&["∴", "\\therefore"], &["therefore"]),
+];
+
+/// Where a unit stands. "Ångström" is a name, and "50 µmol" are no micrometers.
+fn unit_at(text: &str, unit: usize) -> Option<(usize, usize)> {
+    let is_letter = |c: char| c.is_alphabetic();
+    UNITS.get(unit)?.0.iter().find_map(|sign| {
+        let mut places = text
+            .match_indices(sign)
+            .map(|(at, _)| (at, at + sign.len()));
+        places.find(|(_, end)| !(sign.ends_with(is_letter) && text[*end..].starts_with(is_letter)))
+    })
+}
+
+/// A formula with one "o" as a zero, or one zero as an "o": the keys and the signs look the same.
+fn swapped(formula: &str) -> impl Iterator<Item = String> {
+    let places = formula.match_indices(['o', '0']);
+    places.filter_map(|(at, c)| {
+        let other = if c == "o" { "0" } else { "o" };
+        let new = format!("{}{other}{}", &formula[..at], &formula[at + 1..]);
+        let is_formula = new.starts_with(|c: char| c.is_ascii_alphabetic())
+            && new.contains(|c: char| c.is_ascii_digit());
+        is_formula.then_some(new)
+    })
+}
 
 /// Where a sign or one of its commands stands.
 fn sign_at(text: &str, sign: usize) -> Option<(usize, usize)> {
@@ -479,6 +532,15 @@ impl Piece {
                 add(Piece::Beside(word));
             }
         }
+        // Last, so that they take no other piece's place.
+        let others: Vec<Piece> = (out.iter().enumerate())
+            .filter_map(|(i, piece)| match piece {
+                Piece::Formula(f) if f.bytes().all(|b| b.is_ascii_alphanumeric()) => Some((i, f)),
+                _ => None,
+            })
+            .flat_map(|(i, f)| swapped(f).map(move |f| Piece::Swapped(f, i)))
+            .collect();
+        out.extend(others.into_iter().take(MOST));
         out
     }
 
@@ -492,12 +554,18 @@ impl Piece {
         let words = format!(" {} ", words.join(" "));
         let is_named = |names: &[&str]| names.iter().any(|n| words.contains(&format!(" {n} ")));
         let named = (0..SIGNS.len()).filter(|i| is_named(SIGNS[*i].2));
-        named.map(Piece::Sign).collect()
+        let units = (0..UNITS.len()).filter(|i| is_named(UNITS[*i].1));
+        named
+            .map(Piece::Sign)
+            .chain(units.map(Piece::Unit))
+            .collect()
     }
 
     fn is_in(&self, text: &str, squeezed: &str) -> bool {
         match self {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
+            Piece::Swapped(f, _) => find_formula(squeezed, f).is_some(),
+            Piece::Unit(unit) => unit_at(text, *unit).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
@@ -522,6 +590,7 @@ impl Piece {
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
@@ -530,7 +599,7 @@ impl Piece {
             Piece::Over(above, below) => over_at(text, above, below),
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
-            Piece::Formula(f) => {
+            Piece::Formula(f) | Piece::Swapped(f, _) => {
                 let (short, from) = squeezed_from(text);
                 let at = find_formula_or_ion(&short, f)?;
                 let last = from[at.1 - 1];
@@ -738,12 +807,15 @@ impl Db {
             }
         }
         // What is on few pages says more than what is on many.
+        let worth = |i: usize| (1.0 + all as f64 / on[i] as f64).ln();
         let points = |has: &[bool]| -> f64 {
-            has.iter()
-                .zip(&on)
-                .filter(|(has, _)| **has)
-                .map(|(_, on)| (1.0 + all as f64 / *on as f64).ln())
-                .sum()
+            let points = |i: usize| match pieces[i] {
+                // A page with what was typed says more, and is worth it once.
+                Piece::Swapped(_, typed) if has[typed] => 0.0,
+                Piece::Swapped(_, typed) if on[typed] > 0 => worth(i).min(worth(typed) / 2.0),
+                _ => worth(i),
+            };
+            (0..has.len()).filter(|i| has[*i]).map(points).sum()
         };
         let mut best: Vec<_> = found
             .into_iter()
@@ -1667,6 +1739,74 @@ mod tests {
             ("words", "A limit is what the values get close to"),
         ]);
         assert_eq!(first(&db, "limit"), "words");
+    }
+
+    #[test]
+    fn finds_a_unit_by_its_name() {
+        for (query, text, found) in [
+            ("ohm", "a 5 Ω resistor", true),
+            ("ohm", r"a $5\,\Omega$ resistor", true),
+            ("percent", "about 50% of them", true),
+            ("celsius", "at 20 °C", true),
+            ("angstrom", "5 Å apart", true),
+            ("micrometer", "5 µm wide", true),
+            ("micrometer", "5 μm wide", true),
+            ("approximately", "x ≈ 5", true),
+            ("therefore", "∴ x is odd", true),
+            ("infinity", "goes to ∞", true),
+            ("omega", "a 5 Ω resistor", true),
+            ("mu", "5 µm wide", true),
+            ("ohm", "the word omega", false),
+            ("micrometer", "5 µmol of it", false),
+            ("angstrom", "Ångel wrote it", false),
+        ] {
+            let db = notes(&[("page", text), ("other", "Water boils")]);
+            let hits = crate::embed::search(Path::new("/nowhere"), &db, query, None, 8).unwrap();
+            assert_eq!(!hits.is_empty(), found, "{query} in {text}");
+        }
+        let db = notes(&[
+            ("sign", "a 5 Ω resistor"),
+            ("words", "An ohm is a volt for each ampere"),
+        ]);
+        assert_eq!(first(&db, "ohm"), "words");
+    }
+
+    #[test]
+    fn a_zero_for_the_letter_o_finds_the_formula() {
+        for (query, text, found) in [
+            ("h20", "H₂O is water", true),
+            ("h20", "H2O is water", true),
+            ("co2", "C02 in the air", true),
+            ("c02", "CO₂ in the air", true),
+            ("c6h1206", "C₆H₁₂O₆ is sugar", true),
+            ("co2", "CO₂ in the air", true),
+            ("h2o", "H₂O is water", true),
+            ("b12", "the b1z sheet", false),
+            ("h20", "H₂S smells", false),
+            ("o2", "on 02 May", false),
+            ("x0", "the xo sign", false),
+        ] {
+            let db = notes(&[("page", text), ("other", "Mitosis has phases")]);
+            let hits = crate::embed::search(Path::new("/nowhere"), &db, query, None, 8).unwrap();
+            assert_eq!(!hits.is_empty(), found, "{query} in {text}");
+        }
+        // What was typed comes first, on however many pages it is.
+        for (query, exact, other) in [
+            ("co2", "CO₂ in the air", "C02 in the air"),
+            ("c02", "room C02 is upstairs", "CO₂ in the air"),
+            ("h2o", "H₂O is water", "H20 is water"),
+        ] {
+            let more = [1, 2].map(|n| format!("{exact}, and {n}"));
+            let db = notes(&[
+                ("other", other),
+                ("a", exact),
+                ("b", &more[0]),
+                ("c", &more[1]),
+            ]);
+            let hits = crate::embed::search(Path::new("/nowhere"), &db, query, None, 8).unwrap();
+            let last = hits.last().map(|h| h.notebook.as_str());
+            assert_eq!((hits.len(), last), (4, Some("other")), "{query}");
+        }
     }
 
     #[test]
