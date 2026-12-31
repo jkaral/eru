@@ -13,6 +13,10 @@ const NO_HEADING: usize = 25;
 /// Parts longer than this are cut, into pieces of about `PIECE`.
 const LONG: usize = 2_400;
 const PIECE: usize = 1_200;
+/// How high a heading is that isn't written as one: below all others.
+const OTHER: usize = 7;
+/// Longer lines in bold or capitals are sentences.
+const LONGEST_NAME: usize = 60;
 
 #[derive(Debug, PartialEq)]
 pub struct Part {
@@ -84,6 +88,9 @@ fn sections(body: &str) -> Vec<Section> {
         let title = if *code { None } else { title(line) };
         lines.push((line, under.map(|level| (level, *line)).or(title)));
     }
+    if lines.iter().filter(|(_, title)| title.is_some()).count() < 2 {
+        with_other_titles(&mut lines, &all);
+    }
     // One heading above all others is the name of the note. It says nothing about a part.
     let levels = || lines.iter().filter_map(|(_, t)| t.map(|(level, _)| level));
     let top = levels().min().unwrap_or(0);
@@ -121,6 +128,54 @@ fn sections(body: &str) -> Vec<Section> {
         });
     }
     out
+}
+
+/// Without headings, people write the names of parts in bold or in capitals, on lines of their own.
+fn with_other_titles<'a>(lines: &mut [(&'a str, Option<(usize, &'a str)>)], all: &[(&str, bool)]) {
+    if all.len() != lines.len() {
+        return;
+    }
+    for title in [in_bold, in_capitals] {
+        let found = |at: usize| -> Option<&'a str> {
+            let above = at.checked_sub(1).map_or("", |at| all[at].0);
+            let is_first = above.trim().is_empty() || lines[at - 1].1.is_some();
+            // There has to be a text below it: "THE END" has none.
+            let has_text = all.get(at + 1).is_some_and(|l| title(l.0).is_none());
+            let is_free = !all[at].1 && lines[at].1.is_none() && is_first && has_text;
+            title(lines[at].0).filter(|_| is_free)
+        };
+        let names: Vec<(usize, &str)> = (0..lines.len())
+            .filter_map(|at| Some((at, found(at)?)))
+            .collect();
+        if names.len() >= 2 {
+            for (at, name) in names {
+                lines[at].1 = Some((OTHER, name));
+            }
+            return;
+        }
+    }
+}
+
+/// "**Mitosis**" and "**Mitosis:**"
+fn in_bold(line: &str) -> Option<&str> {
+    let line = line.trim_end().trim_end_matches(':');
+    let mark = ["**", "__"].into_iter().find(|m| line.starts_with(m))?;
+    let name = line.strip_prefix(mark)?.strip_suffix(mark)?;
+    let name = name.trim().trim_end_matches(':');
+    (!name.contains(mark) && is_name(name)).then_some(name)
+}
+
+/// "PHOTOSYNTHESIS" and "KREBS CYCLE (2):"
+fn in_capitals(line: &str) -> Option<&str> {
+    let name = line.trim_end().trim_end_matches(':');
+    let is_other = name.starts_with(|c: char| c.is_whitespace() || "|>-*+#=$`\\[<".contains(c));
+    let has_small = name.contains(char::is_lowercase) || name.contains(['=', '|', '→']);
+    let large = name.chars().filter(|c| c.is_uppercase()).count();
+    (!is_other && !has_small && large >= 3 && is_name(name)).then_some(name)
+}
+
+fn is_name(name: &str) -> bool {
+    name.chars().count() <= LONGEST_NAME && name.contains(char::is_alphabetic)
 }
 
 /// How high a heading is that has a line of "===" or "---" below it instead of "#" in front.
@@ -258,6 +313,38 @@ mod tests {
             "Term | Meaning\n--- | ---\nATP | the energy of a cell",
             "```\n\nTitle\n-----\nthe rest of it\n\nOther\n-----\nmore\n```",
             "Before the line\n\n---\n\nafter the line",
+        ] {
+            assert!(parts(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn names_in_bold_or_capitals_are_headings_too() {
+        for note in [
+            "# Cells\n\n**Mitosis**\nmakes two cells\n\n**Meiosis:**\n\nmakes four of them",
+            "Bio notes\n\nMITOSIS\nmakes two cells\n\nMEIOSIS:\nmakes four of them",
+            "MITOSIS\nmakes two **cells**\n\nMEIOSIS\nmakes four of them",
+        ] {
+            let found = parts(note);
+            let both: Vec<_> = found
+                .iter()
+                .map(|p| (p.name.to_lowercase(), p.text.replace("**", "")))
+                .collect();
+            let wanted = [
+                ("mitosis", "makes two cells"),
+                ("meiosis", "makes four of them"),
+            ];
+            assert_eq!(both, wanted.map(|(a, b)| (a.into(), b.into())), "{note}");
+        }
+        // With headings, what is in bold is a part of the text.
+        let note = "# Cells\n**Mitosis**\nmakes two cells\n\n**Meiosis**\nmakes four\n# Plants\nthey have walls";
+        assert_eq!(names(note), ["Cells", "Plants"]);
+        for text in [
+            "**One in bold**\nand the text that belongs to it",
+            "Some text\n**in bold**\nand more of it\n**again**\nand more",
+            "é\n\nDNA\n\nÉ",
+            "```\nSELECT\na, b\n\nFROM\nthe_table\n```",
+            "X = 3Y\nis a line\n\nY = 4Z\nis another line of it",
         ] {
             assert!(parts(text).is_empty(), "{text}");
         }
