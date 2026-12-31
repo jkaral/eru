@@ -52,7 +52,7 @@ fn all(text: &str, letter: usize, is_page: bool) -> impl Iterator<Item = (usize,
         // "The delta A" can be about a river, so on a page the name needs a "\" or more letters.
         let is_word = !is_sign && !text[from..].starts_with('\\');
         let rest = &text[end..];
-        let after = rest.trim_start_matches([' ', '\u{a0}', '_', '^', '{', '\\', '}']);
+        let after = rest.trim_start_matches([' ', '\u{a0}', '_', '^', '{', '\\', '}', '-', '‑']);
         let raised = rest.starts_with(['^', '²', '³']);
         let long = after.find(|c: char| !(c.is_alphanumeric() || c == '°'));
         let with = &after[..long.unwrap_or(after.len())];
@@ -67,9 +67,16 @@ fn all(text: &str, letter: usize, is_page: bool) -> impl Iterator<Item = (usize,
             _ if raised => format!("^{with}"),
             _ => with,
         };
-        let is_short = with.trim_start_matches('^').chars().count() <= 2 || with == "max";
-        let is_article = with == "a" && is_word || super::db::is_common(&with) && with.len() > 1;
-        let fits = is_short && !is_article && !(is_page && is_word && with.len() > 2 && !raised);
+        // "α-helix" has a whole word, and so does "β-blockers".
+        let count = with.trim_start_matches('^').chars().count();
+        let is_short = count <= 2 || with == "max";
+        let is_long = count >= 4 && !raised && !(is_page && is_word);
+        let is_article = with == "a" && is_word || super::db::is_common(&with) && count > 1;
+        let fits = (is_short || is_long) && !is_article;
+        let with = match is_long {
+            true => with.strip_suffix('s').unwrap_or(&with).to_string(),
+            false => with,
+        };
         let to = text.len() - after.len() + long.unwrap_or(after.len());
         fits.then_some((from, to, with))
     })
@@ -91,6 +98,10 @@ mod tests {
             ("sigma^2", "with σ² known", true),
             ("lambda max", "at λ_max", true),
             ("delta t", "over Δt seconds", true),
+            ("alpha helix", "an α-helix of it", true),
+            ("beta blocker", "with β-blockers", true),
+            ("β-sheet", "a \\beta sheet", true),
+            ("alpha helix", "α decays, a helix", false),
             ("delta g", "so ΔH < 0", false),
             ("mu 0", "with μ₁ in it", false),
             ("chi 2", "a χ² test", false),
@@ -99,16 +110,7 @@ mod tests {
             let found = asked(query).iter().any(|p| find(text, p).is_some());
             assert_eq!(found, yes, "{query} in {text}");
         }
-        for words in [
-            "",
-            "delta",
-            "é",
-            "delta a",
-            "delta is",
-            "beta blockers",
-            "eta\\",
-            "pi é*",
-        ] {
+        for words in ["", "delta", "é", "delta a", "delta is", "eta\\", "pi é*"] {
             let found = asked(words);
             assert!(
                 found.is_empty() || words.ends_with("é*"),
