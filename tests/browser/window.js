@@ -307,6 +307,37 @@ async function correcting(browser) {
   if (await text.inputValue() !== '') problem('correcting: going back to eru’s reading kept the correction');
 }
 
+// A typed page that was found opens the way it reads, at the words that were searched for.
+async function opening(browser) {
+  const lines = Array.from({ length: 80 }, (_, i) => `Line ${i} says something about plants.`).join('\n\n');
+  const note = `---\ntags: bio\n---\n# Osmosis\n\nWater in general.\n\n${lines}\n\nThe **water** potential $\\frac{a}{b}$ falls in salt; see [[Cells|the cell]].\n\nWaterfall ??\n`;
+  const home = await run({ 'BIO/Osmosis.md': note }, true), page = await open(browser, home, 'opening a note', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 1);
+  await page.reload();
+  const box = page.locator('#note .typed'), shut = () => page.locator('#note [aria-label=Close]').click();
+  await page.locator('#q').fill('water potential');
+  await page.locator('#search [data-note]').click();
+  await box.locator('mark', { hasText: 'potential' }).waitFor({ timeout: SOON }).catch(() => problem('opening a note: nothing is marked'));
+  const marks = (await box.locator('mark').allInnerTexts()).join();
+  if (marks !== 'Water,water,potential') problem(`opening a note marks “${marks}”`);
+  const seen = await box.evaluate((b) => { const m = [...b.querySelectorAll('mark')].pop().getBoundingClientRect(), r = b.getBoundingClientRect(); return m.top >= r.top && m.bottom <= r.bottom; });
+  if (!seen) problem('opening a note: what was found has to be scrolled to');
+  if (await box.locator('mfrac').count() !== 1 || /tags|\[\[/.test(await box.innerText())) problem('opening a note: it is not shown the way it reads');
+  for (const [width, height] of [[1200, 800], [390, 700]]) {
+    await page.setViewportSize({ width, height });
+    await fits(page, `opening a note at ${width}`);
+    const over = await page.evaluate(() => { const d = document.querySelector('#note'); return d.scrollWidth - d.clientWidth; });
+    if (over > 1) problem(`opening a note at ${width}: ${over} pixels wider than its box`);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await shut();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('#review [data-note]').first().click();
+  await box.locator('h4', { hasText: 'Osmosis' }).waitFor({ timeout: SOON }).catch(() => problem('a weak spot in a typed note does not open'));
+  if (await box.locator('mark').count()) problem('a weak spot opens with words marked that nobody searched for');
+}
+
 // Practising: the page stays covered until it is asked for, and how it went is saved.
 // A typed note is practised the way it reads, with its formulas, tables and lists drawn.
 async function asItReads(browser) {
@@ -523,7 +554,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
