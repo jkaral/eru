@@ -9,10 +9,10 @@ use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use rayon::prelude::*;
 use serde::Serialize;
 
-use crate::config::{Emphasis, Plan, Style};
+use crate::config::{Area, Emphasis, Plan, Style};
 use crate::db::{Db, Recall, WeakSpot};
 use crate::exams::{self, Schedule};
-use crate::lessons::{self, Course, WEAK_REVISIONS, in_order};
+use crate::lessons::{self, Course, Lesson, WEAK_REVISIONS, in_order};
 use crate::practise;
 use crate::practise::about::{about, says_nothing};
 
@@ -215,7 +215,44 @@ pub fn plan_now(db: &Db, plan: &Plan, courses: &[Course]) -> Result<Plan> {
             plan.areas[i].name = name;
         }
     }
+    // An older eru took "Übungen" for a course. Its notes are in the courses around it now.
+    let mut areas: Vec<Area> = vec![];
+    let mut instead: Vec<Area> = vec![];
+    for area in std::mem::take(&mut plan.areas) {
+        if there.contains(&key(&area.name)) || !lessons::is_part(&area.name) {
+            areas.push(area);
+            continue;
+        }
+        let around: Vec<&Course> = courses
+            .iter()
+            .filter(|c| c.lessons.iter().any(|l| is_below(l, &area.name)))
+            .collect();
+        if around.is_empty() {
+            areas.push(area.clone());
+        }
+        for course in &around {
+            instead.push(Area {
+                name: course.course.clone(),
+                emphasis: area.emphasis,
+                // Nobody knows which of several the exam is in.
+                exam: area.exam.filter(|_| around.len() == 1),
+            });
+        }
+    }
+    for area in instead {
+        if !areas.iter().any(|a| key(&a.name) == key(&area.name)) {
+            areas.push(area);
+        }
+    }
+    plan.areas = areas;
     Ok(plan)
+}
+
+/// Are the notes of this lesson in a folder with that name?
+fn is_below(lesson: &Lesson, folder: &str) -> bool {
+    let notebook = lesson.notebook.as_deref().unwrap_or("");
+    let (folders, _) = notebook.rsplit_once('/').unwrap_or_default();
+    folders.split('/').any(|f| key(f) == key(folder))
 }
 
 /// The notebooks in the areas that matter most to the user.
@@ -519,7 +556,6 @@ fn confidence(recalls: &[Recall], topics: &[Topic]) -> Confidence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Area;
     use crate::db::PageInput;
     use crate::lessons;
     use chrono::Duration;
@@ -538,6 +574,41 @@ mod tests {
             },
             Utc::now() - Duration::days(days_ago),
         )?;
+        Ok(())
+    }
+
+    /// Versions before 0.9 took "Übungen" for a course.
+    #[test]
+    fn a_folder_that_was_chosen_stands_for_the_courses_around_it() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for name in [
+            "Analysis/Übungen/Blatt 1",
+            "Physik/Übungen/Blatt 1",
+            "Latein/Caesar",
+        ] {
+            add(&db, name, 20)?;
+        }
+        let area = |name: &str, emphasis| Area {
+            name: name.into(),
+            emphasis,
+            exam: None,
+        };
+        let courses = lessons::courses(&db, Utc::now().date_naive())?;
+        let areas = |chosen: Vec<Area>| -> Result<Vec<Area>> {
+            let plan = Plan {
+                areas: chosen,
+                ..Default::default()
+            };
+            let mut now = plan_now(&db, &plan, &courses)?.areas;
+            now.sort_by(|a, b| a.name.cmp(&b.name));
+            Ok(now)
+        };
+        use Emphasis::{Light, Most};
+        assert_eq!(
+            areas(vec![area("Übungen", Most), area("Physik", Light)])?,
+            [area("Analysis", Most), area("Physik", Light)]
+        );
+        assert_eq!(areas(vec![area("Klausuren", Most)])?.len(), 1);
         Ok(())
     }
 
