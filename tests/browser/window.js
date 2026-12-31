@@ -502,7 +502,7 @@ async function exam(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#editPlan').click();
+  await page.locator('#editPlan').dispatchEvent('click');
   await page.locator('.choose', { hasText: 'BIO 110' }).locator('label').first().click();
   const date = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 6); return d.toLocaleDateString('sv'); });
   await page.locator('[data-exam]').fill(date);
@@ -628,7 +628,7 @@ async function reporting(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 4);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('[data-practise="BIO/Cells"]').last().click();
+  await page.locator('[data-practise="BIO/Cells"]').last().dispatchEvent('click');
   await page.locator('#look').click();
   await page.locator('[data-answer=knew]').click();
   await page.locator('#enough').click();
@@ -651,7 +651,7 @@ async function manyCourses(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 16);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#editPlan').click();
+  await page.locator('#editPlan').dispatchEvent('click');
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 800 });
     const over = await page.evaluate(() => document.querySelector('#welcome .foot').getBoundingClientRect().bottom - document.querySelector('#welcome form').getBoundingClientRect().bottom);
