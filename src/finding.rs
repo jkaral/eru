@@ -19,6 +19,7 @@ mod isotopes;
 mod joined;
 mod labels;
 mod magnitudes;
+mod marks;
 mod money;
 mod number_words;
 mod oxidation;
@@ -99,6 +100,7 @@ enum Piece {
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
     /// "5 choose 2", which the page writes as "⁵C₂".
+    Mark(marks::Mark),
     Said(aloud::Said),
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
@@ -201,10 +203,11 @@ const SIGNS: &[(&[char], &[&str], &[&str])] = &[
     (&['∞'], &["infty"], &["infinity"]),
     (&['√'], &["sqrt"], &["sqrt", "square root"]),
     (&['∫'], &["int"], &["integral", "integrals"]),
-    (&['∑'], &["sum"], &["sum", "summation"]),
+    (&['∑'], &["sum"], &["sum"]),
+    (&['∑', 'Σ'], &["sum"], &["summation", "sigma notation"]),
     (&['∏'], &["prod"], &[]),
     (&['∂'], &["partial"], &["partial derivative"]),
-    (&['∇'], &["nabla"], &["nabla"]),
+    (&['∇'], &["nabla"], &["nabla", "gradient"]),
     (&[], &["lim"], &["limit", "limits"]),
     (&['±'], &["pm"], &["plus or minus", "plus minus"]),
     (&['≠'], &["neq", "ne"], &["not equal"]),
@@ -219,14 +222,36 @@ const SIGNS: &[(&[char], &[&str], &[&str])] = &[
         &["greater than or equal"],
     ),
     (&['≈'], &["approx"], &["approximately equal"]),
-    (&['∈'], &["in"], &[]),
-    (&['∉'], &["notin"], &[]),
+    (&['∈'], &["in"], &["element of"]),
+    (&['∉'], &["notin"], &["not an element of"]),
+    (&['ℝ'], &["mathbb{R}"], &["real number"]),
+    (&['ℤ'], &["mathbb{Z}"], &["integer"]),
+    (&['ℕ'], &["mathbb{N}"], &["natural number"]),
+    (&['ℚ'], &["mathbb{Q}"], &["rational number"]),
+    (&['ℂ'], &["mathbb{C}"], &["complex number"]),
+    (&['∬'], &["iint"], &["double integral"]),
+    (&['∭'], &["iiint"], &["triple integral"]),
+    (
+        &['∮'],
+        &["oint"],
+        &["contour integral", "closed integral", "line integral"],
+    ),
+    (&['∛'], &["sqrt[3]"], &["cube root"]),
+    (&['∥', '‖'], &["parallel"], &["parallel"]),
     (&['⊂'], &["subset"], &["subset"]),
     (&['⊆'], &["subseteq"], &["subset"]),
-    (&['∪'], &["cup"], &["union of sets", "set union"]),
-    (&['∩'], &["cap"], &["intersection"]),
+    (
+        &['∪'],
+        &["cup"],
+        &["union of sets", "set union", "? union ?"],
+    ),
+    (&['∩'], &["cap"], &["intersection", "? intersect ?"]),
     (&['∅'], &["emptyset", "varnothing"], &["empty set"]),
-    (&['∀'], &["forall"], &["universal quantifier"]),
+    (
+        &['∀'],
+        &["forall"],
+        &["universal quantifier", "for all ?", "for every ?"],
+    ),
     (
         &['∃'],
         &["exists"],
@@ -347,9 +372,13 @@ fn sign_at(text: &str, sign: usize) -> Option<(usize, usize)> {
         let name = &text[at + 1..];
         let end = name.find(|c: char| !c.is_ascii_alphabetic());
         let name = &name[..end.unwrap_or(name.len())];
-        commands
-            .contains(&name)
-            .then_some((at, at + 1 + name.len()))
+        let whole = commands.iter().find(|command| {
+            // "mathbb{R}" is a sign, and "mathbb" alone isn't.
+            command.contains(|c: char| !c.is_ascii_alphabetic())
+                && text[at + 1..].starts_with(**command)
+        });
+        let is_one = whole.or_else(|| commands.iter().find(|command| **command == name))?;
+        Some((at, at + 1 + is_one.len()))
     })
 }
 
@@ -771,13 +800,27 @@ impl Piece {
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase)
             .collect();
+        // "A union B" and "for all x" are about any two sets and any number.
+        let any = |w: &String| {
+            let is_letter = w.len() == 1 && w.bytes().all(|b| b.is_ascii_alphabetic());
+            if is_letter { "?".into() } else { w.clone() }
+        };
+        let any: Vec<String> = words.iter().map(any).collect();
         let words = format!(" {} ", words.join(" "));
-        let is_named = |names: &[&str]| names.iter().any(|n| words.contains(&format!(" {n} ")));
+        let any = format!(" {} ", any.join(" "));
+        let is_named = |names: &[&str]| {
+            names.iter().any(|n| {
+                let words = if n.contains('?') { &any } else { &words };
+                marks::has(words, n)
+            })
+        };
         let named = (0..SIGNS.len()).filter(|i| is_named(SIGNS[*i].2));
         let units = (0..UNITS.len()).filter(|i| is_named(UNITS[*i].1));
         named
             .map(Piece::Sign)
             .chain(units.map(Piece::Unit))
+            .chain(marks::asked(&words).into_iter().map(Piece::Mark))
+            .chain(marks::quantities(&words).flat_map(Piece::all_in))
             .chain(
                 chemicals::asked(query)
                     .into_iter()
@@ -826,6 +869,7 @@ impl Piece {
             Piece::GreekPair(asked) => greek_pairs::find(text, asked).is_some(),
             Piece::Term(asked) => circles::find(text, asked).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
+            Piece::Mark(mark) => marks::find(text, *mark).is_some(),
             Piece::Said(asked) => aloud::find(text, asked).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
@@ -852,6 +896,7 @@ impl Piece {
             Piece::Inverse(asked) => inverses::find(text, asked),
             Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
+            Piece::Mark(mark) => marks::find(text, *mark),
             Piece::Said(asked) => aloud::find(text, asked),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Ion(asked) => oxidation::find(text, asked),
@@ -1173,6 +1218,20 @@ impl Db {
             hits.extend(hit.optional()?);
         }
         Ok(hits)
+    }
+
+    /// Is a search only the name of a sign, in more than one word? "Second derivative" is f″, and a
+    /// page with a second and a derivative somewhere is about something else.
+    pub fn asks_for_sign(query: &str) -> bool {
+        let words = query.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<String> = words
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let whole = format!(" {} ", words.join(" "));
+        let mut signs = SIGNS.iter().flat_map(|(.., names)| names.iter());
+        let is_it = |name: &&str| whole.len() <= name.len() + 3 && marks::has(&whole, name);
+        words.len() > 1 && (signs.any(&is_it) || marks::is_name(&whole))
     }
 
     /// Does a search say which lecture or chapter it is about?
@@ -2245,6 +2304,19 @@ mod tests {
             ("limit", r"$\lim_{x \to 1} g$"),
             ("partial derivative", r"$\frac{\partial f}{\partial x}$"),
             ("≠", r"a $\neq$ b"),
+            ("a union b", "A ∪ B has both"),
+            ("for all x", r"$\forall y > 0$"),
+            ("real numbers", r"for $x \in \mathbb{R}$"),
+            ("integers", "k ∈ ℤ"),
+            ("double integral", "∬ f dA"),
+            ("cube root", r"$\sqrt[3]{8} = 2$"),
+            ("gradient", "∇f points uphill"),
+            ("partial derivatives", "∂f/∂x"),
+            ("absolute value", "converges if |r| < 1"),
+            ("second derivative", "f″(x) > 0"),
+            ("inverse matrix", "A⁻¹A = I"),
+            ("gibbs free energy", "ΔG < 0"),
+            ("activation energy", "Eₐ = 50 kJ"),
             (r"\leq", "a ≤ b"),
         ] {
             let db = notes(&[("page", text), ("other", "Water boils")]);
@@ -2255,6 +2327,9 @@ mod tests {
             ("for all students", "∀x"),
             ("soviet union", "A ∪ B"),
             ("sum", r"the \summary of it"),
+            ("integers", r"$\mathbb{R}$"),
+            ("cube root", r"$\sqrt{8}$"),
+            ("credit union b", "A ∪ B"),
             ("limit", r"a \linebreak"),
             ("in the cell", r"$x \in A$"),
         ] {

@@ -351,7 +351,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             };
             let last = before_it.as_deref();
             let subject = match is_note(&p) {
-                true => title.or(of_file).or(last),
+                true => {
+                    let tells = |name: &&str| !is_numbered_work(name);
+                    let told = title.filter(tells).or(of_file.filter(tells));
+                    told.or(last).or(title).or(of_file)
+                }
                 false => last.or(of_file),
             };
             let subject = subject.filter(|_| general::is_general(&part.name));
@@ -1009,6 +1013,30 @@ const NO_NAMES: &[&str] = &[
     "odp", "copy", "journal",
 ];
 
+/// What students hand in, which often has only a number for a name.
+const WORK: &[&str] = &[
+    "report",
+    "lab",
+    "experiment",
+    "practical",
+    "assignment",
+    "homework",
+    "hw",
+    "worksheet",
+    "exercise",
+    "exercises",
+    "sheet",
+    "problem",
+    "set",
+    "project",
+    "quiz",
+];
+
+/// "Lab report 1" and "Homework 3" don't say what they are about.
+fn is_numbered_work(name: &str) -> bool {
+    name.contains(|c: char| c.is_ascii_digit()) && only_words_of(name, &[LABELS, PLACES, WORK])
+}
+
 /// Is a line only made of these words, numbers and signs?
 fn only_words_of(line: &str, lists: &[&[&str]]) -> bool {
     if lists.contains(&LABELS) && abroad::is_date(line)
@@ -1374,6 +1402,18 @@ mod tests {
         assert_eq!(
             asked("Bio/Enzymes")?,
             [pair("Definition", "Enzymes"), ("Amylase".to_string(), None)]
+        );
+        let report = "# Report 1\n\n## Aim\nFind out how much acid there is.\n\n\
+                      ## Titration curve\nIt is steep near the end.\n\n\
+                      ## Results\nThe average volume was 21.4 mL.\n";
+        add("Chem/Report 1", 1, report, "md")?;
+        assert_eq!(
+            asked("Chem/Report 1")?,
+            [
+                pair("Aim", "Report 1"),
+                ("Titration curve".to_string(), None),
+                pair("Results", "Titration curve")
+            ]
         );
         let slides = asked("Physics/Forces")?.into_iter().map(|(_, s)| s);
         let of = |s: &str| Some(s.to_string());

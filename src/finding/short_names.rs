@@ -44,6 +44,11 @@ er/endoplasmic reticulum
 nmr/nuclear magnetic resonance
 hplc/high performance liquid chromatography
 tlc/thin layer chromatography
+h bond/hydrogen bond
+redox/oxidation and reduction/oxidation reduction
+oxidation state/oxidation number
+limiting reagent/limiting reactant
+mole ratio/molar ratio
 mri/magnetic resonance imaging
 ecg/ekg/electrocardiogram
 eeg/electroencephalogram
@@ -61,6 +66,10 @@ htn/hypertension
 mi/myocardial infarction/heart attack
 sob/shortness of breath
 chf/congestive heart failure
+lv/left ventricle
+rv/right ventricle
+fpr/false positive rate
+tpr/true positive rate
 copd/chronic obstructive pulmonary disease
 dvt/deep vein thrombosis
 uti/urinary tract infection
