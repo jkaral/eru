@@ -58,11 +58,32 @@ default = ["builtin-reader"]
 builtin-reader = ["dep:llama-cpp-2", "dep:num_cpus"]
 
 # Drawing pages and packing pictures is very slow without optimization, and the tests do a lot of it.
-# eru's own code stays quick to build. Less for the debugger to know makes the cache in CI smaller.
-[profile.dev]
-debug = "line-tables-only"
+# Only the libraries that do that: optimizing all of them makes every change of a library cost minutes.
+[profile.dev.package.fearless_simd]
+opt-level = 2
 
-[profile.dev.package."*"]
+[profile.dev.package.hayro]
+opt-level = 2
+
+[profile.dev.package.hayro-interpret]
+opt-level = 2
+
+[profile.dev.package.hayro-syntax]
+opt-level = 2
+
+[profile.dev.package.kurbo]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.vello_common]
+opt-level = 2
+
+[profile.dev.package.vello_cpu]
 opt-level = 2
 
 [target.'cfg(target_os = "macos")'.dependencies]
