@@ -441,14 +441,19 @@ impl Eru {
         let db = self.open(&ctx, "search_notes", &a.query)?;
         let notebook = match a.notebook.as_deref().filter(|n| !n.trim().is_empty()) {
             None => None,
-            Some(n) => match lessons::find_notebook(&db, n) {
-                Ok(n) => Some(n),
-                Err(e) => match folders_called(&db, n).map_err(internal)?.as_slice() {
-                    [folder] => Some(folder.clone()),
-                    [] => return Ok(problem(e)),
-                    several => return Ok(problem(several_folders(n, several))),
-                },
-            },
+            Some(n) => {
+                let named = lessons::notebook_named(&db, n);
+                match (named, folders_called(&db, n).map_err(internal)?.as_slice()) {
+                    (Ok(Some(n)), _) => Some(n),
+                    (_, [folder]) => Some(folder.clone()),
+                    (Ok(None), []) => match lessons::find_notebook(&db, n) {
+                        Ok(n) => Some(n),
+                        Err(e) => return Ok(problem(e)),
+                    },
+                    (Err(e), []) => return Ok(problem(e)),
+                    (_, several) => return Ok(problem(several_folders(n, several))),
+                }
+            }
         };
         let hits = embed::search(
             &self.data_dir,
