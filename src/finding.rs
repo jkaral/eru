@@ -11,11 +11,14 @@ mod decades;
 mod eras;
 mod functions;
 mod glued;
+mod greek_pairs;
 mod labels;
 mod magnitudes;
+mod oxidation;
 mod places;
 mod plus_signs;
 mod relations;
+mod primes;
 mod sections;
 pub mod short_names;
 mod topped;
@@ -56,10 +59,14 @@ enum Piece {
     Function(functions::Function),
     /// "q3", which the page writes as "Question 3".
     Label(labels::Label),
+    /// "iron(II)", which the page writes as "Fe²⁺".
+    Ion(oxidation::Ion),
     /// "5 amps", which the page writes as "5 A".
     Amount(amounts::Amount),
     /// "2nd law", which the page writes as "second law", or "photosystem 2" as "Photosystem II".
     Counted(counted::Counted),
+    /// "f'(x)", which the page writes as "f′(x)".
+    Primed(primes::Primed),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "14 July 1789", which the page writes as "14/07/1789".
@@ -72,6 +79,8 @@ enum Piece {
     Year(eras::Year),
     /// "c++", which is only a C to the word index.
     PlusSigns(String),
+    /// "delta G", which the page writes as "ΔG".
+    GreekPair(greek_pairs::Pair),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
@@ -590,6 +599,9 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
+        for found in oxidation::asked(query) {
+            add(Piece::Ion(found));
+        }
         for found in plus_signs::asked(query) {
             add(Piece::PlusSigns(found));
         }
@@ -610,6 +622,9 @@ impl Piece {
         for found in circles::asked(query) {
             add(Piece::Term(found));
         }
+        for found in primes::asked(query) {
+            add(Piece::Primed(found));
+        }
         for (_, a, b) in sizes(query) {
             add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
         }
@@ -625,6 +640,9 @@ impl Piece {
                     add(Piece::Over(above, below));
                 }
             }
+        }
+        for found in greek_pairs::asked(query) {
+            add(Piece::GreekPair(found));
         }
         for (sign, ..) in FRACTIONS {
             if fraction_at(query, sign).is_some() {
@@ -700,12 +718,15 @@ impl Piece {
             Piece::Section(asked) => sections::find(text, asked).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
+            Piece::Ion(asked) => oxidation::find(text, asked).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
             Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
+            Piece::Primed(asked) => primes::find(text, asked).is_some(),
             Piece::Magnitude(asked) => magnitudes::find(text, asked).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
+            Piece::GreekPair(asked) => greek_pairs::find(text, asked).is_some(),
             Piece::Term(asked) => circles::find(text, asked).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
@@ -731,6 +752,7 @@ impl Piece {
             Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
+            Piece::Ion(asked) => oxidation::find(text, asked),
             Piece::Label(label) => labels::find(text, label),
             Piece::Amount(amount) => amounts::find(text, amount),
             Piece::Initials(letters) => initials_at(text, letters),
@@ -739,8 +761,10 @@ impl Piece {
                 .map(|(at, ..)| at),
             Piece::Magnitude(asked) => magnitudes::find(text, asked),
             Piece::Over(above, below) => over_at(text, above, below),
+            Piece::Primed(asked) => primes::find(text, asked),
             Piece::Term(asked) => circles::find(text, asked),
             Piece::Fraction(sign) => fraction_at(text, *sign),
+            Piece::GreekPair(asked) => greek_pairs::find(text, asked),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) | Piece::Swapped(f, _) => {
                 let (short, from) = squeezed_from(text);
@@ -1768,6 +1792,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_an_ion_by_its_name() {
+        for (query, text) in [
+            ("iron(II)", "Fe²⁺ is pale green in water"),
+            ("Fe3+", "iron(III) ions are brown"),
+        ] {
+            let db = notes(&[("other", "iron is a metal"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_a_number_with_a_point_in_it_first() {
         let pages = [
             ("apart", "5 of the 3, and 3 of the 5"),
@@ -2304,6 +2339,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_letter_with_a_prime() {
+        for (query, text, other) in [
+            ("f'(x)", "then f′(x) = 2x", "then f(x) = x²"),
+            ("5' end", "the 5′ end of DNA", "in the end, 5 people"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_a_letter_with_a_sign_on_top() {
         check(&[
             ("x̄", "The mean x̄ of a sample", true),
@@ -2323,6 +2369,22 @@ mod tests {
         ];
         assert_eq!(first(&notes(&pages), "x̄"), "mean");
         assert!(topped::asked("a hat, what, forêt, año, crowbar").is_empty());
+    }
+
+    #[test]
+    fn finds_a_greek_letter_with_what_belongs_to_it() {
+        for (query, text, other) in [
+            (
+                "delta g",
+                "ΔG < 0 is spontaneous",
+                "the delta of a river, 5 g",
+            ),
+            ("mu 0", "with μ₀ in it", "mu has 0 friends"),
+            ("chi squared", "a χ² test", "chi is energy, squared"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
