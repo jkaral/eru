@@ -2470,6 +2470,18 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_decade_by_its_other_names() {
+        for (query, text, other) in [
+            ("50s", "in the 1950s music", "50 people"),
+            ("1960s", "in the sixties music", "1960 was"),
+            ("the sixties", "in the 1960s music", "sixty people"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_notebooks_by_name() {
         // The way Macs often store an é: an e, and an accent behind it.
         let mac = "Franc\u{327}ais/Re\u{301}volution";
@@ -2632,18 +2644,6 @@ mod tests {
                 "There are 3 stages",
                 "the stages of grief and stages",
             ),
-        ] {
-            let db = notes(&[("other", other), ("page", text)]);
-            assert_eq!(first(&db, query), "page", "{query}");
-        }
-    }
-
-    #[test]
-    fn finds_a_decade_by_its_other_names() {
-        for (query, text, other) in [
-            ("50s", "in the 1950s music", "50 people"),
-            ("1960s", "in the sixties music", "1960 was"),
-            ("the sixties", "in the 1960s music", "sixty people"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
