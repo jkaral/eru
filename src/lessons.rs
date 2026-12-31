@@ -3,6 +3,8 @@
 //! A course is a folder of notebooks, or a PDF notebook that isn't in a folder. Every notebook is
 //! a lesson until the user's AI app splits it up or plans more.
 
+mod abroad;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 
@@ -273,8 +275,12 @@ const PARTS: [&str; 191] = [
 ];
 
 /// Is this folder only a part of the course it is in?
-fn is_part(folder: &str) -> bool {
-    PARTS.contains(&only_letters(folder).as_str()) || has_topic(folder)
+pub fn is_part(folder: &str) -> bool {
+    is_name_of_part(&only_letters(folder)) || has_topic(folder)
+}
+
+fn is_name_of_part(name: &str) -> bool {
+    PARTS.contains(&name) || abroad::is_part(name)
 }
 
 /// "Week 3 - Cells" and "Chapter 2. Enzymes": a part with a number, and what it is about.
@@ -290,18 +296,25 @@ fn has_topic(folder: &str) -> bool {
     let part = only_letters(part);
     let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     !part.is_empty()
-        && PARTS.contains(&part.as_str())
-        && !TIMES.contains(&part.as_str())
+        && is_name_of_part(&part)
+        && !(TIMES.contains(&part.as_str()) || abroad::is_time(&part))
         && rest.trim_start().starts_with(['-', '–', '—', ':', '.'])
 }
 
-/// The words of a name in small letters, without numbers and signs.
+/// The words of a name in small letters, without accents, numbers and signs. "2nd semester" and
+/// "2º semestre" have a number too.
 fn only_letters(name: &str) -> String {
-    let words = name.split(|c: char| !c.is_alphabetic());
-    let words: Vec<String> = words
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-        .collect();
+    const BEHIND_A_NUMBER: [&str; 11] = [
+        "st", "nd", "rd", "th", "er", "re", "e", "eme", "o", "a", "de",
+    ];
+    let name = plain(name);
+    let mut words = vec![];
+    for word in name.split(|c: char| !c.is_alphanumeric()) {
+        let letters = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        let is_number = letters.len() < word.len() && BEHIND_A_NUMBER.contains(&letters);
+        let parts = letters.split(|c: char| !c.is_alphabetic());
+        words.extend(parts.filter(|w| !w.is_empty() && !is_number));
+    }
     words.join(" ")
 }
 
@@ -926,6 +939,43 @@ mod tests {
             // What stands behind these is often the course.
             ("School/Semester 1 - Biology/Notes", "Semester 1 - Biology"),
             ("School/Fall 2026: Biology/Notes", "Fall 2026: Biology"),
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
+        }
+    }
+
+    #[test]
+    fn folders_inside_a_course_have_names_in_other_languages() {
+        for folder in [
+            "Übungen",
+            // The way a Mac stores it.
+            "U\u{308}bungen",
+            "Übungsblatt 3",
+            "3. Woche",
+            "WS 2026-27",
+            "Altklausuren",
+            "Travaux dirigés",
+            "TD 4",
+            "Séance 2 - Osmose",
+            "1er semestre",
+            "2ème partie",
+            "Apuntes",
+            "2º cuatrimestre",
+            "Exámenes parciales",
+            "Anotações",
+            "Lezione 5",
+            "Hoorcolleges",
+            "2nd semester",
+        ] {
+            let notebook = format!("Biologie/{folder}/Notes");
+            assert_eq!(course_of(&notebook, "/n/a.pdf"), "Biologie", "{folder}");
+        }
+        for (notebook, course) in [
+            ("Übungen/Notes", "Übungen"),
+            ("Uni/Teoría política/Notes", "Teoría política"),
+            ("École/Semestre 1 - Biologie/Notes", "Semestre 1 - Biologie"),
+            ("Schule/2a Geschichte/Notes", "2a Geschichte"),
+            ("Uni/SS Titanic/Notes", "SS Titanic"),
         ] {
             assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
         }
