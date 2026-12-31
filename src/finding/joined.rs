@@ -17,6 +17,11 @@ pub fn asked(query: &str) -> Vec<Joined> {
     for (i, &(from, to)) in words.iter().enumerate() {
         let word = &query[from..to];
         if word.len() >= 4 {
+            // "Wavelengths" is "wave length" on a page too.
+            let word = match word.strip_suffix('s') {
+                Some(one) if one.len() > 6 && !one.ends_with(['s', 'u', 'i']) => one,
+                _ => word,
+            };
             out.push(Joined {
                 letters: word.to_ascii_lowercase(),
                 is_two: false,
@@ -109,6 +114,8 @@ mod tests {
             ("database", "a data base stores", true),
             ("hash map", "a HashMap stores", true),
             ("hashmap", "two hash maps", true),
+            ("wavelengths", "a long wave length", true),
+            ("wavelengths", "two wave lengths", true),
             ("e-mail", "an email came", true),
             ("email", "an E-mail came", true),
             ("pre-war", "in prewar Germany", true),

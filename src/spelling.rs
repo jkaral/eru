@@ -2,6 +2,7 @@
 //! The search then also looks for the words in the notes that are spelled almost the same, and
 //! "nonlinear" finds "non-linear".
 
+mod families;
 mod plurals;
 mod verbs;
 
@@ -225,7 +226,10 @@ impl Db {
         // "Wave length" and "wavelength", "my function" and "myFunction".
         for (first, second) in side_by_side(query).take(MOST) {
             let whole = format!("{first}{second}");
-            let long = first.chars().count() >= 2 && whole.chars().count() >= SHORTEST;
+            // Of the words with one letter in front, only "x ray" and "e mail".
+            let letter = ["x", "e"].iter().any(|l| first.eq_ignore_ascii_case(l));
+            let long = letter && second.chars().count() >= 3
+                || first.chars().count() >= 2 && whole.chars().count() >= SHORTEST;
             if long && self.is_written(&whole)? {
                 out.push(' ');
                 out += &whole;
@@ -306,6 +310,18 @@ impl Db {
             out.push(' ');
             out += word;
         }
+        // "Evolve" for "evolution", when the word itself is nowhere.
+        let mut related: Vec<&str> = vec![];
+        for word in words(query).filter(|w| !is_common(w)).take(MOST) {
+            let family = self.family_of(word)?;
+            if !family.is_empty() && !self.is_written(word)? {
+                related.push(word);
+                for other in family {
+                    out.push(' ');
+                    out += &other;
+                }
+            }
+        }
         let mut missing: Vec<Missing> = vec![];
         // A digit stays a digit: only a hyphen or an apostrophe may be put back, and only for
         // three signs or more. "h2" is left alone, and "covid19" is not "covid-20".
@@ -328,6 +344,7 @@ impl Db {
                 && !common
                 && letters.iter().all(|c| c.is_alphabetic())
                 && !missing.iter().any(|m| m.word == letters)
+                && !related.contains(&word)
                 && !self.is_written(word)?
             {
                 let allowed = match letters.len() {
@@ -395,6 +412,29 @@ impl Db {
             out += &format!(" {first} {second}");
         }
         Ok(out)
+    }
+
+    /// The words of a search with others of their family that are in the notes, when it has any.
+    /// Pages with those come after the ones with the words themselves.
+    pub fn with_families(&self, query: &str) -> Result<Option<String>> {
+        let mut out = query.to_string();
+        for word in words(query).filter(|w| !is_common(w)).take(MOST) {
+            for other in self.family_of(word)? {
+                out.push(' ');
+                out += &other;
+            }
+        }
+        Ok((out != query).then_some(out))
+    }
+
+    fn family_of(&self, word: &str) -> Result<Vec<String>> {
+        let mut out = families::relatives(&word.to_lowercase());
+        let mut problem = None;
+        out.retain(|w| {
+            self.is_written(w)
+                .unwrap_or_else(|e| problem.replace(e).is_some())
+        });
+        problem.map_or(Ok(out), Err)
     }
 
     /// Is this word, or another form of it, on any page?
