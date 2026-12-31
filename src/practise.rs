@@ -10,6 +10,7 @@ pub mod around;
 mod kinds;
 pub mod parts;
 pub mod shown;
+mod templates;
 mod worth;
 mod written;
 
@@ -401,11 +402,13 @@ fn is_note(p: &PageText) -> bool {
     !p.in_pdf && p.image_path.is_none()
 }
 
-/// A typed note with nothing in it to look at again: tasks, links, or a page that shows other notes.
+/// A typed note with nothing in it to look at again: tasks, links, a page that shows other notes, or
+/// a template.
 pub fn is_only_tasks(notebook: &str, note: &str) -> bool {
     let body = without_properties(note);
     !is_flagged(note)
-        && worth::is_only_tasks(kinds::kind(notebook, body), body)
+        && (worth::is_only_tasks(kinds::kind(notebook, body), body)
+            || templates::is_template(notebook, note))
         && written::cards(note).0.is_empty()
 }
 
