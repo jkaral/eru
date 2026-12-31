@@ -1,6 +1,8 @@
 //! Typed notes can carry pictures and drawings as text: thousands of letters that say nothing.
 //! AI apps would read them all, and searches would show them.
 
+pub mod pictures;
+
 use std::collections::HashSet;
 use std::ops::Range;
 

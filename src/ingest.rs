@@ -13,9 +13,11 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::db::{Db, PageInput};
+use crate::detect::sheet::{self, Sheet};
 use crate::pdfscan::added::COMMENT;
 use crate::practise::parts;
 use crate::reader::Reader;
+use crate::typed::pictures;
 use crate::watch::settings_time;
 use crate::{canvas, db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
 
@@ -193,6 +195,27 @@ fn stamp(path: &Path) -> Option<(i64, i64)> {
     Some((m.len() as i64, modified))
 }
 
+/// The stamp of a note with these pictures. They are part of it: a photo can arrive after the note.
+fn stamp_with(path: &Path, shown: &[PathBuf]) -> Option<(i64, i64)> {
+    let (size, modified) = stamp(path)?;
+    Some((size + pictures::size(shown), modified))
+}
+
+/// The stamp of a file as it is now. The pictures of a note are the ones it had when it was saved:
+/// if it has others now, it has changed itself.
+fn stamp_now(cfg: &Config, db: &Db, path: &Path) -> Result<Option<(i64, i64)>> {
+    let text = if pictures::shows_pictures(path) {
+        db.text_with_pictures(&path.to_string_lossy())?
+    } else {
+        None
+    };
+    let shown = match (text, cfg.root_for(path)) {
+        (Some(text), Some(root)) => pictures::of_note(path, &text, root),
+        _ => vec![],
+    };
+    Ok(stamp_with(path, &shown))
+}
+
 /// Run a library that reads a file. Those for PDFs panic on some files, and that would stop eru from indexing any others.
 pub fn unless_it_panics<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
@@ -252,18 +275,32 @@ fn extract(cfg: &Config, path: &Path, quick: bool) -> Result<Extracted> {
             });
         }
         let text = typed::without_data(&pdftext::as_typed(text));
+        let page = |text: String, image: Option<render::RenderedPage>| RawPage {
+            text,
+            needs_reading: image.is_some(),
+            unspelled: false,
+            image,
+        };
+        let shown = cfg
+            .root_for(path)
+            .map_or(vec![], |root| pictures::of_note(path, &text, root));
+        let stamp = stamp.map(|(size, modified)| (size + pictures::size(&shown), modified));
+        // A damaged one keeps the page it had.
+        let mut raw: Vec<RawPage> = (!damaged).then(|| page(text, None)).into_iter().collect();
+        let mut sheets = pictures::sheets(&shown);
+        if !sheets.is_empty() {
+            // The note itself is the first page, and has nothing drawn.
+            sheets.insert(0, Sheet::empty());
+            let on: Vec<usize> = (1..sheets.len()).collect();
+            // The note is worth having without them too.
+            if let Ok(pdf) = sheet::draw_all(&sheets) {
+                let images = draw(cfg, path, pdf, &on, quick).into_iter().skip(1);
+                raw.extend(images.map(|image| page(String::new(), image)));
+            }
+        }
         return Ok(Extracted {
             path: path.to_path_buf(),
-            // A damaged one keeps the page it had.
-            raw: (!damaged)
-                .then_some(RawPage {
-                    text,
-                    needs_reading: false,
-                    unspelled: false,
-                    image: None,
-                })
-                .into_iter()
-                .collect(),
+            raw,
             stamp,
             damaged,
         });
@@ -400,17 +437,17 @@ fn length(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
 
-/// What was read on a page of this file. Pictures in slides and documents are often photos.
+/// What was read on a page of this file. Pictures in slides, documents and
+/// typed notes are often photos.
 fn in_file(path: &Path, read: String) -> String {
-    if !office::is_office(path) {
+    if is_pdf(path) {
         return read;
     }
     let words = office::only_words(&read);
-    if words.is_empty()
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
-    {
+    let is_document = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+    if words.is_empty() && (is_document || pictures::shows_pictures(path)) {
         // The page is there for this picture, and looks unread without any text.
         return "[Picture without words]".into();
     }
@@ -545,7 +582,9 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
                             image: img.path.clone(),
                             hash: hash.clone(),
                             own,
-                            bare: length(office::own_words(&text)) <= BARE,
+                            // Nobody misses the photos in a note as much as a handwritten page.
+                            bare: length(office::own_words(&text)) <= BARE
+                                && !pictures::shows_pictures(&path),
                         });
                     }
                 }
@@ -779,7 +818,7 @@ pub fn index_files(
             if root.is_dir() && matches!(path.try_exists(), Ok(false)) {
                 db.remove_file(&path.to_string_lossy())?;
             }
-        } else if changed_on_disk(db, &path)? {
+        } else if changed_on_disk(cfg, db, &path)? {
             todo.push(path);
         }
     }
@@ -826,8 +865,8 @@ pub fn index_lock(cfg: &Config) -> Result<std::fs::File> {
     Ok(std::fs::File::create(cfg.data_dir.join("index.lock"))?)
 }
 
-fn changed_on_disk(db: &Db, path: &Path) -> Result<bool> {
-    Ok(match stamp(path) {
+fn changed_on_disk(cfg: &Config, db: &Db, path: &Path) -> Result<bool> {
+    Ok(match stamp_now(cfg, db, path)? {
         Some((size, modified)) => !db.file_unchanged(&path.to_string_lossy(), size, modified)?,
         None => true,
     })
@@ -839,7 +878,7 @@ fn changed_files(cfg: &Config, db: &Db) -> Result<Vec<PathBuf>> {
     for root in &cfg.folders {
         for path in notes_in(root).filter(|p| !is_hidden(p, root)) {
             // One of these folders can be inside another one. Then its notes come up twice.
-            if cfg.root_for(&path) == Some(root) && changed_on_disk(db, &path)? {
+            if cfg.root_for(&path) == Some(root) && changed_on_disk(cfg, db, &path)? {
                 found.push(path);
             }
         }
@@ -866,6 +905,9 @@ fn with_their_files(
     for path in paths {
         if path.is_dir() {
             files.extend(notes_in(&path));
+        } else if pictures::is_picture(&path) {
+            let notes = db.notes_that_show(&path)?;
+            files.extend(notes.into_iter().map(PathBuf::from));
         } else if is_supported(&path) {
             files.insert(path);
         } else if !path.exists() && cfg.root_for(&path).is_some_and(is_there) {
@@ -1053,7 +1095,7 @@ impl<'a> Job<'a> {
             return Ok(None);
         };
         let path = PathBuf::from(p.source_path);
-        Ok(stamp(&path).map(|stamp| Unread {
+        Ok(stamp_now(self.cfg, self.db, &path)?.map(|stamp| Unread {
             path,
             notebook: notebook.to_string(),
             stamp,
@@ -1184,7 +1226,9 @@ impl<'a> Job<'a> {
     /// Notes that changed while handwriting is being read are saved right away.
     fn look_for_changes(&mut self) -> Result<usize> {
         prune(self.cfg, self.db)?;
-        self.queue.retain(|f| stamp(&f.path) == Some(f.stamp));
+        let (cfg, db) = (self.cfg, self.db);
+        self.queue
+            .retain(|f| stamp_now(cfg, db, &f.path).is_ok_and(|now| now == Some(f.stamp)));
         let todo = changed_files(self.cfg, self.db)?;
         if todo.is_empty() {
             return Ok(0);
@@ -1542,6 +1586,50 @@ mod tests {
         std::fs::write(&map, &card[..30])?;
         index(&cfg, &db)?;
         assert_eq!(found("osmosis").len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_photo_in_a_note_is_read_as_a_page_behind_it() -> Result<()> {
+        use crate::typed::pictures::tests::png;
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        let count = Cell::new(0);
+        let read = |_: &[u8]| {
+            count.set(count.get() + 1);
+            Ok(match count.get() {
+                2 => "<figure>Type: photo of a cat</figure>".to_string(),
+                n => format!("reading {n}"),
+            })
+        };
+        let index = || Job::new(&cfg, &db, &reader, &read).all().unwrap();
+        let note = "# Osmosis\n![[board.png]]\n![[icon.png]]\n![[cat.png]]";
+        std::fs::write(dir.path().join("Osmosis.md"), note)?;
+        std::fs::write(dir.path().join("icon.png"), png(20, 20))?;
+        index();
+        assert_eq!(texts(&db, "Osmosis"), [note]);
+
+        // The photos arrive after the note, which stays the same.
+        let board = dir.path().join("attachments/board.png");
+        std::fs::create_dir(board.parent().unwrap())?;
+        std::fs::write(&board, png(400, 300))?;
+        std::fs::write(dir.path().join("cat.png"), png(300, 300))?;
+        let notes = with_their_files(&cfg, &db, [board.clone()])?;
+        assert_eq!(notes, HashSet::from([dir.path().join("Osmosis.md")]));
+        index();
+        let all = [note, "reading 1", "[Picture without words]"];
+        assert_eq!(texts(&db, "Osmosis"), all);
+        // Nothing changed, so nothing is read again.
+        assert_eq!((index(), count.get()), (0, 2));
+
+        // Another photo with the same name, and one that is gone.
+        std::fs::write(&board, png(500, 300))?;
+        std::fs::remove_file(dir.path().join("cat.png"))?;
+        index();
+        assert_eq!(texts(&db, "Osmosis"), [note, "reading 3"]);
+        assert_eq!((index(), count.get()), (0, 3));
         Ok(())
     }
 
