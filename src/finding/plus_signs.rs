@@ -9,6 +9,21 @@ pub fn asked(query: &str) -> Vec<String> {
     out
 }
 
+/// "!=", "==" and "&&" of a search, which programs have between two values. The word index has none.
+pub fn between(query: &str) -> impl Iterator<Item = &str> {
+    let is_sign = |c: char| "=!<>&|+-*/%:?".contains(c);
+    let words = query.split_whitespace();
+    // A line of "---" is on many pages.
+    let is_line = |w: &str| {
+        ["--", "**", "//", "=="]
+            .iter()
+            .any(|l| w.replace(l, "").is_empty())
+    };
+    words
+        .filter(move |w| w.chars().all(is_sign) && (*w == "==" || w.len() == 2 || w.len() == 3))
+        .filter(move |w| *w == "==" || !is_line(w))
+}
+
 fn has_signs(word: &str) -> bool {
     let name = word.strip_suffix("++").or_else(|| word.strip_suffix('#'));
     name.is_some_and(|name| {
@@ -41,6 +56,14 @@ pub fn find(text: &str, asked: &str) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signs_between_two_values_are_found() {
+        let all = |query| between(query).collect::<Vec<_>>();
+        assert_eq!(all("a != b && c == d"), ["!=", "&&", "=="]);
+        assert_eq!(all("x === y"), ["==="]);
+        assert_eq!(all("-- ** // ---- é = 5 - 3 a==b"), Vec::<&str>::new());
+    }
 
     #[test]
     fn the_signs_belong_to_the_name() {
