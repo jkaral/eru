@@ -530,7 +530,8 @@ fn stats() -> Result<Value> {
     let db = Db::open(&cfg.db_path())?;
     let now = Utc::now();
     let courses = lessons::courses(&db, Local::now().date_naive())?;
-    let review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
+    let mut review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
+    review::say_about(&db, &mut review.items)?;
     // Scores count here also when their notebook is outside the areas studied now.
     let all = review::overview(&db, &Plan::default(), &courses, now, &Local)?;
     let (marked, revised) = review.weak_counts();

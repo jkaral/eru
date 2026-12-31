@@ -276,6 +276,7 @@ mod tests {
         (0..n)
             .map(|i| Item {
                 notebook: format!("{area}/{i:02}"),
+                about: None,
                 area: area.into(),
                 emphasis: Emphasis::Normal,
                 last_studied: Utc::now(),

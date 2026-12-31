@@ -793,11 +793,12 @@ function examPanel() {
   if (!exams.length) return '';
   const at = (iso) => new Date(iso + 'T12:00'), until = new Date(); until.setHours(0, 0, 0); until.setDate(until.getDate() + 7);
   const week = days.filter((d) => at(d.date) < until), left = exams.filter((e) => e.too_many);
+  const about = (n) => { const i = stats.review.items.find((i) => i.notebook === n); return i?.about ? ` <span class="muted">(${esc(i.about)})</span>` : ''; };
   const name = (iso) => (iso === isoDay() ? 'Today' : date(at(iso), { weekday: 'long' }));
   return `<div class="panel" style="margin-bottom:var(--gap)"><div class="head"><h2>Before your exams</h2>${days.length ? '<button class="link" id="toCal">Save to calendar</button>' : ''}</div>
     <div class="rows" style="display:block">${exams.map((e) => `<div class="item"><div style="flex:1"><b>${esc(e.area)}</b> ${inDays(e.days_left)}, ${date(at(e.date), { month: 'long', day: 'numeric' })}</div><button class="btn light sm" data-test="${esc(e.area)}" aria-label="Practice test for ${esc(e.area)}">Practice test</button></div>`).join('')}</div>
     ${left.map((e) => `<p class="small" style="color:var(--red)">${plural(e.too_many, `${esc(e.area)} notebook`)} won’t fit before the exam. Start with the ones below.</p>`).join('')}
-    ${week.length ? `<div class="rows" style="display:block">${week.map((d) => `<div class="item"><b style="width:100px">${name(d.date)}</b><div style="flex:1">${d.notebooks.map((n) => esc(short(n))).join(', ')}</div></div>`).join('')}</div>` : `<p class="muted">${exams.some((e) => e.days_left > 0) ? 'Nothing to go over this week.' : 'Good luck!'}</p>`}
+    ${week.length ? `<div class="rows" style="display:block">${week.map((d) => `<div class="item"><b style="width:100px">${name(d.date)}</b><div style="flex:1">${d.notebooks.map((n) => esc(short(n)) + about(n)).join(', ')}</div></div>`).join('')}</div>` : `<p class="muted">${exams.some((e) => e.days_left > 0) ? 'Nothing to go over this week.' : 'Good luck!'}</p>`}
     <p class="small muted" id="calSaid" role="status"></p></div>`;
 }
 function drawReview() {
@@ -807,7 +808,7 @@ function drawReview() {
   // Due ones first; when nothing is due, whatever was left alone the longest.
   const next = upNext();
   const shown = items.filter((i) => i.days_ago >= since), left = (n) => items.filter((i) => i.days_ago >= n).length;
-  const facts = (i) => [i.area !== short(i.notebook) && i.area, i.weak_pages && plural(i.weak_pages, 'weak page'), i.confidence != null && `${i.confidence}% sure`, isDue(i) && (i.overdue > 0 ? `${plural(i.overdue, 'day')} late` : 'due today')].filter(Boolean).join(' · ');
+  const facts = (i) => [i.about !== i.area && i.about, i.area !== short(i.notebook) && i.area, i.weak_pages && plural(i.weak_pages, 'weak page'), i.confidence != null && `${i.confidence}% sure`, isDue(i) && (i.overdue > 0 ? `${plural(i.overdue, 'day')} late` : 'due today')].filter(Boolean).join(' · ');
   el.innerHTML = `<div class="garden">
       <div class="say">${next ? `<h2>${isDue(next) ? 'Start with' : 'Get ahead on'} ${esc(short(next.notebook))}</h2><p>Last opened ${ago(next.days_ago)}${facts(next) ? '. ' + esc(facts(next)) : ''}</p>
         <div class="btns" style="flex-wrap:wrap"><button class="btn" data-practise="${esc(next.notebook)}">Practise</button><button class="btn light" data-copy="${esc(QUIZ(`my ${next.notebook} notes`))}">${icon('copy')}Copy a quiz prompt</button><button class="btn light" data-seen="${esc(next.notebook)}">${icon('check')}Reviewed</button></div>` : '<h2>No notes in these areas yet</h2><p>Pick another area below, or add notes for this one.</p>'}</div>
