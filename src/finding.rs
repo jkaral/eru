@@ -17,6 +17,7 @@ mod greek_pairs;
 mod joined;
 mod labels;
 mod magnitudes;
+mod money;
 mod number_words;
 mod oxidation;
 mod places;
@@ -96,6 +97,8 @@ enum Piece {
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
     Sign(usize),
+    /// "100 dollars", which the page writes as "$100".
+    Sum(money::Sum),
     /// Ω, % or °C, which someone asked for by name. The number is its place in `UNITS`.
     Unit(usize),
     /// "1950s", which the page writes as "the 50s" or "the fifties".
@@ -681,6 +684,9 @@ impl Piece {
                 add(Piece::Number { digits, typed });
             }
         }
+        for found in money::asked(query) {
+            add(Piece::Sum(found));
+        }
         for found in magnitudes::asked(query) {
             add(Piece::Magnitude(found));
         }
@@ -739,6 +745,7 @@ impl Piece {
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
             Piece::Century(asked) => centuries::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
+            Piece::Sum(asked) => money::find(text, asked).is_some(),
             Piece::Beside(word) => beside_at(text, word).is_some(),
             Piece::Year(asked) => eras::find(text, asked).is_some(),
             Piece::Decade(asked) => decades::find(text, asked).is_some(),
@@ -789,6 +796,7 @@ impl Piece {
             Piece::Function(f) => functions::find(text, *f),
             Piece::Ion(asked) => oxidation::find(text, asked),
             Piece::Label(label) => labels::find(text, label),
+            Piece::Sum(asked) => money::find(text, asked),
             Piece::Amount(amount) => amounts::find(text, amount),
             Piece::Joined(asked) => joined::find(text, asked),
             Piece::Initials(letters) => initials_at(text, letters),
@@ -2692,6 +2700,18 @@ mod tests {
             ("henry viii", "Henry the Eighth had six wives"),
         ] {
             let db = notes(&[("other", "Henry was the first of eight"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_money_by_its_sign_and_its_name() {
+        for (query, text, other) in [
+            ("100 dollars", "it costs $100 now", "100 people"),
+            ("50 euros", "it costs €50 now", "50 people"),
+            ("£100", "it costs 100 pounds", "100 people"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
         }
     }
