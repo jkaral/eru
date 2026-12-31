@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, PageText, Recall};
 use crate::ingest::is_flagged;
+use crate::lessons;
 use crate::office;
 use crate::review::{SHAKY, SOLID};
 use crate::typed::without_properties;
@@ -175,6 +176,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let printed = on_every_page(&pages);
     // The parts of each page. Most have one: the whole page.
     let mut split: Vec<(PageText, Vec<Part>, Vec<Written>)> = vec![];
+    // Several pages aren't one note.
+    let file = title_of_file(notebook).filter(|_| on_page.len() == 1);
     for mut p in pages {
         let mut own = vec![];
         if has_cards(&p) {
@@ -184,13 +187,15 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         let mut parts = if p.image_path.is_some() {
             vec![]
         } else {
-            parts::parts(&p.text)
+            parts::parts(&p.text, file.filter(|_| is_note(&p)))
         };
         if parts.is_empty() && (own.is_empty() || says_more(&p.text)) {
             let first = own_heading(&p, &printed);
             let filled = is_note(&p).then(|| parts::only_filled(&p.text, &first));
+            let file = file.filter(|_| is_note(&p) && parts::begins_with_text(&p.text, &first));
+            let name = filled.flatten().or(file.map(str::to_string));
             parts.push(Part {
-                name: filled.flatten().unwrap_or(first),
+                name: name.unwrap_or(first),
                 marked: is_flagged(&p.text),
                 text: String::new(),
             });
@@ -337,7 +342,8 @@ pub fn sure_of_marked(notebook: &str, note: &str, scores: &[(&str, i64)]) -> Opt
     } else {
         written::cards(note)
     };
-    let parts = parts::parts(&text);
+    let file = title_of_file(notebook).filter(|_| !has_slides(notebook));
+    let parts = parts::parts(&text, file);
     let last = scores.last().map(|(_, sure)| *sure);
     let cards: HashSet<String> = cards
         .iter()
@@ -371,6 +377,17 @@ pub fn sure_of_marked(notebook: &str, note: &str, scores: &[(&str, i64)]) -> Opt
     let least = marked.values().flatten().min().copied();
     let is_open = marked.values().any(Option::is_none);
     least.filter(|sure| !is_open || *sure < SOLID)
+}
+
+/// The name of a note's file, when it says what the note is about: not "Lecture 5" or a date.
+fn title_of_file(notebook: &str) -> Option<&str> {
+    let name = lessons::without_id(notebook.rsplit('/').next()?);
+    let name = match name.rsplit_once('.') {
+        Some((title, _)) if office::is_office(Path::new(name)) => title,
+        _ => name,
+    };
+    let words = letters(name, char::is_alphabetic) >= 2;
+    (words && !only_words_of(name, &[LABELS, PLACES, NO_NAMES])).then_some(name)
 }
 
 fn has_slides(notebook: &str) -> bool {
@@ -915,6 +932,11 @@ const PLACES: &[&str] = &[
     "lecture", "lec", "lesson", "week", "day", "class", "chapter", "unit", "module", "part",
     "section", "session", "seminar", "tutorial", "notes", "slides",
 ];
+/// Names a note has before anyone gives it one.
+const NO_NAMES: &[&str] = &[
+    "untitled", "note", "new", "document", "notebook", "daily", "pdf", "docx", "pptx", "odt",
+    "odp", "copy", "journal",
+];
 
 /// Is a line only made of these words, numbers and signs?
 fn only_words_of(line: &str, lists: &[&[&str]]) -> bool {
@@ -1216,6 +1238,45 @@ mod tests {
         let cards = round(&db, "Bio")?;
         let headings: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
         assert_eq!(headings, ["Osmosis"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_without_a_title_is_asked_about_by_the_name_of_its_file() -> Result<()> {
+        let fact = "Osmosis is the movement of water through a membrane.\nIt needs no energy.\n";
+        let parts = format!("{fact}\n## Tonicity\nA hypertonic solution pulls water out\n");
+        let title = "Krebs cycle\nMakes ATP out of what is left of sugar\n";
+        let sentence = "Osmosis is the movement of water through a membrane.";
+        for (notebook, text, asked) in [
+            ("Bio/Osmosis", fact, vec!["Osmosis"]),
+            ("Bio/Osmosis.docx", fact, vec!["Osmosis"]),
+            ("Bio/Osmosis", &parts, vec!["Osmosis", "Tonicity"]),
+            ("Bio/Osmosis", title, vec!["Krebs cycle"]),
+            (
+                "Bio/Osmosis",
+                "# Water\nIt moves to the salt, always\n",
+                vec!["Water"],
+            ),
+            // These names say nothing, so the first line is all there is.
+            ("Bio/Lecture 3", fact, vec![sentence]),
+            ("Daily/2026-12-07", fact, vec![sentence]),
+        ] {
+            let db = Db::open_in_memory()?;
+            let page = PageInput {
+                notebook,
+                source_path: "/n/note.md",
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())?;
+            let cards = round(&db, notebook)?;
+            let headings: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
+            assert_eq!(headings, asked, "{notebook}: {text}");
+        }
         Ok(())
     }
 
