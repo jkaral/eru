@@ -11,6 +11,7 @@ mod decades;
 mod eras;
 mod functions;
 mod glued;
+mod greek_pairs;
 mod labels;
 mod magnitudes;
 mod places;
@@ -71,6 +72,8 @@ enum Piece {
     Year(eras::Year),
     /// "c++", which is only a C to the word index.
     PlusSigns(String),
+    /// "delta G", which the page writes as "ΔG".
+    GreekPair(greek_pairs::Pair),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
@@ -620,6 +623,9 @@ impl Piece {
                 }
             }
         }
+        for found in greek_pairs::asked(query) {
+            add(Piece::GreekPair(found));
+        }
         for (sign, ..) in FRACTIONS {
             if fraction_at(query, sign).is_some() {
                 add(Piece::Fraction(sign));
@@ -699,6 +705,7 @@ impl Piece {
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Magnitude(asked) => magnitudes::find(text, asked).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
+            Piece::GreekPair(asked) => greek_pairs::find(text, asked).is_some(),
             Piece::Term(asked) => circles::find(text, asked).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
@@ -733,6 +740,7 @@ impl Piece {
             Piece::Over(above, below) => over_at(text, above, below),
             Piece::Term(asked) => circles::find(text, asked),
             Piece::Fraction(sign) => fraction_at(text, *sign),
+            Piece::GreekPair(asked) => greek_pairs::find(text, asked),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) | Piece::Swapped(f, _) => {
                 let (short, from) = squeezed_from(text);
@@ -2303,6 +2311,22 @@ mod tests {
         ];
         assert_eq!(first(&notes(&pages), "x̄"), "mean");
         assert!(topped::asked("a hat, what, forêt, año, crowbar").is_empty());
+    }
+
+    #[test]
+    fn finds_a_greek_letter_with_what_belongs_to_it() {
+        for (query, text, other) in [
+            (
+                "delta g",
+                "ΔG < 0 is spontaneous",
+                "the delta of a river, 5 g",
+            ),
+            ("mu 0", "with μ₀ in it", "mu has 0 friends"),
+            ("chi squared", "a χ² test", "chi is energy, squared"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
