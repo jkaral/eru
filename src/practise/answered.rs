@@ -33,7 +33,7 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
             let is_answer = is_answer_name(&summary);
             let question: Vec<&str> = lines[above.0..at].iter().map(|l| l.0).collect();
             let front = if is_answer { tidy(&question) } else { summary };
-            if shown_line(&front).ends_with('?') || is_answer && !front.is_empty() {
+            if asks(&front) || is_answer && !front.is_empty() {
                 let is_new = add(out, &front, &back, false);
                 if is_new && is_answer {
                     rest.truncate(above.1);
@@ -256,6 +256,36 @@ fn toggle(lines: &[(&str, bool)]) -> Option<Found> {
     is_simple.then(|| (all[from..to].trim().to_string(), tidy(&hidden), long))
 }
 
+/// "What is Km?" and "Define Km", as in an exam. "State of matter" asks nothing.
+fn asks(title: &str) -> bool {
+    const ORDERS: [&str; 19] = [
+        "define",
+        "explain",
+        "describe",
+        "compare",
+        "contrast",
+        "distinguish",
+        "outline",
+        "prove",
+        "derive",
+        "state",
+        "list",
+        "name",
+        "definiere",
+        "erkläre",
+        "beschreibe",
+        "nenne",
+        "définir",
+        "expliquer",
+        "explica",
+    ];
+    let title = shown_line(title);
+    let mut words = title.split_whitespace();
+    let first = words.next().unwrap_or_default().to_lowercase();
+    let is_order = ORDERS.contains(&first.as_str());
+    title.ends_with('?') || is_order && words.next().is_some_and(|next| next != "of")
+}
+
 fn is_answer_name(title: &str) -> bool {
     let title = shown_line(title).to_lowercase();
     let title = title.trim_matches(|c: char| !c.is_alphanumeric());
@@ -342,6 +372,17 @@ mod tests {
             "Why??\nno idea\n\nHow??\nno idea",
         ] {
             assert!(pairs(note).is_empty(), "{note}: {:?}", pairs(note));
+        }
+    }
+
+    #[test]
+    fn a_toggle_can_ask_like_an_exam() {
+        let toggle = |title: &str| format!("<details><summary>{title}</summary>Hidden.</details>");
+        for title in ["Define Km", "<b>Explain osmosis.</b>", "Erkläre Osmose"] {
+            assert_eq!(pairs(&toggle(title)).len(), 1, "{title}");
+        }
+        for title in ["State of matter", "Define", "Names", "Definition of Km", ""] {
+            assert!(pairs(&toggle(title)).is_empty(), "{title}");
         }
     }
 
