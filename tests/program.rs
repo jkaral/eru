@@ -323,6 +323,23 @@ fn the_terminal_says_what_happened() {
     );
 }
 
+#[test]
+fn a_command_is_not_followed_by_the_programs_own_notes() {
+    let pc = Computer::with_notes(&[("BIO/Cells.md", "# Cells\nThe smallest unit of life.")]);
+    let said = |pc: &Computer| {
+        let out = pc.command(&["index"]).env_remove("ERU_LOG").output();
+        String::from_utf8(out.unwrap().stderr).unwrap()
+    };
+    let first = said(&pc);
+    assert!(first.contains("Reading notebooks… 1 of 1"), "{first}");
+    assert!(
+        !first.contains("INFO") && !first.contains('\u{1b}'),
+        "{first}"
+    );
+    let again = said(&pc);
+    assert!(!again.contains("0 of 0"), "{again}");
+}
+
 /// Many people keep a whole course in one Markdown file, which is one page to eru.
 #[test]
 fn an_ai_app_reads_a_very_long_note_to_its_end() {

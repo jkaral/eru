@@ -38,6 +38,7 @@ mod update;
 mod vlm;
 mod watch;
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -141,19 +142,32 @@ enum DriveAction {
 fn main() -> Result<()> {
     // Logs go to stderr: stdout belongs to the MCP protocol when serving.
     // Only eru's own messages: the PDF libraries' internal warnings aren't useful to users.
+    // Someone who types a command gets its answer, so there only what goes wrong is said.
+    let command = Cli::parse().command.unwrap_or(Command::Ui {
+        port: None,
+        no_open: false,
+        app: false,
+    });
+    let stays = matches!(
+        command,
+        Command::Ui { .. } | Command::Watch | Command::Serve
+    );
+    let usual = if stays {
+        "eru=info,off"
+    } else {
+        "eru=warn,off"
+    };
     let filter = tracing_subscriber::EnvFilter::try_from_env("ERU_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("eru=info,off"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(usual));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_target(false)
+        // An AI app keeps these lines in a file, where colours are only strange signs.
+        .with_ansi(std::io::stderr().is_terminal())
         .init();
 
-    match Cli::parse().command.unwrap_or(Command::Ui {
-        port: None,
-        no_open: false,
-        app: false,
-    }) {
+    match command {
         Command::Ui { port, no_open, app } => {
             if app {
                 update::listen();
@@ -186,7 +200,9 @@ fn main() -> Result<()> {
             let reader = reader::Reader::detect(&cfg.reader, &cfg.data_dir);
             eprintln!("Handwriting reader: {}", reader.describe());
             let changed = ingest::index_all(&cfg, &db, &reader, settings, &|p| {
-                eprintln!("{}", p.message())
+                if p.total > 0 {
+                    eprintln!("{}", p.message())
+                }
             })?;
             println!(
                 "{} changed, {} in total.",
