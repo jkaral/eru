@@ -2,6 +2,7 @@
 //! text without spaces between them (Chinese, Japanese, Thai) or with endings stuck to them
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
+mod amounts;
 mod functions;
 mod glued;
 mod labels;
@@ -41,6 +42,8 @@ enum Piece {
     Function(functions::Function),
     /// "q3", which the page writes as "Question 3".
     Label(labels::Label),
+    /// "5 amps", which the page writes as "5 A".
+    Amount(amounts::Amount),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "dna", which stands in "DNAは" without a space.
@@ -435,6 +438,9 @@ impl Piece {
         for label in labels::asked(query) {
             add(Piece::Label(label));
         }
+        for amount in amounts::asked(query) {
+            add(Piece::Amount(amount));
+        }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
             let sides = word.split_once('^');
@@ -628,6 +634,7 @@ impl Piece {
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
             Piece::Label(label) => labels::find(text, label).is_some(),
+            Piece::Amount(amount) => amounts::find(text, amount).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
@@ -647,6 +654,7 @@ impl Piece {
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Label(label) => labels::find(text, label),
+            Piece::Amount(amount) => amounts::find(text, amount),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
@@ -1257,9 +1265,9 @@ fn is_unit(word: &str) -> bool {
         "°c", "°f", "km", "m", "cm", "mm", "nm", "kg", "g", "mg", "l", "ml", "s", "ms", "min", "h",
         "hz", "khz", "mhz", "j", "kj", "n", "pa", "kpa", "v", "mv", "ma", "w", "kw", "k", "mol",
         "ev", "μm", "pm", "dm", "ft", "μg", "ng", "lb", "lbs", "dl", "μl", "μs", "μa", "μv", "μf",
-        "μc", "μmol", "ω", "kω", "mω", "ns", "ghz", "cal", "kcal", "mj", "kn", "mpa", "gpa", "atm",
-        "bar", "mbar", "torr", "mmhg", "kv", "mw", "gw", "kwh", "mmol", "nmol", "kmol", "kev",
-        "mev", "gev", "kb", "mb", "gb", "tb", "ppm", "rpm", "db",
+        "μc", "μmol", "nf", "pf", "nc", "mt", "mh", "ω", "kω", "mω", "ns", "ghz", "cal", "kcal",
+        "mj", "kn", "mpa", "gpa", "atm", "bar", "mbar", "torr", "mmhg", "kv", "mw", "gw", "kwh",
+        "mmol", "nmol", "kmol", "kev", "mev", "gev", "kb", "mb", "gb", "tb", "ppm", "rpm", "db",
     ];
     UNITS.contains(&as_unit(word).as_str())
 }
@@ -1294,7 +1302,7 @@ fn named_unit(word: &str) -> Option<String> {
         ("mega", "m"),
         ("giga", "g"),
     ];
-    const NAMES: [(&str, &str); 14] = [
+    const NAMES: [(&str, &str); 22] = [
         ("meter", "m"),
         ("metre", "m"),
         ("gram", "g"),
@@ -1309,6 +1317,15 @@ fn named_unit(word: &str) -> Option<String> {
         ("hertz", "hz"),
         ("mole", "mol"),
         ("ohm", "ω"),
+        // Without a size, `amounts` finds these: "a" is a word.
+        ("ampere", "a"),
+        ("amp", "a"),
+        ("coulomb", "c"),
+        ("farad", "f"),
+        ("tesla", "t"),
+        ("calorie", "cal"),
+        ("electronvolt", "ev"),
+        ("byte", "b"),
     ];
     let one = word.strip_suffix('s').unwrap_or(word);
     match one {
@@ -2554,6 +2571,17 @@ mod tests {
         row(&[("wait", "for 30 s")], "30 seconds", "wait");
         row(&[("cold", "at 300 K")], "300 kelvin", "cold");
         assert_eq!((amount_of("3newton"), amount_of("1second")), (None, None));
+        row(&[("lamp", "it takes 5 A")], "5 amps", "lamp");
+        row(&[("chip", "it takes 20 mA")], "20 milliamps", "chip");
+        row(&[("part", "of 10 nF")], "10 nanofarads", "part");
+        row(&[("food", "has 250 kcal")], "250 kilocalories", "food");
+        row(&[("disk", "of 8 GB")], "8 gigabytes", "disk");
+        row(&[("turn", "by 30° left")], "30 degrees", "turn");
+        row(
+            &[("fall", "at 9.8 m/s²")],
+            "9.8 meters per second squared",
+            "fall",
+        );
         row(&[("longer", "ran 110 km")], "10km", "");
         row(&[("moles", "ran 10 kmol")], "10km", "");
         row(&[("bigger", "a 15kg mass")], "5 kg", "");

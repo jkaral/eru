@@ -2,6 +2,7 @@
 //! The search then also looks for the words in the notes that are spelled almost the same, and
 //! "nonlinear" finds "non-linear".
 
+mod plurals;
 mod verbs;
 
 use std::collections::HashMap;
@@ -195,6 +196,25 @@ impl Db {
                 {
                     out.push(' ');
                     out += &other;
+                }
+            }
+        }
+        for (signs, forms) in plurals::LANGUAGES {
+            let mut is_used = false;
+            for sign in signs {
+                is_used = is_used || self.is_written(sign)?;
+            }
+            if !is_used {
+                continue;
+            }
+            for word in words(query).filter(|w| !is_common(w)).take(MOST) {
+                for other in forms(&crate::finding::plain(word)) {
+                    if !words(&out).any(|w| w.eq_ignore_ascii_case(&other))
+                        && self.is_written(&other)?
+                    {
+                        out.push(' ');
+                        out += &other;
+                    }
                 }
             }
         }
@@ -797,6 +817,49 @@ mod tests {
             let db = notes(&[written]);
             let q = db.with_close_words(asked).unwrap();
             assert_eq!(db.search(&q, None, 5).unwrap().len(), 1, "{asked}: {q}");
+        }
+    }
+
+    #[test]
+    fn finds_more_of_something_in_other_languages() {
+        let missed = |note: &str, one: &str, more: &str| -> Vec<String> {
+            let both = [(one, more), (more, one)].into_iter();
+            let missed = both.filter(|(asked, other)| {
+                let db = notes(&[&format!("{note} {asked}"), other]);
+                let q = db.with_close_words(asked).unwrap();
+                db.search(&q, None, 5).unwrap().len() < 2
+            });
+            missed.map(|(a, b)| format!("{a} {b}")).collect()
+        };
+        let pairs = [
+            (
+                "het",
+                "cel cellen, brief brieven, huis huizen, boom bomen, kind kinderen, eenheid eenheden, atoom atomen, wet wetten, kracht krachten, golf golven, getal getallen, ei eieren",
+            ),
+            (
+                "und",
+                "Zelle Zellen, Reaktion Reaktionen, Atom Atome, Haus Häuser, Forscherin Forscherinnen",
+            ),
+            (
+                "della",
+                "cellula cellule, libro libri, equazione equazioni, banco banchi",
+            ),
+            (
+                "não",
+                "papel papéis, homem homens, fóssil fósseis, lençol lençóis, azul azuis, pão pães, flor flores",
+            ),
+            ("una", "ley leyes, valor valores"),
+            ("avec", "feu feux, travail travaux"),
+        ];
+        for (note, words) in pairs {
+            for pair in words.split(", ") {
+                let (one, more) = pair.split_once(' ').unwrap();
+                assert_eq!(missed(note, one, more), Vec::<String>::new());
+            }
+        }
+        // They are no plurals in English.
+        for (one, more) in [("list", "listen"), ("pasta", "paste"), ("chick", "chicken")] {
+            assert_eq!(missed("the", one, more).len(), 2, "{one}");
         }
     }
 
