@@ -5,6 +5,7 @@
 
 mod answered;
 mod apps;
+mod around;
 pub mod parts;
 pub mod shown;
 mod written;
@@ -153,8 +154,17 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         on_page.entry(p.page).or_default().push(p.text.clone());
     }
     // Nobody has to know a table of contents or a list of sources by heart.
-    let is_worth =
-        |p: &PageText| questions.contains_key(&p.page) || is_flagged(&p.text) || !is_index(&p.text);
+    let first = pages.first().map_or(1, |p| p.page);
+    let is_slide = |p: &PageText| {
+        let is_typed = p.image_path.is_none() || office::has_pictures(&p.text);
+        is_typed && (p.in_pdf || notebook.to_lowercase().ends_with(".pptx"))
+    };
+    let is_worth = |p: &PageText| {
+        let is_around = || is_slide(p) && around::is_around(&p.text, p.page == first);
+        questions.contains_key(&p.page)
+            || is_flagged(&p.text)
+            || !(is_index(&p.text) || is_around())
+    };
     if pages.iter().any(is_worth) {
         pages.retain(is_worth);
     }
@@ -1103,6 +1113,34 @@ mod tests {
             fingerprint: "",
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_round_begins_with_what_a_lecture_teaches() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let slides = [
+            "Cell Division\n\nBIO 101\nProf. Anna Smith\nJanuary 5",
+            "Agenda\n\n• Recap of last week\n• Mitosis",
+            "Mitosis\n\n• Prophase\n• Metaphase\n• Anaphase",
+            "Learning objectives\n\n• Explain mitosis ??",
+            "Meiosis\n\n• Makes four different cells",
+        ];
+        for (page, text) in (1..).zip(slides) {
+            let page = PageInput {
+                source_path: "/n/Bio.pdf",
+                notebook: "Bio",
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())?;
+        }
+        // What the student marked is asked, wherever it stands.
+        assert_eq!(pages(&db), [4, 3, 5]);
         Ok(())
     }
 
