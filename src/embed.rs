@@ -9,6 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::config::Config;
 use crate::db::{Db, SearchHit};
+use crate::finding::plain;
 
 /// Stored with the numbers, so another model starts over.
 pub const MODEL: &str = "bge-small-en-v1.5:q8:1";
@@ -108,8 +109,15 @@ pub fn search(
         };
         found.insert(first, here(db.named(query)?));
     }
-    // Last, so that a page with the word itself comes before one with only the sign.
-    found.push(here(db.with_signs(query, notebook, many)?));
+    // Last, so that a page with the word itself comes before one with only the sign. A page with some
+    // of the words of "second derivative" doesn't.
+    let signs = here(db.with_signs(query, notebook, many)?);
+    let is_there = |h: &SearchHit| plain(&h.snippet.replace("**", "")).contains(&plain(query));
+    if Db::asks_for_sign(query) && !found.iter().flatten().any(is_there) {
+        found.insert(0, signs);
+    } else {
+        found.push(signs);
+    }
     if !is_installed(data_dir) || query.trim().is_empty() {
         return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
     }
@@ -354,6 +362,38 @@ mod tests {
         let out = merge(vec![vec![hit("a"), hit("b")], vec![hit("c"), hit("b")]]);
         let names: Vec<_> = out.iter().map(|h| h.notebook.as_str()).collect();
         assert_eq!(names, ["b", "a", "c"]);
+    }
+
+    /// Unless a page has the name itself.
+    #[test]
+    fn a_page_with_the_sign_comes_before_one_with_some_of_its_words() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let add = |notebook: &str, text: &str| {
+            db.upsert_page(
+                &crate::db::PageInput {
+                    notebook,
+                    source_path: &format!("/n/{notebook}.md"),
+                    page: 1,
+                    text,
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                },
+                chrono::Utc::now(),
+            )
+        };
+        let first = |query: &str| -> Result<String> {
+            let hits = search(Path::new("/none"), &db, query, None, 5)?;
+            Ok(hits[0].notebook.clone())
+        };
+        add("art", "A second look at derivative art")?;
+        add("sign", "f″(x) > 0 means it bends up")?;
+        assert_eq!(first("second derivative")?, "sign");
+        assert_eq!(first("derivative art")?, "art");
+        add("name", "The second derivative says how it bends")?;
+        assert_eq!(first("Second derivative")?, "name");
+        Ok(())
     }
 
     #[test]
