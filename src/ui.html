@@ -328,13 +328,22 @@ const APP_MARKS = /%%[^%]*%%|[ \t]\^[a-z0-9][a-z0-9-]{2,}[ \t]*$|!\[\[[^\[\]|]+\
 const CUT_LINK = /!?\[([^\[\]\n]+)\]\([^()\s]*(\s*…\s*)$|\[[ xX]?(?=\s*…\s*$)/;
 // Anki's words to guess, the coloured boxes of other apps (":::tip Remember" and `!!! note "Remember"`), and signs that a web page writes as words.
 const ANKI = /\{\{c\d+::((?:[^{}:]|:(?!:))+)(?:::[^{}]*)?\}\}/g, BOX = /^(?::::+[ \t]*(?:\{[^{}\n]*\}|[a-z-]*)|(?:!!!|\?\?\?\+?)[ \t]+[a-z-]+(?=[ \t]*(?:$|")))[ \t]*"?([^"\n]*)"?$/gm, SIGNS = /&(nbsp|amp|lt|gt|quot|#39);/g;
+// What web pages and other apps write into a note: comments, tags, lines that only divide, and the signs around words in italics or crossed out. The stars around what was found stay.
+const NAMED = { mdash: '—', ndash: '–', hellip: '…', rarr: '→', larr: '←', times: '×', deg: '°', middot: '·', bull: '•', laquo: '«', raquo: '»', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', le: '≤', ge: '≥', ne: '≠', plusmn: '±' };
+const LOW = (digits) => digits.replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[d]), HIGH = (digits) => digits.replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+const plainer = (text) => text.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/^[ \t]*(?:={3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*(?:\r?\n|$)/gm, '')
+  .replace(/<sub>(\d+)<\/sub>|(?<=[A-Za-z)])~(\d+)~/g, (_, a, b) => LOW(a || b)).replace(/<sup>(\d+)<\/sup>|(?<=[\w)])\^(\d+)\^/g, (_, a, b) => HIGH(a || b))
+  .replace(/<br\s*\/?>/gi, ' ').replace(/<li(?:\s[^<>]*)?>/gi, '\n- ').replace(/<\/?(?:a|kbd|h[1-6]|center|ul|ol|li|s|del|ins|small|big|code|pre|strong|em|sub|sup|blockquote|figure|figcaption)(?:\s[^<>]*)?\/?>/gi, '')
+  .replace(/&([a-z]+);/g, (all, name) => NAMED[name] ?? all).replace(/!\[\]\([^()\s]*\)[ \t]*/g, '').replace(/\{\{[<%][^{}]*[>%]\}\}[ \t]*/g, '')
+  .replace(/~~(?=\S)([^~\n]*\S)~~/g, '$1').replace(/(?<![\w*_\\])__(?!(?:init|main|name|file|str|repr|len|call|dict|doc|new|del|enter|exit|eq|lt|iter|next|add)__)(?=[^\s_])([^\n]*?[^\s_])__(?![\w_])/g, '$1').replace(/(?<![\w*_\\])_(?=[^\s_])([^_\n]*[^\s_])_(?![\w_])/g, '$1').replace(/(?<![\w*\\])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\w*])/g, '$1');
 // A piece of a note, with the tables of the handwriting reader in it. It leaves out the signs of Markdown: tags at the top, links, headings, quotes, lists, tables.
-const tidy = (text) => text.replace(ANKI, '$1').replace(BOX, '$1').replace(SIGNS, (_, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[name]).replace(/<\/t[dh]>\s*<t[dh][^<>]*>/g, ' · ').replace(/<tr[^<>]*>/g, '\n• ').replace(/<\/?(?:table|thead|tbody|tr|t[dh])(?:\s[^<>]*)?>/g, '').replace(APP_MARKS, (_, page, guess) => page ? `[[${page}]]` : guess ?? '').replace(CUT_LINK, '$1$2').replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
+const tidy = (text) => plainer(text).replace(ANKI, '$1').replace(BOX, '$1').replace(SIGNS, (_, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[name]).replace(/<\/t[dh]>\s*<t[dh][^<>]*>/g, ' · ').replace(/<tr[^<>]*>/g, '\n• ').replace(/<\/?(?:table|thead|tbody|tr|t[dh])(?:\s[^<>]*)?>/g, '').replace(APP_MARKS, (_, page, guess) => page ? `[[${page}]]` : guess ?? '').replace(CUT_LINK, '$1$2').replace(/^\s*---\r?\n([\s\S]*?)\n---[ \t]*(\r?\n|$)/, (_, tags) => tags.split('\n').filter((l) => l.includes('**')).join('\n') + '\n')
   .replace(/!?\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g, '$1').replace(/!?\[([^\[\]]+)\]\(<?(?:https?:|[\w./%-]+\.\w+)[^()\s]*\)/g, '$1')
   .replace(/^[ \t]*(?:>[ \t]*)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm, '').replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
   .replace(/!(?=\[[^\[])/g, '').replace(/==(?=[^\s=])([^=\n]*[^\s=])==/g, '$1').replace(/`([^`\n]+)`/g, '$1').replace(/\[\^[\w-]+\](?!:)/g, '')
   .replace(/^[ \t]*(?:[-*+][ \t]+)?\[(?:\*\*)?([ xX])(?:\*\*)?\][ \t]+/gm, (_, box) => box === ' ' ? '☐ ' : '☑ ').replace(/^[ \t]*[-*+][ \t]+/gm, '• ')
   .replace(/^[ \t]*(?:```|~~~)[\w+#-]*[ \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*(?:\|?[ \t]*:?-{3,}|\|[ \t]*:?-+[ \t]*:?[ \t]*\|)[-:| \t]*(?:\r?\n|$)/gm, '').replace(/^[ \t]*\|[ \t].*|^.*[ \t]\|[ \t]*$/gm, (row) => '• ' + row.replace(/^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$/g, '').replace(/[ \t]+\|(?:[ \t]+\|)*[ \t]+/g, ' · '))
+  .replace(/\\([*_#%~`>!-])/g, '$1')
   .trim();
 const words = (s) => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
 // What was found comes between stars, but so does what is bold in the note.
