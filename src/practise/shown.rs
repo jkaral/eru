@@ -32,12 +32,13 @@ pub fn note(text: &str) -> String {
     let events = TextMergeWithOffset::new(Parser::new_ext(&text, options).into_offset_iter());
     // How many pictures around this. Their name isn't what the student wrote.
     let mut pictures = 0;
-    let (mut code, mut head, mut quote) = (false, false, false);
+    let (mut code, mut head, mut quote, mut point) = (false, false, false, false);
     for (event, at) in events {
         if pictures > 0 && !matches!(event, Event::Start(Tag::Image { .. }) | Event::End(_)) {
             continue;
         }
         let first = std::mem::take(&mut quote);
+        let starts_point = std::mem::take(&mut point);
         match event {
             Event::Start(Tag::Image { .. }) => pictures += 1,
             Event::End(TagEnd::Image) => pictures -= 1,
@@ -69,6 +70,7 @@ pub fn note(text: &str) -> String {
             }
             Event::Start(tag) => {
                 quote = matches!(tag, Tag::BlockQuote(_)) || first && matches!(tag, Tag::Paragraph);
+                point = matches!(tag, Tag::Item) || starts_point && matches!(tag, Tag::Paragraph);
                 if let Some(name) = element(&tag.to_end(), head) {
                     // A list in Arabic has its numbers on the right.
                     let side = ["ul", "table", "blockquote"].contains(&name);
@@ -81,6 +83,10 @@ pub fn note(text: &str) -> String {
                 }
             }
             Event::Text(words) if code => out += &escape(&words),
+            // A task that was cancelled in Obsidian.
+            Event::Text(words) if starts_point && words.starts_with("[-] ") => {
+                out += &format!("☒ {}", styled(&words["[-] ".len()..]));
+            }
             Event::Text(words) => out += &styled(if first { after_kind(&words) } else { &words }),
             Event::Code(words) => out += &format!("<code>{}</code>", escape(&words)),
             Event::InlineMath(_) | Event::DisplayMath(_) => {
@@ -707,6 +713,10 @@ mod tests {
             (
                 "- [x] read\n- [ ] write",
                 "<ul dir=\"auto\"><li>☑ read</li><li>☐ write</li></ul>",
+            ),
+            (
+                "- [-] read *it*\n- a [-] b\n\n[-] c",
+                "<ul dir=\"auto\"><li>☒ read <em>it</em></li><li>a [-] b</li></ul><p>[-] c</p>",
             ),
             (
                 "3. three",
