@@ -4,7 +4,9 @@
 use super::kinds::{self, Kind};
 use super::parts;
 use super::worth::is_worth;
-use super::{LABELS, PLACES, heading, is_note, only_words_of, title_of_file};
+use super::{
+    LABELS, PLACES, general, heading, is_note, is_numbered_work, only_words_of, title_of_file,
+};
 use crate::db::PageText;
 use crate::typed::without_properties;
 
@@ -13,7 +15,7 @@ const MOST: usize = 3;
 
 /// Does the name of a notebook only say when or where in a course it is from?
 pub fn says_nothing(notebook: &str) -> bool {
-    title_of_file(notebook).is_none()
+    title_of_file(notebook).is_none_or(is_numbered_work)
 }
 
 /// The subjects of a notebook, from its first page.
@@ -22,7 +24,9 @@ pub fn about(notebook: &str, first: &PageText) -> Option<String> {
     if first.rough_text {
         return None;
     }
-    let says = |name: &str| !name.is_empty() && !only_words_of(name, &[LABELS, PLACES]);
+    let says = |name: &str| {
+        !name.is_empty() && !only_words_of(name, &[LABELS, PLACES]) && !is_numbered_work(name)
+    };
     let title = heading(&first.text);
     let mut names: Vec<String> = vec![];
     if is_note(first) {
@@ -31,7 +35,9 @@ pub fn about(notebook: &str, first: &PageText) -> Option<String> {
         let all = parts::filled(body);
         // The title is about the whole note, unless it is the first of several parts.
         let is_part = all.iter().any(|part| part.name == title);
-        if kind == Kind::Day || is_part || parts::only_filled(body, &title).is_some() {
+        // "Report 1" has "Aim" and "Results" like every other report.
+        let is_work = is_numbered_work(&title);
+        if kind == Kind::Day || is_work || is_part || parts::only_filled(body, &title).is_some() {
             let worth = all.iter().filter(|p| is_worth(kind, &p.name, &p.text));
             let worth: Vec<_> = worth.collect();
             for part in &worth {
@@ -39,7 +45,8 @@ pub fn about(notebook: &str, first: &PageText) -> Option<String> {
                 let above = part.name.split(": ").next();
                 let above = above.filter(|name| worth.len() > 1 && says(name));
                 let name = above.unwrap_or(&part.name);
-                if says(name) && !names.iter().any(|n| n == name) {
+                let tells = !is_work || !general::is_general(name);
+                if says(name) && tells && !names.iter().any(|n| n == name) {
                     names.push(name.to_string());
                 }
             }
@@ -74,10 +81,18 @@ mod tests {
             "Lecture 5.pptx",
             "Monday, December 7",
             "Untitled 2",
+            "Chemistry/Lab report 1",
+            "Homework 3",
         ] {
             assert!(says_nothing(name), "{name}");
         }
-        for name in ["Biology/Osmosis", "2026-12-07 Osmosis", "Lecture 5 Cells"] {
+        for name in [
+            "Biology/Osmosis",
+            "2026-12-07 Osmosis",
+            "Lecture 5 Cells",
+            "Set theory 1",
+            "Lab safety",
+        ] {
             assert!(!says_nothing(name), "{name}");
         }
     }
@@ -109,6 +124,17 @@ mod tests {
                 "Bio/Week 3",
                 "## Prophase\nOne thing\n\n## Anaphase\nAnother thing\n".into(),
                 Some("Prophase, Anaphase"),
+            ),
+            (
+                "Chem/Report 1",
+                "# Report 1\n\n## Aim\nFind the acid\n\n## Titration curve\nIt is steep\n\n## Results\n0.1 M\n"
+                    .into(),
+                Some("Titration curve"),
+            ),
+            (
+                "Chem/Report 1",
+                "# Report 1\n\n## Aim\nFind the acid\n\n## Results\n0.1 M\n".into(),
+                None,
             ),
             (
                 "Untitled",
