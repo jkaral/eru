@@ -181,6 +181,15 @@ async function tidied(browser) {
     if (!seen.startsWith(text)) problem(`search for “${words}” shows “${seen}”`);
     if (marks.join() !== mark) problem(`search for “${words}” marks “${marks}”`);
   }
+  // What web pages and other apps leave in a note, and what only looks like it.
+  const script = fs.readFileSync(path.join(__dirname, '../../src/ui.html'), 'utf8');
+  const tidy = new Function(`${script.slice(script.indexOf('const APP_MARKS'), script.indexOf('const words = '))}; return tidy;`)();
+  for (const [typed, shown] of [['Title\n=====\nText', 'Title\nText'], ['a <!-- not for you -->b', 'a b'], ['one<br>two', 'one two'], ['~~old~~ _new_ and *newer*', 'old new and newer'], ['***\nAfter', 'After'],
+    ['H~2~O, H<sub>2</sub>O and x^2^', 'H₂O, H₂O and x²'], ['<ul><li>one</li></ul>', '• one'], ['A &rarr; B', 'A → B'], ['5\\% \\* 3', '5% * 3'], ['the **found** one', 'the **found** one'],
+    ['snake_case_name, a*b*c, 2 * 3 * 4', 'snake_case_name, a*b*c, 2 * 3 * 4'], ['what __init__ does', 'what __init__ does'], ['about ~30, a < b and c > d', 'about ~30, a < b and c > d']]) {
+    const seen = tidy(typed);
+    if (seen !== shown) problem(`“${typed}” is shown as “${seen}”`);
+  }
   await page.locator('nav [data-view=review]').click();
   await page.locator('#review .weak', { hasText: 'Know the sodium pump ??' }).waitFor({ timeout: SOON }).catch(() => problem("a weak spot isn't shown the way it reads"));
   await page.locator('#review .weak', { hasText: 'Labs: Lactic · milk ??' }).waitFor({ timeout: SOON }).catch(() => problem("a weak spot in a table isn't shown the way it reads"));
