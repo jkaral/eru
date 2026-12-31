@@ -15,6 +15,7 @@ mod labels;
 mod magnitudes;
 mod places;
 mod plus_signs;
+mod sections;
 pub mod short_names;
 mod topped;
 mod whole;
@@ -42,6 +43,8 @@ const OWN: f64 = 1.5;
 enum Piece {
     /// "h2so4", without what LaTeX puts around it. "^14c" is an isotope.
     Formula(String),
+    /// "12.3" of "section 12.3", which the page writes as "§12.3".
+    Section(String),
     /// "ka" or "vmax", which the page writes as K_a or $V_{max}$.
     Below(String),
     /// "x̄", which the page can write as `\bar{x}`.
@@ -559,6 +562,9 @@ impl Piece {
             }
         }
         // The word index knows no vowel signs: to it, "पौधे" and "पौधों" are the same.
+        for found in sections::asked(query) {
+            add(Piece::Section(found));
+        }
         for word in db::words(query).filter(|w| w.contains(is_vowel_sign)) {
             add(Piece::Letters(word.into()));
         }
@@ -684,6 +690,7 @@ impl Piece {
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
+            Piece::Section(asked) => sections::find(text, asked).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
@@ -713,6 +720,7 @@ impl Piece {
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Label(label) => labels::find(text, label),
@@ -2172,6 +2180,17 @@ mod tests {
         assert!(inside("sin^2", "sin²x") && inside("tan^-1", "tan⁻¹x"));
         for other in ["sin²⁰", "sin^20", "sin^20x", "arcsin²x", "cos²x"] {
             assert!(!inside("sin^2", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn finds_a_section_by_its_sign() {
+        for (query, text) in [
+            ("section 12.3", "see §12.3 for the proof"),
+            ("§12.3", "in Section 12.3 of the book"),
+        ] {
+            let db = notes(&[("other", "section 12 has 3 parts"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
