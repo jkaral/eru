@@ -1200,7 +1200,7 @@ pub fn plain(name: &str) -> String {
 }
 
 /// Letters and the number after them, as people say them. "03" and "3" are the same number.
-fn pieces(text: &str) -> Vec<String> {
+pub fn pieces(text: &str) -> Vec<String> {
     let mut out = vec![];
     for word in text.split(|c: char| !c.is_alphanumeric()) {
         let chars: Vec<char> = word.chars().collect();

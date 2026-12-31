@@ -4,12 +4,13 @@
 //! a lesson until the user's AI app splits it up or plans more.
 
 mod abroad;
+mod names;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 
 use anyhow::{Result, bail};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, PageInfo, SavedLesson};
@@ -53,6 +54,16 @@ pub struct Course {
     pub weak_pages: usize,
     pub last_studied: Option<DateTime<Utc>>,
     pub lessons: Vec<Lesson>,
+    /// Pages of notebooks that were split into lessons, but not to their end.
+    pub in_no_lesson: Vec<Pages>,
+}
+
+/// Some pages of a notebook that stand next to each other.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Pages {
+    pub notebook: String,
+    pub first_page: i64,
+    pub last_page: i64,
 }
 
 /// What to change about a lesson. Anything left out stays as it is.
@@ -398,6 +409,65 @@ fn name_key(course: &str, title: &str) -> (String, String) {
 
 /// Every course with its lessons, most recently studied first.
 pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
+    let mut courses = all_courses(db, today)?;
+    // A notebook that was a lesson itself before it was split up isn't one more.
+    let all = courses.iter().flat_map(|c| &c.lessons);
+    let split: HashSet<String> = all
+        .filter(|l| is_some_pages(l) && l.pages > 0)
+        .filter_map(|l| l.notebook.clone())
+        .collect();
+    for course in &mut courses {
+        course.lessons.retain(|l| {
+            let notebook = l.notebook.as_deref().unwrap_or("");
+            let is_notebook = same(&l.title, short(notebook)) || same(&l.title, notebook);
+            is_some_pages(l) || !is_notebook || !split.contains(notebook)
+        });
+        course.count();
+    }
+    courses.retain(|c| !c.lessons.is_empty());
+    Ok(courses)
+}
+
+fn is_some_pages(lesson: &Lesson) -> bool {
+    lesson.first_page.is_some() || lesson.last_page.is_some()
+}
+
+impl Course {
+    fn count(&mut self) {
+        let count = |s: &str| self.lessons.iter().filter(|l| l.status == s).count();
+        (self.planned, self.learning) = (count("planned"), count("learning"));
+        self.learned = count("learned");
+        self.percent = self.learned * 100 / self.lessons.len().max(1);
+        self.weak_pages = self.lessons.iter().map(|l| l.weak_pages).sum();
+    }
+}
+
+/// The pages that none of these lessons in their notebook have.
+fn left_over(notebook: &str, pages: &[&PageInfo], lessons: &[&Lesson]) -> Vec<Pages> {
+    let mut out: Vec<Pages> = vec![];
+    let mut numbers: Vec<i64> = pages.iter().map(|p| p.page).collect();
+    numbers.sort_unstable();
+    let mut goes_on = false;
+    for page in numbers {
+        let has = |l: &&Lesson| {
+            (l.first_page.unwrap_or(1)..=l.last_page.unwrap_or(i64::MAX)).contains(&page)
+        };
+        let is_left = !lessons.iter().any(has);
+        match out.last_mut() {
+            Some(last) if is_left && goes_on => last.last_page = page,
+            _ if is_left => out.push(Pages {
+                notebook: notebook.to_string(),
+                first_page: page,
+                last_page: page,
+            }),
+            _ => {}
+        }
+        goes_on = is_left;
+    }
+    out
+}
+
+fn all_courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
     let infos = db.page_infos()?;
     let mut notebooks: BTreeMap<&str, Vec<&PageInfo>> = BTreeMap::new();
     for p in &infos {
@@ -489,6 +559,17 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
         lessons.push(lesson);
     }
 
+    let mut in_no_lesson: HashMap<String, Vec<Pages>> = HashMap::new();
+    for (&n, pages) in &notebooks {
+        let parts = lessons.iter().filter(|l| l.notebook.as_deref() == Some(n));
+        let parts: Vec<&Lesson> = parts.filter(|l| is_some_pages(l)).collect();
+        if !parts.is_empty() {
+            let course = course_by_notebook[n].to_lowercase();
+            let left = left_over(n, pages, &parts);
+            in_no_lesson.entry(course).or_default().extend(left);
+        }
+    }
+
     let mut grouped: BTreeMap<String, Vec<Lesson>> = BTreeMap::new();
     for mut l in lessons {
         l.late = l.status != "learned"
@@ -499,8 +580,8 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
         grouped.entry(l.course.to_lowercase()).or_default().push(l);
     }
     let mut out: Vec<Course> = grouped
-        .into_values()
-        .map(|mut lessons| {
+        .into_iter()
+        .map(|(key, mut lessons)| {
             // Dated lessons in order, then by where they are in the notes.
             lessons.sort_by(|a, b| {
                 let order = |l: &Lesson| {
@@ -515,18 +596,19 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
                 };
                 order(a).cmp(&order(b))
             });
-            let count = |s: &str| lessons.iter().filter(|l| l.status == s).count();
-            let learned = count("learned");
-            Course {
+            let mut course = Course {
                 course: lessons[0].course.clone(),
-                planned: count("planned"),
-                learning: count("learning"),
-                learned,
-                percent: learned * 100 / lessons.len(),
-                weak_pages: lessons.iter().map(|l| l.weak_pages).sum(),
+                planned: 0,
+                learning: 0,
+                learned: 0,
+                percent: 0,
+                weak_pages: 0,
                 last_studied: lessons.iter().filter_map(|l| l.last_studied).max(),
                 lessons,
-            }
+                in_no_lesson: in_no_lesson.remove(&key).unwrap_or_default(),
+            };
+            course.count();
+            course
         })
         .collect();
     out.sort_by(|a, b| {
@@ -576,43 +658,120 @@ fn names(input: &LessonInput) -> Result<(String, String)> {
     Ok((course, title))
 }
 
-/// Save a lesson, filling in what the input leaves out from the lesson as it is now.
-pub fn save(db: &Db, input: &LessonInput) -> Result<()> {
-    let (mut course, mut title) = names(input)?;
-    let today = Utc::now().date_naive();
-    let now = courses(db, today)?
-        .into_iter()
-        .flat_map(|c| c.lessons)
-        .find(|l| same(&l.course, without_id(&course)) && same(&l.title, title_without_id(&title)));
-    // Under the name it was saved with, so that it doesn't get a second time.
-    let id = now.as_ref().and_then(|l| l.id);
-    if let Some(saved) = db.saved_lessons()?.into_iter().find(|l| Some(l.id) == id) {
-        (course, title) = (saved.course, saved.title);
+/// The courses someone means by a name, or a part of it.
+pub fn find_courses(courses: &mut Vec<Course>, wanted: &str) {
+    let lower = wanted.trim().to_lowercase();
+    if courses.iter().any(|c| names::fits(&c.course, wanted)) {
+        courses.retain(|c| names::fits(&c.course, wanted));
     } else {
-        course = without_id(&course).to_string();
-        title = title_without_id(&title).to_string();
+        courses.retain(|c| c.course.to_lowercase().contains(&lower));
     }
+}
+
+/// The only one, or the one that has exactly this name.
+fn the_one<'a, T>(
+    all: impl Iterator<Item = &'a T> + Clone,
+    name: impl Fn(&'a T) -> &'a str,
+    wanted: &str,
+    is_it: impl Fn(&str, &str) -> bool,
+) -> Option<&'a T> {
+    if let Some(found) = all.clone().find(|t| same(name(t), wanted)) {
+        return Some(found);
+    }
+    let mut found = all.filter(|t| is_it(name(t), wanted));
+    found.next().filter(|_| found.next().is_none())
+}
+
+/// The course and the lesson someone means, as they are called now. AI apps don't always write them
+/// the way eru does.
+fn meant<'a>(
+    courses: &'a [Course],
+    course: &str,
+    title: &str,
+) -> (Option<&'a Course>, Option<&'a Lesson>) {
+    let without_ending = match title.rsplit_once('.') {
+        Some((name, e)) if ENDINGS.contains(&e.to_lowercase().as_str()) => name,
+        _ => title,
+    };
+    let lesson_in = |c: &'a Course| {
+        let find = |title| {
+            the_one(
+                c.lessons.iter(),
+                |l: &Lesson| &l.title,
+                title,
+                names::is_same,
+            )
+        };
+        find(title).or_else(|| find(without_ending))
+    };
+    let name = |c: &'a Course| c.course.as_str();
+    let found = the_one(courses.iter(), name, course, names::is_same)
+        .or_else(|| the_one(courses.iter(), name, course, names::is_code_of));
+    if let Some(course) = found {
+        return (Some(course), lesson_in(course));
+    }
+    // "Biology" for the course "BIO 110 Cell Biology", when only that one has such a lesson.
+    let near = courses.iter().filter(|c| names::fits(&c.course, course));
+    let mut near = near.filter_map(|c| lesson_in(c).map(|l| (Some(c), Some(l))));
+    let first = near.next().filter(|_| near.next().is_none());
+    first.unwrap_or((None, None))
+}
+
+/// Save a lesson, filling in what the input leaves out from the lesson as it is now. Says which it
+/// is, and whether it is new.
+pub fn save(db: &Db, input: &LessonInput) -> Result<(i64, bool)> {
+    let (course, title) = names(input)?;
+    let (course, title) = (without_id(&course), title_without_id(&title));
+    let courses = all_courses(db, Utc::now().date_naive())?;
+    let (in_course, now) = meant(&courses, course, title);
     let mut l = SavedLesson {
-        course,
-        title,
+        course: in_course.map_or(course, |c| &c.course).to_string(),
+        title: now.map_or(title, |l| &l.title).to_string(),
         status: "planned".into(),
         ..Default::default()
     };
+    // Under the name it was saved with, so that it doesn't get a second time.
+    let id = now.and_then(|l| l.id);
+    if let Some(saved) = db.saved_lessons()?.into_iter().find(|l| Some(l.id) == id) {
+        (l.course, l.title) = (saved.course, saved.title);
+    }
     if let Some(now) = now {
-        l.notebook = now.notebook;
+        l.notebook = now.notebook.clone();
         l.first_page = now.first_page;
         l.last_page = now.last_page;
-        l.status = now.status;
-        l.due = now.due;
+        l.status = now.status.clone();
+        l.due = now.due.clone();
     } else if input.notebook.as_deref().is_some_and(|n| !n.is_empty()) {
         l.status = "learning".into();
     }
     fill(db, &mut l, input)?;
-    db.save_lesson(&l)
+    db.save_lesson(&l)?;
+    let mut saved = db.saved_lessons()?.into_iter();
+    match saved.find(|s| s.course == l.course && s.title == l.title) {
+        Some(saved) => Ok((saved.id, now.is_none())),
+        None => bail!("It could not be saved."),
+    }
+}
+
+/// Lessons that were just saved, as they are now, and the pages of their notebooks that are in none.
+pub fn after_saving(db: &Db, ids: &[i64]) -> Result<(Vec<Lesson>, Vec<Pages>)> {
+    let (mut lessons, mut left) = (vec![], vec![]);
+    for course in all_courses(db, Local::now().date_naive())? {
+        let is_one = |l: &Lesson| l.id.is_some_and(|id| ids.contains(&id));
+        lessons.extend(course.lessons.into_iter().filter(is_one));
+        left.extend(course.in_no_lesson);
+    }
+    left.retain(|p: &Pages| {
+        let is_in = |l: &Lesson| l.notebook.as_ref() == Some(&p.notebook) && is_some_pages(l);
+        lessons.iter().any(is_in)
+    });
+    lessons.sort_by_key(|l: &Lesson| ids.iter().position(|id| Some(*id) == l.id));
+    Ok((lessons, left))
 }
 
 /// Copy what the input says into a lesson, checking that it makes sense.
 fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
+    let says_where = input.notebook.is_some() || input.first_page.is_some();
     if let Some(n) = input.notebook.as_deref().filter(|n| !n.trim().is_empty()) {
         let n = find_notebook(db, n)?;
         if l.notebook.as_ref() != Some(&n) {
@@ -631,11 +790,18 @@ fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
     if (l.first_page.is_some() || l.last_page.is_some()) && l.notebook.is_none() {
         bail!("Pages need a notebook to go with them.");
     }
+    if let (Some(first), Some(n), true) = (l.first_page, &l.notebook, says_where) {
+        let pages = db.page_infos()?.into_iter().filter(|p| p.notebook == *n);
+        if let Some(last) = pages.map(|p| p.page).max().filter(|last| *last < first) {
+            bail!("The last page of \"{n}\" is page {last}.");
+        }
+    }
     if let Some(s) = &input.status {
+        let s = s.trim().to_lowercase();
         if !STATUSES.contains(&s.as_str()) {
             bail!("The status has to be planned, learning or learned.");
         }
-        l.status = s.clone();
+        l.status = s;
     }
     if let Some(d) = input.due.as_deref().map(str::trim) {
         l.due = if d.is_empty() {
@@ -1191,7 +1357,8 @@ mod tests {
                     status: Some(status.into()),
                     ..input(&l.course, &l.title)
                 },
-            )
+            )?;
+            Ok(())
         };
         mark("S1/Math/Notes", "learned")?;
         mark("S2/math/notes", "planned")?;
@@ -1237,6 +1404,109 @@ mod tests {
         assert_eq!(l.due.as_deref(), Some("2026-03-10"));
         assert_eq!(l.notebook.as_deref(), Some("CS 101/tries"));
         assert!(!l.late);
+        Ok(())
+    }
+
+    #[test]
+    fn names_that_are_nearly_right_update_the_lesson_that_is_there() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for notebook in [
+            "BIO 110 Cell Biology/Osmosis",
+            "Calculus II/Series",
+            "Économie/Marchés",
+        ] {
+            add(&db, notebook, 1, "a")?;
+        }
+        for (course, title) in [
+            ("bio110", "osmosis"),
+            ("Calculus 2", "Series.md"),
+            ("economie", "Marches"),
+            // Only one course like that has such a lesson.
+            ("Cell Biology", "Osmosis"),
+            ("Calculus", "Series"),
+        ] {
+            let mut done = input(course, title);
+            done.status = Some(" Learned".into());
+            let (_, is_new) = save(&db, &done)?;
+            assert!(!is_new, "{course}: {title}");
+        }
+        let c = courses(&db, day())?;
+        assert_eq!((c.len(), c.iter().all(|c| c.percent == 100)), (3, true));
+        // A plan for a course goes to that course, and a new course can sound like another one.
+        assert!(save(&db, &input("BIO 110", "Mitosis"))?.1);
+        assert!(save(&db, &input("Calculus", "Limits"))?.1);
+        let mut names: Vec<_> = courses(&db, day())?;
+        names.sort_by(|a, b| a.course.cmp(&b.course));
+        let names: Vec<_> = names
+            .iter()
+            .map(|c| (&*c.course, c.lessons.len()))
+            .collect();
+        let bio = ("BIO 110 Cell Biology", 2);
+        assert_eq!(
+            names,
+            [bio, ("Calculus", 1), ("Calculus II", 1), ("Économie", 1)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_that_was_split_up_is_no_lesson_itself() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for page in 1..=9 {
+            add(&db, "Bio/Lectures", page, "a")?;
+        }
+        let mut whole = input("Bio", "Lectures");
+        whole.status = Some("learned".into());
+        save(&db, &whole)?;
+        let part = |title: &str, first, last| LessonInput {
+            notebook: Some("lectures".into()),
+            first_page: Some(first),
+            last_page: Some(last),
+            ..input("Bio", title)
+        };
+        let ids = [
+            save(&db, &part("Cells", 2, 3))?.0,
+            save(&db, &part("Genes", 6, 7))?.0,
+        ];
+        let c = courses(&db, day())?;
+        let titles: Vec<_> = c[0].lessons.iter().map(|l| &*l.title).collect();
+        assert_eq!((titles, c[0].percent), (vec!["Cells", "Genes"], 0));
+        // The rest can be told to the student.
+        let (lessons, left) = after_saving(&db, &ids)?;
+        assert_eq!(lessons.len(), 2);
+        let left: Vec<_> = left.iter().map(|p| (p.first_page, p.last_page)).collect();
+        assert_eq!(left, [(1, 1), (4, 5), (8, 9)]);
+        assert!(save(&db, &part("Nothing", 10, 12)).is_err());
+        // Nothing of the lesson from before is lost.
+        whole.status = None;
+        save(&db, &whole)?;
+        let saved = db.saved_lessons()?;
+        assert!(
+            saved
+                .iter()
+                .any(|l| l.title == "Lectures" && l.status == "learned")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_course_is_found_by_part_of_its_name() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for notebook in ["BIO 110 Cell Biology/A", "Microbiology/A", "Calculus II/A"] {
+            add(&db, notebook, 1, "a")?;
+        }
+        for (wanted, course) in [
+            ("biology", "BIO 110 Cell Biology"),
+            ("bio110", "BIO 110 Cell Biology"),
+            ("calc 2", "Calculus II"),
+            ("microbio", "Microbiology"),
+            ("robiol", "Microbiology"),
+        ] {
+            let mut all = courses(&db, day())?;
+            find_courses(&mut all, wanted);
+            let names: Vec<_> = all.iter().map(|c| &*c.course).collect();
+            assert_eq!(names, [course], "{wanted}");
+        }
         Ok(())
     }
 
