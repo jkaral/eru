@@ -17,6 +17,7 @@ mod greek_pairs;
 mod joined;
 mod labels;
 mod magnitudes;
+mod number_words;
 mod oxidation;
 mod places;
 mod plus_signs;
@@ -498,7 +499,7 @@ impl Piece {
         for found in eras::asked(query) {
             add(Piece::Year(found));
         }
-        for amount in amounts::asked(query) {
+        for amount in amounts::asked(&number_words::with_digits(query)) {
             add(Piece::Amount(amount));
         }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
@@ -2722,6 +2723,17 @@ mod tests {
         }
         let hit = db.written_inside("ממברנה", None, 1).unwrap().remove(0);
         assert!(hit.snippet.contains("**ובממברנה**"), "{}", hit.snippet);
+    }
+
+    #[test]
+    fn finds_an_amount_typed_in_words() {
+        for (query, text) in [
+            ("twenty percent", "20% of the people"),
+            ("ninety degrees", "an angle of 90°"),
+        ] {
+            let db = notes(&[("other", "twenty or ninety people"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
