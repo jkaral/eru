@@ -9,7 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::config::Config;
 use crate::db::{Db, SearchHit};
-use crate::finding::plain;
+use crate::finding::{asking, plain};
 
 /// Stored with the numbers, so another model starts over.
 pub const MODEL: &str = "bge-small-en-v1.5:q8:1";
@@ -86,7 +86,8 @@ pub fn search(
     limit: i64,
 ) -> Result<Vec<SearchHit>> {
     // A Mac can write "é" as an "e" and its accent, where notes have one letter.
-    let query = &query.nfc().collect::<String>();
+    let typed = query.nfc().collect::<String>();
+    let query = asking::topic(&typed);
     // Of a folder, the pages in the ranking of all notes.
     let folder = notebook.filter(|n| n.ends_with('/'));
     let notebook = notebook.filter(|_| folder.is_none());
@@ -137,7 +138,7 @@ pub fn search(
         return finish(found);
     }
     // The question goes in with the words the model was trained to expect.
-    let question: String = query.chars().take(PIECE).collect();
+    let question: String = typed.chars().take(PIECE).collect();
     let wanted = match model::embed(
         data_dir,
         &format!("Represent this sentence for searching relevant passages: {question}"),
