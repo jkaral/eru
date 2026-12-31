@@ -1,6 +1,7 @@
 //! eru: turns your notes into context your AI assistant can look up.
 
 mod added;
+mod canvas;
 mod config;
 mod connect;
 mod corrections;

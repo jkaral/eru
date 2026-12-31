@@ -409,7 +409,7 @@ pub fn plan(
 fn has_note_ending(name: &str) -> bool {
     let name = name.to_lowercase();
     // "~$" is the small file next to one that is open in Office.
-    [".pdf", ".md"].iter().any(|e| name.ends_with(e))
+    [".pdf", ".md", ".canvas"].iter().any(|e| name.ends_with(e))
         || (!name.starts_with("~$") && [".docx", ".pptx"].iter().any(|e| name.ends_with(e)))
 }
 

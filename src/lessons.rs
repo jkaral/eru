@@ -608,7 +608,7 @@ fn fill(db: &Db, l: &mut SavedLesson, input: &LessonInput) -> Result<()> {
 }
 
 /// AI apps sometimes ask for the file.
-const ENDINGS: [&str; 6] = ["md", "markdown", "txt", "pdf", "docx", "pptx"];
+const ENDINGS: [&str; 7] = ["md", "markdown", "txt", "pdf", "docx", "pptx", "canvas"];
 
 /// Is it in there as whole words? "week 1" is in "week 1 cells", but not in "week 12".
 fn stands_in(name: &str, wanted: &str) -> bool {
