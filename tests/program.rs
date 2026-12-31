@@ -7,6 +7,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use lopdf::{Document, Stream, dictionary};
 use serde_json::{Value, json};
 
 /// Far more than anything here needs. It only decides how long a broken eru takes to fail.
@@ -267,6 +268,45 @@ fn an_ai_app_finds_and_reads_indexed_notes() {
     assert!(page.contains("Ribosomes build proteins"), "{page}");
     let pdf = app.call("read_notes", json!({ "notebook": "Hello" }));
     assert!(pdf.contains("Hello eru notes"), "{pdf}");
+}
+
+/// Slides have figures that aren't in their text.
+#[test]
+fn an_ai_app_sees_a_typed_page_when_it_asks() {
+    let pc = Computer::with_notes(&[("CS 201/Notes.md", "Hello again")]);
+    let words = "The nephron filters blood in the kidney, and the loop of Henle keeps the water";
+    let mut pdf = Document::with_version("1.5");
+    let group = pdf.new_object_id();
+    let text = format!("BT /F1 12 Tf 60 700 Td ({words}) Tj ET 60 300 300 300 re f");
+    let text = pdf.add_object(Stream::new(dictionary! {}, text.into_bytes()));
+    let font = dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" };
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => group, "Contents" => text,
+        "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    let pages = dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 };
+    pdf.objects.insert(group, pages.into());
+    let root = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => group });
+    pdf.trailer.set("Root", root);
+    pc.write("CS 201/Hello.pdf", "");
+    pdf.save(pc.notes().join("CS 201/Hello.pdf")).unwrap();
+    pc.eru(&["index"]);
+    let mut app = App::connect(&pc);
+    let mut pictures = |tool: &str, arguments: Value| {
+        let call = json!({ "name": tool, "arguments": arguments });
+        let answer = app.request("tools/call", call);
+        let parts = answer["content"].as_array().unwrap().clone();
+        parts.iter().filter(|c| c["type"] == "image").count()
+    };
+    let read = |notebook, look| json!({ "notebook": notebook, "include_images": look });
+    assert_eq!(pictures("read_notes", read("Hello", true)), 1);
+    assert_eq!(pictures("read_notes", read("Notes", true)), 0);
+    assert_eq!(pictures("read_notes", json!({ "notebook": "Hello" })), 0);
+    let find = json!({ "query": "nephron", "include_image": true });
+    assert_eq!(pictures("search_notes", find), 1);
+    std::fs::remove_file(pc.notes().join("CS 201/Hello.pdf")).unwrap();
+    assert_eq!(pictures("read_notes", read("Hello", true)), 0);
 }
 
 #[test]
