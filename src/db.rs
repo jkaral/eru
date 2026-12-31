@@ -68,6 +68,8 @@ pub struct WeakSpot {
     pub revisions: i64,
     pub flagged: bool,
     pub snippet: String,
+    #[serde(skip)]
+    pub text: String,
     /// The page's picture, for eru's own window.
     #[serde(skip)]
     pub image_path: Option<String>,
@@ -1931,12 +1933,14 @@ impl Db {
              ORDER BY flagged DESC, revisions DESC, last_changed DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![min_revisions, limit], |r| {
+            let text: String = r.get(4)?;
             Ok(WeakSpot {
                 notebook: r.get(0)?,
                 page: r.get(1)?,
                 revisions: r.get(2)?,
                 flagged: r.get(3)?,
-                snippet: gist(&r.get::<_, String>(4)?),
+                snippet: gist(&text),
+                text,
                 image_path: r.get(5)?,
             })
         })?;
