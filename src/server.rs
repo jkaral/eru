@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, Plan};
 use crate::db::{self, Db, Recall};
-use crate::lessons::{self, LessonInput};
+use crate::lessons::{self, LessonInput, names};
 use crate::{connect, embed, ingest, practise, prep, review};
 
 /// The most text one answer carries. Longer notebooks are read in parts.
@@ -165,26 +165,57 @@ pub struct TopicArgs {
     pub topic: Option<String>,
 }
 
-/// The folder with this name, such as "School/BIO 110/", if there is one and only one.
-fn folder_called(db: &Db, name: &str) -> anyhow::Result<Option<String>> {
+/// The folders someone means, such as "School/BIO 110/". A name that is exactly right comes before one
+/// that is nearly right: "bio110", "Calculus 2" for "Calculus II", and then "cell biology".
+fn folders_called(db: &Db, name: &str) -> anyhow::Result<Vec<String>> {
     let wanted = name.trim().trim_matches('/').to_lowercase();
-    let mut found: Vec<String> = vec![];
+    if wanted.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut folders = std::collections::BTreeSet::new();
     for n in db.notebooks()? {
-        for (at, _) in n.notebook.match_indices('/') {
-            let folder = &n.notebook[..at];
-            let lower = folder.to_lowercase();
-            let is_it = lower == wanted
-                || lower
-                    .strip_suffix(&wanted)
-                    .is_some_and(|before| before.ends_with('/'));
-            if is_it && !wanted.is_empty() {
-                found.push(format!("{folder}/"));
-            }
+        folders.extend(
+            n.notebook
+                .match_indices('/')
+                .map(|(at, _)| n.notebook[..at].to_string()),
+        );
+    }
+    // Notion puts a long number behind every name.
+    let clean = |path: &str| -> String {
+        let names: Vec<&str> = path.split('/').map(lessons::without_id).collect();
+        names.join("/").to_lowercase()
+    };
+    let ends_with_it = |path: &str| {
+        let before = path.strip_suffix(&*wanted);
+        before.is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    };
+    let last = |path: &str| path.rsplit('/').next().unwrap_or("").to_string();
+    let tests: [&dyn Fn(&str) -> bool; 5] = [
+        &|path| ends_with_it(&path.to_lowercase()),
+        &|path| ends_with_it(&clean(path)),
+        &|path| names::is_same(&last(&clean(path)), &wanted),
+        &|path| names::is_code_of(&last(&clean(path)), &wanted),
+        &|path| names::has_words(&last(&clean(path)), &wanted),
+    ];
+    for test in tests {
+        let found = folders.iter().filter(|path| test(path));
+        let found: Vec<String> = found.map(|path| format!("{path}/")).collect();
+        if !found.is_empty() {
+            return Ok(found);
         }
     }
-    found.sort_unstable();
-    found.dedup();
-    Ok(found.pop().filter(|_| found.is_empty()))
+    Ok(vec![])
+}
+
+/// What to say when a name fits several folders.
+fn several_folders(name: &str, found: &[String]) -> String {
+    const MOST: usize = 10;
+    let more = match found.len().saturating_sub(MOST) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let found = found[..found.len().min(MOST)].join("; ");
+    format!("More than one folder matches \"{name}\": {found}{more}. Use one of these names.")
 }
 
 /// A page in pieces that fit in one answer, cut at the end of a line where that is possible.
@@ -384,9 +415,10 @@ impl Eru {
             None => None,
             Some(n) => match lessons::find_notebook(&db, n) {
                 Ok(n) => Some(n),
-                Err(e) => match folder_called(&db, n).map_err(internal)? {
-                    Some(folder) => Some(folder),
-                    None => return Ok(problem(e)),
+                Err(e) => match folders_called(&db, n).map_err(internal)?.as_slice() {
+                    [folder] => Some(folder.clone()),
+                    [] => return Ok(problem(e)),
+                    several => return Ok(problem(several_folders(n, several))),
                 },
             },
         };
@@ -1250,7 +1282,10 @@ mod tests {
             };
             db.upsert_page(&page, Utc::now())?;
         }
-        let folder = |name: &str| folder_called(&db, name).unwrap();
+        let folder = |name: &str| {
+            let mut found = folders_called(&db, name).unwrap();
+            found.pop().filter(|_| found.is_empty())
+        };
         assert_eq!(folder("chem").as_deref(), Some("School/Chem/"));
         assert_eq!(folder("School/Chem/").as_deref(), Some("School/Chem/"));
         assert_eq!(folder("lab").as_deref(), Some("Bio 110/Lab/"));
@@ -1274,6 +1309,50 @@ mod tests {
         assert_eq!(hits("School/", 8).len(), 2);
         assert_eq!(hits("School/", 1).len(), 1);
         assert_eq!(hits("BIO 110/", 8), ["BIO 110/Lecture 1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_is_found_when_its_name_is_nearly_right() -> anyhow::Result<()> {
+        let db = Db::open_in_memory()?;
+        let id = "0123456789abcdef".repeat(2);
+        let notion = format!("Export/History {id}");
+        for folder in [
+            "S1/BIO 110 Cell Biology",
+            "Calculus II",
+            "S1/Lab",
+            "S2/Lab",
+            &notion,
+        ] {
+            let notebook = format!("{folder}/Notes");
+            db.upsert_page(
+                &PageInput {
+                    notebook: &notebook,
+                    source_path: &format!("/n/{notebook}.md"),
+                    page: 1,
+                    text: "words",
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                },
+                Utc::now(),
+            )?;
+        }
+        for (name, folder) in [
+            ("bio110", "S1/BIO 110 Cell Biology/"),
+            ("Cell Biology", "S1/BIO 110 Cell Biology/"),
+            ("Calculus 2", "Calculus II/"),
+            ("history", &format!("{notion}/")),
+        ] {
+            assert_eq!(folders_called(&db, name)?, [folder], "{name}");
+        }
+        let labs = folders_called(&db, "lab")?;
+        assert_eq!(
+            several_folders("lab", &labs),
+            "More than one folder matches \"lab\": S1/Lab/; S2/Lab/. Use one of these names."
+        );
+        assert!(folders_called(&db, "Calculus 3")?.is_empty());
         Ok(())
     }
 

@@ -38,6 +38,12 @@ pub fn fits(name: &str, wanted: &str) -> bool {
     !wanted.is_empty() && wanted.iter().all(has)
 }
 
+/// Does this name have all the whole words of the other?
+pub fn has_words(name: &str, wanted: &str) -> bool {
+    let (name, wanted) = (words(name), words(wanted));
+    !wanted.is_empty() && wanted.iter().all(|word| name.contains(word))
+}
+
 /// Is this the number of that course, such as "BIO 110" for "BIO 110 Cell Biology"?
 pub fn is_code_of(course: &str, code: &str) -> bool {
     let (course, code) = (words(course), words(code));

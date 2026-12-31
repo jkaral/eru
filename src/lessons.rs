@@ -4,7 +4,7 @@
 //! a lesson until the user's AI app splits it up or plans more.
 
 mod abroad;
-mod names;
+pub mod names;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
