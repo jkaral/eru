@@ -28,16 +28,37 @@ const NAMES: [&str; 14] = [
 
 /// Is this part of a note, with this name, something to ask about?
 pub fn is_worth(name: &str, text: &str) -> bool {
-    let last = name
-        .rsplit(": ")
-        .next()
-        .unwrap_or(name)
-        .trim()
-        .to_lowercase();
-    !NAMES.contains(&last.as_str()) && says_something(text)
+    let last = name.rsplit(": ").next().unwrap_or(name);
+    !is_name(last) && letters_in(text) >= LEAST
 }
 
-fn says_something(text: &str) -> bool {
+/// Are there only tasks and links in a note, and at most a few words of the day around them? One with
+/// nothing but headings can be the plan of an essay, and isn't meant.
+pub fn is_only_tasks(note: &str) -> bool {
+    let mut has_tasks = false;
+    let mut is_about_the_day = false;
+    let mut left = String::new();
+    for (line, code) in marked_up(note) {
+        if !code && let Some(name) = heading_of(line) {
+            is_about_the_day = is_name(name);
+            continue;
+        }
+        let has_link = line.contains("[[") || line.contains("](") || line.contains("://");
+        has_tasks |= code || is_about_the_day || has_link || task(line).is_some();
+        if !is_about_the_day {
+            left += line;
+        }
+    }
+    // "F = ma" is short, and something to know.
+    has_tasks && letters_in(&left) < 2
+}
+
+fn is_name(name: &str) -> bool {
+    NAMES.contains(&name.trim().to_lowercase().as_str())
+}
+
+/// How many letters there are in a text to learn something from.
+fn letters_in(text: &str) -> usize {
     let mut count = 0;
     let mut in_comment = false;
     // The block of code that this line is in: does it only tell an app what to show?
@@ -68,27 +89,34 @@ fn says_something(text: &str) -> bool {
         if !is_hidden {
             count += letters_of(line);
         }
-        if count >= LEAST {
-            return true;
-        }
     }
-    count >= LEAST
+    count
+}
+
+/// The words of a heading.
+fn heading_of(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let words = line.trim_start_matches('#');
+    (words.len() < line.len() && words.starts_with(' ')).then_some(words)
+}
+
+/// What is behind the box of a task.
+fn task(line: &str) -> Option<&str> {
+    let point = line.trim().trim_start_matches(['-', '*', '+', ' ', '>']);
+    let boxes = ["[ ]", "[x]", "[X]", "[/]", "[-]"];
+    boxes.iter().find_map(|b| point.strip_prefix(b))
 }
 
 /// How many letters of a line are its own: not of a heading, a short task or a link.
 fn letters_of(line: &str) -> usize {
-    let line = line.trim();
-    let words = line.trim_start_matches('#');
-    if words.len() < line.len() && words.starts_with(' ') {
+    if heading_of(line).is_some() {
         return 0;
     }
-    let point = line.trim_start_matches(['-', '*', '+', ' ', '>']);
-    let boxes = ["[ ]", "[x]", "[X]", "[/]", "[-]"];
-    if let Some(task) = boxes.iter().find_map(|b| point.strip_prefix(b)) {
+    if let Some(task) = task(line) {
         let long = letters(task, char::is_alphanumeric);
         return if long > LONG_TASK { long } else { 0 };
     }
-    letters(&without_links(point), char::is_alphanumeric)
+    letters(&without_links(line), char::is_alphanumeric)
 }
 
 fn without_links(line: &str) -> String {
@@ -113,7 +141,9 @@ fn without_links(line: &str) -> String {
         rest = &from[end..];
     }
     out += rest;
-    let is_address = |word: &&str| !(word.contains("://") || word.starts_with("www."));
+    let is_tag = |word: &str| word.starts_with('#') && word.contains(char::is_alphabetic);
+    let is_address =
+        |word: &&str| !(word.contains("://") || word.starts_with("www.") || is_tag(word));
     out.split_whitespace()
         .filter(is_address)
         .collect::<Vec<_>>()
@@ -169,6 +199,29 @@ mod tests {
             ("Grading of diamonds", "Cut, colour, clarity, carat"),
         ] {
             assert!(is_worth(name, text), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_note_with_only_tasks_and_links_is_nothing_to_review() {
+        for note in [
+            "- [ ] email Sam\n- [x] laundry\n",
+            "# Thursday\n\n#daily\n\n## Tasks\n\nemail Sam\n\n## Notes\n",
+            "# Biology\n\n- [[Mitosis]]\n- [[Cell cycle|The cycle]]\n",
+            "```dataview\nTABLE author FROM #paper\n```\n",
+        ] {
+            assert!(is_only_tasks(note), "{note}");
+        }
+        for note in [
+            "",
+            "# Causes of the war\n\n## Militarism\n\n## Alliances\n",
+            "F = ma",
+            "- [ ] email Sam\n\nF = ma\n",
+            "## Tasks\n\n- [ ] email Sam\n\n## Lecture\n\nOsmosis moves water\n",
+            "![[board.jpg]]\n- [[Mitosis]]\n",
+            "```python\nprint(1)\n```\n",
+        ] {
+            assert!(!is_only_tasks(note), "{note}");
         }
     }
 }

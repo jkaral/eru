@@ -1478,18 +1478,28 @@ impl Db {
             .collect()
     }
 
-    /// Notebooks with nothing in them yet. Handwriting that still has to be read is something.
+    /// Notebooks with nothing in them to look at again: nothing at all, or only tasks and links.
+    /// Handwriting that still has to be read is something, and so is a note with a score or questions.
     pub fn empty_notebooks(&self) -> Result<HashSet<String>> {
         // A note with more letters than this is never empty in practice, and isn't looked at.
+        // Pages of a PDF and slides aren't notes with tasks: only an empty one counts there.
         let mut stmt = self.conn.prepare(
-            "SELECT notebook, text FROM pages GROUP BY notebook
-             HAVING COUNT(*) = SUM(handwritten = 0 AND image_path IS NULL AND length(text) < 1000)
+            "SELECT notebook, text,
+             lower(source_path) LIKE '%.pdf' OR lower(source_path) LIKE '%.pptx'
+             OR notebook IN (SELECT notebook FROM recalls UNION SELECT notebook FROM questions)
+             FROM pages GROUP BY notebook
+             HAVING COUNT(*) = SUM(handwritten = 0 AND image_path IS NULL AND length(text) < 4000)
              AND (COUNT(*) = 1 OR SUM(trim(text) != '') = 0)",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map([], |r| {
+            let is_kept: bool = r.get(2)?;
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, is_kept))
+        })?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
-        let empty = rows.into_iter().filter(|(_, text)| typed::is_empty(text));
-        Ok(empty.map(|(notebook, _)| notebook).collect())
+        let empty = rows.into_iter().filter(|(_, text, is_kept)| {
+            typed::is_empty(text) || !is_kept && practise::is_only_tasks(text)
+        });
+        Ok(empty.map(|(notebook, ..)| notebook).collect())
     }
 
     /// Notebooks with the same pages, together, each with how many pages it has. Of those with the

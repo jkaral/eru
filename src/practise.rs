@@ -201,7 +201,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                     &part.text
                 };
                 let is_asked = part.text.is_empty() && questions.contains_key(&p.page);
-                part.marked || is_asked || worth::is_worth(&part.name, text)
+                part.marked || is_asked || worth::is_worth(&part.name, without_properties(text))
             });
         }
         split.push((p, parts, own));
@@ -326,6 +326,13 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
 /// Did the student type this page? The files of Office have their own kind of text.
 fn is_note(p: &PageText) -> bool {
     !p.in_pdf && p.image_path.is_none()
+}
+
+/// A typed note with nothing in it to look at again: tasks, links, or a page that shows other notes.
+pub fn is_only_tasks(note: &str) -> bool {
+    !is_flagged(note)
+        && worth::is_only_tasks(without_properties(note))
+        && written::cards(note).0.is_empty()
 }
 
 /// Is there more in what is left of a note with flashcards than titles and tags?
