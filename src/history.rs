@@ -192,10 +192,10 @@ impl Db {
         Ok(())
     }
 
-    /// Give the notebooks whose files `name` calls something else by now that name, with all that is
+    /// Give the notebooks whose files `name` calls something else than their old name that new one, with all that is
     /// stored under the old one. Their files are where they were: the student chose the folder around
     /// the one they had chosen before, or the folder inside it.
-    pub fn rename_notebooks(&self, name: impl Fn(&str) -> Option<String>) -> Result<()> {
+    pub fn rename_notebooks(&self, name: impl Fn(&str, &str) -> Option<String>) -> Result<()> {
         let all: Vec<(String, String)> = self
             .conn
             .prepare("SELECT DISTINCT source_path, notebook FROM pages")?
@@ -203,7 +203,7 @@ impl Db {
             .collect::<Result<_, _>>()?;
         let mut all: Vec<(String, String, String)> = all
             .into_iter()
-            .filter_map(|(source, old)| Some((name(&source)?, source, old)))
+            .filter_map(|(source, old)| Some((name(&source, &old)?, source, old)))
             .filter(|(new, _, old)| new != old)
             .collect();
         // "Biology/Cells" gets its longer name before "Cells" takes that one, and the other way

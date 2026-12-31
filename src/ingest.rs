@@ -20,6 +20,9 @@ use crate::reader::Reader;
 use crate::typed::pictures;
 use crate::watch::settings_time;
 use crate::{canvas, db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
+use names::Names;
+
+mod names;
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -492,7 +495,7 @@ fn one_line(text: &str) -> String {
 
 /// Save every page of a file with the text there is right now. Returns how many pages changed,
 /// and the handwriting still to be read.
-fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize, Option<Unread>)> {
+fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize, Option<Unread>)> {
     let Extracted {
         path,
         raw,
@@ -500,7 +503,7 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
         damaged,
     } = ex;
     let source = path.to_string_lossy().to_string();
-    let notebook = notebook_name(cfg, &path);
+    let notebook = names.of(&path);
     // Note the change when the file was last changed, not when eru happened to read it.
     let at = stamped
         .and_then(|(_, ms)| chrono::DateTime::from_timestamp_millis(ms))
@@ -1023,6 +1026,14 @@ impl<'a> Job<'a> {
         show(self, 0);
         let (mut done, mut changed) = (0, 0);
         let quick = self.db.quick_pictures()?;
+        let known = self.db.sources()?.into_iter().map(PathBuf::from);
+        let names = Names::new(self.cfg, known.chain(todo.iter().cloned()));
+        // A file that a new one takes the name from takes its scores along first.
+        let taken: HashSet<String> = todo.iter().map(|f| names.of(f)).collect();
+        self.db.rename_notebooks(|source, old| {
+            let path = Path::new(source);
+            (taken.contains(old) || todo.iter().any(|f| f == path)).then(|| names.of(path))
+        })?;
         // Small batches keep memory low while still using every CPU core.
         for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
             if (self.stop)() {
@@ -1033,7 +1044,7 @@ impl<'a> Job<'a> {
                 .map(|p| (p, extract(self.cfg, p, quick)))
                 .collect();
             for (path, ex) in extracted {
-                match ex.and_then(|ex| save(self.cfg, self.db, self.reader, ex)) {
+                match ex.and_then(|ex| save(&names, self.db, self.reader, ex)) {
                     Ok((n, unread)) => {
                         changed += n;
                         self.queue.extend(unread);
@@ -1043,6 +1054,10 @@ impl<'a> Job<'a> {
                 done += 1;
                 show(self, done);
             }
+        }
+        name_notebooks(self.cfg, self.db)?;
+        for file in &mut self.queue {
+            file.notebook = names.of(&file.path);
         }
         self.sort()?;
         self.prepare_meaning();
@@ -1235,6 +1250,7 @@ impl<'a> Job<'a> {
             .retain(|f| stamp_now(cfg, db, &f.path).is_ok_and(|now| now == Some(f.stamp)));
         let todo = changed_files(self.cfg, self.db)?;
         if todo.is_empty() {
+            name_notebooks(self.cfg, self.db)?;
             return Ok(0);
         }
         self.queue.retain(|f| !todo.contains(&f.path));
@@ -1323,13 +1339,22 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
             db.remove_file(&source)?;
         }
     }
-    db.rename_notebooks(|source| {
-        let path = Path::new(source);
-        cfg.root_for(path).map(|_| notebook_name(cfg, path))
-    })?;
     db.forget_old_last_reads()?;
     db.forget_long_gone()?;
     db.forget_old_corrections()
+}
+
+/// Give every notebook the name it has now. That changes when the student chooses other folders, or
+/// when another file with the same name comes or goes.
+///
+/// Only after new files are saved: one of them can be a file that is gone, under another name, and
+/// it finds its scores by the old one.
+fn name_notebooks(cfg: &Config, db: &Db) -> Result<()> {
+    let names = Names::new(cfg, db.sources()?.into_iter().map(PathBuf::from));
+    db.rename_notebooks(|source, _| {
+        let path = Path::new(source);
+        cfg.root_for(path).map(|_| names.of(path))
+    })
 }
 
 /// Delete the pictures of pages that aren't in the index any more. Only while holding the index
@@ -1908,7 +1933,7 @@ mod tests {
             let path = dir.path().join("a.pdf");
             let stamp = None;
             let (_, unread) = save(
-                &cfg,
+                &Names::new(&cfg, []),
                 &db,
                 &reader,
                 Extracted {
@@ -2205,7 +2230,7 @@ mod tests {
             damaged: false,
         };
         let read = |_: &[u8]| Ok("a good reading".to_string());
-        let (_, unread) = save(&cfg, &db, &reader, ex)?;
+        let (_, unread) = save(&Names::new(&cfg, []), &db, &reader, ex)?;
         let mut job = Job::new(&cfg, &db, &reader, &read);
         job.queue.extend(unread);
         job.read_handwriting()?;
@@ -2680,6 +2705,54 @@ mod tests {
         assert_eq!(studied(&db, "Maths"), [2, 5, 10]);
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
         assert_eq!(db.recalls()?[0].notebook, "Maths");
+        Ok(())
+    }
+
+    #[test]
+    fn two_lectures_with_one_name_are_two_notebooks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut cfg = test_cfg(&dir.path().join("Biology"));
+        cfg.folders.push(dir.path().join("Chemistry"));
+        let (one, two) = (cfg.folders[0].clone(), cfg.folders[1].clone());
+        let db = Db::open_in_memory()?;
+        let names = |db: &Db| -> Vec<(String, i64)> {
+            let all = db.notebooks().unwrap().into_iter();
+            let mut all: Vec<_> = all.map(|n| (n.notebook, n.pages)).collect();
+            all.sort();
+            all
+        };
+        write_drawing(&one.join("Lecture 1.pdf"), &[20, 30])?;
+        index(&cfg, &db)?;
+        assert_eq!(names(&db), [("Lecture 1".into(), 2)]);
+        quiz(&db, "Lecture 1", 2)?;
+
+        // The other one arrives: both get a longer name, and the score goes with its page.
+        write_drawing(&two.join("Lecture 1.pdf"), &[40, 50, 60])?;
+        index(&cfg, &db)?;
+        let both = [
+            ("Biology/Lecture 1".to_string(), 2),
+            ("Chemistry/Lecture 1".to_string(), 3),
+        ];
+        assert_eq!(names(&db), both);
+        assert_eq!(db.recalls()?[0].notebook, "Biology/Lecture 1");
+        // The same for a typed note that a PDF takes the name from.
+        std::fs::write(two.join("Acids.md"), "Acids give away protons")?;
+        index(&cfg, &db)?;
+        quiz(&db, "Acids", 1)?;
+        write_drawing(&two.join("Acids.pdf"), &[70])?;
+        index(&cfg, &db)?;
+        assert!(db.recalls()?.iter().any(|r| r.notebook == "Acids.md"));
+        std::fs::remove_file(two.join("Acids.md"))?;
+        std::fs::remove_file(two.join("Acids.pdf"))?;
+        index(&cfg, &db)?;
+        assert_eq!(names(&db), both);
+
+        // Without the first one, the other has its short name again.
+        std::fs::remove_file(one.join("Lecture 1.pdf"))?;
+        write_drawing(&one.join("Else.pdf"), &[10])?;
+        index(&cfg, &db)?;
+        let left = [("Else".to_string(), 1), ("Lecture 1".to_string(), 3)];
+        assert_eq!(names(&db), left);
         Ok(())
     }
 
