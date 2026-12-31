@@ -2629,4 +2629,20 @@ mod tests {
             assert_eq!(first(&db, query), "page", "{query}");
         }
     }
+
+    #[test]
+    fn finds_areas_and_percent() {
+        for (query, text, other) in [
+            ("5 square meters", "a room of 5 m²", "5 meters in a square"),
+            (
+                "10 cubic centimeters",
+                "a cube of 10 cm³",
+                "cubic rooms, 10 of them",
+            ),
+            ("20 percent", "rose by 20 per cent", "20 people, percent"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
 }
