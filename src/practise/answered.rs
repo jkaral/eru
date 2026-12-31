@@ -1,0 +1,344 @@
+//! Questions that already have their answer in a note, the way people write them without any app for
+//! flashcards: "Q: …" with "A: …" below it, a question in a list with its answer indented under it,
+//! a toggle as Notion saves it, and Obsidian's `> [!question]`. Questions with choices are left
+//! alone, because the choices belong to them.
+
+use super::parts::marked_up;
+use super::shown_line;
+use super::written::{Written, add, indent, tidy};
+
+/// Longer questions are texts of their own.
+const LONGEST_QUESTION: usize = 8;
+
+/// The note without the questions that are taken out of it.
+pub fn take(body: &str, out: &mut Vec<Written>) -> String {
+    let lines: Vec<(&str, bool)> = marked_up(body).collect();
+    let mut rest = String::with_capacity(body.len());
+    // Where the paragraph began that stands right above, in the lines and in the rest.
+    let mut above = (0, 0);
+    let mut at = 0;
+    while let Some((line, code)) = lines.get(at).copied() {
+        if code {
+            rest += line;
+            at += 1;
+            continue;
+        }
+        let from = &lines[at..];
+        if let Some((summary, back, long)) = toggle(from) {
+            let is_answer = is_answer_name(&summary);
+            let question: Vec<&str> = lines[above.0..at].iter().map(|l| l.0).collect();
+            let front = if is_answer { tidy(&question) } else { summary };
+            if shown_line(&front).ends_with('?') || is_answer && !front.is_empty() {
+                let is_new = add(out, &front, &back, false);
+                if is_new && is_answer {
+                    rest.truncate(above.1);
+                }
+                if is_new {
+                    at += long;
+                    above = (at, rest.len());
+                    continue;
+                }
+            }
+        }
+        let found = lettered(from)
+            .or_else(|| boxed(from))
+            .or_else(|| listed(from));
+        if let Some((front, back, long)) = found
+            && add(out, &front, &back, false)
+        {
+            at += long;
+            above = (at, rest.len());
+            continue;
+        }
+        rest += line;
+        at += 1;
+        if line.trim().is_empty() && !lines.get(at).is_some_and(|l| starts_toggle(l.0)) {
+            above = (at, rest.len());
+        }
+    }
+    rest
+}
+
+type Found = (String, String, usize);
+
+/// What comes behind "Q:", "**Q1.**", "Question 2:" or "- Q:". The same for an answer.
+fn behind<'a>(line: &'a str, names: &[&str]) -> Option<&'a str> {
+    let start = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let front = &line[..line.len() - start.len()];
+    if !front
+        .chars()
+        .all(|c| c.is_whitespace() || "-*+_>".contains(c))
+    {
+        return None;
+    }
+    let letters = start.find(|c: char| !c.is_alphabetic())?;
+    let name = start[..letters].to_lowercase();
+    if !names.contains(&name.as_str()) {
+        return None;
+    }
+    let after =
+        start[letters..].trim_start_matches(|c: char| c.is_ascii_digit() || " *_".contains(c));
+    let sign = after.strip_prefix([':', '.', ')'])?;
+    // "Q. and A." is no question, and "q.e.d." neither.
+    let is_short = start[letters..].starts_with('.') && !sign.starts_with([' ', '*', '\n']);
+    let bold = sign.trim_start_matches(['*', '_']);
+    (!is_short).then_some(bold.trim())
+}
+
+fn question(line: &str) -> Option<&str> {
+    behind(line, &["q", "question"])
+}
+
+fn answer(line: &str) -> Option<&str> {
+    behind(line, &["a", "ans", "answer"])
+}
+
+/// "Q: …" and "A: …", on one line or below each other.
+fn lettered(lines: &[(&str, bool)]) -> Option<Found> {
+    let first = question(lines[0].0)?;
+    if let Some((front, back)) = first.split_once(" A: ") {
+        return Some((front.trim().into(), back.trim().into(), 1));
+    }
+    let mut front = vec![first];
+    let mut at = 1;
+    let start = loop {
+        let (line, code) = *lines.get(at)?;
+        if let Some(back) = answer(line).filter(|_| !code) {
+            break back;
+        }
+        if at > LONGEST_QUESTION || !code && (question(line).is_some() || is_heading(line)) {
+            return None;
+        }
+        front.push(line.trim_end());
+        at += 1;
+    };
+    let mut back = vec![start];
+    at += 1;
+    // "A:" alone has its answer below it.
+    while start.is_empty() && lines.get(at).is_some_and(|l| l.0.trim().is_empty()) {
+        at += 1;
+    }
+    let ends = |line: &str| line.trim().is_empty() || is_heading(line) || question(line).is_some();
+    while let Some((line, _)) = lines.get(at).filter(|(l, code)| *code || !ends(l)) {
+        back.push(line.trim_end_matches(['\n', '\r']));
+        at += 1;
+    }
+    // "A: cat", "B: dog"
+    if back
+        .iter()
+        .skip(1)
+        .any(|line| behind(line, &["b"]).is_some())
+    {
+        return None;
+    }
+    Some((front.join("\n").trim().into(), tidy_all(&back), at))
+}
+
+fn tidy_all(lines: &[&str]) -> String {
+    // The first line stood behind "A:", so it says nothing about how far the others are indented.
+    let below = tidy(&lines[1..]);
+    format!("{}\n{below}", lines[0]).trim().to_string()
+}
+
+/// "> [!question] What is ATP?" with the answer in the box below it.
+fn boxed(lines: &[(&str, bool)]) -> Option<Found> {
+    let inside = |line: &str| -> Option<String> {
+        let line = line.trim_start();
+        line.starts_with('>').then(|| {
+            let bare = line.trim_start_matches(['>', ' ']);
+            // Only one space belongs to ">": the others say how deep a point is.
+            let all = line.trim_start_matches('>');
+            let all = all.strip_prefix(' ').unwrap_or(all);
+            if all.starts_with('>') { bare } else { all }
+                .trim_end()
+                .to_string()
+        })
+    };
+    let first = inside(lines[0].0)?;
+    let (kind, title) = first.strip_prefix("[!")?.split_once(']')?;
+    if !["question", "faq", "help"].contains(&kind.to_lowercase().as_str()) {
+        return None;
+    }
+    let title = title.trim_start_matches(['-', '+']).trim();
+    let all = lines.iter().skip(1).map_while(|l| inside(l.0));
+    let all: Vec<String> = all.collect();
+    let long = all.len() + 1;
+    // The answer can be in a box of its own: "[!success]- Answer".
+    let mut back: Vec<&str> = all.iter().map(String::as_str).collect();
+    back.retain(|line| !line.starts_with("[!"));
+    let front = if title.is_empty() && !back.is_empty() {
+        back.remove(0)
+    } else {
+        title
+    };
+    let back = tidy(&back);
+    (!has_choices(&back)).then(|| (front.to_string(), back, long))
+}
+
+/// "1. What is ATP?" with the answer indented below it.
+fn listed(lines: &[(&str, bool)]) -> Option<Found> {
+    let line = lines[0].0;
+    let start = line.trim_start();
+    let digits = start.trim_start_matches(|c: char| c.is_ascii_digit());
+    let front = match digits.len() < start.len() {
+        true => digits.strip_prefix(['.', ')'])?.strip_prefix(' ')?,
+        false => super::written::point(line)?,
+    };
+    let plain = shown_line(front);
+    // "Why??" is something the student doesn't know yet.
+    if !plain.ends_with('?') || plain.ends_with("??") || front.starts_with('[') {
+        return None;
+    }
+    let deep = indent(line);
+    let is_below =
+        |(line, code): &&(&str, bool)| *code || line.trim().is_empty() || indent(line) > deep;
+    let mut long = lines[1..].iter().take_while(is_below).count();
+    while long > 0 && lines[long].0.trim().is_empty() {
+        long -= 1;
+    }
+    let back: Vec<&str> = lines[1..=long].iter().map(|l| l.0).collect();
+    let back = tidy(&back);
+    // Below a question there can also be smaller questions.
+    let asks = back.lines().any(|l| shown_line(l).ends_with('?'));
+    (!back.is_empty() && !asks && !has_choices(&back))
+        .then(|| (front.trim().into(), back, long + 1))
+}
+
+/// "a) a cat" as the first line.
+fn has_choices(back: &str) -> bool {
+    let first = back.trim_start_matches(|c: char| " -*+([".contains(c));
+    let mut letters = first.chars();
+    let is_a = matches!(letters.next(), Some('a' | 'A'));
+    is_a && matches!(letters.next(), Some(')' | '.' | ']' | ':'))
+        || first.starts_with("x]")
+        || back.trim_start().starts_with("- [ ]")
+}
+
+fn starts_toggle(line: &str) -> bool {
+    line.trim_start()
+        .to_ascii_lowercase()
+        .starts_with("<details")
+}
+
+/// A toggle that starts on this line: its title and what is hidden in it.
+fn toggle(lines: &[(&str, bool)]) -> Option<Found> {
+    if !starts_toggle(lines[0].0) {
+        return None;
+    }
+    let is_end = |line: &str| line.to_ascii_lowercase().contains("</details>");
+    let long = lines.iter().position(|(l, code)| !code && is_end(l))? + 1;
+    let all: String = lines[..long].iter().map(|l| l.0).collect();
+    let lower = all.to_ascii_lowercase();
+    let from = lower.find("<summary>")? + "<summary>".len();
+    let to = from + lower[from..].find("</summary>")?;
+    let end = lower.find("</details>")?;
+    let hidden = all.get(to + "</summary>".len()..end)?;
+    // One toggle in another, or something behind it on the same line.
+    let is_simple =
+        lower.matches("<details").count() == 1 && all[end + "</details>".len()..].trim().is_empty();
+    let hidden: Vec<&str> = hidden.split_inclusive('\n').collect();
+    is_simple.then(|| (all[from..to].trim().to_string(), tidy(&hidden), long))
+}
+
+fn is_answer_name(title: &str) -> bool {
+    let title = shown_line(title).to_lowercase();
+    let title = title.trim_matches(|c: char| !c.is_alphanumeric());
+    [
+        "answer",
+        "answers",
+        "solution",
+        "show answer",
+        "show solution",
+        "click for answer",
+        "reveal",
+    ]
+    .contains(&title)
+}
+
+fn is_heading(line: &str) -> bool {
+    let name = line.trim_start_matches('#');
+    name.len() < line.len() && name.starts_with(' ')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(note: &str) -> Vec<(String, String)> {
+        let mut out = vec![];
+        take(note, &mut out);
+        out.into_iter().map(|c| (c.front, c.back)).collect()
+    }
+
+    /// The two questions that every way to write them below has.
+    fn both(note: &str) {
+        let wanted = [
+            ("What is ATP?", "Energy."),
+            ("Where is DNA?", "In the nucleus."),
+        ];
+        let found = pairs(note);
+        let found: Vec<_> = found
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        assert_eq!(found, wanted, "{note}");
+    }
+
+    #[test]
+    fn questions_with_their_answers_are_found() {
+        both("# Cells\n\nQ: What is ATP?\nA: Energy.\n\nQ: Where is DNA?\nA: In the nucleus.\n");
+        both(
+            "**Q:** What is ATP?\n**A:** Energy.\n**Question 2:** Where is DNA?\n**Answer:** In the nucleus.",
+        );
+        both("- Q1. What is ATP?\n- A1. Energy.\n\nQ: Where is DNA? A: In the nucleus.");
+        both(
+            "1. What is ATP?\n   Energy.\n2. **Where is DNA?**\n   - In the nucleus.\n\nMore."
+                .replace("**", "")
+                .as_str(),
+        );
+        both("- What is ATP?\n\t- Energy.\n- Where is DNA?\n\t- In the nucleus.");
+        both(
+            "> [!question]- What is ATP?\n> Energy.\n\n> [!FAQ] Where is DNA?\n>> [!success]- Answer\n>> In the nucleus.",
+        );
+        both(
+            "<details>\n<summary>What is ATP?</summary>\n\nEnergy.\n\n</details>\n<details><summary>Where is DNA?</summary>In the nucleus.</details>",
+        );
+        both(
+            "What is ATP?\n\n<details><summary>Answer</summary>Energy.</details>\n\nWhere is DNA?\n<details>\n<summary>Show answer</summary>\nIn the nucleus.\n</details>",
+        );
+    }
+
+    #[test]
+    fn an_answer_can_have_several_lines() {
+        let found = pairs("Q: Name two.\nA:\n\n- one\n- two\n\nMore text.");
+        assert_eq!(found, [("Name two.".into(), "- one\n- two".into())]);
+        let mut out = vec![];
+        let rest = take("Before.\n\nQ: Why?\nA: So.\n\nAfter.", &mut out);
+        assert_eq!(rest, "Before.\n\n\nAfter.");
+    }
+
+    #[test]
+    fn what_has_no_answer_stays_in_the_note() {
+        for note in [
+            "",
+            "Q: What is ATP?",
+            "Q: Which?\nA: a cat\nB: a dog",
+            "1. Which one?\n   a) a cat\n   b) a dog",
+            "- Which one?\n\t- [ ] a cat\n\t- [x] a dog",
+            "- Why??\n\t- no idea",
+            "1. What is ATP?\n2. Where is DNA?",
+            "- What to learn?\n\t- What is ATP?",
+            "```\nQ: What?\nA: That.\n```",
+            "Q and A session\nA: hello",
+            "<details><summary>More</summary>Long text.</details>",
+            "<details><summary>What?</summary>",
+            "> [!note] What?\n> That.",
+            "é. Q\nq.e.d.\nA: é",
+        ] {
+            let mut out = vec![];
+            let rest = take(note, &mut out);
+            assert!(out.is_empty(), "{note}: {out:?}");
+            assert_eq!(rest, note);
+        }
+    }
+}

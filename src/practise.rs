@@ -3,6 +3,7 @@
 //! give, so it decides what comes back sooner. AI apps can leave questions here, which are asked
 //! without them later.
 
+mod answered;
 mod apps;
 pub mod parts;
 pub mod shown;

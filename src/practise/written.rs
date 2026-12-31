@@ -2,7 +2,9 @@
 //! answer, as Obsidian's Spaced Repetition reads them, and "#card" as in Logseq. They are asked
 //! instead of "what do you remember about this part?". Words to guess in a sentence are cards too:
 //! "==ATP==" for that plugin, "{{c1::ATP}}" for Anki and "{{cloze ATP}}" in Logseq. The note itself is never changed.
+//! Questions with answers that need no such signs are in `answered.rs`.
 
+use super::answered;
 use super::parts::marked_up;
 use super::shown_line;
 use crate::typed::without_properties;
@@ -32,7 +34,7 @@ pub fn cards(note: &str) -> (Vec<Written>, String) {
     let properties = &note[..note.len() - body.len()];
     let in_properties = properties.to_lowercase().contains("flashcards");
     let mut out = vec![];
-    let rest = with_tag(body, &mut out);
+    let rest = answered::take(&with_tag(body, &mut out), &mut out);
     let is_marked = in_properties || body.split_whitespace().any(is_deck);
     let rest = if is_marked {
         with_marks(&rest, &mut out)
@@ -71,12 +73,12 @@ fn untagged(line: &str) -> String {
 }
 
 /// How far a line stands from the left. A tab is as much as four spaces.
-fn indent(line: &str) -> usize {
+pub fn indent(line: &str) -> usize {
     let start = line.chars().take_while(|c| c.is_whitespace());
     start.map(|c| if c == '\t' { 4 } else { 1 }).sum()
 }
 
-fn point(line: &str) -> Option<&str> {
+pub fn point(line: &str) -> Option<&str> {
     let line = line.trim_start();
     ["- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m))
 }
@@ -304,7 +306,7 @@ fn with_gaps(body: &str, highlights: bool, out: &mut Vec<Written>) -> String {
     rest
 }
 
-fn add(out: &mut Vec<Written>, front: &str, back: &str, both: bool) -> bool {
+pub fn add(out: &mut Vec<Written>, front: &str, back: &str, both: bool) -> bool {
     let (front, back) = (front.trim(), back.trim());
     if !says(front) || !says(back) {
         return false;
@@ -353,7 +355,7 @@ fn sides(line: &str) -> Option<(&str, &str, bool)> {
 }
 
 /// Lines without the space all of them start with. One point alone needs no dot.
-fn tidy(lines: &[&str]) -> String {
+pub fn tidy(lines: &[&str]) -> String {
     let full = || lines.iter().filter(|l| !l.trim().is_empty());
     let least = full().map(|l| indent(l)).min().unwrap_or(0);
     let mut out = String::new();
