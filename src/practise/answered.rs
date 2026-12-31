@@ -1,7 +1,9 @@
 //! Questions that already have their answer in a note, the way people write them without any app for
 //! flashcards: "Q: …" with "A: …" below it, a question in a list with its answer indented under it,
 //! a toggle as Notion saves it, and Obsidian's `> [!question]`. Questions with choices are left
-//! alone, because the choices belong to them.
+//! alone, because the choices belong to them, unless "Answer: b" stands below them.
+
+mod apart;
 
 use super::parts::marked_up;
 use super::shown_line;
@@ -12,7 +14,8 @@ const LONGEST_QUESTION: usize = 8;
 
 /// The note without the questions that are taken out of it.
 pub fn take(body: &str, out: &mut Vec<Written>) -> String {
-    let lines: Vec<(&str, bool)> = marked_up(body).collect();
+    let body = apart::at_the_end(body, out);
+    let lines: Vec<(&str, bool)> = marked_up(&body).collect();
     let mut rest = String::with_capacity(body.len());
     // Where the paragraph began that stands right above, in the lines and in the rest.
     let mut above = (0, 0);
@@ -40,9 +43,19 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
                 }
             }
         }
-        let found = lettered(from)
+        if let Some((cards, long)) = apart::table(from) {
+            for (front, back) in cards {
+                add(out, &front, &back, false);
+            }
+            at += long;
+            above = (at, rest.len());
+            continue;
+        }
+        let found = apart::chosen(from)
+            .or_else(|| lettered(from))
             .or_else(|| boxed(from))
-            .or_else(|| listed(from));
+            .or_else(|| listed(from))
+            .or_else(|| apart::bold(from));
         if let Some((front, back, long)) = found
             && add(out, &front, &back, false)
         {
@@ -246,7 +259,9 @@ fn is_answer_name(title: &str) -> bool {
     [
         "answer",
         "answers",
+        "answer key",
         "solution",
+        "solutions",
         "show answer",
         "show solution",
         "click for answer",
