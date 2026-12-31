@@ -1,0 +1,320 @@
+//! Flashcards that are in a note already: "ATP::Carries energy" and "?" between a question and its
+//! answer, as Obsidian's Spaced Repetition reads them, and "#card" as in Logseq. They are asked
+//! instead of "what do you remember about this part?". The note itself is never changed.
+
+use super::parts::marked_up;
+use super::shown_line;
+use crate::typed::without_properties;
+
+#[derive(Debug, PartialEq)]
+pub struct Written {
+    pub front: String,
+    pub back: String,
+    /// The other way round of a card that is asked in both directions.
+    pub turned: bool,
+}
+
+impl Written {
+    /// The question on one line, the way it reads.
+    pub fn topic(&self) -> String {
+        let lines = self.front.lines().map(shown_line);
+        let lines: Vec<String> = lines.filter(|l| !l.is_empty()).collect();
+        lines.join(" ")
+    }
+}
+
+/// The cards in a note, and the note without them.
+pub fn cards(note: &str) -> (Vec<Written>, String) {
+    let body = without_properties(note);
+    let properties = &note[..note.len() - body.len()];
+    let in_properties = properties.to_lowercase().contains("flashcards");
+    let mut out = vec![];
+    let rest = with_tag(body, &mut out);
+    let rest = if in_properties || body.split_whitespace().any(is_deck) {
+        with_marks(&rest, &mut out)
+    } else {
+        rest
+    };
+    (out, format!("{properties}{rest}"))
+}
+
+/// "#flashcards" and "#flashcards/biology".
+fn is_deck(word: &str) -> bool {
+    let word = word.to_lowercase();
+    word.strip_prefix("#flashcards")
+        .is_some_and(|after| after.is_empty() || after.starts_with(['/', ',', '.']))
+}
+
+fn is_card_tag(word: &str) -> bool {
+    ["#card", "[[card]]", "#[[card]]"]
+        .iter()
+        .any(|tag| word.eq_ignore_ascii_case(tag))
+}
+
+/// A line without the tags that only say that it is a card.
+fn untagged(line: &str) -> String {
+    let start = line.len() - line.trim_start().len();
+    let mut out = line.to_string();
+    let tags = line.split_whitespace();
+    for tag in tags.filter(|w| is_deck(w) || is_card_tag(w)) {
+        out = out.replacen(tag, "", 1);
+    }
+    if out == line {
+        return out;
+    }
+    format!("{}{}", &line[..start], out.trim())
+}
+
+/// How far a line stands from the left. A tab is as much as four spaces.
+fn indent(line: &str) -> usize {
+    let start = line.chars().take_while(|c| c.is_whitespace());
+    start.map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
+fn point(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    ["- ", "* ", "+ "].iter().find_map(|m| line.strip_prefix(m))
+}
+
+/// "What is ATP? #card" with the answer in the points below it, or in the lines right below when
+/// it isn't a point.
+fn with_tag(body: &str, out: &mut Vec<Written>) -> String {
+    let lines: Vec<(&str, bool)> = marked_up(body).collect();
+    let mut rest = String::with_capacity(body.len());
+    let mut at = 0;
+    while let Some((line, code)) = lines.get(at).copied() {
+        at += 1;
+        if code || !line.split_whitespace().any(is_card_tag) {
+            rest += line;
+            continue;
+        }
+        let front = untagged(line);
+        let in_list = point(&front).is_some();
+        let front = point(&front).unwrap_or(front.trim());
+        let front = front.trim_start_matches('#').trim().to_string();
+        let deep = indent(line);
+        let below = lines[at..].iter().take_while(|(l, code)| {
+            if in_list {
+                *code || l.trim().is_empty() || indent(l) > deep
+            } else {
+                *code || !l.trim().is_empty()
+            }
+        });
+        let below = below.count();
+        let back: Vec<&str> = lines[at..at + below].iter().map(|l| l.0).collect();
+        let back = tidy(&back);
+        if back.is_empty() || !says(&front) {
+            rest += line;
+            continue;
+        }
+        out.push(Written {
+            front,
+            back,
+            turned: false,
+        });
+        at += below;
+    }
+    rest
+}
+
+/// "ATP::Carries energy" on a line, and "?" on its own line between the two sides. With ":::" and
+/// "??" they are asked in both directions.
+fn with_marks(body: &str, out: &mut Vec<Written>) -> String {
+    let lines: Vec<(&str, bool)> = marked_up(body).collect();
+    let mut rest = String::with_capacity(body.len());
+    // The lines since the last empty one, which can turn out to be a question.
+    let mut before: Vec<&str> = vec![];
+    let mut at = 0;
+    while let Some((line, code)) = lines.get(at).copied() {
+        at += 1;
+        let mark = line.trim();
+        if !code && ["?", "??"].contains(&mark) && !before.is_empty() {
+            let below = lines[at..]
+                .iter()
+                .take_while(|(l, code)| *code || !l.trim().is_empty());
+            let below = below.count();
+            let back: Vec<&str> = lines[at..at + below].iter().map(|l| l.0).collect();
+            let front: Vec<String> = before.iter().map(|l| untagged(l)).collect();
+            let front: Vec<&str> = front.iter().map(String::as_str).collect();
+            if add(out, &tidy(&front), &tidy(&back), mark == "??") {
+                before.clear();
+                at += below;
+                continue;
+            }
+        }
+        if !code
+            && let Some((front, back, both)) = sides(line)
+            && add(out, &untagged(front), back, both)
+        {
+            rest.extend(before.drain(..));
+            continue;
+        }
+        before.push(line);
+        if !code && mark.is_empty() {
+            rest.extend(before.drain(..));
+        }
+    }
+    rest.extend(before);
+    rest
+}
+
+fn add(out: &mut Vec<Written>, front: &str, back: &str, both: bool) -> bool {
+    let (front, back) = (front.trim(), back.trim());
+    if !says(front) || !says(back) {
+        return false;
+    }
+    let mut card = |front: &str, back: &str, turned| {
+        out.push(Written {
+            front: front.into(),
+            back: back.into(),
+            turned,
+        });
+    };
+    card(front, back, false);
+    if both {
+        card(back, front, true);
+    }
+    true
+}
+
+/// "x" and "细胞" are something to ask about, "---" isn't.
+fn says(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
+}
+
+/// The two sides of "front::back", and whether it is asked both ways. "std::vector" in `code`,
+/// Anki's "{{c1::ATP}}" and the rows of a table are no cards.
+fn sides(line: &str) -> Option<(&str, &str, bool)> {
+    let start = line.trim().trim_start_matches(['#', '>']).trim_start();
+    let start = point(start).unwrap_or(start);
+    if start.starts_with('|') {
+        return None;
+    }
+    let mut from = 0;
+    while let Some(found) = start[from..].find("::") {
+        let at = from + found;
+        let (front, after) = (&start[..at], &start[at..]);
+        let back = after.trim_start_matches(':');
+        let marks = after.len() - back.len();
+        from = at + marks;
+        let in_code = !front.matches('`').count().is_multiple_of(2);
+        let in_gap = front.matches("{{").count() > front.matches("}}").count();
+        if !in_code && !in_gap && marks <= 3 {
+            return Some((front, back, marks == 3));
+        }
+    }
+    None
+}
+
+/// Lines without the space all of them start with. One point alone needs no dot.
+fn tidy(lines: &[&str]) -> String {
+    let full = || lines.iter().filter(|l| !l.trim().is_empty());
+    let least = full().map(|l| indent(l)).min().unwrap_or(0);
+    let mut out = String::new();
+    for line in lines {
+        let (mut left, mut cut) = (least, 0);
+        for c in line.chars().take_while(|c| *c == ' ' || *c == '\t') {
+            let wide = if c == '\t' { 4 } else { 1 };
+            if wide > left {
+                break;
+            }
+            left -= wide;
+            cut += 1;
+        }
+        out += &line[cut..];
+        if !line.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    if full().count() == 1
+        && let Some(only) = point(&out)
+    {
+        return only.trim().to_string();
+    }
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairs(note: &str) -> Vec<(String, String)> {
+        let cards = cards(note).0.into_iter();
+        cards.map(|c| (c.front, c.back)).collect()
+    }
+
+    fn pair(front: &str, back: &str) -> (String, String) {
+        (front.into(), back.into())
+    }
+
+    #[test]
+    fn finds_cards_of_spaced_repetition() {
+        let note = "#flashcards/bio\n\n# Energy\nCells need it.\n\n- What is ATP::Energy currency\n\
+            Glucose:::Sugar\n\nWhat happens in\nthe matrix?\n?\n- Krebs cycle\n- Oxidation\n\n\
+            Left alone.\n\nHeap\n??\n```py\na = 1\n\nb = 2\n```\nA tree";
+        let (found, rest) = cards(note);
+        let found: Vec<_> = found
+            .iter()
+            .map(|c| (c.front.as_str(), c.back.as_str(), c.turned))
+            .collect();
+        let code = "```py\na = 1\n\nb = 2\n```\nA tree";
+        let all = [
+            ("What is ATP", "Energy currency", false),
+            ("Glucose", "Sugar", false),
+            ("Sugar", "Glucose", true),
+            (
+                "What happens in\nthe matrix?",
+                "- Krebs cycle\n- Oxidation",
+                false,
+            ),
+            ("Heap", code, false),
+            (code, "Heap", true),
+        ];
+        assert_eq!(found, all);
+        for gone in ["ATP", "Glucose", "Krebs", "Heap", "A tree"] {
+            assert!(!rest.contains(gone), "{gone}: {rest}");
+        }
+        assert!(rest.contains("Cells need it.") && rest.contains("Left alone."));
+        let in_properties = "---\ntags: [flashcards]\n---\nATP::Energy";
+        assert_eq!(pairs(in_properties), [pair("ATP", "Energy")]);
+        let same_line = "Osmosis::Water moves #flashcards\n";
+        assert_eq!(pairs(same_line).len(), 1);
+    }
+
+    #[test]
+    fn finds_cards_of_logseq() {
+        let note = "- # Biology\n\t- What is ATP? #card\n\t\t- Energy currency\n\
+            \t- Name two sugars #card\n\t\t- Glucose\n\t\t\t- in blood\n\t\t- Fructose\n\
+            \t- Not a card\n- No answer yet #card\n";
+        let all = [
+            pair("What is ATP?", "Energy currency"),
+            pair("Name two sugars", "- Glucose\n\t- in blood\n- Fructose"),
+        ];
+        assert_eq!(pairs(note), all);
+        let rest = cards(note).1;
+        assert!(rest.contains("Not a card") && rest.contains("No answer yet"));
+        assert_eq!(
+            pairs("## Osmosis? #card\nWater moves\n\nMore"),
+            [pair("Osmosis?", "Water moves")]
+        );
+    }
+
+    #[test]
+    fn leaves_what_is_no_card() {
+        for note in [
+            "What is ATP::Energy currency",
+            "topic:: cells\n\nIs it?\n?\nYes",
+            "I want to make flashcards::soon",
+            "#flashcards\n`std::vector` grows",
+            "#flashcards\n```cpp\nstd::vector<int> a;\n```",
+            "#flashcards\n{{c1::ATP}} carries energy",
+            "#flashcards\n| a::b | c |",
+            "#flashcards\nATP::\n\n?\nalone",
+            "#cardiology is hard\nVery",
+        ] {
+            let (found, rest) = cards(note);
+            assert_eq!(found, [], "{note}");
+            assert_eq!(rest, note);
+        }
+    }
+}
