@@ -446,7 +446,7 @@ fn in_file(path: &Path, read: String) -> String {
     let words = office::only_words(&read);
     let is_document = path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("docx"));
+        .is_some_and(|e| e.eq_ignore_ascii_case("docx") || e.eq_ignore_ascii_case("odt"));
     if words.is_empty() && (is_document || pictures::shows_pictures(path)) {
         // The page is there for this picture, and looks unread without any text.
         return "[Picture without words]".into();

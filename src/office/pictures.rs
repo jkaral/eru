@@ -17,13 +17,13 @@ const INK: f32 = 72.0 / 2540.0;
 /// Pictures with fewer dots than this have no writing that can be read.
 const FEWEST_DOTS: u32 = 40_000;
 /// The least part of a slide a picture fills. Logos and signs are smaller.
-const LEAST_PART: f32 = 0.08;
+pub const LEAST_PART: f32 = 0.08;
 /// In a document, pictures smaller than this are decoration: about 5 by 3 cm.
 const LEAST_POINTS: f32 = 140.0 * 85.0;
 /// A picture on more slides than this belongs to the design.
-const DESIGN: usize = 2;
+pub const DESIGN: usize = 2;
 /// More pictures than this in a document aren't pages of notes.
-const MOST: usize = 100;
+pub const MOST: usize = 100;
 const MARGIN: f32 = 24.0;
 /// A longer text is part of the slide, not a word next to an arrow.
 const LONGEST_LABEL: usize = 60;
@@ -43,16 +43,16 @@ const WHOLE: Place = Place {
 };
 
 #[derive(Clone, Copy)]
-struct Frame {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    turn: f32,
+pub struct Frame {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub turn: f32,
 }
 
 impl Frame {
-    fn holds(&self, x: f32, y: f32) -> bool {
+    pub fn holds(&self, x: f32, y: f32) -> bool {
         (self.x..=self.x + self.width).contains(&x) && (self.y..=self.y + self.height).contains(&y)
     }
 }
@@ -165,6 +165,11 @@ fn crop(pic: Node) -> [f32; 4] {
 }
 
 fn picture(file: &mut Parts, name: &str, pic: Node, f: Frame) -> Option<Mark> {
+    drawn(file, name, f, crop(pic))
+}
+
+/// The picture with this name in the file, if it is big enough for writing.
+pub fn drawn(file: &mut Parts, name: &str, f: Frame, crop: [f32; 4]) -> Option<Mark> {
     let picture = Picture::load(file.bytes(name).ok()?)?;
     if picture.width.checked_mul(picture.height)? < FEWEST_DOTS {
         return None;
@@ -176,7 +181,7 @@ fn picture(file: &mut Parts, name: &str, pic: Node, f: Frame) -> Option<Mark> {
         height: f.height,
         picture,
         turn: f.turn,
-        crop: crop(pic),
+        crop,
         says: String::new(),
     })
 }
@@ -239,18 +244,13 @@ pub fn on_slide(
             continue;
         }
         let text = one_line(&writer.text_of(shape));
-        if text.is_empty() || text.chars().count() > LONGEST_LABEL {
+        if !is_label(&text) {
             continue;
         }
         let points = inside(shape, "rPr")
             .and_then(|r| value(r, "sz")?.parse::<f32>().ok())
             .map_or(18.0, |sz| sz / 100.0);
-        marks.push(Mark::Text {
-            x: f.x + 7.0,
-            y: f.y + 4.0,
-            size: points.clamp(6.0, 60.0),
-            text,
-        });
+        marks.push(label(f, points, text));
     }
     let sheet = Sheet {
         width: size.0,
@@ -258,6 +258,55 @@ pub fn on_slide(
         marks,
     };
     Some((sheet, ink))
+}
+
+/// Words that were put on a picture, with letters of this size.
+pub fn label(f: Frame, points: f32, text: String) -> Mark {
+    Mark::Text {
+        x: f.x + 7.0,
+        y: f.y + 4.0,
+        size: points.clamp(6.0, 60.0),
+        text,
+    }
+}
+
+pub fn is_label(text: &str) -> bool {
+    !text.is_empty() && text.chars().count() <= LONGEST_LABEL
+}
+
+/// Is a picture of this many points in a document more than decoration?
+pub fn is_worth_a_sheet(width: f32, height: f32) -> bool {
+    width * height >= LEAST_POINTS
+}
+
+/// A picture on a sheet of its own.
+pub fn alone(
+    file: &mut Parts,
+    name: &str,
+    (width, height): (f32, f32),
+    turn: f32,
+    crop: [f32; 4],
+) -> Option<Sheet> {
+    // A picture that lies on its side needs a sheet that does too.
+    let lies = (45.0..135.0).contains(&(turn.rem_euclid(180.0)));
+    let (across, down) = if lies {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let frame = Frame {
+        x: MARGIN + (across - width) / 2.0,
+        y: MARGIN + (down - height) / 2.0,
+        width,
+        height,
+        turn,
+    };
+    let mark = drawn(file, name, frame, crop)?;
+    Some(Sheet {
+        width: across + 2.0 * MARGIN,
+        height: down + 2.0 * MARGIN,
+        marks: vec![mark],
+    })
 }
 
 /// The pictures of a document, each on a sheet of its own, and its pen strokes together on the
@@ -289,35 +338,17 @@ pub fn in_document<'a>(
         else {
             continue;
         };
-        if width * height < LEAST_POINTS || sheets.len() >= MOST {
+        if !is_worth_a_sheet(width, height) || sheets.len() >= MOST {
             continue;
         }
         let turn = child(pic, "spPr")
             .and_then(|s| value(child(s, "xfrm")?, "rot")?.parse::<f32>().ok())
             .unwrap_or(0.0)
             / 60_000.0;
-        // A picture that lies on its side needs a sheet that does too.
-        let lies = (45.0..135.0).contains(&(turn.rem_euclid(180.0)));
-        let (across, down) = if lies {
-            (height, width)
-        } else {
-            (width, height)
-        };
-        let frame = Frame {
-            x: MARGIN + (across - width) / 2.0,
-            y: MARGIN + (down - height) / 2.0,
-            width,
-            height,
-            turn,
-        };
-        if let Some(mark) = picture(file, name, pic, frame) {
+        if let Some(sheet) = alone(file, name, (width, height), turn, crop(pic)) {
             known.insert(name, sheets.len());
             places.insert(pic.id(), sheets.len());
-            sheets.push(Sheet {
-                width: across + 2.0 * MARGIN,
-                height: down + 2.0 * MARGIN,
-                marks: vec![mark],
-            });
+            sheets.push(sheet);
         }
     }
     ink_of_document(file, doc, links, &mut sheets, &mut places);
@@ -578,13 +609,13 @@ fn trace(text: &str) -> Vec<Vec<f32>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::super::tests::{links, sheet, write};
     use super::super::{Pages, pages};
     use super::*;
 
     /// A picture with this many dots.
-    fn png(width: u32, height: u32) -> Vec<u8> {
+    pub fn png(width: u32, height: u32) -> Vec<u8> {
         let mut out = vec![];
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Grayscale);
