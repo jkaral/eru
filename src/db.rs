@@ -1006,6 +1006,24 @@ impl Db {
         Ok(())
     }
 
+    /// Whether pictures of pages are packed quickly. A page is recognized by its picture's file, and
+    /// readings, corrections and history belong to that. So whoever has any goes on as before, and
+    /// only someone who starts with eru gets the quick way, for good.
+    pub fn quick_pictures(&self) -> Result<bool> {
+        const HOW: &str = "pictures";
+        if let Some(how) = self.kept(HOW)? {
+            return Ok(how == "quick");
+        }
+        let used: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pages) OR EXISTS (SELECT 1 FROM read_cache)
+                 OR EXISTS (SELECT 1 FROM gone) OR EXISTS (SELECT 1 FROM corrections)",
+            [],
+            |r| r.get(0),
+        )?;
+        self.keep(HOW, Some(if used { "small" } else { "quick" }))?;
+        Ok(!used)
+    }
+
     pub fn keep_gone_folders(&self, ids: &[String]) -> Result<()> {
         self.keep(
             GONE_FOLDERS,
@@ -1978,6 +1996,19 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn only_a_new_eru_packs_pictures_quickly() -> Result<()> {
+        let new = Db::open_in_memory()?;
+        assert!(new.quick_pictures()?);
+        new.store_read("a picture", "ollama:x", "Cells")?;
+        assert!(new.quick_pictures()?, "for good");
+        // Readings from a version that didn't know the quick way yet.
+        let old = Db::open_in_memory()?;
+        old.store_read("a picture", "ollama:x", "Cells")?;
+        assert!(!old.quick_pictures()?);
+        Ok(())
     }
 
     #[test]

@@ -49,15 +49,16 @@ pub fn render_pages(
     out_dir: &Path,
     only: Option<&[usize]>,
 ) -> Result<Vec<Option<RenderedPage>>> {
-    draw(&open(pdf_bytes)?, out_dir, only)
+    draw(&open(pdf_bytes)?, out_dir, only, false)
 }
 
 /// The same, but a page that is drawn from exactly what it was last time keeps its picture, also
-/// when it has another number now.
+/// when it has another number now. `quick` packs the pictures quickly, see `Db::quick_pictures`.
 pub fn render_changed(
     pdf_bytes: Vec<u8>,
     out_dir: &Path,
     pages: &[usize],
+    quick: bool,
 ) -> Result<Vec<Option<RenderedPage>>> {
     let prints = match pages {
         [] => None,
@@ -66,7 +67,7 @@ pub fn render_changed(
     let pdf = open(pdf_bytes)?;
     // Without them, or if the two disagree about the pages, everything is drawn.
     let Some(prints) = prints.filter(|p| p.len() == pdf.pages().len()) else {
-        return draw(&pdf, out_dir, Some(pages));
+        return draw(&pdf, out_dir, Some(pages), quick);
     };
     // All of them first: drawing writes over pictures of pages that have moved.
     let before = same::load(out_dir);
@@ -87,7 +88,7 @@ pub fn render_changed(
         .copied()
         .filter(|i| !kept.iter().any(|(k, ..)| k == i))
         .collect();
-    let mut out = draw(&pdf, out_dir, Some(&changed))?;
+    let mut out = draw(&pdf, out_dir, Some(&changed), quick)?;
     for (i, old, png) in kept {
         let name = file_name(i);
         let path = out_dir.join(&name);
@@ -124,7 +125,12 @@ fn open(pdf: Vec<u8>) -> Result<Pdf> {
     Pdf::new(pdf).map_err(|e| anyhow!("could not open PDF: {e:?}"))
 }
 
-fn draw(pdf: &Pdf, out_dir: &Path, only: Option<&[usize]>) -> Result<Vec<Option<RenderedPage>>> {
+fn draw(
+    pdf: &Pdf,
+    out_dir: &Path,
+    only: Option<&[usize]>,
+    quick: bool,
+) -> Result<Vec<Option<RenderedPage>>> {
     std::fs::create_dir_all(out_dir)?;
     let cache = RenderCache::new();
     let interp = interpreter_settings();
@@ -148,9 +154,18 @@ fn draw(pdf: &Pdf, out_dir: &Path, only: Option<&[usize]>) -> Result<Vec<Option<
                 bg_color: WHITE,
             },
         );
-        let png = pixmap
-            .into_png()
-            .map_err(|e| anyhow!("could not encode page image: {e:?}"))?;
+        let png = if quick {
+            // The paper is white, so nothing shines through.
+            crate::prep::encode_quick(&crate::prep::Rgb {
+                width: pixmap.width() as usize,
+                height: pixmap.height() as usize,
+                data: pixmap.data().iter().flat_map(|p| [p.r, p.g, p.b]).collect(),
+            })?
+        } else {
+            pixmap
+                .into_png()
+                .map_err(|e| anyhow!("could not encode page image: {e:?}"))?
+        };
         let path = out_dir.join(file_name(i));
         std::fs::write(&path, &png)?;
         out.push(Some(RenderedPage { png, path }));
@@ -230,10 +245,11 @@ mod tests {
             pdf(&[10, 20, 30, 40], square, 100, 0),
             &folder,
             &[0, 1, 2, 3],
+            false,
         )?;
         // A page in front, one that changed, one less at the end, and one that needs no picture.
         let new = pdf(&[5, 10, 25, 30], square, 100, 3);
-        let again = render_changed(new.clone(), &folder, &[0, 1, 2, 3])?;
+        let again = render_changed(new.clone(), &folder, &[0, 1, 2, 3], false)?;
         let whole = render_pages(new.clone(), &all, None)?;
         assert_eq!(again.len(), 4);
         for (a, b) in again.iter().zip(&whole) {
@@ -243,9 +259,23 @@ mod tests {
         }
         // A picture that was swapped in the meantime isn't trusted.
         std::fs::write(folder.join("p2.png"), b"something else")?;
-        let again = render_changed(new, &folder, &[1, 3])?;
+        let again = render_changed(new, &folder, &[1, 3], false)?;
         assert!(again[0].is_none() && again[2].is_none());
         assert!(again[1].as_ref().unwrap().png == whole[1].as_ref().unwrap().png);
+        Ok(())
+    }
+
+    #[test]
+    fn a_quickly_packed_page_looks_the_same() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let doc = pdf(&[10, 60], "1 0 0 RG 20 20 30 30 re S", 100, 0);
+        let small = render_changed(doc.clone(), &dir.path().join("a"), &[0, 1], false)?;
+        let quick = render_changed(doc, &dir.path().join("b"), &[0, 1], true)?;
+        for (a, b) in small.iter().flatten().zip(quick.iter().flatten()) {
+            let (a, b) = (crate::prep::decode(&a.png)?, crate::prep::decode(&b.png)?);
+            assert!(a.width == b.width && a.data == b.data && a.data.contains(&0));
+        }
+        assert_eq!(quick.iter().flatten().count(), 2);
         Ok(())
     }
 }
