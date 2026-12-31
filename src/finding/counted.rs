@@ -3,7 +3,7 @@
 
 use super::db::is_common;
 use super::places::{self, NUMBERS};
-use super::{is_unit, labels, plain};
+use super::{is_unit, isotopes, labels, plain};
 
 const ENDS: [&str; 4] = ["st", "nd", "rd", "th"];
 /// What can stand between a word and its number: "pH = 7", "iron(III)", "two-stage".
@@ -40,6 +40,7 @@ pub fn asked(query: &str) -> Vec<Counted> {
                 // Those have rules of their own.
                 let short = word.to_lowercase();
                 let is_name = places::is_name(&short) || labels::is_name(&short) || is_unit(&short);
+                let is_name = is_name || is_behind && isotopes::is_one(&short, number);
                 if is_word && !is_name && !is_common(word) && number_of(word, true).is_none() {
                     out.push(Counted {
                         word: one(&plain(word)).to_string(),
