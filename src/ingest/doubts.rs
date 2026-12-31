@@ -59,15 +59,47 @@ const AGAIN: [&str; 4] = ["review this", "revise this", "go over this", "look at
 const WHEN: [&str; 6] = ["again", "later", "before", "tonight", "tomorrow", "for"];
 
 /// What they plan, after "TODO" or in a box that isn't ticked.
-const PLANS: [&str; 7] = [
+const PLANS: [&str; 6] = [
     "review",
     "revise",
     "relearn",
     "go over",
-    "ask",
     "understand",
     "memorize",
 ];
+/// Asking someone else is mostly an errand: "ask Leo for the notes". Unless it is about why.
+const TEACHERS: [&str; 9] = [
+    "teacher",
+    "prof",
+    "professor",
+    "lecturer",
+    "tutor",
+    "ta",
+    "why",
+    "how",
+    "class",
+];
+/// What nobody has to learn, however they ask about it or go over it.
+const ERRANDS: [&str; 16] = [
+    "extension",
+    "deadline",
+    "recommendation",
+    "internship",
+    "absence",
+    "pr",
+    "prs",
+    "budget",
+    "contract",
+    "lease",
+    "cv",
+    "resume",
+    "résumé",
+    "application",
+    "applications",
+    "invoice",
+];
+/// "I'm not sure if I want to go" is about something else than the subject.
+const WISHES: [&str; 4] = ["if i want", "if i'll", "whether i want", "whether i'll"];
 
 /// Does this line of a note, in small letters, say that its writer isn't sure?
 pub fn says(line: &str) -> bool {
@@ -110,19 +142,30 @@ pub fn says(line: &str) -> bool {
         let rest = words.strip_prefix(word);
         rest.is_some_and(|rest| !rest.contains(char::is_alphanumeric))
     };
+    let has = |text: &str, list: &[&str]| {
+        let mut words = text.split(|c: char| !c.is_alphanumeric());
+        words.any(|word| list.contains(&word))
+    };
+    // "Application of the chain rule" is something to learn.
+    let is_errand = has(words, &ERRANDS) && !words.contains(" of ");
+    let asks = |plan: &str| begins(plan, "ask") && has(plan, &TEACHERS);
+    let is_wish = |rest: &str| WISHES.iter().any(|wish| begins(rest.trim_start(), wish));
     SAID.iter().any(|said| {
         let mut places = line.match_indices(said);
         places.any(|(at, _)| {
-            !line[..at].ends_with(char::is_alphanumeric) && begins(&line[at..], said)
+            !line[..at].ends_with(char::is_alphanumeric)
+                && begins(&line[at..], said)
+                && !is_wish(&line[at + said.len()..])
         })
-    }) || STARTS.iter().any(|start| begins(words, start))
+    }) || !is_errand && STARTS.iter().any(|start| begins(words, start))
         || AGAIN.iter().any(|start| {
             let rest = words.strip_prefix(start).map(str::trim_start);
             rest.is_some_and(|rest| {
                 !rest.contains(char::is_alphanumeric) || WHEN.iter().any(|w| begins(rest, w))
             })
         })
-        || plan.is_some_and(|plan| PLANS.iter().any(|p| begins(plan, p)))
+        || !is_errand
+            && plan.is_some_and(|plan| asks(plan) || PLANS.iter().any(|p| begins(plan, p)))
         || words.starts_with("revise:")
         || words.starts_with("to revise:")
         || ["revise", "to revise", "to review", "unclear", "confusing"]
@@ -156,6 +199,10 @@ mod tests {
             "(confused about signs)",
             "integrals #revise",
             "#confused.",
+            "- [ ] ask leo why the sign flips",
+            "todo ask the ta about entropy",
+            "i'm not sure if i did this right",
+            "- [ ] review application of the chain rule",
         ] {
             assert!(says(line), "{line}");
         }
@@ -178,6 +225,11 @@ mod tests {
             "#weakness",
             "review this chapter and answer the questions",
             "ask teachers what they think",
+            "- [ ] ask leo for the notes",
+            "todo ask landlord about heating",
+            "- [ ] review pr for the club website",
+            "ask prof about an extension",
+            "i'm not sure if i want to stay in the choir",
         ] {
             assert!(!says(line), "{line}");
         }
