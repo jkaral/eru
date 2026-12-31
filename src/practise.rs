@@ -633,7 +633,9 @@ fn is_index(text: &str) -> bool {
     let has_year = |l: &&&str| {
         let mut numbers = l.split(|c: char| !c.is_ascii_digit());
         numbers.any(|n| n.len() == 4 && (n.starts_with("19") || n.starts_with("20")))
-            || l.contains("http")
+            || ["http", " ed.", " edition", "et al", "ISBN", "doi", "pp. "]
+                .iter()
+                .any(|sign| l.contains(sign))
     };
     let dotted = lines.iter().filter(leads_on).count();
     let dated = rest.iter().filter(has_year).count();
@@ -1791,6 +1793,7 @@ mod tests {
         add(&db, 1, "References\nSmith, J. (2020). Cells. Wiley.", 9)?;
         assert_eq!(pages(&db), [1]);
         assert!(!is_index("References\nThey point to a place in memory"));
+        assert!(is_index("References\n- Campbell Biology, 12th ed."));
         assert!(!is_index("The pH is 7.\nIn 1.\nIt boils at 100"));
         Ok(())
     }

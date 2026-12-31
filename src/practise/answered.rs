@@ -94,25 +94,65 @@ fn behind<'a>(line: &'a str, names: &[&str]) -> Option<&'a str> {
     }
     let after =
         start[letters..].trim_start_matches(|c: char| c.is_ascii_digit() || " *_".contains(c));
-    let sign = after.strip_prefix([':', '.', ')'])?;
+    let sign = after.strip_prefix([':', '：', '.', ')'])?;
     // "Q. and A." is no question, and "q.e.d." neither.
     let is_short = start[letters..].starts_with('.') && !sign.starts_with([' ', '*', '\n']);
     let bold = sign.trim_start_matches(['*', '_']);
     (!is_short).then_some(bold.trim())
 }
 
+/// The word for a question, and the one for its answer, in the languages that notes are in.
+const QUESTIONS: [&str; 13] = [
+    "q",
+    "question",
+    "frage",
+    "pregunta",
+    "pergunta",
+    "domanda",
+    "vraag",
+    "вопрос",
+    "问",
+    "问题",
+    "問",
+    "問題",
+    "질문",
+];
+const ANSWERS: [&str; 17] = [
+    "a",
+    "ans",
+    "answer",
+    "antwort",
+    "réponse",
+    "reponse",
+    "respuesta",
+    "resposta",
+    "risposta",
+    "antwoord",
+    "ответ",
+    "答",
+    "答案",
+    "答え",
+    "답",
+    "답변",
+    "r",
+];
+/// Their first letters. "P: pressure" and "V: volume" explain signs, so these need a question mark.
+const LETTERS: [&str; 4] = ["f", "p", "d", "v"];
+
 fn question(line: &str) -> Option<&str> {
-    behind(line, &["q", "question"])
+    let asks = |front: &&str| shown_line(front).ends_with(['?', '？']);
+    behind(line, &QUESTIONS).or_else(|| behind(line, &LETTERS).filter(asks))
 }
 
 fn answer(line: &str) -> Option<&str> {
-    behind(line, &["a", "ans", "answer"])
+    behind(line, &ANSWERS)
 }
 
 /// "Q: …" and "A: …", on one line or below each other.
 fn lettered(lines: &[(&str, bool)]) -> Option<Found> {
     let first = question(lines[0].0)?;
-    if let Some((front, back)) = first.split_once(" A: ") {
+    let split = [" A: ", " R: ", " Antwort: ", " Respuesta: "];
+    if let Some((front, back)) = split.iter().find_map(|sign| first.split_once(sign)) {
         return Some((front.trim().into(), back.trim().into(), 1));
     }
     let mut front = vec![first];
@@ -354,6 +394,22 @@ mod tests {
         both(
             "What is ATP?\n\n<details><summary>Answer</summary>Energy.</details>\n\nWhere is DNA?\n<details>\n<summary>Show answer</summary>\nIn the nucleus.\n</details>",
         );
+    }
+
+    #[test]
+    fn questions_in_other_languages_are_found() {
+        both("Frage: What is ATP?\nAntwort: Energy.\n\nF: Where is DNA?\nA: In the nucleus.");
+        both(
+            "Question : What is ATP?\nRéponse : Energy.\n\nQ : Where is DNA?\nR : In the nucleus.",
+        );
+        both(
+            "P: What is ATP?\nR: Energy.\n\n**Pregunta 2:** Where is DNA?\n**Respuesta:** In the nucleus.",
+        );
+        both("D: What is ATP?\nR: Energy.\n\nV: Where is DNA?\nA: In the nucleus.");
+        both("问：What is ATP?\n答：Energy.\n\n問題：Where is DNA?\n答え：In the nucleus.");
+        // What the signs in an equation stand for.
+        let signs = "P: pressure\nV: volume\nR: gas constant\nF: force\nA: area";
+        assert!(pairs(signs).is_empty(), "{:?}", pairs(signs));
     }
 
     #[test]
