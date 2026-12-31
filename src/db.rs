@@ -1644,6 +1644,25 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Typed notes other than this one that have the first words of a text in them.
+    pub fn notes_with(&self, notebook: &str, text: &str) -> Result<Vec<String>> {
+        const WORDS: usize = 12;
+        const MOST: i64 = 30;
+        let words = text.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<&str> = words.filter(|w| !w.is_empty()).take(WORDS).collect();
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.text FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
+             WHERE pages_fts MATCH ?1 AND p.notebook != ?2 AND p.image_path IS NULL
+             AND p.source_path NOT LIKE '%.pdf' LIMIT ?3",
+        )?;
+        let phrase = format!("\"{}\"", words.join(" "));
+        let rows = stmt.query_map(params![phrase, notebook, MOST], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// What to tell an app that asks for a page that isn't there.
     pub fn no_page(&self, notebook: &str, page: i64) -> Result<String> {
         let last: Option<i64> = self.conn.query_row(
