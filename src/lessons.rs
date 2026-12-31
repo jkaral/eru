@@ -78,8 +78,10 @@ pub struct LessonInput {
 }
 
 /// Folders inside a course, with or without a number: "Week 3", "Lectures", "02 Labs".
-const PARTS: [&str; 159] = [
+const PARTS: [&str; 191] = [
     "",
+    "answer key",
+    "answer keys",
     "answers",
     "assignment",
     "assignments",
@@ -98,14 +100,22 @@ const PARTS: [&str; 159] = [
     "class",
     "class notes",
     "classes",
+    "course material",
+    "course materials",
     "course notes",
+    "coursework",
+    "courseworks",
     "day",
     "days",
+    "discussion note",
+    "discussion notes",
     "exam",
     "exam paper",
     "exam papers",
     "exam prep",
     "exam preps",
+    "exam review",
+    "exam reviews",
     "exam revision",
     "exams",
     "exercise",
@@ -134,6 +144,8 @@ const PARTS: [&str; 159] = [
     "lab notes",
     "lab report",
     "lab reports",
+    "lab work",
+    "lab works",
     "labs",
     "lec",
     "lecture",
@@ -143,6 +155,8 @@ const PARTS: [&str; 159] = [
     "lectures",
     "lesson",
     "lessons",
+    "mark scheme",
+    "mark schemes",
     "mid term",
     "mid terms",
     "midterm",
@@ -164,6 +178,8 @@ const PARTS: [&str; 159] = [
     "past exams",
     "past paper",
     "past papers",
+    "pdf",
+    "pdfs",
     "practical",
     "practicals",
     "practice",
@@ -177,6 +193,10 @@ const PARTS: [&str; 159] = [
     "practice questions",
     "practice test",
     "practice tests",
+    "prelab",
+    "prelabs",
+    "presentation",
+    "presentations",
     "problem",
     "problem set",
     "problem sets",
@@ -185,6 +205,8 @@ const PARTS: [&str; 159] = [
     "problems",
     "pset",
     "psets",
+    "quarter",
+    "quarters",
     "question",
     "questions",
     "quiz",
@@ -196,6 +218,8 @@ const PARTS: [&str; 159] = [
     "recitations",
     "resource",
     "resources",
+    "review sheet",
+    "review sheets",
     "revision",
     "revision notes",
     "section",
@@ -221,9 +245,15 @@ const PARTS: [&str; 159] = [
     "term",
     "terms",
     "test",
+    "test paper",
+    "test papers",
     "tests",
+    "textbook",
+    "textbooks",
     "topic",
     "topics",
+    "trimester",
+    "trimesters",
     "tutorial",
     "tutorial sheet",
     "tutorial sheets",
@@ -238,6 +268,8 @@ const PARTS: [&str; 159] = [
     "wks",
     "worksheet",
     "worksheets",
+    "workshop",
+    "workshops",
 ];
 
 /// Is this folder only a part of the course it is in?
@@ -788,6 +820,40 @@ mod tests {
         assert_eq!(course_of("Final exam/Notes", "/n/a.pdf"), "Final exam");
         assert_eq!(course_of("Biology/Projects/Notes", "/n/a.pdf"), "Projects");
         assert_eq!(course_of("Testing/Notes", "/n/a.pdf"), "Testing");
+    }
+
+    #[test]
+    fn a_textbook_or_a_workshop_is_no_course() {
+        for folder in [
+            "Textbook",
+            "Coursework",
+            "Course materials",
+            "Workshop 3",
+            "Prelabs",
+            "Test papers",
+            "Mark schemes",
+            "Answer key",
+            "Discussion notes",
+            "Review sheets",
+            "Exam review",
+            "Presentations",
+            "Trimester 2",
+            "Quarter 3",
+            "Lab work",
+            "PDFs",
+            "Labs",
+        ] {
+            let notebook = format!("Biology/{folder}/Notes");
+            assert_eq!(course_of(&notebook, "/n/a.pdf"), "Biology", "{folder}");
+        }
+        for (notebook, course) in [
+            ("Textbook/Notes", "Textbook"),
+            ("English/Literature/Notes", "Literature"),
+            ("Biology/Projects/Notes", "Projects"),
+            ("Speech/Presenting/Notes", "Presenting"),
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
+        }
     }
 
     #[test]

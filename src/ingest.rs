@@ -142,12 +142,23 @@ fn notebook_name(cfg: &Config, path: &Path) -> String {
         .root_for(path)
         .and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or(path);
-    let name = if office::is_office(path) {
+    let bundle = rel.parent().filter(|_| is_text_of_bundle(rel));
+    let name = if let Some(bundle) = bundle {
+        bundle.with_extension("")
+    } else if office::is_office(path) {
         rel.to_path_buf()
     } else {
         rel.with_extension("")
     };
     name.to_string_lossy().replace('\\', "/")
+}
+
+/// Bear and other Markdown apps can save a note as a folder "Cells.textbundle", with the note in
+/// "text.md" and its pictures next to it.
+fn is_text_of_bundle(path: &Path) -> bool {
+    let folder = path.parent().and_then(|f| f.extension());
+    folder.is_some_and(|e| e.eq_ignore_ascii_case("textbundle"))
+        && path.file_stem().is_some_and(|n| n == "text")
 }
 
 /// One page as read from the file, before handwriting reading.
@@ -818,7 +829,8 @@ fn changed_files(cfg: &Config, db: &Db) -> Result<Vec<PathBuf>> {
     let mut found = vec![];
     for root in &cfg.folders {
         for path in notes_in(root).filter(|p| !is_hidden(p, root)) {
-            if changed_on_disk(db, &path)? {
+            // One of these folders can be inside another one. Then its notes come up twice.
+            if cfg.root_for(&path) == Some(root) && changed_on_disk(db, &path)? {
                 found.push(path);
             }
         }
@@ -1254,6 +1266,10 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
             db.remove_file(&source)?;
         }
     }
+    db.rename_notebooks(|source| {
+        let path = Path::new(source);
+        cfg.root_for(path).map(|_| notebook_name(cfg, path))
+    })?;
     db.forget_old_last_reads()?;
     db.forget_long_gone()?;
     db.forget_old_corrections()
@@ -1495,6 +1511,45 @@ mod tests {
         assert_eq!(index(&cfg, &db)?, 1);
         let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_from_bear_has_its_own_name() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        for (file, name) in [
+            ("Biology/Cells.textbundle/text.md", "Biology/Cells"),
+            ("Dr. Who.TextBundle/text.markdown", "Dr. Who"),
+            (
+                "Cells.textbundle/assets/Slides.pdf",
+                "Cells.textbundle/assets/Slides",
+            ),
+            ("Biology/text.md", "Biology/text"),
+        ] {
+            assert_eq!(notebook_name(&cfg, &dir.path().join(file)), name);
+        }
+        let bundle = dir.path().join("Biology/Cells.textbundle");
+        std::fs::create_dir_all(&bundle)?;
+        std::fs::write(bundle.join("text.md"), "# Cells\nMitosis has phases")?;
+        let db = Db::open_in_memory()?;
+        index(&cfg, &db)?;
+        assert_eq!(db.notebooks()?[0].notebook, "Biology/Cells");
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_inside_another_one_is_read_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("Biology"))?;
+        std::fs::write(dir.path().join("Biology/Cells.md"), "Mitosis")?;
+        std::fs::write(dir.path().join("Plan.md"), "Exams in May")?;
+        let mut cfg = test_cfg(dir.path());
+        cfg.folders.push(dir.path().join("Biology"));
+        let db = Db::open_in_memory()?;
+        assert_eq!(changed_files(&cfg, &db)?.len(), 2);
+        cfg.folders.reverse();
+        assert_eq!(changed_files(&cfg, &db)?.len(), 2);
         Ok(())
     }
 
@@ -2502,6 +2557,48 @@ mod tests {
         assert_eq!(studied(&db, "Maths"), [2, 5, 10]);
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
         assert_eq!(db.recalls()?[0].notebook, "Maths");
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_stays_whole_when_the_folder_around_it_is_chosen() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Biology/Cells.pdf");
+        let mut cfg = test_cfg(&dir.path().join("Biology"));
+        let db = Db::open_in_memory()?;
+        write_drawing(&path, &[20, 30, 40])?;
+        set_age(&path, 60 * 24 * 10)?;
+        index(&cfg, &db)?;
+        quiz(&db, "Cells", 3)?;
+        db.mark_reviewed("Cells", Utc::now() - chrono::Duration::days(2))?;
+
+        // A folder with the same name inside it, so that one name goes to another notebook.
+        let inner = dir.path().join("Biology/Biology/Cells.pdf");
+        write_drawing(&inner, &[50])?;
+        index(&cfg, &db)?;
+        db.mark_reviewed("Biology/Cells", Utc::now())?;
+
+        cfg.folders = vec![dir.path().to_path_buf()];
+        index(&cfg, &db)?;
+        assert_eq!(studied(&db, "Biology/Biology/Cells"), [0]);
+        std::fs::remove_file(&inner)?;
+        index(&cfg, &db)?;
+        let names = |db: &Db| -> Result<Vec<(String, i64)>> {
+            let all = db.notebooks()?.into_iter();
+            Ok(all.map(|n| (n.notebook, n.pages)).collect())
+        };
+        assert_eq!(names(&db)?, [("Biology/Cells".into(), 3)]);
+        assert_eq!(studied(&db, "Biology/Cells"), [2, 10]);
+        assert_eq!(db.recalls()?[0].notebook, "Biology/Cells");
+
+        // Also when an older version already broke it in two.
+        db.conn_for_tests()
+            .execute("UPDATE pages SET notebook = 'Cells' WHERE page != 2", [])?;
+        db.conn_for_tests()
+            .execute("UPDATE recalls SET notebook = 'Cells'", [])?;
+        index(&cfg, &db)?;
+        assert_eq!(names(&db)?, [("Biology/Cells".into(), 3)]);
+        assert_eq!(db.recalls()?[0].notebook, "Biology/Cells");
         Ok(())
     }
 

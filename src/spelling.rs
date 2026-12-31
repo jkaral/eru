@@ -108,6 +108,15 @@ const FORMS: &[(&str, &str)] = &[
     ("aetiology", "etiology"),
     ("adrenaline", "epinephrine"),
     ("noradrenaline", "norepinephrine"),
+    ("goose", "geese"),
+    ("ox", "oxen"),
+    ("thief", "thieves"),
+    ("loaf", "loaves"),
+    ("calf", "calves"),
+    ("hoof", "hooves"),
+    ("louse", "lice"),
+    ("draught", "draft"),
+    ("cosy", "cozy"),
 ];
 
 struct Missing {
@@ -706,6 +715,30 @@ mod tests {
         for (one, other) in pairs {
             for (asked, written) in [(one, other), (other, one)] {
                 let db = notes(&[&format!("two {written}")]);
+                let q = db.with_close_words(asked).unwrap();
+                let hits = db.search(&q, None, 5).unwrap();
+                assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
+            }
+        }
+    }
+
+    #[test]
+    fn finds_geese_when_someone_types_goose() {
+        for (one, other) in [
+            ("goose", "geese"),
+            ("ox", "oxen"),
+            ("thief", "thieves"),
+            ("loaf", "loaves"),
+            ("calf", "calves"),
+            ("hoof", "hooves"),
+            ("louse", "lice"),
+            ("draught", "draft"),
+            ("cosy", "cozy"),
+            ("wolf", "wolves"),
+            ("leaf", "leaves"),
+        ] {
+            for (asked, written) in [(one, other), (other, one)] {
+                let db = notes(&[&format!("two {written} here")]);
                 let q = db.with_close_words(asked).unwrap();
                 let hits = db.search(&q, None, 5).unwrap();
                 assert_eq!(hits.len(), 1, "{asked} -> {written}: {q}");
