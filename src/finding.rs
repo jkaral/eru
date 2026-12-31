@@ -31,6 +31,7 @@ mod relations;
 mod sections;
 pub mod short_names;
 mod signed;
+mod spoken;
 mod topped;
 mod whole;
 
@@ -1103,7 +1104,10 @@ impl Db {
             .map(|(_, other)| other);
         let formulas =
             formulas.filter(|n| n.contains(|c: char| c.is_ascii_digit()) && !n.contains(' '));
-        let all = [query].into_iter().chain(formulas).collect::<Vec<_>>();
+        let spoken = spoken::in_signs(query);
+        let spoken = spoken.iter().map(String::as_str);
+        let all = [query].into_iter().chain(formulas).chain(spoken);
+        let all = all.collect::<Vec<_>>();
         self.with_pieces(&Piece::all_in(&all.join(" ")), notebook, limit)
     }
 
