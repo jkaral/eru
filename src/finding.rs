@@ -3,6 +3,7 @@
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
 mod amounts;
+mod circles;
 mod functions;
 mod glued;
 mod labels;
@@ -62,6 +63,8 @@ enum Piece {
     Swapped(String, usize),
     /// "usa", which the page writes as U.S.A. or USA.
     Initials(String),
+    /// "pi r^2", which the page writes as πr², or "sqrt 2" as √2.
+    Term(circles::Term),
     /// "3x3", written 3×3, 3 x 3 or `3 \times 3`.
     Size(String, String),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
@@ -553,6 +556,9 @@ impl Piece {
                 add(Piece::Initials(letters.to_ascii_lowercase()));
             }
         }
+        for found in circles::asked(query) {
+            add(Piece::Term(found));
+        }
         for (_, a, b) in sizes(query) {
             add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
         }
@@ -637,6 +643,7 @@ impl Piece {
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
+            Piece::Term(asked) => circles::find(text, asked).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
@@ -660,6 +667,7 @@ impl Piece {
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
                 .map(|(at, ..)| at),
             Piece::Over(above, below) => over_at(text, above, below),
+            Piece::Term(asked) => circles::find(text, asked),
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
             Piece::Formula(f) | Piece::Swapped(f, _) => {
@@ -2586,5 +2594,18 @@ mod tests {
         row(&[("moles", "ran 10 kmol")], "10km", "");
         row(&[("bigger", "a 15kg mass")], "5 kg", "");
         row(&[("question", "5a is a question")], "5 a", "");
+    }
+
+    #[test]
+    fn finds_circles_and_roots_by_the_names_of_their_signs() {
+        for (query, text, other) in [
+            ("2 pi r", "the edge is 2πr long", "pi day, and an r with 2"),
+            ("pi r^2", "the area is πr²", "r² is in the table"),
+            ("sqrt 2", "√2 is no fraction", "√3 and 2"),
+            ("square root of 2", "√2 is no fraction", "√3 and 2"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 }

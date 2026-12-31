@@ -238,7 +238,7 @@ fn word(text: &str) -> (&str, &str) {
 }
 
 /// The text without spaces and what LaTeX puts between a number and its unit.
-fn skip(mut text: &str) -> &str {
+pub fn skip(mut text: &str) -> &str {
     const BETWEEN: [&str; 15] = [
         " ", "\u{a0}", "\u{2009}", "\u{202f}", "~", "$", "{", "}", "\\,", "\\;", "\\ ", "\\text",
         "\\mathrm", "\\rm", "\\cdot",
