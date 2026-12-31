@@ -4,6 +4,7 @@
 
 mod amounts;
 mod counted;
+mod decades;
 mod functions;
 mod glued;
 mod labels;
@@ -60,6 +61,8 @@ enum Piece {
     Sign(usize),
     /// Ω, % or °C, which someone asked for by name. The number is its place in `UNITS`.
     Unit(usize),
+    /// "1950s", which the page writes as "the 50s" or "the fifties".
+    Decade(decades::Decade),
     /// "h2o" for someone who typed "h20", or the other way around, and the place of what they typed
     /// among the pieces of the search.
     Swapped(String, usize),
@@ -534,6 +537,9 @@ impl Piece {
         }
         let topped = topped::asked(query).into_iter();
         topped.for_each(|letter| add(Piece::Topped(letter)));
+        for found in decades::asked(query) {
+            add(Piece::Decade(found));
+        }
         glued::words(query).for_each(|word| add(Piece::Glued(word)));
         for word in query.split(|c: char| !c.is_ascii_alphabetic()) {
             if let Some((name, _)) = GREEK.iter().find(|(n, _)| word.eq_ignore_ascii_case(n)) {
@@ -635,6 +641,7 @@ impl Piece {
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
+            Piece::Decade(asked) => decades::find(text, asked).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
@@ -655,6 +662,7 @@ impl Piece {
             Piece::Beside(word) => beside_at(text, word),
             Piece::Counted(asked) => counted::find(text, asked),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
+            Piece::Decade(asked) => decades::find(text, asked),
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
@@ -2624,6 +2632,18 @@ mod tests {
                 "There are 3 stages",
                 "the stages of grief and stages",
             ),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_a_decade_by_its_other_names() {
+        for (query, text, other) in [
+            ("50s", "in the 1950s music", "50 people"),
+            ("1960s", "in the sixties music", "1960 was"),
+            ("the sixties", "in the 1960s music", "sixty people"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
