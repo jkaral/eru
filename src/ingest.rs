@@ -389,7 +389,11 @@ pub fn look_at(db: &Db, notebook: &str, page: i64) -> Result<Vec<u8>> {
     let Some(path) = db.pdf_of(notebook, page)? else {
         anyhow::bail!("page {page} of {notebook} isn't in a PDF");
     };
-    let bytes = std::fs::read(&path)?;
+    draw_page(&path, page)
+}
+
+pub fn draw_page(pdf: &str, page: i64) -> Result<Vec<u8>> {
+    let bytes = std::fs::read(pdf)?;
     let index = usize::try_from(page - 1)?;
     unless_it_panics(|| render::page(bytes, index))
 }
