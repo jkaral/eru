@@ -70,6 +70,11 @@ async function formulas(browser) {
     await page.locator('#search mark', { hasText: words }).waitFor({ timeout: SOON }).catch(() => {});
     if (await page.locator('#search mfrac').count() !== 2) problem(`search for “${words}” cuts a formula: “${await page.locator('#search .hit p').innerText()}”`);
   }
+  // On a narrow window the long one moves sideways in its box.
+  await page.setViewportSize({ width: 320, height: 800 });
+  const [box, all] = await page.locator('#search .hit').first().evaluate((hit) => [hit.clientWidth, hit.scrollWidth]);
+  if (all > box) problem(`a long formula is ${all - box} pixels wider than its search result`);
+  await page.setViewportSize({ width: 1200, height: 800 });
   await page.locator('nav [data-view=review]').click();
   await page.locator('#review .weak mfrac').waitFor({ timeout: SOON }).catch(() => problem("a weak spot doesn't draw a formula"));
 }
