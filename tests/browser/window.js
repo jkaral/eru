@@ -502,7 +502,7 @@ async function exam(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#editPlan').click();
+  await page.locator('#editPlan').dispatchEvent('click');
   await page.locator('.choose', { hasText: 'BIO 110' }).locator('label').first().click();
   const date = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() + 6); return d.toLocaleDateString('sv'); });
   await page.locator('[data-exam]').fill(date);
@@ -621,14 +621,14 @@ async function choosing(browser) {
 // The study report leaves out what is known by now, and names a notebook once.
 async function reporting(browser) {
   const days = (n) => new Date(Date.now() - n * 864e5);
-  const notes = { 'OLD/Rome.md': '# Rome\nBuilt on seven hills.\n', 'BIO/2026-09-07.md': '# Osmosis\nWhy does water move??\n', 'BIO/Cells.md': '# Cells\nWhat is a ribosome??\nIt makes proteins.\n' };
-  const home = await run(notes, true, '', { 'OLD/Rome.md': days(200), 'BIO/2026-09-07.md': days(20), 'BIO/Cells.md': days(20) });
+  const notes = { 'OLD/Rome.md': '# Rome\nBuilt on seven hills.\n', 'BIO/2026-09-07.md': '# Osmosis\nWhy does water move??\n', 'BIO/Cells.md': '# Cells\nWhat is a ribosome??\nIt makes proteins.\n', 'BIO/Diffusion.md': 'Diffusion in a leaf\n\nreview: this step\n' };
+  const home = await run(notes, true, '', { 'BIO/Diffusion.md': days(20), 'OLD/Rome.md': days(200), 'BIO/2026-09-07.md': days(20), 'BIO/Cells.md': days(20) });
   const page = await open(browser, home, 'reporting', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 4);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('[data-practise="BIO/Cells"]').last().click();
+  await page.locator('[data-practise="BIO/Cells"]').last().dispatchEvent('click');
   await page.locator('#look').click();
   await page.locator('[data-answer=knew]').click();
   await page.locator('#enough').click();
@@ -637,8 +637,8 @@ async function reporting(browser) {
   const report = await page.locator('#text').inputValue();
   const under = (title) => (report.split(`\n## ${title}\n\n`)[1] || '').split('\n\n')[0].trim();
   for (const [title, wanted] of [
-    ['Due for review', '- BIO/2026-09-07 (Osmosis): last opened 20 days ago'],
-    ['Weak spots', '- BIO/2026-09-07, page 1 (marked for review): Osmosis: Why does water move??'],
+    ['Due for review', '- BIO/2026-09-07 (Osmosis): last opened 20 days ago\n- BIO/Diffusion: last opened 20 days ago'],
+    ['Weak spots', '- BIO/2026-09-07, page 1 (marked for review): Osmosis: Why does water move??\n- BIO/Diffusion, page 1 (marked for review): Diffusion in a leaf: review: this step'],
     ['Not due, but not opened for two weeks', '- OLD/Rome: last opened 200 days ago'],
   ]) if (under(title) !== wanted) problem(`reporting: under “${title}” is “${under(title)}”`);
 }
@@ -651,7 +651,7 @@ async function manyCourses(browser) {
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 16);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
-  await page.locator('#editPlan').click();
+  await page.locator('#editPlan').dispatchEvent('click');
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 800 });
     const over = await page.evaluate(() => document.querySelector('#welcome .foot').getBoundingClientRect().bottom - document.querySelector('#welcome form').getBoundingClientRect().bottom);

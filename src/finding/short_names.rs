@@ -137,7 +137,106 @@ cdf/cumulative distribution function
 clt/central limit theorem
 anova/analysis of variance
 ols/ordinary least squares
-emf/electromotive force";
+emf/electromotive force
+ke/kinetic energy
+pe/potential energy
+gpe/gravitational potential energy
+ac/alternating current
+dc/direct current
+ev/electron volt/electronvolt
+ir/infrared
+uv/ultraviolet
+led/light emitting diode
+rms/root mean square
+cmb/cosmic microwave background
+stp/standard temperature and pressure
+sd/standard deviation
+ci/confidence interval
+iqr/interquartile range
+pmf/probability mass function
+iid/independent and identically distributed
+mse/mean squared error/mean square error
+rmse/root mean squared error/root mean square error
+rct/randomized controlled trial/randomised controlled trial
+ivp/initial value problem
+iff/if and only if
+wlog/without loss of generality
+lhs/left hand side
+rhs/right hand side
+fft/fourier transform
+tca/krebs cycle/citric acid cycle/tricarboxylic acid cycle
+etc/electron transport chain
+ap/action potential
+snp/single nucleotide polymorphism
+mhc/major histocompatibility complex
+ecm/extracellular matrix
+bmr/basal metabolic rate
+gmo/genetically modified organism
+hyperglycemia/hyperglycaemia/high blood sugar
+hypoglycemia/hypoglycaemia/low blood sugar
+hypertension/high blood pressure
+hypotension/low blood pressure
+tb/tuberculosis
+ms/multiple sclerosis
+ra/rheumatoid arthritis
+pe/pulmonary embolism
+tia/transient ischemic attack
+gerd/gastroesophageal reflux disease/acid reflux
+sti/std/sexually transmitted infection/sexually transmitted disease
+nsaid/nonsteroidal anti inflammatory drug/non steroidal anti inflammatory drug
+rr/respiratory rate
+cpr/cardiopulmonary resuscitation
+npo/nothing by mouth
+prn/as needed
+ivf/in vitro fertilization
+ltm/long term memory
+stm/short term memory
+fmri/functional magnetic resonance imaging
+asd/autism spectrum disorder
+gad/generalized anxiety disorder
+mdd/major depressive disorder
+mpc/marginal propensity to consume
+mps/marginal propensity to save
+mrs/marginal rate of substitution
+mc/marginal cost
+mr/marginal revenue
+ped/price elasticity of demand
+atc/average total cost
+avc/average variable cost
+cogs/cost of goods sold
+eps/earnings per share
+dcf/discounted cash flow
+ebit/earnings before interest and taxes
+kpi/key performance indicator
+hdi/human development index
+ghg/greenhouse gas
+scotus/supreme court
+hre/holy roman empire
+mad/mutually assured destruction
+opec/organization of petroleum exporting countries
+udhr/universal declaration of human rights
+pov/point of view
+sql/structured query language
+gpu/graphics processing unit
+lan/local area network
+gui/graphical user interface
+udp/user datagram protocol
+nlp/natural language processing
+gan/generative adversarial network
+svm/support vector machine
+knn/k nearest neighbors/k nearest neighbours
+sgd/stochastic gradient descent/gradient descent
+mst/minimum spanning tree
+dag/directed acyclic graph
+nfa/nondeterministic finite automaton
+alu/arithmetic logic unit
+lifo/last in first out
+tdd/test driven development";
+
+/// Short names that are also words of a language or parts of a name, like "Mrs".
+const WORDS: [&str; 10] = [
+    "led", "mad", "etc", "mrs", "gad", "dag", "ped", "gan", "eps", "std",
+];
 
 /// Each name that a search has, and another name for it.
 pub fn others(query: &str) -> Vec<(&'static str, &'static str)> {
@@ -152,9 +251,14 @@ pub fn others(query: &str) -> Vec<(&'static str, &'static str)> {
             at.iter().zip(&name).all(|(word, part)| {
                 // "Un" is a word in French, and "EU" isn't. "Who" is one in English.
                 // Alone, it is what someone looks for.
-                let is_word = words.len() > 1 && (part.len() < 3 || is_common(part));
+                let is_word =
+                    words.len() > 1 && (part.len() < 3 || is_common(part) || WORDS.contains(part));
                 let is_name = name.len() > 1 || !is_word || !word.contains(char::is_lowercase);
-                is_name && word.eq_ignore_ascii_case(part)
+                // "Electron volts", but "DNS" is no DN.
+                let one = word.strip_suffix('s').filter(|_| name.len() > 1);
+                is_name
+                    && (word.eq_ignore_ascii_case(part)
+                        || one.is_some_and(|w| w.eq_ignore_ascii_case(part)))
             })
         })
     };
@@ -204,6 +308,14 @@ pub fn find(text: &str, name: &str) -> Option<(usize, usize)> {
                     let mut at = at.filter(|at| !text[..*at].ends_with(char::is_alphanumeric));
                     at.next().map(|at| (at, at + n.trim().len()))
                 }),
+            // One capital, like "Ev" in a name would have.
+            "ev" => text
+                .match_indices("eV")
+                .map(|(at, ev)| (at, at + ev.len()))
+                .find(|(from, to)| {
+                    !text[..*from].ends_with(char::is_alphabetic)
+                        && !text[*to..].starts_with(char::is_alphanumeric)
+                }),
             _ => initials_at(text, name),
         };
     }
@@ -246,6 +358,10 @@ mod tests {
             ("tell us", "the United States", false),
             ("united states", "it helps us now", false),
             ("imf", "the international fund", false),
+            ("electron volts", "a gap of 1.1eV", true),
+            ("LED", "a light-emitting diode", true),
+            ("who led the army", "a light-emitting diode", false),
+            ("light emitting diode", "she led us", false),
         ] {
             let found = others(query).iter().any(|(_, o)| find(text, o).is_some());
             assert_eq!(found, yes, "{query} in {text}");
