@@ -619,6 +619,9 @@ impl Piece {
         for found in primes::asked(query) {
             add(Piece::Primed(found));
         }
+        for sign in plus_signs::between(query) {
+            add(Piece::Letters(sign.into()));
+        }
         for (_, a, b) in sizes(query) {
             add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
         }
@@ -2537,6 +2540,14 @@ mod tests {
             ("πr^2", "square"),
         ] {
             assert_eq!(first(&db, query), notebook, "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_the_signs_of_programs() {
+        for (query, text) in [("!=", "if (a != b)"), ("&& in java", "a && b")] {
+            let db = notes(&[("other", "if (a = b)"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
