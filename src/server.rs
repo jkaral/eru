@@ -996,6 +996,8 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
         .collect();
     dated.sort_by(|a, b| a.due.cmp(&b.due));
     let review = review::overview(db, &cfg.plan, &courses, now, &Local)?;
+    let mut due: Vec<_> = review.due().into_iter().take(15).cloned().collect();
+    review::say_about(db, &mut due)?;
     Ok(json!({
         "today": today,
         "learning_plan": {
@@ -1014,7 +1016,7 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
         })).collect::<Vec<_>>(),
         "exams": review.exams.exams,
         "days_before_the_exams": review.exams.days.iter().take(14).collect::<Vec<_>>(),
-        "due_for_review": review.due().iter().take(15).collect::<Vec<_>>(),
+        "due_for_review": due,
         "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).collect::<Vec<_>>(),
         "topics_not_solid_yet": not_solid(&review.topics, 10),
         "confidence_in_shaky_topics": review.confidence,

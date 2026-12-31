@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::config::{Emphasis, Plan, Style};
@@ -13,6 +14,7 @@ use crate::db::{Db, Recall, WeakSpot};
 use crate::exams::{self, Schedule};
 use crate::lessons::{self, Course, WEAK_REVISIONS, in_order};
 use crate::practise;
+use crate::practise::about::{about, says_nothing};
 
 /// Notebooks untouched for longer than this are finished courses, not overdue reviews, unless the
 /// user says they are studying them.
@@ -64,9 +66,12 @@ pub fn fitted_wait(
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Item {
     pub notebook: String,
+    /// What it is about, when its name is only a date or a number (`say_about`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
     pub area: String,
     pub emphasis: Emphasis,
     pub last_studied: DateTime<Utc>,
@@ -317,6 +322,7 @@ pub fn overview<Tz: TimeZone>(
                     .count(),
                 confidence,
                 area,
+                about: None,
                 notebook,
             })
         })
@@ -382,6 +388,20 @@ pub fn overview<Tz: TimeZone>(
         confidence: confidence(&recalls, &topics),
         topics,
     })
+}
+
+/// Look up what these are about. It reads every one of them, so only for a list someone will see.
+pub fn say_about(db: &Db, items: &mut [Item]) -> Result<()> {
+    let mut unclear = vec![];
+    for i in items.iter_mut().filter(|i| says_nothing(&i.notebook)) {
+        let first = db.read_pages(&i.notebook, 1, 1)?.into_iter().next();
+        unclear.extend(first.map(|page| (i, page)));
+    }
+    // Someone with years of daily notes has more than a thousand.
+    unclear
+        .into_par_iter()
+        .for_each(|(i, page)| i.about = about(&i.notebook, &page));
+    Ok(())
 }
 
 /// The same lecture can be there more than once, as "Lecture 5 (1)" or in another folder. It is

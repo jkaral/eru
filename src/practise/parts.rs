@@ -72,6 +72,22 @@ pub fn parts(note: &str, file: Option<&str>) -> Vec<Part> {
     out
 }
 
+/// Every part with something in it, also when there is only one.
+pub fn filled(body: &str) -> Vec<Part> {
+    let has_text = |s: &Section| letters(&s.text, char::is_alphanumeric) >= EMPTY;
+    let all = sections(body).into_iter().filter(has_text);
+    all.map(|s| Part {
+        name: if s.name.is_empty() {
+            heading(&s.text)
+        } else {
+            cut(&s.name)
+        },
+        text: s.text,
+        marked: s.marked,
+    })
+    .collect()
+}
+
 /// Does a note begin with a sentence, and not with a title? In Obsidian the title is the name of the
 /// file. The first sentence as a question would give the answer away.
 pub fn begins_with_text(note: &str, first: &str) -> bool {

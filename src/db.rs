@@ -1624,7 +1624,7 @@ impl Db {
 
     /// The pages of a notebook from `first` to `last`, in full.
     pub fn read_pages(&self, notebook: &str, first: i64, last: i64) -> Result<Vec<PageText>> {
-        let mut stmt = self.conn.prepare(&format!(
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT page, text, handwritten, image_path, {ROUGH},
              CASE WHEN {ROUGH} AND hash LIKE 'image:%' THEN substr(hash, 7, ?4) END,
              source_path LIKE '%.pdf' FROM pages
