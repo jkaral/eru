@@ -444,10 +444,18 @@ fn in_file(path: &Path, read: String) -> String {
         return read;
     }
     let words = office::only_words(&read);
+<<<<<<< Updated upstream
     let is_document = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("docx"));
     if words.is_empty() && (is_document || pictures::shows_pictures(path)) {
+=======
+    if words.is_empty()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("docx") || e.eq_ignore_ascii_case("odt"))
+    {
+>>>>>>> Stashed changes
         // The page is there for this picture, and looks unread without any text.
         return "[Picture without words]".into();
     }

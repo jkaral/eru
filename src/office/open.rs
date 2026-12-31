@@ -1,23 +1,25 @@
 //! Documents and slides of LibreOffice and OpenOffice (`.odt` and `.odp`), written down the way
 //! Word's and PowerPoint's are. A file is a zip with one long XML in it, `content.xml`.
 
+mod pictures;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use anyhow::Result;
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeId};
 
 use super::numbers::written;
 use super::{
-    COMMENT, DEEPEST, Parts, WIDEST, child, drawn_table, inside, is_name, mathml, named, one_line,
-    picture_of, signs, squeezed, value,
+    COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, drawn_table, inside,
+    is_name, mathml, named, one_line, picture_of, signs, squeezed, value,
 };
 
 /// Lists have at most ten levels.
 const LEVELS: usize = 10;
 
-/// The text of a document, or of each slide.
-pub fn pages(file: &mut Parts) -> Result<Vec<String>> {
+/// The text of a document with its pictures behind it, or of each slide with what is drawn on it.
+pub fn pages(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let xml = file.read("content.xml")?;
     let doc = Document::parse(&xml)?;
     let named_styles = if file.has("styles.xml") {
@@ -29,14 +31,34 @@ pub fn pages(file: &mut Parts) -> Result<Vec<String>> {
         objects: objects(file, &doc)?,
         ..Default::default()
     };
-    writer.read_styles(&Document::parse(&named_styles)?);
+    let named_styles = Document::parse(&named_styles)?;
+    writer.read_styles(&named_styles);
     writer.read_styles(&doc);
     let body = inside(doc.root_element(), "body").unwrap_or(doc.root_element());
     let Some(slides) = child(body, "presentation") else {
-        return Ok(vec![writer.finish(vec![writer.text_of(body)])]);
+        let (mut sheets, places) = pictures::in_document(file, body);
+        writer.places = places;
+        let mut texts = vec![writer.finish(vec![writer.text_of(body)])];
+        texts.resize(sheets.len() + 1, String::new());
+        // The text itself has nothing drawn.
+        sheets.insert(0, Sheet::empty());
+        return Ok((texts, sheets));
     };
-    let slides = slides.children().filter(|n| named(n, "page"));
-    Ok(slides.map(|slide| writer.slide(slide)).collect())
+    let slides: Vec<Node> = slides.children().filter(|n| named(n, "page")).collect();
+    let used = pictures::count(&slides);
+    let (mut texts, mut sheets) = (vec![], vec![]);
+    for slide in slides {
+        let size = pictures::size_of(slide, &named_styles);
+        let sheet = pictures::on_slide(file, slide, size, &used);
+        let mut text = writer.slide(slide);
+        if sheet.is_some() {
+            let line = format!("{IN_PICTURES}\n{NOT_YET}");
+            text = [text, line].join("\n\n").trim_start().to_string();
+        }
+        texts.push(text);
+        sheets.push(sheet.unwrap_or_else(Sheet::empty));
+    }
+    Ok((texts, sheets))
 }
 
 /// Formulas and charts are files of their own in the zip.
@@ -95,6 +117,8 @@ struct List {
 #[derive(Default)]
 struct Writer {
     objects: HashMap<String, String>,
+    /// The pictures that are on a sheet behind the text, counted from 0.
+    places: HashMap<NodeId, usize>,
     /// What each style is based on.
     based_on: HashMap<String, String>,
     /// Is text with this style above the line (or below it)?
@@ -289,7 +313,7 @@ impl Writer {
             let about = child(node, "desc").or_else(|| child(node, "title"));
             line.push_str(&picture_of(
                 about.and_then(|a| a.text()).unwrap_or(""),
-                None,
+                self.places.get(&node.id()),
             ));
         }
     }

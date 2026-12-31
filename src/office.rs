@@ -53,11 +53,9 @@ pub struct Pages {
 
 pub fn pages(path: &Path) -> Result<Pages> {
     let mut file = Parts::open(path)?;
-    if ["odt", "odp"].iter().any(|e| has_extension(path, e)) {
-        let texts = open::pages(&mut file)?;
-        return Ok(Pages { texts, drawn: None });
-    }
-    let (texts, sheets) = if is_slides(path) {
+    let (texts, sheets) = if ["odt", "odp"].iter().any(|e| has_extension(path, e)) {
+        open::pages(&mut file)?
+    } else if is_slides(path) {
         slides(&mut file)?
     } else {
         document(&mut file)?
