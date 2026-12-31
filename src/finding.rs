@@ -14,6 +14,7 @@ mod eras;
 mod functions;
 mod glued;
 mod greek_pairs;
+mod inverses;
 mod joined;
 mod labels;
 mod magnitudes;
@@ -52,6 +53,8 @@ const OWN: f64 = 1.5;
 enum Piece {
     /// "h2so4", without what LaTeX puts around it. "^14c" is an isotope.
     Formula(String),
+    /// "sin" of "arcsin", which the page writes as "sin⁻¹".
+    Inverse(String),
     /// "12.3" of "section 12.3", which the page writes as "§12.3".
     Section(String),
     /// "ka" or "vmax", which the page writes as K_a or $V_{max}$.
@@ -599,6 +602,9 @@ impl Piece {
         for found in sections::asked(query) {
             add(Piece::Section(found));
         }
+        for found in inverses::asked(query) {
+            add(Piece::Inverse(found));
+        }
         for word in db::words(query).filter(|w| w.contains(is_vowel_sign)) {
             add(Piece::Letters(word.into()));
         }
@@ -753,6 +759,7 @@ impl Piece {
             Piece::Relation(asked) => relations::find(text, asked).is_some(),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
+            Piece::Inverse(asked) => inverses::find(text, asked).is_some(),
             Piece::Section(asked) => sections::find(text, asked).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
@@ -790,6 +797,7 @@ impl Piece {
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Named(name) => short_names::find(text, name),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Inverse(asked) => inverses::find(text, asked),
             Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Said(asked) => aloud::find(text, asked),
@@ -2594,6 +2602,18 @@ mod tests {
             ("U.S.", "The United States entered the war", "us and them"),
             ("IMF", "the International Monetary Fund", "money"),
             ("jfk", "John F. Kennedy was shot", "John"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_an_inverse_by_its_other_names() {
+        for (query, text, other) in [
+            ("arcsin", "sin⁻¹(x) is", "an arc"),
+            ("inverse sine", "arcsin x is", "the inverse of a sum"),
+            ("a inverse", "A⁻¹ exists", "a universe"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
