@@ -15,6 +15,7 @@ mod functions;
 mod glued;
 mod greek_pairs;
 mod inverses;
+mod isotopes;
 mod joined;
 mod labels;
 mod magnitudes;
@@ -69,6 +70,7 @@ enum Piece {
     /// "nlogn", which the page writes as "n log n".
     Function(functions::Function),
     /// "q3", which the page writes as "Question 3".
+    Isotope(isotopes::Isotope),
     Label(labels::Label),
     /// "iron(II)", which the page writes as "Fe²⁺".
     Ion(oxidation::Ion),
@@ -128,7 +130,10 @@ enum Piece {
     Magnitude(magnitudes::Magnitude),
     /// "10000", which the page writes as "10,000" or "10 000", unlike the search. The word index
     /// finds the way it was typed.
-    Number { digits: String, typed: Grouping },
+    Number {
+        digits: String,
+        typed: Grouping,
+    },
 }
 
 /// What a big number has between every three digits.
@@ -411,6 +416,21 @@ fn in_braces(text: &str, at: usize) -> Option<(&str, usize)> {
     None
 }
 
+/// "1/2 mv^2" as "    mv^2".
+fn without_fractions(query: &str) -> String {
+    let is_digit = |c: char| c.is_ascii_digit();
+    let mut out = query.to_string();
+    for (at, _) in query.match_indices('/') {
+        let from = query[..at].trim_end_matches(is_digit).len();
+        let to = query.len() - query[at + 1..].trim_start_matches(is_digit).len();
+        let is_apart = !query[..from].ends_with(['.', ',']) && !query[to..].starts_with(['.', ',']);
+        if from < at && to > at + 1 && is_apart {
+            out.replace_range(from..to, &" ".repeat(to - from));
+        }
+    }
+    out
+}
+
 /// "USA" and "PhD" are short for something, "us" and "Us" aren't.
 fn has_capitals(word: &str) -> bool {
     word.bytes().filter(u8::is_ascii_uppercase).count() >= 2
@@ -542,14 +562,19 @@ impl Piece {
                 powers.for_each(|part| add(Piece::Formula(part.to_string())));
             }
         }
-        for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^-".contains(c))) {
-            if let Some(isotope) = isotope_of(word) {
-                add(Piece::Formula(isotope));
-            }
-        }
-        raised(query).for_each(|power| add(Piece::Formula(power)));
         let short = squeezed(query);
-        // "2.5" is one number.
+        let words = short.split(|c: char| !(c.is_alphanumeric() || "^-".contains(c)));
+        let written: Vec<String> = words.filter_map(isotope_of).collect();
+        let named = isotopes::asked(query, &written);
+        // One with a name is looked for both ways.
+        let has_name = |i: &String| named.iter().any(|one| one.formula() == *i);
+        for isotope in written.into_iter().filter(|i| !has_name(i)) {
+            add(Piece::Formula(isotope));
+        }
+        named.into_iter().for_each(|i| add(Piece::Isotope(i)));
+        raised(query).for_each(|power| add(Piece::Formula(power)));
+        // "2.5" is one number. The 2 of "1/2 mv^2" are no millivolts.
+        let short = without_fractions(&short);
         let tokens: Vec<&str> = short
             .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == ','))
             .map(|w| w.trim_matches(['.', ',']))
@@ -787,6 +812,10 @@ impl Piece {
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Ion(asked) => oxidation::find(text, asked).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
+            Piece::Isotope(one) => {
+                isotopes::find(text, one).is_some()
+                    || find_isotope(squeezed, &one.formula()[1..]).is_some()
+            }
             Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Joined(asked) => joined::find(text, asked).is_some(),
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
@@ -826,6 +855,9 @@ impl Piece {
             Piece::Said(asked) => aloud::find(text, asked),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Ion(asked) => oxidation::find(text, asked),
+            Piece::Isotope(one) => {
+                isotopes::find(text, one).or_else(|| Piece::Formula(one.formula()).place(text))
+            }
             Piece::Label(label) => labels::find(text, label),
             Piece::Sum(asked) => money::find(text, asked),
             Piece::Amount(amount) => amounts::find(text, amount),
@@ -1044,7 +1076,9 @@ impl Db {
         if pieces.is_empty() {
             return Ok(vec![]);
         }
-        let formulas = pieces.iter().any(|p| matches!(p, Piece::Formula(_)));
+        let formulas = pieces
+            .iter()
+            .any(|p| matches!(p, Piece::Formula(_) | Piece::Isotope(_)));
         let beside = pieces.iter().any(|p| matches!(p, Piece::Beside(_)));
         let below = pieces.iter().any(|p| matches!(p, Piece::Below(_)));
         let mut stmt = self.conn.prepare(
@@ -2007,6 +2041,12 @@ mod tests {
             // With the number of protons too.
             ("C-14", r"${}^{14}_{6}\text{C}$ dating", true),
             ("14C", "$_6^{14}C$ dating", true),
+            ("carbon 14", "¹⁴C dating", true),
+            ("Carbon-14", r"${}^{14}_{6}\text{C}$ dating", true),
+            ("carbon-14", "C-14 dating", true),
+            ("14C", "Carbon-14 dating", true),
+            ("C-14", "carbon 14 dating", true),
+            ("carbon 14", "¹³C", false),
             // The number and the element have to be the same.
             ("C-14", "¹³C and ¹⁴N", false),
             ("14C", "the C-140 plane", false),
@@ -2030,6 +2070,7 @@ mod tests {
             ("1/2", "a 1/2 b", true),
             ("½", r"spin $\tfrac12$ particles", true),
             ("1/2", "¼ of them", false),
+            ("1/2 mv^2", "KE = ½mv²", true),
         ]);
         let inside = |query: &str, text: &str| {
             let hits = notes(&[("page", text)]).written_inside(query, None, 8);
@@ -2770,6 +2811,19 @@ mod tests {
             ),
             ("htn", "hypertension is common", "a tent"),
             ("hr", "the heart rate rises", "a tent"),
+            (
+                "kinetic energy",
+                "KE = ½mv² grows with speed",
+                "kinetic art and energy drinks",
+            ),
+            (
+                "electron transport chain",
+                "The ETC pumps protons",
+                "an electron, a chain, a transport",
+            ),
+            ("krebs cycle", "TCA cycle: 2 CO₂ per turn", "a cycle lane"),
+            ("hyperglycemia", "High blood sugar", "a tent"),
+            ("mse", "the mean squared error", "mice"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
