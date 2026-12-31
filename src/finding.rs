@@ -2,6 +2,7 @@
 //! text without spaces between them (Chinese, Japanese, Thai) or with endings stuck to them
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
+mod aloud;
 mod amounts;
 mod centuries;
 mod circles;
@@ -86,6 +87,8 @@ enum Piece {
     GreekPair(greek_pairs::Pair),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
     Greek(&'static str),
+    /// "5 choose 2", which the page writes as "⁵C₂".
+    Said(aloud::Said),
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
     Sign(usize),
@@ -655,6 +658,9 @@ impl Piece {
                 add(Piece::Fraction(sign));
             }
         }
+        for found in aloud::asked(query) {
+            add(Piece::Said(found));
+        }
         for (_, typed) in numbers(query) {
             let digits: String = typed.chars().filter(char::is_ascii_digit).collect();
             if digits.len() > 3 {
@@ -736,6 +742,7 @@ impl Piece {
             Piece::GreekPair(asked) => greek_pairs::find(text, asked).is_some(),
             Piece::Term(asked) => circles::find(text, asked).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
+            Piece::Said(asked) => aloud::find(text, asked).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
     }
@@ -758,6 +765,7 @@ impl Piece {
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
+            Piece::Said(asked) => aloud::find(text, asked),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Ion(asked) => oxidation::find(text, asked),
             Piece::Label(label) => labels::find(text, label),
@@ -2519,6 +2527,19 @@ mod tests {
         ] {
             let hits = embed::search(Path::new("/no/model"), &db, query, None, 8).unwrap();
             assert_eq!(hits[0].snippet, excerpt, "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_maths_the_way_it_is_said() {
+        for (query, text, other) in [
+            ("5 choose 2", "so ⁵C₂ = 10", "choose from 5 cats"),
+            ("log base 2", "log₂ 8 = 3", "the base of 2 trees"),
+            ("natural log", "ln x is", "a log in natural woods"),
+            ("null hypothesis", "H₀: μ = 5", "null and void"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
