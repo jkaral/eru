@@ -202,6 +202,8 @@ const TOGETHER: f64 = 1.0;
 /// mistake, which was 90%.
 const HEADING: f64 = 1.5;
 const NEAR_THE_TOP: usize = 50;
+/// What the score of an agenda or a list of objectives is worth.
+const PLAN: f64 = 0.3;
 /// The same for search by meaning, added to a score that is mostly between 0.56 and 0.73.
 const OWN_MEANING: f32 = 0.05;
 
@@ -1259,6 +1261,14 @@ impl Db {
             let text: Option<String> = text.query_row([*id], |r| r.get(0)).optional()?;
             *score *= 1.0 + HEADING * text.map_or(0.0, |text| in_heading(&text, &wanted));
         }
+        // The agenda of a lecture has the words of every slide behind it, and explains none.
+        let asks_for_plan = practise::around::is_plan(query);
+        for (score, id, _) in found.iter_mut().filter(|f| !f.2).take(NEAR_THE_TOP) {
+            let text: Option<String> = text.query_row([*id], |r| r.get(0)).optional()?;
+            if !asks_for_plan && text.is_some_and(|text| practise::around::is_plan(&text)) {
+                *score *= PLAN;
+            }
+        }
         found.sort_by(by_score);
         found.truncate(limit.max(0) as usize);
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -2102,6 +2112,26 @@ mod tests {
             handwritten: false,
             fingerprint: "",
         }
+    }
+
+    #[test]
+    fn a_slide_comes_before_the_agenda_that_names_it() {
+        let slides = [
+            "Agenda\n\n• The cell cycle\n• Phases of mitosis\n• Meiosis",
+            "Learning objectives\n\n• Explain the phases of mitosis",
+            "Mitosis\n\n• Its phases are prophase, metaphase, anaphase and telophase, and then the \
+             cell divides in two",
+        ];
+        let db = Db::open_in_memory().unwrap();
+        for (number, text) in (1..).zip(slides) {
+            let mut slide = page(text, number, false);
+            slide.source_path = "/n/Lecture.pdf";
+            db.upsert_page(&slide, Utc::now()).unwrap();
+        }
+        let first = |query| db.search(query, None, 5).unwrap()[0].page;
+        assert_eq!(first("phases of mitosis"), 3);
+        assert_eq!(first("learning objectives mitosis"), 2);
+        assert_eq!(first("agenda"), 1);
     }
 
     #[test]

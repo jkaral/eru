@@ -5,8 +5,8 @@ use super::letters;
 
 /// Longer slides say more than their title does.
 const LONGEST: usize = 600;
-/// Titles of such slides, in small letters.
-const TITLES: [&str; 44] = [
+/// Titles of slides that name what others explain, in small letters.
+const PLANS: [&str; 24] = [
     "agenda",
     "outline",
     "lecture outline",
@@ -23,6 +23,17 @@ const TITLES: [&str; 44] = [
     "learning goals",
     "learning outcomes",
     "lecture objectives",
+    "gliederung",
+    "lernziele",
+    "plan du cours",
+    "plan de la séance",
+    "objectifs",
+    "orden del día",
+    "objetivos",
+    "objetivos de aprendizaje",
+];
+/// Titles of the others.
+const OTHERS: [&str; 20] = [
     "announcements",
     "reminders",
     "admin",
@@ -41,16 +52,8 @@ const TITLES: [&str; 44] = [
     "acknowledgements",
     "acknowledgments",
     "image credits",
-    "gliederung",
-    "lernziele",
     "ankündigungen",
     "nächste woche",
-    "plan du cours",
-    "plan de la séance",
-    "objectifs",
-    "orden del día",
-    "objetivos",
-    "objetivos de aprendizaje",
 ];
 /// The last slide. A slide with more on it can have questions to answer.
 const ENDS: [&str; 13] = [
@@ -93,31 +96,38 @@ const COURSE: [&str; 18] = [
     "wise",
 ];
 
+/// Does it only name what other slides explain?
+pub fn is_plan(text: &str) -> bool {
+    is_titled(text, &PLANS) && letters(text, char::is_alphanumeric) <= LONGEST
+}
+
 /// Is this one of them?
 pub fn is_around(text: &str, is_first: bool) -> bool {
     let long = letters(text, char::is_alphanumeric);
+    let is_end = || long <= LONGEST_END && is_titled(text, &ENDS);
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    is_plan(text)
+        || long <= LONGEST && is_titled(text, &OTHERS)
+        || is_end()
+        || is_first && is_title(lines.skip(1), long)
+}
+
+fn is_titled(text: &str, names: &[&str]) -> bool {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let Some(title) = lines.next() else {
         return false;
     };
     let title = title.trim_start_matches(['#', ' ']).replace('’', "'");
     let title = title.to_lowercase();
-    let has = |names: &[&str]| {
-        names.iter().any(|name| {
-            let after = title
-                .strip_prefix(name)
-                .filter(|a| !a.starts_with(char::is_alphanumeric));
-            after.is_some_and(|after| {
-                let mut words = after.split(|c: char| !c.is_alphabetic());
-                let next = words.find(|w| !w.is_empty());
-                next.is_none_or(|word| BEHIND.contains(&word))
-            })
+    names.iter().any(|name| {
+        let after = title.strip_prefix(name);
+        let after = after.filter(|a| !a.starts_with(char::is_alphanumeric));
+        after.is_some_and(|after| {
+            let mut words = after.split(|c: char| !c.is_alphabetic());
+            let next = words.find(|w| !w.is_empty());
+            next.is_none_or(|word| BEHIND.contains(&word))
         })
-    };
-    if long <= LONGEST && has(&TITLES) || long <= LONGEST_END && has(&ENDS) {
-        return true;
-    }
-    is_first && is_title(lines, long)
+    })
 }
 
 /// The first slide, with nothing below its title but the course, the teacher and the date.
@@ -153,6 +163,8 @@ mod tests {
         let first = "Lecture 4: Cell Division\n\nBIO 101\nProf. Anna Smith\nJanuary 5, 2027";
         assert!(is_around(first, true));
         assert!(!is_around(first, false));
+        assert!(is_plan("# Agenda\n\nRecap\nThe cell cycle"));
+        assert!(!is_plan("Announcements\n\nMidterm on February 12"));
         for text in [
             "",
             "é",
