@@ -1,6 +1,7 @@
 //! What in a typed note is there to be remembered? A list of tasks, of links or of empty headings,
 //! and the office hours of a teacher, are not.
 
+use super::abroad;
 use super::kinds::{Kind, is_one_of};
 use super::letters;
 use super::parts::marked_up;
@@ -65,13 +66,17 @@ const DETAILS: [&str; 15] = [
 /// Longer lines say something about it: "Sleep: the brain sorts what it learned".
 const LONG_DETAIL: usize = 40;
 
+fn is_part_around(name: &str) -> bool {
+    is_one_of(name, &NAMES) || is_one_of(name, abroad::ANY_NOTE)
+}
+
 /// Is this part of a note, with this name, something to ask about?
 pub fn is_worth(kind: Kind, name: &str, text: &str) -> bool {
     let (under, last) = match name.rsplit_once(": ") {
         Some((_, last)) => (true, last),
         None => (false, name),
     };
-    let is_around = is_one_of(last, &NAMES) || kind.is_around(last, under);
+    let is_around = is_part_around(last) || kind.is_around(last, under);
     !is_around && letters_in(text) >= LEAST
 }
 
@@ -88,7 +93,7 @@ pub fn is_only_tasks(kind: Kind, note: &str) -> bool {
         if !code && let Some(name) = heading_of(line) {
             let level = line.trim().len() - line.trim().trim_start_matches('#').len();
             let under = subject.is_some_and(|subject| level > subject);
-            is_around = is_one_of(name, &NAMES) || kind.is_around(name, under);
+            is_around = is_part_around(name) || kind.is_around(name, under);
             if !is_around && !is_first {
                 subject = Some(level);
             }

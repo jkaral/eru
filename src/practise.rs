@@ -3,6 +3,7 @@
 //! give, so it decides what comes back sooner. AI apps can leave questions here, which are asked
 //! without them later.
 
+mod abroad;
 mod answered;
 mod apps;
 pub mod around;
@@ -537,20 +538,34 @@ fn shared(text: &str, q: &Question) -> usize {
 }
 
 /// The names of a page that only says where something stands.
-const CONTENTS: [&str; 5] = [
+const CONTENTS: [&str; 9] = [
     "contents",
     "table of contents",
     "inhaltsverzeichnis",
     "table des matières",
     "índice",
+    "indice",
+    "sommaire",
+    "sumário",
+    "inhoudsopgave",
 ];
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 16] = [
     "references",
     "bibliography",
     "works cited",
     "literaturverzeichnis",
     "bibliographie",
     "bibliografía",
+    "bibliografia",
+    "quellen",
+    "quellenverzeichnis",
+    "sources",
+    "références",
+    "referencias",
+    "fuentes",
+    "fonti",
+    "referências",
+    "bronnen",
 ];
 
 /// Is this page a table of contents, or the sources at the end?
@@ -940,6 +955,11 @@ const NO_NAMES: &[&str] = &[
 
 /// Is a line only made of these words, numbers and signs?
 fn only_words_of(line: &str, lists: &[&[&str]]) -> bool {
+    if lists.contains(&LABELS) && abroad::is_date(line)
+        || lists.contains(&PLACES) && abroad::is_place(line)
+    {
+        return true;
+    }
     line.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit()))
         .all(|word| {

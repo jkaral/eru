@@ -2,6 +2,7 @@
 //! syllabus says when things are due. "Weather" can also be what a course is about, so such names
 //! only count in a note of that kind.
 
+use super::abroad;
 use super::parts::marked_up;
 use super::worth::heading_of;
 use super::{LABELS, only_words_of};
@@ -14,7 +15,7 @@ pub enum Kind {
 }
 
 /// Folders and titles of notes about days.
-const DIARIES: [&str; 9] = [
+const DIARIES: [&str; 8] = [
     "daily",
     "daily note",
     "daily notes",
@@ -23,7 +24,6 @@ const DIARIES: [&str; 9] = [
     "journal",
     "journals",
     "diary",
-    "tagebuch",
 ];
 /// Parts that a note of a day has. Two of them tell what it is.
 const SIGNS: [&str; 26] = [
@@ -117,9 +117,12 @@ pub fn kind(notebook: &str, note: &str) -> Kind {
         let says = title.chars().any(char::is_alphanumeric);
         says && only_words_of(title, &[LABELS])
     };
-    let is_diary = path.iter().any(|folder| is_one_of(folder, &DIARIES))
-        || titles().any(|title| is_one_of(title, &DIARIES));
-    let signs = names().filter(|name| is_one_of(name, &SIGNS)).count();
+    let is_diary = path
+        .iter()
+        .any(|folder| is_one_of(folder, &DIARIES) || is_one_of(folder, abroad::DIARIES))
+        || titles().any(|title| is_one_of(title, &DIARIES) || is_one_of(title, abroad::DIARIES));
+    let is_sign = |name: &&str| is_one_of(name, &SIGNS) || is_one_of(name, abroad::SIGNS);
+    let signs = names().filter(is_sign).count();
     if titles().any(is_date) && (is_diary || signs >= 2) {
         return Kind::Day;
     }
@@ -131,7 +134,10 @@ impl Kind {
     /// belongs to another one: "Physics: Reflection" is about light.
     pub fn is_around(self, name: &str, under: bool) -> bool {
         match self {
-            Kind::Day => !under && (is_one_of(name, &SIGNS) || is_one_of(name, &DAY)),
+            Kind::Day => {
+                let lists: [&[&str]; 4] = [&SIGNS, &DAY, abroad::SIGNS, abroad::DAY];
+                !under && lists.iter().any(|names| is_one_of(name, names))
+            }
             Kind::Syllabus => true,
             Kind::Other => false,
         }
@@ -156,6 +162,8 @@ mod tests {
             ("Notes/2026-12-07", two),
             ("Notes/Some day", two),
             ("Journal/December 7, 2026", ""),
+            ("Tagebuch/Montag, 7. Dezember", ""),
+            ("Notas/2026-12-07", "## Tareas\n\n## Ósmosis\n\n## Clima\n"),
         ] {
             assert_eq!(kind(notebook, note), Kind::Day, "{notebook}");
         }
