@@ -80,8 +80,10 @@ pub struct LessonInput {
 }
 
 /// Folders inside a course, with or without a number: "Week 3", "Lectures", "02 Labs".
-const PARTS: [&str; 191] = [
+const PARTS: [&str; 205] = [
     "",
+    "academic year",
+    "academic years",
     "answer key",
     "answer keys",
     "answers",
@@ -131,8 +133,12 @@ const PARTS: [&str; 191] = [
     "final exams",
     "finals",
     "flashcards",
+    "form",
     "formula sheet",
     "formula sheets",
+    "freshman year",
+    "grade",
+    "grades",
     "handout",
     "handouts",
     "handwritten notes",
@@ -140,6 +146,7 @@ const PARTS: [&str; 191] = [
     "homework solutions",
     "homeworks",
     "hw",
+    "junior year",
     "lab",
     "lab manual",
     "lab note",
@@ -224,18 +231,22 @@ const PARTS: [&str; 191] = [
     "review sheets",
     "revision",
     "revision notes",
+    "school year",
+    "school years",
     "section",
     "sections",
     "semester",
     "semesters",
     "seminar",
     "seminars",
+    "senior year",
     "session",
     "sessions",
     "slide",
     "slides",
     "solution",
     "solutions",
+    "sophomore year",
     "spring",
     "study guide",
     "study guides",
@@ -272,6 +283,9 @@ const PARTS: [&str; 191] = [
     "worksheets",
     "workshop",
     "workshops",
+    "year",
+    "year group",
+    "years",
 ];
 
 /// Is this folder only a part of the course it is in?
@@ -286,8 +300,9 @@ fn is_name_of_part(name: &str) -> bool {
 /// "Week 3 - Cells" and "Chapter 2. Enzymes": a part with a number, and what it is about.
 fn has_topic(folder: &str) -> bool {
     // Many students have a folder for each of these, with the course behind it.
-    const TIMES: [&str; 8] = [
-        "autumn", "block", "fall", "semester", "spring", "summer", "term", "winter",
+    const TIMES: [&str; 11] = [
+        "autumn", "block", "fall", "form", "grade", "semester", "spring", "summer", "term",
+        "winter", "year",
     ];
     let Some(number) = folder.find(|c: char| c.is_ascii_digit()) else {
         return false;
@@ -304,8 +319,8 @@ fn has_topic(folder: &str) -> bool {
 /// The words of a name in small letters, without accents, numbers and signs. "2nd semester" and
 /// "2º semestre" have a number too.
 fn only_letters(name: &str) -> String {
-    const BEHIND_A_NUMBER: [&str; 11] = [
-        "st", "nd", "rd", "th", "er", "re", "e", "eme", "o", "a", "de",
+    const BEHIND_A_NUMBER: [&str; 12] = [
+        "st", "nd", "rd", "th", "er", "re", "ere", "e", "eme", "o", "a", "de",
     ];
     let name = plain(name);
     let mut words = vec![];
@@ -351,6 +366,21 @@ pub fn course_of(notebook: &str, source_path: &str) -> String {
         Some(folder) => folder.to_string(),
         None if source_path.to_lowercase().ends_with(".pdf") => without_id(name).to_string(),
         None => LOOSE.to_string(),
+    }
+}
+
+/// The course a lesson was saved in. An older eru took "Year 12" for a course: such a lesson goes
+/// where its notes are now.
+fn course_now(saved: &SavedLesson, course_by_notebook: &BTreeMap<&str, String>) -> String {
+    // Versions before 0.9 saved them with the number behind the name.
+    let course = without_id(&saved.course);
+    let notebook = saved.notebook.as_deref().unwrap_or("");
+    let is_folder = |folder: &str| same(without_id(folder), course);
+    match course_by_notebook.get(notebook) {
+        Some(now) if is_part(course) && notebook.split('/').rev().skip(1).any(is_folder) => {
+            now.clone()
+        }
+        _ => course.to_string(),
     }
 }
 
@@ -400,8 +430,7 @@ pub fn courses(db: &Db, today: NaiveDate) -> Result<Vec<Course>> {
     for saved in db.saved_lessons()? {
         let mut lesson = Lesson {
             id: Some(saved.id),
-            // Versions before 0.9 saved them with the number behind the name.
-            course: without_id(&saved.course).to_string(),
+            course: course_now(&saved, &course_by_notebook),
             title: title_without_id(&saved.title).to_string(),
             notebook: saved.notebook,
             first_page: saved.first_page,
@@ -942,6 +971,77 @@ mod tests {
         ] {
             assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
         }
+    }
+
+    #[test]
+    fn a_year_is_part_of_the_course() -> Result<()> {
+        for folder in [
+            "Year 12",
+            "year_12",
+            "Y12/Year 12",
+            "12th grade",
+            "Form 5",
+            "Senior year",
+            "2026-27",
+            "Klasse 10",
+            "10. Klasse",
+            "1ère année",
+            "2º ano",
+        ] {
+            let notebook = format!("Biology/{folder}/Notes");
+            let course = if folder.starts_with("Y12") {
+                "Y12"
+            } else {
+                "Biology"
+            };
+            assert_eq!(course_of(&notebook, "/n/a.pdf"), course, "{folder}");
+        }
+        for (notebook, course) in [
+            ("Year 12/Biology/Notes", "Biology"),
+            ("Year 12/Notes", "Year 12"),
+            ("School/Year 12 - Biology/Notes", "Year 12 - Biology"),
+            ("School/Year 12 Biology/Notes", "Year 12 Biology"),
+            ("Schule/Klasse 10 - Biologie/Notes", "Klasse 10 - Biologie"),
+        ] {
+            assert_eq!(course_of(notebook, "/n/a.pdf"), course, "{notebook}");
+        }
+
+        // An older eru saved lessons of both in one course.
+        let db = Db::open_in_memory()?;
+        for course in ["Biology", "Chemistry"] {
+            let notebook = format!("{course}/Year 12/{course} notes");
+            add(&db, &notebook, 1, "a")?;
+            add(&db, &format!("{course}/Year 12/More"), 1, "a")?;
+            db.save_lesson(&SavedLesson {
+                course: "Year 12".into(),
+                title: format!("{course} notes"),
+                notebook: Some(notebook),
+                status: "learned".into(),
+                ..Default::default()
+            })?;
+        }
+        let count = |db: &Db| -> Result<Vec<(String, usize, usize)>> {
+            let all = courses(db, day())?.into_iter();
+            let mut all: Vec<_> = all
+                .map(|c| (c.course, c.learned, c.lessons.len()))
+                .collect();
+            all.sort();
+            Ok(all)
+        };
+        let two = |learned| {
+            ["Biology", "Chemistry"]
+                .map(|c| (c.to_string(), learned, 2))
+                .to_vec()
+        };
+        assert_eq!(count(&db)?, two(1));
+        // Saving one again doesn't make a second one.
+        for course in ["Biology", "Chemistry"] {
+            let mut again = input(course, &format!("{course} notes"));
+            again.status = Some("learning".into());
+            save(&db, &again)?;
+        }
+        assert_eq!(count(&db)?, two(0));
+        Ok(())
     }
 
     #[test]

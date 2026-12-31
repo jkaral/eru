@@ -37,6 +37,8 @@ const TIMES: &str = "
 sommersemester wintersemester sose wise ws ss halbjahr trimestre trimestres semestre semestres
 cuatrimestre cuatrimestres bimestre bimestres quadrimestre quadrimestri semestri otono primavera verano invierno
 automne printemps hiver outono inverno autunno estate herbst fruhling fruhjahr herfst voorjaar periode periodes blok blokken
+klasse klassenstufe jahrgang jahrgangsstufe schuljahr studienjahr lehrjahr annee annees annee_scolaire
+ano anos ano_letivo ano_escolar curso_academico anno anni anno_accademico anno_scolastico jaar leerjaar schooljaar studiejaar klas
 ";
 
 fn is_in(list: &str, name: &str) -> bool {
