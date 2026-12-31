@@ -142,9 +142,9 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         questions.entry(q.page).or_default().push(q);
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
-    let is_office = office::is_office(Path::new(notebook));
-    let has_cards =
-        |p: &PageText| is_note(p) && !is_office && !written::cards(&p.text).0.is_empty();
+    // A document from Word is a note like any other, but slides aren't.
+    let is_note = |p: &PageText| is_note(p) && !has_slides(notebook);
+    let has_cards = |p: &PageText| is_note(p) && !written::cards(&p.text).0.is_empty();
     pages.retain(|p| {
         questions.contains_key(&p.page)
             || letters(&p.text, char::is_alphanumeric) >= ALMOST_EMPTY
@@ -194,7 +194,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             });
         }
         // Tasks, links and office hours are nothing to know by heart. Slides have their own list.
-        if is_note(&p) && !is_office {
+        if is_note(&p) {
             let kind = kinds::kind(notebook, without_properties(&p.text));
             parts.retain(|part| {
                 let whole = part.text.is_empty();
@@ -329,7 +329,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
 /// How sure the student is of what they marked in a typed note, from its scores, oldest first. The
 /// score of another part says nothing about that. Something marked without a score isn't known yet.
 pub fn sure_of_marked(notebook: &str, note: &str, scores: &[(&str, i64)]) -> Option<i64> {
-    let (cards, text) = if office::is_office(Path::new(notebook)) {
+    let (cards, text) = if has_slides(notebook) {
         (vec![], note.to_string())
     } else {
         written::cards(note)
@@ -370,7 +370,12 @@ pub fn sure_of_marked(notebook: &str, note: &str, scores: &[(&str, i64)]) -> Opt
     least.filter(|sure| !is_open || *sure < SOLID)
 }
 
-/// Did the student type this page? The files of Office have their own kind of text.
+fn has_slides(notebook: &str) -> bool {
+    let end = Path::new(notebook).extension();
+    end.is_some_and(|end| end.eq_ignore_ascii_case("pptx") || end.eq_ignore_ascii_case("odp"))
+}
+
+/// Did the student type this page?
 fn is_note(p: &PageText) -> bool {
     !p.in_pdf && p.image_path.is_none()
 }
@@ -1234,6 +1239,34 @@ mod tests {
         }
         // What the student marked is asked, wherever it stands.
         assert_eq!(pages(&db), [4, 3, 5]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_word_document_is_asked_about_like_a_note() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let text = "# The French Revolution\n\n## Causes\n\nTaxes and the price of bread\n\n\
+            ## To do\n\nFinish the reading\n\n## Questions\n\nQ: Who led the Terror?\nA: Robespierre\n\n\
+            ## Works Cited\n\nDoyle, William. The French Revolution. 1989.\n";
+        for (notebook, count) in [("Essay.docx", 2), ("Essay.odt", 2), ("Essay.pptx", 4)] {
+            let page = PageInput {
+                notebook,
+                source_path: &format!("/n/{notebook}"),
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())?;
+            let cards = round(&db, notebook)?;
+            assert_eq!(cards.len(), count, "{notebook}");
+        }
+        let cards = round(&db, "Essay.docx")?;
+        assert_eq!(cards[0].heading, "Who led the Terror?");
+        assert_eq!(cards[0].question.as_ref().unwrap().answer, "Robespierre");
+        assert_eq!(cards[1].heading, "Causes");
         Ok(())
     }
 
