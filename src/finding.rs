@@ -5,6 +5,7 @@
 mod aloud;
 mod amounts;
 mod centuries;
+mod chemicals;
 mod circles;
 mod counted;
 mod dates;
@@ -707,6 +708,11 @@ impl Piece {
         named
             .map(Piece::Sign)
             .chain(units.map(Piece::Unit))
+            .chain(
+                chemicals::asked(query)
+                    .into_iter()
+                    .map(|f| Piece::Formula(f.into())),
+            )
             .collect()
     }
 
@@ -2574,6 +2580,20 @@ mod tests {
                 name,
                 "{query} in {page}"
             );
+        }
+    }
+
+    #[test]
+    fn finds_a_chemical_by_its_name() {
+        for (query, text) in [
+            ("glucose", "C₆H₁₂O₆ is burned"),
+            ("sodium", "Na⁺ rushes in"),
+            ("oxygen", "then O₂ is bound"),
+        ] {
+            assert_eq!(first(&notes(&[("page", text)]), query), "page", "{query}");
+            // The page with the name comes first.
+            let db = notes(&[("page", text), ("named", query)]);
+            assert_eq!(first(&db, query), "named", "{query}");
         }
     }
 
