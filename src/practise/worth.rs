@@ -1,6 +1,7 @@
 //! What in a typed note is there to be remembered? A list of tasks, of links or of empty headings,
 //! and the office hours of a teacher, are not.
 
+use super::kinds::{Kind, is_one_of};
 use super::letters;
 use super::parts::marked_up;
 
@@ -8,15 +9,31 @@ use super::parts::marked_up;
 const LEAST: usize = 8;
 /// A task longer than this says something about the subject.
 const LONG_TASK: usize = 60;
-/// Parts of a note that are about the course or the day, in small letters.
-const NAMES: [&str; 14] = [
+/// Parts of any note that are about the course or the day, in small letters.
+const NAMES: [&str; 32] = [
     "to do",
     "todo",
     "to-do",
     "todos",
+    "to-do list",
+    "todo list",
+    "to do list",
     "tasks",
+    "action items",
+    "next steps",
+    "attendees",
+    "shopping list",
+    "groceries",
+    "errands",
+    "quote of the day",
     "office hours",
     "grading",
+    "grading policy",
+    "late policy",
+    "course policies",
+    "course description",
+    "academic integrity",
+    "required materials",
     "textbook",
     "textbooks",
     "deadlines",
@@ -24,37 +41,68 @@ const NAMES: [&str; 14] = [
     "attendance",
     "gratitude",
     "links",
+    "related notes",
+    "see also",
 ];
+/// What stands in front of a line about the note itself: "Lecturer: Smith", "**Date:** 7 December".
+const DETAILS: [&str; 15] = [
+    "date",
+    "created",
+    "updated",
+    "due",
+    "lecturer",
+    "instructor",
+    "professor",
+    "prof",
+    "teacher",
+    "attendees",
+    "related",
+    "tags",
+    "woke up",
+    "mood",
+    "sleep",
+];
+/// Longer lines say something about it: "Sleep: the brain sorts what it learned".
+const LONG_DETAIL: usize = 40;
 
 /// Is this part of a note, with this name, something to ask about?
-pub fn is_worth(name: &str, text: &str) -> bool {
-    let last = name.rsplit(": ").next().unwrap_or(name);
-    !is_name(last) && letters_in(text) >= LEAST
+pub fn is_worth(kind: Kind, name: &str, text: &str) -> bool {
+    let (under, last) = match name.rsplit_once(": ") {
+        Some((_, last)) => (true, last),
+        None => (false, name),
+    };
+    let is_around = is_one_of(last, &NAMES) || kind.is_around(last, under);
+    !is_around && letters_in(text) >= LEAST
 }
 
 /// Are there only tasks and links in a note, and at most a few words of the day around them? One with
 /// nothing but headings can be the plan of an essay, and isn't meant.
-pub fn is_only_tasks(note: &str) -> bool {
-    let mut has_tasks = false;
-    let mut is_about_the_day = false;
+pub fn is_only_tasks(kind: Kind, note: &str) -> bool {
+    let mut has_tasks = kind == Kind::Syllabus;
+    let mut is_around = has_tasks;
+    // How high the last heading is that a subject has. The first one is the title.
+    let mut subject = None;
+    let mut is_first = true;
     let mut left = String::new();
     for (line, code) in marked_up(note) {
         if !code && let Some(name) = heading_of(line) {
-            is_about_the_day = is_name(name);
+            let level = line.trim().len() - line.trim().trim_start_matches('#').len();
+            let under = subject.is_some_and(|subject| level > subject);
+            is_around = is_one_of(name, &NAMES) || kind.is_around(name, under);
+            if !is_around && !is_first {
+                subject = Some(level);
+            }
+            is_first = false;
             continue;
         }
         let has_link = line.contains("[[") || line.contains("](") || line.contains("://");
-        has_tasks |= code || is_about_the_day || has_link || task(line).is_some();
-        if !is_about_the_day {
+        has_tasks |= code || is_around || has_link || task(line).is_some();
+        if !is_around {
             left += line;
         }
     }
     // "F = ma" is short, and something to know.
     has_tasks && letters_in(&left) < 2
-}
-
-fn is_name(name: &str) -> bool {
-    NAMES.contains(&name.trim().to_lowercase().as_str())
 }
 
 /// How many letters there are in a text to learn something from.
@@ -94,7 +142,7 @@ fn letters_in(text: &str) -> usize {
 }
 
 /// The words of a heading.
-fn heading_of(line: &str) -> Option<&str> {
+pub fn heading_of(line: &str) -> Option<&str> {
     let line = line.trim();
     let words = line.trim_start_matches('#');
     (words.len() < line.len() && words.starts_with(' ')).then_some(words)
@@ -115,6 +163,13 @@ fn letters_of(line: &str) -> usize {
     if let Some(task) = task(line) {
         let long = letters(task, char::is_alphanumeric);
         return if long > LONG_TASK { long } else { 0 };
+    }
+    if line.len() <= LONG_DETAIL
+        && line
+            .split_once(':')
+            .is_some_and(|d| is_one_of(d.0, &DETAILS))
+    {
+        return 0;
     }
     letters(&without_links(line), char::is_alphanumeric)
 }
@@ -181,7 +236,7 @@ mod tests {
             ("", ""),
             ("é", "é"),
         ] {
-            assert!(!is_worth(name, text), "{name}: {text}");
+            assert!(!is_worth(Kind::Other, name, text), "{name}: {text}");
         }
         for (name, text) in [
             ("Mitosis", "Prophase, metaphase"),
@@ -198,7 +253,7 @@ mod tests {
             ("Vectors", "a[i] and b[j] multiply"),
             ("Grading of diamonds", "Cut, colour, clarity, carat"),
         ] {
-            assert!(is_worth(name, text), "{name}: {text}");
+            assert!(is_worth(Kind::Other, name, text), "{name}: {text}");
         }
     }
 
@@ -210,7 +265,7 @@ mod tests {
             "# Biology\n\n- [[Mitosis]]\n- [[Cell cycle|The cycle]]\n",
             "```dataview\nTABLE author FROM #paper\n```\n",
         ] {
-            assert!(is_only_tasks(note), "{note}");
+            assert!(is_only_tasks(Kind::Other, note), "{note}");
         }
         for note in [
             "",
@@ -221,7 +276,42 @@ mod tests {
             "![[board.jpg]]\n- [[Mitosis]]\n",
             "```python\nprint(1)\n```\n",
         ] {
-            assert!(!is_only_tasks(note), "{note}");
+            assert!(!is_only_tasks(Kind::Other, note), "{note}");
         }
+    }
+
+    #[test]
+    fn the_parts_of_a_day_are_nothing_to_learn() {
+        for (name, text) in [
+            ("Meals", "oats, pasta and salad"),
+            ("🌧 Weather", "Rain, 4 degrees"),
+            ("Reflection", "Pretty tired today"),
+            ("Top 3 priorities", "1. Finish the essay\n2. Run"),
+        ] {
+            assert!(!is_worth(Kind::Day, name, text), "{name}");
+            assert!(is_worth(Kind::Other, name, text), "{name}");
+        }
+        assert!(is_worth(
+            Kind::Day,
+            "Physics: Reflection",
+            "Angles are equal"
+        ));
+        for (name, text) in [
+            (
+                "Lecture 3",
+                "**Date:** 2026-12-07\nLecturer: Anna Smith\nRelated: [[Osmosis]]",
+            ),
+            ("Action items:", "- Leo books the room"),
+            ("See also", "- [[Diffusion]] for the simple case"),
+        ] {
+            assert!(!is_worth(Kind::Other, name, text), "{name}");
+        }
+        let day = "# 2026-12-10\n\n## Meals\n\noats and pasta\n\n## Mood\n\nvery good\n";
+        assert!(is_only_tasks(Kind::Day, day));
+        assert!(!is_only_tasks(Kind::Other, day));
+        let physics = format!("{day}\n## Physics\n\n### Energy\n\nIt is never lost\n");
+        assert!(!is_only_tasks(Kind::Day, &physics));
+        let syllabus = "# Syllabus\n\n## Assessment\n\nMidterm 30%, final 70%\n";
+        assert!(is_only_tasks(Kind::Syllabus, syllabus));
     }
 }

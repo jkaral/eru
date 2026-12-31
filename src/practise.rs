@@ -6,6 +6,7 @@
 mod answered;
 mod apps;
 pub mod around;
+mod kinds;
 pub mod parts;
 pub mod shown;
 mod worth;
@@ -194,14 +195,16 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
         // Tasks, links and office hours are nothing to know by heart. Slides have their own list.
         if is_note(&p) && !is_office {
+            let kind = kinds::kind(notebook, without_properties(&p.text));
             parts.retain(|part| {
-                let text = if part.text.is_empty() {
-                    &p.text
-                } else {
-                    &part.text
-                };
-                let is_asked = part.text.is_empty() && questions.contains_key(&p.page);
-                part.marked || is_asked || worth::is_worth(&part.name, without_properties(text))
+                let whole = part.text.is_empty();
+                let text = if whole { &p.text } else { &part.text };
+                let last = part.name.rsplit(": ").next().unwrap_or("");
+                // The sources at the end of a note.
+                let is_sources = || !whole && is_index(&format!("{last}\n{text}"));
+                part.marked
+                    || whole && questions.contains_key(&p.page)
+                    || worth::is_worth(kind, &part.name, without_properties(text)) && !is_sources()
             });
         }
         split.push((p, parts, own));
@@ -329,9 +332,10 @@ fn is_note(p: &PageText) -> bool {
 }
 
 /// A typed note with nothing in it to look at again: tasks, links, or a page that shows other notes.
-pub fn is_only_tasks(note: &str) -> bool {
+pub fn is_only_tasks(notebook: &str, note: &str) -> bool {
+    let body = without_properties(note);
     !is_flagged(note)
-        && worth::is_only_tasks(without_properties(note))
+        && worth::is_only_tasks(kinds::kind(notebook, body), body)
         && written::cards(note).0.is_empty()
 }
 
@@ -1152,6 +1156,12 @@ mod tests {
         assert_eq!(round(&db, "Bio")?.len(), 2);
         add(&db, 1, "# Biology\n\n- [[Mitosis]]\n- [[Meiosis]]\n", 1)?;
         assert!(round(&db, "Bio")?.is_empty());
+        let note = "# 2026-12-07\n\n## Meals\noats and pasta\n\n## Weather\nvery cold\n\n\
+            ## Osmosis\nWater moves to the salt\n\n## References\n- Campbell (2020), chapter 7\n";
+        add(&db, 1, note, 1)?;
+        let cards = round(&db, "Bio")?;
+        let headings: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
+        assert_eq!(headings, ["Osmosis"]);
         Ok(())
     }
 

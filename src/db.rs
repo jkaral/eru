@@ -1496,8 +1496,8 @@ impl Db {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, is_kept))
         })?;
         let rows = rows.collect::<Result<Vec<_>, _>>()?;
-        let empty = rows.into_iter().filter(|(_, text, is_kept)| {
-            typed::is_empty(text) || !is_kept && practise::is_only_tasks(text)
+        let empty = rows.into_iter().filter(|(notebook, text, is_kept)| {
+            typed::is_empty(text) || !is_kept && practise::is_only_tasks(notebook, text)
         });
         Ok(empty.map(|(notebook, ..)| notebook).collect())
     }
