@@ -3,9 +3,12 @@
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
 mod amounts;
+mod centuries;
 mod circles;
 mod counted;
+mod dates;
 mod decades;
+mod eras;
 mod functions;
 mod glued;
 mod labels;
@@ -13,6 +16,7 @@ mod magnitudes;
 mod places;
 mod plus_signs;
 mod relations;
+mod sections;
 pub mod short_names;
 mod topped;
 mod whole;
@@ -40,10 +44,14 @@ const OWN: f64 = 1.5;
 enum Piece {
     /// "h2so4", without what LaTeX puts around it. "^14c" is an isotope.
     Formula(String),
+    /// "12.3" of "section 12.3", which the page writes as "§12.3".
+    Section(String),
     /// "ka" or "vmax", which the page writes as K_a or $V_{max}$.
     Below(String),
     /// "x̄", which the page can write as `\bar{x}`.
     Topped(topped::Topped),
+    /// "1800s", which the page writes as "19th century".
+    Century(centuries::Century),
     /// "nlogn", which the page writes as "n log n".
     Function(functions::Function),
     /// "q3", which the page writes as "Question 3".
@@ -54,10 +62,14 @@ enum Piece {
     Counted(counted::Counted),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
+    /// "14 July 1789", which the page writes as "14/07/1789".
+    Date(dates::Date),
     /// "dna", which stands in "DNAは" without a space.
     Beside(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
     Glued(String),
+    /// "500 BC", which the page writes as "500 BCE".
+    Year(eras::Year),
     /// "c++", which is only a C to the word index.
     PlusSigns(String),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
@@ -450,11 +462,17 @@ impl Piece {
                 add(Piece::Below(short));
             }
         }
+        for found in centuries::asked(query) {
+            add(Piece::Century(found));
+        }
         for function in functions::asked(query) {
             add(Piece::Function(function));
         }
         for label in labels::asked(query) {
             add(Piece::Label(label));
+        }
+        for found in eras::asked(query) {
+            add(Piece::Year(found));
         }
         for amount in amounts::asked(query) {
             add(Piece::Amount(amount));
@@ -523,6 +541,9 @@ impl Piece {
         for found in counted::asked(query) {
             add(Piece::Counted(found));
         }
+        for found in dates::asked(query) {
+            add(Piece::Date(found));
+        }
         for run in query.split(|c| !without_spaces(c)) {
             // Nobody writes the question the way the page does, so every two letters count too.
             let letters: Vec<char> = run.chars().collect();
@@ -547,6 +568,9 @@ impl Piece {
             }
         }
         // The word index knows no vowel signs: to it, "पौधे" and "पौधों" are the same.
+        for found in sections::asked(query) {
+            add(Piece::Section(found));
+        }
         for word in db::words(query).filter(|w| w.contains(is_vowel_sign)) {
             add(Piece::Letters(word.into()));
         }
@@ -661,15 +685,19 @@ impl Piece {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
             Piece::Swapped(f, _) => find_formula(squeezed, f).is_some(),
             Piece::Unit(unit) => unit_at(text, *unit).is_some(),
+            Piece::Date(asked) => dates::find(text, asked).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
+            Piece::Century(asked) => centuries::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
+            Piece::Year(asked) => eras::find(text, asked).is_some(),
             Piece::Decade(asked) => decades::find(text, asked).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::Relation(asked) => relations::find(text, asked).is_some(),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
+            Piece::Section(asked) => sections::find(text, asked).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
@@ -688,15 +716,19 @@ impl Piece {
     fn place(&self, text: &str) -> Option<(usize, usize)> {
         match self {
             Piece::Beside(word) => beside_at(text, word),
+            Piece::Date(asked) => dates::find(text, asked),
             Piece::Counted(asked) => counted::find(text, asked),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
+            Piece::Century(asked) => centuries::find(text, asked),
             Piece::Decade(asked) => decades::find(text, asked),
             Piece::Glued(word) => glued::find(text, word),
+            Piece::Year(asked) => eras::find(text, asked),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Relation(asked) => relations::find(text, asked),
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
+            Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Label(label) => labels::find(text, label),
@@ -1769,6 +1801,22 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_day_however_it_is_written() {
+        for (query, text, other) in [
+            (
+                "14/07/1789",
+                "14 July 1789: the Bastille",
+                "14 people, 07 of 1789",
+            ),
+            ("July 14 1789", "it fell on 14/07/1789", "14 people in 1789"),
+            ("jan 5", "January 5: the lecture", "5 people, Jan de Vries"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_an_isotope_however_it_is_written() {
         check(&[
             ("14C", "¹⁴C dating", true),
@@ -1852,6 +1900,21 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_century_by_its_other_names() {
+        for (query, text, other) in [
+            ("1800s", "industry in the 19th century", "1800 people came"),
+            (
+                "19th century",
+                "industry in the 1800s",
+                "19 people in a century",
+            ),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_one_thing_over_another() {
         for (query, text) in [
             ("dy/dx", r"so $\frac{dy}{dx}$ is"),
@@ -1900,6 +1963,18 @@ mod tests {
             initials_at(text, "usa").map(|(a, b)| &text[a..b]),
             Some("U.S.A.")
         );
+    }
+
+    #[test]
+    fn finds_a_year_before_christ() {
+        for (query, text) in [
+            ("500 bc", "500 BCE in Greece"),
+            ("44 bce", "44 B.C.: Caesar dies"),
+            ("200 ad", "in AD 200 Rome"),
+        ] {
+            let db = notes(&[("other", "200 ads, 44 or 500 cars"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
@@ -2125,6 +2200,17 @@ mod tests {
         assert!(inside("sin^2", "sin²x") && inside("tan^-1", "tan⁻¹x"));
         for other in ["sin²⁰", "sin^20", "sin^20x", "arcsin²x", "cos²x"] {
             assert!(!inside("sin^2", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn finds_a_section_by_its_sign() {
+        for (query, text) in [
+            ("section 12.3", "see §12.3 for the proof"),
+            ("§12.3", "in Section 12.3 of the book"),
+        ] {
+            let db = notes(&[("other", "section 12 has 3 parts"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
