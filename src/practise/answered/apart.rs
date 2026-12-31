@@ -2,6 +2,8 @@
 //! it, the left column of a table, one with choices and "Answer: b", and a list of questions with the
 //! answers in a list of their own at the end.
 
+use std::collections::HashMap;
+
 use super::super::parts::marked_up;
 use super::super::shown_line;
 use super::super::written::{Written, add, tidy};
@@ -9,6 +11,8 @@ use super::{Found, answer, has_choices, is_answer_name, is_heading};
 
 /// A longer text below a question in bold is about more than the question.
 const LONGEST: usize = 800;
+/// A line longer than this is a paragraph that ends with a question.
+const LONGEST_LINE: usize = 160;
 
 /// "**Is it stable?**" with the answer below it, up to the next line in bold or heading.
 pub fn bold(lines: &[(&str, bool)]) -> Option<Found> {
@@ -26,6 +30,60 @@ pub fn bold(lines: &[(&str, bool)]) -> Option<Found> {
     let back = tidy(&back);
     let is_answer = !back.is_empty() && back.chars().count() <= LONGEST && !has_choices(&back);
     is_answer.then(|| (front.to_string(), back, long + 1))
+}
+
+/// Every question that is a line of its own at the start of a paragraph, with the answer on the lines
+/// right below it, and where it begins. A single one can be a question a text asks its reader.
+pub fn below(all: &[(&str, bool)]) -> HashMap<usize, Found> {
+    let is_free = |line: &str| line.trim().is_empty() || is_heading(line);
+    let mut out = HashMap::new();
+    let mut at = 0;
+    let mut starts = true;
+    while at < all.len() {
+        let (line, code) = all[at];
+        if let Some(found) = answered_below(&all[at..]).filter(|_| starts) {
+            let long = found.2;
+            out.insert(at, found);
+            at += long;
+            continue;
+        }
+        starts = !code && is_free(line);
+        at += 1;
+    }
+    if out.len() < 2 {
+        out.clear();
+    }
+    out
+}
+
+fn answered_below(lines: &[(&str, bool)]) -> Option<Found> {
+    let front = lone_question(lines[0])?;
+    let ends = |l: (&str, bool)| {
+        !l.1 && (l.0.trim().is_empty() || is_heading(l.0)) || lone_question(l).is_some()
+    };
+    let long = lines[1..].iter().take_while(|l| !ends(**l)).count();
+    let back: Vec<&str> = lines[1..=long].iter().map(|l| l.0).collect();
+    let back = tidy(&back);
+    // Questions in a list below it are smaller ones, and "Q:" has rules of its own.
+    let asks = back.lines().any(|l| shown_line(l).ends_with('?'));
+    let is_answer = !back.is_empty()
+        && !asks
+        && back.chars().count() <= LONGEST
+        && !has_choices(&back)
+        && answer(&back).is_none();
+    is_answer.then(|| (front.to_string(), back, long + 1))
+}
+
+/// "What is a gene?" or "2. What is a gene?" on a line that is no point, box or heading.
+fn lone_question((line, code): (&str, bool)) -> Option<&str> {
+    let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let front = match digits.len() < line.len() {
+        true => digits.strip_prefix(['.', ')'])?.strip_prefix(' ')?,
+        false => line,
+    };
+    let is_text = front.starts_with(|c: char| c.is_alphanumeric() || "*_\"“¿".contains(c));
+    let is_long = front.chars().count() > LONGEST_LINE;
+    (!code && is_text && !is_long && is_question(front)).then_some(front.trim())
 }
 
 /// What is in "**…**" when that's the whole line.

@@ -1,7 +1,8 @@
 //! Questions that already have their answer in a note, the way people write them without any app for
 //! flashcards: "Q: …" with "A: …" below it, a question in a list with its answer indented under it,
-//! a toggle as Notion saves it, and Obsidian's `> [!question]`. Questions with choices are left
-//! alone, because the choices belong to them, unless "Answer: b" stands below them.
+//! questions on lines of their own with the answers right below them, a toggle as Notion saves it,
+//! and Obsidian's `> [!question]`. Questions with choices are left alone, because the choices belong
+//! to them, unless "Answer: b" stands below them.
 
 mod apart;
 
@@ -16,6 +17,7 @@ const LONGEST_QUESTION: usize = 8;
 pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     let body = apart::at_the_end(body, out);
     let lines: Vec<(&str, bool)> = marked_up(&body).collect();
+    let mut below = apart::below(&lines);
     let mut rest = String::with_capacity(body.len());
     // Where the paragraph began that stands right above, in the lines and in the rest.
     let mut above = (0, 0);
@@ -55,7 +57,8 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
             .or_else(|| lettered(from))
             .or_else(|| boxed(from))
             .or_else(|| listed(from))
-            .or_else(|| apart::bold(from));
+            .or_else(|| apart::bold(from))
+            .or_else(|| below.remove(&at));
         if let Some((front, back, long)) = found
             && add(out, &front, &back, false)
         {
@@ -321,6 +324,25 @@ mod tests {
         both(
             "What is ATP?\n\n<details><summary>Answer</summary>Energy.</details>\n\nWhere is DNA?\n<details>\n<summary>Show answer</summary>\nIn the nucleus.\n</details>",
         );
+    }
+
+    #[test]
+    fn answers_right_below_their_questions_are_found() {
+        both("What is ATP?\nEnergy.\n\nWhere is DNA?\nIn the nucleus.\n");
+        both(
+            "# Cells\n## Now\nWhat is ATP?\nEnergy.\nWhere is DNA?\nIn the nucleus.\n## More\nText",
+        );
+        both("1. What is ATP?\nEnergy.\n\n2. Where is DNA?\nIn the nucleus.");
+        for note in [
+            // A text that asks its reader something.
+            "Why did it fall?\nHistorians disagree about that.\n\nRome was large.",
+            "It fell. But\nwhy?\nNobody knows.\n\nAnd so what\nnow?\nWe wait.",
+            "What is ATP?\nWhere is DNA?\n\nWho was Darwin?\n",
+            "Which one?\na) a cat\nb) a dog\n\nWhich now?\na) a cow\nb) a pig",
+            "Why??\nno idea\n\nHow??\nno idea",
+        ] {
+            assert!(pairs(note).is_empty(), "{note}: {:?}", pairs(note));
+        }
     }
 
     #[test]
