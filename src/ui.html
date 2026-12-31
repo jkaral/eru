@@ -220,7 +220,7 @@
   #practise :is(.typed, .ans) > :is(p, ul, ol, blockquote, table, pre, h4, hr) { margin: 0 0 .7em; } #practise :is(.typed, .ans) > :last-child { margin-bottom: 0; } #practise :is(.typed, .ans) li > p { margin: 0; }
   #practise h4 { font-size: 17px; line-height: 1.3; } #practise :is(ul, ol) { padding-inline-start: 1.5em; } #practise .asis, #practise pre { white-space: pre-wrap; } #practise :is(pre, code) { padding: 0; background: none; font: 14px/1.5 ui-monospace, Consolas, Menlo, monospace; color: inherit; }
   #practise blockquote { padding-inline-start: 14px; border-inline-start: 3px solid var(--blue); } #practise blockquote > p { margin: 0; } #practise table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; } #practise :is(td, th) { padding: 5px 12px; border: 1px solid var(--line); text-align: start; }
-  #practise math { font-size: 1.15em; } :is(.hit, .weak) math { font-size: 1.1em; } mark:has(math) { display: inline-block; } #practise math[display=block] { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; } #practise :is(sup, sub) { line-height: 0; }
+  #practise math { font-size: 1.15em; } :is(.hit, .weak) math { font-size: 1.1em; } mark:has(math) { display: inline-block; max-width: 100%; } math { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; } #practise :is(sup, sub) { line-height: 0; }
   /* Arabic and Hebrew notes start on the right, line by line. */
   .hit p, #practise h3, #practise :is(.ans, .typed) :is(p, li, h4, td, th), #says textarea { unicode-bidi: plaintext; text-align: start; }
   #practise .ans { font-size: 18px; overflow-wrap: anywhere; } #round { margin-top: 18px; }
