@@ -338,6 +338,30 @@ async function opening(browser) {
   if (await box.locator('mark').count()) problem('a weak spot opens with words marked that nobody searched for');
 }
 
+// All results can be seen, and a search that finds nothing or fails says so.
+async function more(browser) {
+  const notes = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`BIO/Plant ${i}.md`, `Chlorophyll of plant number ${i} takes in light.\n`]));
+  const home = await run(notes, true), page = await open(browser, home, 'more results', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 30);
+  await page.reload();
+  const hits = page.locator('#search .hit'), names = () => page.locator('#search .hit .muted').allInnerTexts();
+  await page.locator('#q').fill('chlorophyll');
+  await page.locator('#more').waitFor({ timeout: SOON }).catch(() => problem('search: there is no way to more results'));
+  const first = await names();
+  for (const wanted of [24, 30]) {
+    await page.locator('#more').click();
+    await page.waitForFunction((n) => document.querySelectorAll('#search .hit').length === n, wanted, { timeout: SOON }).catch(() => {});
+    if (await hits.count() !== wanted) problem(`search shows ${await hits.count()} results instead of ${wanted}`);
+  }
+  const all = await names();
+  if (first.join() !== all.slice(0, first.length).join() || new Set(all).size !== 30) problem('search: looking for more changes the results that were there');
+  if (await page.locator('#more').count()) problem('search offers more results when all are there');
+  await page.evaluate(() => { window.fetch = () => Promise.reject(new Error('gone')); });
+  await page.locator('#q').fill('light');
+  await page.locator('#search [role=alert]', { hasText: 'eru isn\'t answering' }).waitFor({ timeout: SOON }).catch(() => problem('a search that fails says nothing'));
+}
+
 // Practising: the page stays covered until it is asked for, and how it went is saved.
 // A typed note is practised the way it reads, with its formulas, tables and lists drawn.
 async function asItReads(browser) {
@@ -554,7 +578,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), more(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
