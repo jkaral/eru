@@ -7,6 +7,7 @@ mod charts;
 mod mathml;
 mod numbers;
 mod open;
+mod order;
 mod pictures;
 mod signs;
 pub use signs::{in_formula, in_pdf, is_base, is_index, is_power, is_private, is_variable, piece};
@@ -21,6 +22,7 @@ use roxmltree::{Document, Node, NodeId};
 use zip::ZipArchive;
 
 use numbers::Numbers;
+use pictures::Frame;
 
 use crate::detect::onenote::plain_letter;
 use crate::detect::sheet::{self, Sheet};
@@ -455,8 +457,9 @@ fn slides(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
         pictures::count(&xml, &links, &mut used);
     }
     let (mut texts, mut sheets) = (vec![], vec![]);
+    let mut layouts = Layouts::new();
     for name in order {
-        let (text, sheet) = slide(file, name, size, &used)?;
+        let (text, sheet) = slide(file, name, size, &used, &mut layouts)?;
         texts.push(text);
         sheets.push(sheet);
     }
@@ -468,6 +471,7 @@ fn slide(
     name: &str,
     size: (f32, f32),
     used: &HashMap<String, usize>,
+    layouts: &mut Layouts,
 ) -> Result<(String, Sheet)> {
     let xml = file.read(name)?;
     let links = file.links(name)?;
@@ -486,7 +490,13 @@ fn slide(
             parts.push(format!("# {words}"));
         }
     }
-    parts.extend(rest.into_iter().map(|s| writer.text_of(s)));
+    let mut boxes = vec![];
+    for shape in rest {
+        let own = pictures::frame_of(shape, 0);
+        let frame = own.or_else(|| layout_place(file, layouts, &links, shape));
+        boxes.push((frame, writer.text_of(shape)));
+    }
+    parts.extend(order::read(boxes));
     parts.push(file.diagrams(&links)?.join("\n"));
 
     if let Some(notes) = links.values().find(|l| l.kind == "notesSlide") {
@@ -514,6 +524,68 @@ fn slide(
     };
     parts.retain(|p| !p.is_empty());
     Ok((parts.join("\n\n"), sheet))
+}
+
+/// The boxes that a layout gives to the slides made from it, by the part it is in: their type, their
+/// number, and where they are.
+type Layouts = HashMap<String, Layout>;
+
+#[derive(Default)]
+struct Layout {
+    boxes: Vec<(Option<String>, Option<String>, Frame)>,
+    /// The layout this one is made from.
+    parent: Option<String>,
+}
+
+/// Where a box is that doesn't say so itself: PowerPoint leaves that out as long as nobody moves it.
+fn layout_place(
+    file: &mut Parts,
+    layouts: &mut Layouts,
+    links: &HashMap<String, Link>,
+    shape: Node,
+) -> Option<Frame> {
+    let holder = |shape: Node| {
+        let mut parts = shape.children().filter(|n| n.is_element());
+        let holder = child(child(parts.next()?, "nvPr")?, "ph")?;
+        let text = |name| value(holder, name).map(String::from);
+        Some((text("type"), text("idx")))
+    };
+    let (kind, number) = holder(shape)?;
+    let parent = |links: &HashMap<String, Link>, kind: &str| {
+        let link = links.values().find(|l| l.kind == kind);
+        link.map(|l| l.to.clone())
+    };
+    let mut next = parent(links, "slideLayout");
+    for is_layout in [true, false] {
+        let name = next?;
+        if !layouts.contains_key(&name) {
+            let mut layout = Layout::default();
+            // A layout that can't be read only leaves the order as it is.
+            if let (Ok(xml), Ok(links)) = (file.read(&name), file.links(&name))
+                && let Ok(doc) = Document::parse(&xml)
+            {
+                layout.parent = parent(&links, "slideMaster");
+                let places = shapes(&doc).into_iter().filter_map(|s| {
+                    let (kind, number) = holder(s)?;
+                    Some((kind, number, pictures::frame_of(s, 0)?))
+                });
+                layout.boxes = places.collect();
+            }
+            layouts.insert(name.clone(), layout);
+        }
+        let layout = &layouts[&name];
+        let same = layout.boxes.iter().find(|(k, n, _)| match is_layout {
+            true if number.is_some() => *n == number,
+            true => *k == kind,
+            // A master has one box for text of any kind.
+            false => k.as_deref() == Some("body"),
+        });
+        if let Some((.., frame)) = same {
+            return Some(*frame);
+        }
+        next = layout.parent.clone();
+    }
+    None
 }
 
 /// Everything on a slide, without its number, date and footer.
@@ -1054,6 +1126,46 @@ pub mod tests {
         let path = dir.path().join(name);
         write(&path, parts)?;
         Ok(pages(&path)?.texts)
+    }
+
+    #[test]
+    fn boxes_of_a_slide_come_from_top_to_bottom() -> Result<()> {
+        let place = |x: u32, y: u32| {
+            let (x, y) = (x * 12_700, y * 12_700);
+            format!(
+                r#"<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="3810000" cy="508000"/></a:xfrm></p:spPr>"#
+            )
+        };
+        let sp = |about: &str, place: &str, words: &str| {
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="4"/><p:nvPr>{about}</p:nvPr></p:nvSpPr>{place}<p:txBody><a:p><a:r><a:t>{words}</a:t></a:r></a:p></p:txBody></p:sp>"#
+            )
+        };
+        // PowerPoint doesn't say where the first one is: its layout does.
+        let slide = [
+            sp(r#"<p:ph idx="1"/>"#, "<p:spPr/>", "text"),
+            sp("", &place(20, 450), "source"),
+            sp("", &place(20, 20), "warning"),
+        ];
+        let layout = sp(r#"<p:ph idx="1"/>"#, &place(20, 200), "Click here");
+        let parts = |to: &str| {
+            [
+                (
+                    "ppt/presentation.xml",
+                    r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="r1"/></p:sldIdLst></p:presentation>"#.to_string(),
+                ),
+                ("ppt/_rels/presentation.xml.rels", links(&[("r1", "slide", "slides/slide1.xml")])),
+                ("ppt/slides/slide1.xml", sheet(&slide.concat())),
+                ("ppt/slides/_rels/slide1.xml.rels", links(&[("r1", "slideLayout", to)])),
+                ("ppt/slideLayouts/one.xml", sheet(&layout)),
+            ]
+        };
+        let found = read("a.pptx", &parts("../slideLayouts/one.xml"))?;
+        assert_eq!(found, ["warning\n\ntext\n\nsource"]);
+        // Without it, the order stays as it is.
+        let found = read("a.pptx", &parts("../slideLayouts/gone.xml"))?;
+        assert_eq!(found, ["text\n\nsource\n\nwarning"]);
+        Ok(())
     }
 
     #[test]

@@ -12,7 +12,7 @@ use roxmltree::{Document, Node, NodeId};
 use super::numbers::written;
 use super::{
     COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, drawn_table, inside,
-    is_name, mathml, named, one_line, picture_of, signs, squeezed, value,
+    is_name, mathml, named, one_line, order, picture_of, signs, squeezed, value,
 };
 
 /// Lists have at most ten levels.
@@ -223,10 +223,10 @@ impl Writer {
                         titles.push(format!("# {words}"));
                     }
                 }
-                _ => parts.push(self.text_of(shape)),
+                _ => parts.push((pictures::frame_of(shape), self.text_of(shape))),
             }
         }
-        titles.extend(parts);
+        titles.extend(order::read(parts));
         if !notes.is_empty() {
             titles.push(format!("Speaker notes:\n{notes}"));
         }
@@ -714,6 +714,25 @@ mod tests {
           <draw:page/></office:presentation>"#;
         let first = "# Photo synthesis\n\nLight\n\nSugar\n\n| ATP |\n| --- |\n\nSpeaker notes:\nOn every exam";
         assert_eq!(read("Lecture.ODP", "", body, &[])?, [first, ""]);
+        Ok(())
+    }
+
+    #[test]
+    fn boxes_of_a_slide_come_from_top_to_bottom() -> Result<()> {
+        let text = |y: u8, words: &str| {
+            let place = format!(r#"svg:x="2cm" svg:y="{y}cm" svg:width="9cm" svg:height="2cm""#);
+            format!(
+                "<draw:frame {place}><draw:text-box><text:p>{words}</text:p></draw:text-box></draw:frame>"
+            )
+        };
+        let (last, first, group) = (text(9, "last"), text(3, "first"), text(6, "second"));
+        let body = format!(
+            "<office:presentation><draw:page>{last}{first}<draw:g>{group}</draw:g></draw:page></office:presentation>"
+        );
+        assert_eq!(
+            read("Lecture.odp", "", &body, &[])?,
+            ["first\n\nsecond\n\nlast"]
+        );
         Ok(())
     }
 
