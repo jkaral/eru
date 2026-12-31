@@ -2529,6 +2529,22 @@ mod tests {
     }
 
     #[test]
+    fn finds_areas_and_percent() {
+        for (query, text, other) in [
+            ("5 square meters", "a room of 5 m²", "5 meters in a square"),
+            (
+                "10 cubic centimeters",
+                "a cube of 10 cm³",
+                "cubic rooms, 10 of them",
+            ),
+            ("20 percent", "rose by 20 per cent", "20 people, percent"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn a_question_or_theorem_is_found_by_its_short_name() {
         let pages = [
             ("exam", "Question 3. Name the parts of a cell"),
@@ -2624,22 +2640,6 @@ mod tests {
                 "There are 3 stages",
                 "the stages of grief and stages",
             ),
-        ] {
-            let db = notes(&[("other", other), ("page", text)]);
-            assert_eq!(first(&db, query), "page", "{query}");
-        }
-    }
-
-    #[test]
-    fn finds_areas_and_percent() {
-        for (query, text, other) in [
-            ("5 square meters", "a room of 5 m²", "5 meters in a square"),
-            (
-                "10 cubic centimeters",
-                "a cube of 10 cm³",
-                "cubic rooms, 10 of them",
-            ),
-            ("20 percent", "rose by 20 per cent", "20 people, percent"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
