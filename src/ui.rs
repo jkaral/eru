@@ -604,8 +604,10 @@ fn calendar() -> Result<Value> {
     let db = Db::open(&cfg.db_path())?;
     let now = Utc::now();
     let courses = lessons::courses(&db, Local::now().date_naive())?;
-    let review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
-    Ok(json!({ "ics": exams::calendar(&review.exams, now) }))
+    let mut review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
+    review::say_about(&db, &mut review.items)?;
+    let ics = exams::calendar(&review.exams, &review.items, now);
+    Ok(json!({ "ics": ics }))
 }
 
 /// Pages to practise now.
@@ -646,13 +648,16 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
         .zip(value["cards"].as_array_mut().into_iter().flatten())
     {
         let text = as_it_reads(&c.notebook, &c.text, c.in_pdf);
-        let heading = if c.in_pdf && c.question.is_none() {
-            practise::shown::printed_line(&c.heading)
-        } else {
-            practise::shown::line(&c.heading)
+        let line = |text: &str| {
+            if c.in_pdf && c.question.is_none() {
+                practise::shown::printed_line(text)
+            } else {
+                practise::shown::line(text)
+            }
         };
         card["shown"] = json!({
-            "heading": heading,
+            "heading": line(&c.heading),
+            "subject": c.subject.as_deref().map(line),
             "text": text,
             "answer": c.question.as_ref().map(|q| practise::shown::note(&q.answer)),
         });

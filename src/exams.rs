@@ -181,8 +181,13 @@ fn a_day(roads: &[Road], today: NaiveDate) -> usize {
         .min(MOST_A_DAY)
 }
 
-/// The plan as an iCalendar file: whole days, so it never says at what time to study.
-pub fn calendar(s: &Schedule, now: DateTime<Utc>) -> String {
+/// The plan as an iCalendar file: whole days, so it never says at what time to study. `items` say what
+/// notebooks are about whose names don't.
+pub fn calendar(s: &Schedule, items: &[Item], now: DateTime<Utc>) -> String {
+    let abouts = items
+        .iter()
+        .filter_map(|i| Some((&*i.notebook, i.about.as_deref()?)));
+    let abouts: HashMap<&str, &str> = abouts.collect();
     let mut out = String::new();
     for l in [
         "BEGIN:VCALENDAR",
@@ -225,7 +230,13 @@ pub fn calendar(s: &Schedule, now: DateTime<Utc>) -> String {
         );
     }
     for d in &s.days {
-        let short = |n: &String| without_id(n.rsplit('/').next().unwrap_or(n)).to_string();
+        let short = |n: &String| {
+            let name = without_id(n.rsplit('/').next().unwrap_or(n));
+            match abouts.get(n.as_str()) {
+                Some(about) => format!("{name} ({about})"),
+                None => name.to_string(),
+            }
+        };
         let whole = |n: &String| n.split('/').map(without_id).collect::<Vec<_>>().join("/");
         let names: Vec<String> = d.notebooks.iter().map(short).collect();
         let places: Vec<String> = d.notebooks.iter().map(whole).collect();
@@ -386,7 +397,7 @@ mod tests {
     fn the_calendar_follows_the_format() {
         let mut items = notebooks("Bio", 1, 9);
         items[0].notebook = format!("Bio/Cells, tissues; {}", "ü".repeat(60));
-        let ics = calendar(&make(&[("Bio", 2)], &items), Utc::now());
+        let ics = calendar(&make(&[("Bio", 2)], &items), &items, Utc::now());
         assert!(ics.starts_with("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
         assert!(ics.ends_with("END:VEVENT\r\nEND:VCALENDAR\r\n"));
         assert!(
@@ -404,8 +415,18 @@ mod tests {
         let id = "0123456789abcdef".repeat(2);
         let mut items = notebooks("Bio", 1, 9);
         items[0].notebook = format!("Bio {id}/Cells {id}/Energy {id}");
-        let ics = calendar(&make(&[("Bio", 2)], &items), Utc::now());
+        let ics = calendar(&make(&[("Bio", 2)], &items), &items, Utc::now());
         let whole = ics.replace("\r\n ", "");
         assert!(whole.contains("SUMMARY:Go over Energy\r\nDESCRIPTION:Bio/Cells/Energy\r\n"));
+    }
+
+    #[test]
+    fn the_calendar_says_what_a_daily_note_is_about() {
+        let mut items = notebooks("Daily", 1, 9);
+        items[0].notebook = "Daily/2026-12-07".into();
+        items[0].about = Some("Biology, History".into());
+        let ics = calendar(&make(&[("Daily", 2)], &items), &items, Utc::now());
+        let whole = ics.replace("\r\n ", "");
+        assert!(whole.contains("SUMMARY:Go over 2026-12-07 (Biology\\, History)\r\n"));
     }
 }
