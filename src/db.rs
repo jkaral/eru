@@ -1663,6 +1663,16 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The PDF that a page without a picture of its own is in.
+    pub fn pdf_of(&self, notebook: &str, page: i64) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT source_path FROM pages WHERE notebook = ?1 AND page = ?2
+             AND source_path LIKE '%.pdf' AND image_path IS NULL",
+        )?;
+        let found = stmt.query_row(params![notebook, page], |r| r.get(0));
+        Ok(found.optional()?)
+    }
+
     /// What to tell an app that asks for a page that isn't there.
     pub fn no_page(&self, notebook: &str, page: i64) -> Result<String> {
         let last: Option<i64> = self.conn.query_row(

@@ -214,9 +214,10 @@
   #photo .sheet { display: flex; gap: 20px; margin-top: 12px; } #photo .sheet:has(#says:not([hidden])) img { max-width: 52vw; align-self: flex-start; }
   #says { width: 380px; display: flex; flex-direction: column; gap: 12px; padding: 4px 8px 4px 0; } #says[hidden] { display: none; }
   #says h2 { font-size: 22px; } #says textarea { flex: 1; height: auto; min-height: 220px; margin: 0; font-size: 15px; resize: none; } #says .acts2 { display: flex; flex-wrap: wrap; gap: 8px; }
-  /* Practising: a page that stays covered until you said what you remember */
+  #note:has(img:not([hidden])) { width: fit-content; max-width: 94vw; }   /* Practising: a page that stays covered until you said what you remember */
   #practise h3 { font-size: 26px; line-height: 1.25; margin: 0; overflow-wrap: anywhere; outline: 0; } #practise .said { margin-top: 10px; }
   :is(#practise, #note) img { display: block; max-width: 100%; max-height: 50vh; margin: 18px auto 0; } :is(#practise, #note) .typed { margin-top: 18px; padding: 18px; max-height: 46vh; overflow: auto; background: var(--soft); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+  #note img { max-height: calc(90vh - 130px); } #note :is(img, .typed)[hidden] { display: none; }
   :is(#practise, #note) :is(.typed, .ans) > :is(p, ul, ol, blockquote, table, pre, h4, hr) { margin: 0 0 .7em; } :is(#practise, #note) :is(.typed, .ans) > :last-child { margin-bottom: 0; } :is(#practise, #note) :is(.typed, .ans) li > p { margin: 0; }
   :is(#practise, #note) h4 { font-size: 17px; line-height: 1.3; } :is(#practise, #note) :is(ul, ol) { padding-inline-start: 1.5em; } :is(#practise, #note) .asis, :is(#practise, #note) pre { white-space: pre-wrap; } :is(#practise, #note) :is(pre, code) { padding: 0; background: none; font: 14px/1.5 ui-monospace, Consolas, Menlo, monospace; color: inherit; }
   :is(#practise, #note) blockquote { padding-inline-start: 14px; border-inline-start: 3px solid var(--blue); } :is(#practise, #note) blockquote > p { margin: 0; } :is(#practise, #note) table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; } :is(#practise, #note) :is(td, th) { padding: 5px 12px; border: 1px solid var(--line); text-align: start; }
@@ -288,7 +289,7 @@
     <textarea aria-labelledby="saysT" aria-describedby="saysHint" spellcheck="false"></textarea>
     <div class="acts2"><button class="btn sm" id="fix">Save</button><button type="button" class="btn light sm" id="unsure"></button><button type="button" class="btn light sm" id="unfix">Back to eru’s reading</button></div><p class="small" id="saysDone" role="status"></p></form></div></dialog>
 <dialog id="practise" aria-labelledby="practiseT"><div class="head"><b id="practiseT" class="cut"></b><form method="dialog"><button class="round" aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></form></div><div id="round"></div><div class="err" id="practiseErr" role="alert"></div></dialog>
-<dialog id="note" aria-labelledby="noteT"><div class="head"><b id="noteT" class="cut"></b><form method="dialog"><button class="round" aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></form></div><div class="typed" tabindex="0"></div></dialog>
+<dialog id="note" aria-labelledby="noteT"><div class="head"><b id="noteT" class="cut"></b><form method="dialog"><button class="round" aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></form></div><img alt="" hidden><div class="typed" tabindex="0"></div></dialog>
 <dialog id="folders" aria-labelledby="foldersT"><div class="head"><h2 id="foldersT">Folders in Google Drive</h2><form method="dialog"><button class="round" aria-label="Close"><svg class="i"><use href="#x-i"/></svg></button></form></div>
   <p class="muted">Choose the ones with your notes. eru downloads the PDF, Word, PowerPoint, LibreOffice, Markdown and Obsidian Canvas files, Google Docs and Google Slides in them, and never changes anything in your Drive.</p>
   <div id="driveWay"></div><div class="err" id="pickErr" role="alert"></div><div class="rows" id="driveList"></div></dialog>
@@ -617,16 +618,24 @@ async function openPage(from) {
     if (now && !now.rough && sheet === mine && dialog.open) { if (drafts[mine.picture] !== undefined) return; showReading(now); }
   }
 }
-// A typed page has no picture. It opens the way it reads, at the words that were searched for.
+// A typed page has no picture that eru keeps. It opens the way it reads, at the words that were searched for.
 async function openNote(from) {
-  const dialog = $('#note'), box = $('#note .typed'), { note, page, name } = from.dataset;
+  const dialog = $('#note'), box = $('#note .typed'), look = $('#note img'), { note, page, name } = from.dataset;
   const found = [...from.closest('.hit')?.querySelectorAll('p mark') || []].map((m) => m.textContent.trim().toLowerCase()).filter(Boolean);
+  const place = `notebook=${encodeURIComponent(note)}&page=${page}`, here = () => dialog.open && dialog.dataset.place === place;
   $('#noteT').textContent = name; box.innerHTML = '<p class="muted">Opening the page…</p>';
+  dialog.dataset.place = place; look.hidden = true; box.hidden = false; look.removeAttribute('src');
   dialog.showModal();
-  let shown;
-  try { shown = (await api(`/api/note?notebook=${encodeURIComponent(note)}&page=${page}`)).shown; } catch (e) { shown = `<p>${esc(e.message)}</p>`; }
-  if (!dialog.open || $('#noteT').textContent !== name) return;
-  box.innerHTML = shown; box.scrollTop = 0;
+  let read;
+  try { read = await api('/api/note?' + place); } catch (e) { read = { shown: `<p>${esc(e.message)}</p>` }; }
+  if (!here()) return;
+  if (read.in_pdf) {
+    // A page of a PDF is best seen as it is. Its text is there when the file can't be read, or not soon.
+    look.alt = name; look.src = `/api/look?${place}&at=${Date.now()}`; // the file can have changed
+    const drawn = look.decode().then(() => { if (here()) { look.hidden = false; box.hidden = true; } return true; }, () => false);
+    if (await Promise.race([drawn, new Promise((done) => setTimeout(done, 2500))]) || !here()) return;
+  }
+  box.innerHTML = read.shown; box.scrollTop = 0;
   const marks = markAll(box, found), near = (m) => new Set([...m.closest('p, li, tr, h4, pre, blockquote, .typed').querySelectorAll('mark')].map((n) => n.textContent.toLowerCase())).size;
   // The line with the most of them is the one that search showed.
   const best = marks.reduce((a, m) => !a || near(m) > near(a) ? m : a, null);
