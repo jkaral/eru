@@ -66,8 +66,22 @@ pub fn parts(note: &str) -> Vec<Part> {
     out
 }
 
+/// The one part of a note that has something in it, when `first`, the first heading there is, has
+/// nothing below it. A template that was only partly filled in is about what was filled in.
+pub fn only_filled(note: &str, first: &str) -> Option<String> {
+    let has_text = |s: &Section| letters(&s.text, char::is_alphanumeric) >= EMPTY;
+    let (mut filled, empty): (Vec<_>, Vec<_>) = sections(without_properties(note))
+        .into_iter()
+        .partition(has_text);
+    let is_empty = empty.iter().any(|s| !s.is_title && cut(&s.name) == first);
+    let only = filled.pop().filter(|_| filled.is_empty() && is_empty)?;
+    (!only.name.is_empty()).then(|| cut(&only.name))
+}
+
 struct Section {
     name: String,
+    /// The name of the whole note, and not of a part.
+    is_title: bool,
     marked: bool,
     text: String,
 }
@@ -98,6 +112,7 @@ fn sections(body: &str) -> Vec<Section> {
 
     let mut out = vec![Section {
         name: String::new(),
+        is_title: false,
         marked: false,
         text: String::new(),
     }];
@@ -123,6 +138,7 @@ fn sections(body: &str) -> Vec<Section> {
         above.push((level, own));
         out.push(Section {
             name,
+            is_title: named && level == top,
             marked: is_flagged_in(words, false),
             text: String::new(),
         });

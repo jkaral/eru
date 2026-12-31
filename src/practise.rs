@@ -187,8 +187,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             parts::parts(&p.text)
         };
         if parts.is_empty() && (own.is_empty() || says_more(&p.text)) {
+            let first = own_heading(&p, &printed);
+            let filled = is_note(&p).then(|| parts::only_filled(&p.text, &first));
             parts.push(Part {
-                name: own_heading(&p, &printed),
+                name: filled.flatten().unwrap_or(first),
                 marked: is_flagged(&p.text),
                 text: String::new(),
             });
@@ -1214,6 +1216,33 @@ mod tests {
         let cards = round(&db, "Bio")?;
         let headings: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
         assert_eq!(headings, ["Osmosis"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_half_filled_template_asks_about_what_was_filled_in() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let text = "Water moves through a membrane toward the salt";
+        for (note, asked) in [
+            (
+                format!("# Friday\n\n## Tasks\n- [ ] \n\n## Osmosis\n{text}\n\n## Journal\n"),
+                "Osmosis",
+            ),
+            (
+                format!("# Lecture 4\n\n## Key terms\n\n## Summary\n{text}\n\n## Questions\n"),
+                "Summary",
+            ),
+            // The name of the note says what it is about.
+            (
+                format!("# Osmosis\n\n## Summary\n{text}\n\n## Questions\n"),
+                "Osmosis",
+            ),
+        ] {
+            add(&db, 1, &note, 1)?;
+            let cards = round(&db, "Bio")?;
+            let headings: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
+            assert_eq!(headings, [asked], "{note}");
+        }
         Ok(())
     }
 
