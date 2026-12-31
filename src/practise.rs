@@ -326,6 +326,50 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     Ok(cards)
 }
 
+/// How sure the student is of what they marked in a typed note, from its scores, oldest first. The
+/// score of another part says nothing about that. Something marked without a score isn't known yet.
+pub fn sure_of_marked(notebook: &str, note: &str, scores: &[(&str, i64)]) -> Option<i64> {
+    let (cards, text) = if office::is_office(Path::new(notebook)) {
+        (vec![], note.to_string())
+    } else {
+        written::cards(note)
+    };
+    let parts = parts::parts(&text);
+    let last = scores.last().map(|(_, sure)| *sure);
+    let cards: HashSet<String> = cards
+        .iter()
+        .map(|c| short(&c.topic()).to_lowercase())
+        .collect();
+    let names: Vec<(String, bool)> = parts
+        .iter()
+        .map(|p| (p.name.to_lowercase(), p.marked))
+        .collect();
+    let mut marked: HashMap<&str, Option<i64>> = names
+        .iter()
+        .filter(|(_, marked)| *marked)
+        .map(|(name, _)| (name.as_str(), None))
+        .collect();
+    if marked.is_empty() {
+        return last;
+    }
+    for (topic, sure) in scores {
+        let topic = topic.to_lowercase();
+        // "Steps, page 1" when more than one part has that name.
+        let is_name = |name: &str| {
+            let rest = topic.strip_prefix(name);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(", page "))
+        };
+        if let Some((_, last)) = marked.iter_mut().find(|(name, _)| is_name(name)) {
+            *last = Some(*sure);
+        } else if !cards.contains(&topic) && !names.iter().any(|(name, _)| is_name(name)) {
+            marked.values_mut().for_each(|last| *last = Some(*sure));
+        }
+    }
+    let least = marked.values().flatten().min().copied();
+    let is_open = marked.values().any(Option::is_none);
+    least.filter(|sure| !is_open || *sure < SOLID)
+}
+
 /// Did the student type this page? The files of Office have their own kind of text.
 fn is_note(p: &PageText) -> bool {
     !p.in_pdf && p.image_path.is_none()

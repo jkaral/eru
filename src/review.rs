@@ -12,6 +12,7 @@ use crate::config::{Emphasis, Plan, Style};
 use crate::db::{Db, Recall, WeakSpot};
 use crate::exams::{self, Schedule};
 use crate::lessons::{self, Course, WEAK_REVISIONS, in_order};
+use crate::practise;
 
 /// Notebooks untouched for longer than this are finished courses, not overdue reviews, unless the
 /// user says they are studying them.
@@ -404,10 +405,11 @@ pub fn weak_spots(
     copies: &HashMap<String, String>,
 ) -> Result<Vec<Weak>> {
     let name = |notebook: &str| copies.get(notebook).map_or(notebook, |n| n).to_string();
-    let mut latest: HashMap<(String, i64), i64> = HashMap::new();
+    let mut scores: HashMap<(String, i64), Vec<(&str, i64)>> = HashMap::new();
     for r in recalls {
         if let Some(page) = r.page {
-            latest.insert((name(&r.notebook), page), r.confidence);
+            let all = scores.entry((name(&r.notebook), page)).or_default();
+            all.push((&r.topic, r.confidence));
         }
     }
     let mut out: Vec<Weak> = vec![];
@@ -415,7 +417,13 @@ pub fn weak_spots(
     for mut spot in db.weak_spots(min_revisions, 1000)? {
         spot.notebook = name(&spot.notebook);
         let place = (spot.notebook.clone(), spot.page);
-        let confidence = latest.get(&place).copied();
+        let confidence = scores.get(&place).and_then(|scores| {
+            if spot.flagged && spot.image_path.is_none() {
+                practise::sure_of_marked(&spot.notebook, &spot.text, scores)
+            } else {
+                scores.last().map(|(_, sure)| *sure)
+            }
+        });
         if seen.insert(place) {
             out.push(Weak { spot, confidence });
         }
@@ -701,6 +709,43 @@ mod tests {
             confidence,
             note: String::new(),
         })
+    }
+
+    #[test]
+    fn knowing_another_part_of_a_note_leaves_the_weak_spot() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let text = "# Heaps\n\n## Insert\nWhy bubble up??\n\n## Build\nIn linear time, ok??\n\n\
+            ## Uses\nPriority queues\n";
+        db.upsert_page(
+            &PageInput {
+                notebook: "CS/Heaps",
+                source_path: "/n/CS/Heaps.md",
+                page: 1,
+                text,
+                image_path: None,
+                flagged: true,
+                handwritten: false,
+                fingerprint: "",
+            },
+            Utc::now(),
+        )?;
+        let sure =
+            || -> Result<Option<i64>> { Ok(look(&db, &Plan::default())?.weak_spots[0].confidence) };
+        recall(&db, "Uses", 90)?;
+        assert_eq!(sure()?, None);
+        recall(&db, "Insert", 15)?;
+        recall(&db, "Uses", 90)?;
+        assert_eq!(sure()?, Some(15));
+        recall(&db, "insert", 90)?;
+        assert_eq!(sure()?, None);
+        recall(&db, "Build", 90)?;
+        assert_eq!(sure()?, Some(90));
+        // An AI app went over all of it, and names it in its own way.
+        recall(&db, "Binary heaps", 40)?;
+        assert_eq!(sure()?, Some(40));
+        recall(&db, "Build", 90)?;
+        assert_eq!(sure()?, Some(40));
+        Ok(())
     }
 
     #[test]
