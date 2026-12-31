@@ -2737,6 +2737,25 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_limit_however_it_is_written() {
+        for (query, text, other) in [
+            (
+                "limit as x approaches 0",
+                "lim x→0 of f",
+                "an approach to 0, a limit, x",
+            ),
+            (
+                "x -> infinity",
+                "$\\\\lim_{x \\\\to \\\\infty} f$",
+                "x is finite",
+            ),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_a_lecture_however_it_is_called() {
         for (search, name, found) in [
             ("lec 5", "Bio/Lecture 5", true),

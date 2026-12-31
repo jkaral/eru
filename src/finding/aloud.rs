@@ -11,6 +11,8 @@ pub enum Said {
     Choose(String, String),
     /// The base of a logarithm.
     Log(String),
+    /// "x" and "0" of a limit.
+    Approaches(String, String),
     NaturalLog,
     NullHypothesis,
     OtherHypothesis,
@@ -84,8 +86,35 @@ fn all(text: &str) -> Vec<(usize, usize, Said)> {
             out.push((from, end, said));
         }
     }
-    // LaTeX has "\\log" and "\\ln", which are left out above.
     let lower = text.to_ascii_lowercase();
+    for name in [
+        " approaches ",
+        " goes to ",
+        " tends to ",
+        " -> ",
+        "->",
+        " → ",
+        "→",
+        " \\to ",
+        "\\to ",
+    ] {
+        for (at, _) in lower.match_indices(name) {
+            let is_side = |c: char| c.is_alphanumeric() || "∞-−+".contains(c);
+            let from = lower[..at].trim_end_matches(is_part).len();
+            let rest = &lower[at + name.len()..];
+            let rest = rest.strip_prefix('\\').unwrap_or(rest);
+            let long = rest.len() - rest.trim_start_matches(is_side).len();
+            let (what, to) = (&lower[from..at], &rest[..long]);
+            let to = to.trim_end_matches(['+', '-', '−']).replace('−', "-");
+            let to = to.replace('∞', "infinity").replace("infty", "infinity");
+            let is_place = is_side_of_limit(&to);
+            if what.chars().count() == 1 && what != "a" && is_place {
+                let end = text.len() - rest.len() + long;
+                out.push((from, end, Said::Approaches(what.into(), to)));
+            }
+        }
+    }
+    // LaTeX has "\\log" and "\\ln", which are left out above.
     let is_apart = |at: usize| !lower[..at].ends_with(is_part);
     for (at, _) in lower.match_indices("log").filter(|(at, _)| is_apart(*at)) {
         let rest = &text[at + 3..];
@@ -135,6 +164,13 @@ fn all(text: &str) -> Vec<(usize, usize, Said)> {
     out
 }
 
+/// "0", "-1", "a" or "infinity"
+fn is_side_of_limit(to: &str) -> bool {
+    let digits = to.strip_prefix('-').unwrap_or(to);
+    let is_number = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    is_number || ["a", "c", "infinity", "-infinity"].contains(&to)
+}
+
 fn is_small(c: char) -> bool {
     matches!(c, '₀'..='₉')
 }
@@ -164,6 +200,10 @@ mod tests {
             ("null hypothesis", "H₀: μ = 5", true),
             ("H0", "the null hypothesis", true),
             ("alternative hypothesis", "$H_a$: μ > 5", true),
+            ("limit as x approaches 0", "lim x→0 of f", true),
+            ("x -> infinity", "$\\lim_{x \\to \\infty} f$", true),
+            ("x->0", "as x approaches 0", true),
+            ("x approaches 0", "as x → 1", false),
             ("alternative hypothesis", "Ha! No", false),
             ("log base 2", "log₃ 9 = 2", false),
             ("5 choose 2", "⁵C₃ = 10", false),
