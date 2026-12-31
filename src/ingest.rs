@@ -58,7 +58,7 @@ fn unsure(line: &str) -> bool {
                 s = rest.to_string();
             }
         }
-        while s.ends_with(|c: char| "*_=)]>）".contains(c)) {
+        while s.ends_with(|c: char| "*_=)]>）.!,:;…\"“”'’".contains(c)) {
             s.pop();
         }
         if let Some(hat) = s.rfind('^') {
@@ -195,7 +195,7 @@ pub fn from_the_disk(e: &anyhow::Error) -> bool {
 }
 
 /// The slow, file-only part: parse text, find handwritten pages, render those pages.
-fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
+fn extract(cfg: &Config, path: &Path, quick: bool) -> Result<Extracted> {
     let stamp = stamp(path);
     if office::is_office(path) {
         let pages = unless_it_panics(|| office::pages(path));
@@ -212,7 +212,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
             }
             Ok(pages) => pages,
         };
-        let mut images = drawn.map_or(vec![], |(pdf, on)| draw(cfg, path, pdf, &on));
+        let mut images = drawn.map_or(vec![], |(pdf, on)| draw(cfg, path, pdf, &on, quick));
         images.resize_with(texts.len(), || None);
         return Ok(Extracted {
             path: path.to_path_buf(),
@@ -276,7 +276,7 @@ fn extract(cfg: &Config, path: &Path) -> Result<Extracted> {
         }
     }
 
-    let mut images = draw(cfg, path, bytes, &to_render);
+    let mut images = draw(cfg, path, bytes, &to_render, quick);
     let count = count.max(images.len());
     images.resize_with(count, || None);
     let raw = images
@@ -306,11 +306,12 @@ fn draw(
     path: &Path,
     pdf: Vec<u8>,
     pages: &[usize],
+    quick: bool,
 ) -> Vec<Option<render::RenderedPage>> {
     // One image folder per file, named by a hash of its path.
     let key = blake3::hash(path.to_string_lossy().as_bytes()).to_hex()[..16].to_string();
     let folder = cfg.images_dir().join(key);
-    unless_it_panics(|| render::render_changed(pdf, &folder, pages)).unwrap_or_else(|e| {
+    unless_it_panics(|| render::render_changed(pdf, &folder, pages, quick)).unwrap_or_else(|e| {
         warn!(file = %path.display(), error = %e, "could not render pages");
         vec![]
     })
@@ -950,6 +951,7 @@ impl<'a> Job<'a> {
         };
         show(self, 0);
         let (mut done, mut changed) = (0, 0);
+        let quick = self.db.quick_pictures()?;
         // Small batches keep memory low while still using every CPU core.
         for batch in todo.chunks(rayon::current_num_threads().max(2) * 2) {
             if (self.stop)() {
@@ -957,7 +959,7 @@ impl<'a> Job<'a> {
             }
             let extracted: Vec<_> = batch
                 .par_iter()
-                .map(|p| (p, extract(self.cfg, p)))
+                .map(|p| (p, extract(self.cfg, p, quick)))
                 .collect();
             for (path, ex) in extracted {
                 match ex.and_then(|ex| save(self.cfg, self.db, self.reader, ex)) {
@@ -1457,6 +1459,28 @@ mod tests {
     }
 
     #[test]
+    fn flags_a_double_question_before_punctuation() {
+        let rows = [
+            ("Krebs cycle ??.", true),
+            ("Krebs cycle ??!", true),
+            ("Krebs cycle ??:", true),
+            ("Krebs cycle ??;", true),
+            ("Krebs cycle??…", true),
+            ("Krebs cycle (??).", true),
+            ("\"Krebs cycle??\"", true),
+            ("“Krebs cycle??”", true),
+            ("Krebs cycle ???.", true),
+            ("Krebs cycle ??", true),
+            ("a ?? b.", false),
+            ("Krebs cycle?.", false),
+            ("let x = a ?? b;", false),
+        ];
+        for (line, weak) in rows {
+            assert_eq!(is_flagged(line), weak, "{line}");
+        }
+    }
+
+    #[test]
     fn indexes_a_markdown_folder() -> Result<()> {
         let dir = tempfile::tempdir()?;
         std::fs::create_dir_all(dir.path().join("cs/.obsidian"))?;
@@ -1609,7 +1633,7 @@ mod tests {
         let inked = db.read_pages("Slides", 1, 1)?.remove(0);
         assert!(inked.handwritten && inked.image_path.is_some());
         assert_eq!(inked.text, text);
-        assert!(extract(&cfg, &path)?.raw[0].unspelled);
+        assert!(extract(&cfg, &path, false)?.raw[0].unspelled);
 
         // A library from before gets the same without the file changing.
         db.conn.execute(
