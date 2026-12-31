@@ -352,6 +352,18 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
                 _ => not_found(),
             };
         }
+        ("GET", "/api/look") => {
+            // The file can be on a cloud drive that is slow or away. The window shows the text then.
+            let page = param(query, "page").parse().unwrap_or(0);
+            let db = Db::open(&config()?.db_path())?;
+            return match ingest::look_at(&db, &param(query, "notebook"), page) {
+                Ok(png) => Ok(Response::new(200, "image/png", png)),
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not draw a page");
+                    Ok(Response::new(200, "image/png", vec![]))
+                }
+            };
+        }
         ("GET", "/api/state") => state(),
         ("GET", "/api/notebooks") => notebooks(),
         ("GET", "/api/stats") => stats(),
@@ -668,7 +680,8 @@ fn note(notebook: &str, page: &str) -> Result<Value> {
     if shown.is_empty() {
         return Err(anyhow!("That page isn't in your notes any more."));
     }
-    Ok(json!({ "shown": shown.join("<hr>") }))
+    let in_pdf = pages.iter().any(|p| p.image_path.is_none() && p.in_pdf);
+    Ok(json!({ "shown": shown.join("<hr>"), "in_pdf": in_pdf }))
 }
 
 #[derive(Deserialize)]

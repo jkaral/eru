@@ -383,6 +383,17 @@ fn draw(
     })
 }
 
+/// A page of the student's PDF the way it looks, drawn now. Only pages with handwriting have a
+/// picture that eru keeps.
+pub fn look_at(db: &Db, notebook: &str, page: i64) -> Result<Vec<u8>> {
+    let Some(path) = db.pdf_of(notebook, page)? else {
+        anyhow::bail!("page {page} of {notebook} isn't in a PDF");
+    };
+    let bytes = std::fs::read(&path)?;
+    let index = usize::try_from(page - 1)?;
+    unless_it_panics(|| render::page(bytes, index))
+}
+
 /// The text of a file. Older Windows programs don't write UTF-8.
 fn decode(bytes: &[u8]) -> String {
     let encoding = if std::str::from_utf8(bytes).is_ok() {

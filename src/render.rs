@@ -9,6 +9,7 @@ use anyhow::{Result, anyhow};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_interpret::font::FontQuery;
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
@@ -134,38 +135,13 @@ fn draw(
     std::fs::create_dir_all(out_dir)?;
     let cache = RenderCache::new();
     let interp = interpreter_settings();
-    let settings = RenderSettings::default();
     let mut out = vec![];
     for (i, page) in pdf.pages().iter().enumerate() {
         if only.is_some_and(|o| !o.contains(&i)) {
             out.push(None);
             continue;
         }
-        let (w, h) = page.render_dimensions();
-        let scale = (TARGET_WIDTH / w.max(1.0)).min(MAX_HEIGHT / h.max(1.0));
-        let pixmap = render(
-            page,
-            &cache,
-            &interp,
-            &settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                bg_color: WHITE,
-            },
-        );
-        let png = if quick {
-            // The paper is white, so nothing shines through.
-            crate::prep::encode_quick(&crate::prep::Rgb {
-                width: pixmap.width() as usize,
-                height: pixmap.height() as usize,
-                data: pixmap.data().iter().flat_map(|p| [p.r, p.g, p.b]).collect(),
-            })?
-        } else {
-            pixmap
-                .into_png()
-                .map_err(|e| anyhow!("could not encode page image: {e:?}"))?
-        };
+        let png = png_of(page, &cache, &interp, quick)?;
         let path = out_dir.join(file_name(i));
         std::fs::write(&path, &png)?;
         out.push(Some(RenderedPage { png, path }));
@@ -173,10 +149,64 @@ fn draw(
     Ok(out)
 }
 
+/// One page (from 0) of a PDF as a PNG, without keeping it.
+pub fn page(pdf_bytes: Vec<u8>, index: usize) -> Result<Vec<u8>> {
+    let pdf = open(pdf_bytes)?;
+    let pages = pdf.pages();
+    let page = pages
+        .get(index)
+        .ok_or_else(|| anyhow!("the PDF has no page {}", index + 1))?;
+    png_of(page, &RenderCache::new(), &interpreter_settings(), true)
+}
+
+fn png_of<'a>(
+    page: &'a Page<'a>,
+    cache: &RenderCache<'a>,
+    interp: &InterpreterSettings,
+    quick: bool,
+) -> Result<Vec<u8>> {
+    let (w, h) = page.render_dimensions();
+    let scale = (TARGET_WIDTH / w.max(1.0)).min(MAX_HEIGHT / h.max(1.0));
+    let pixmap = render(
+        page,
+        cache,
+        interp,
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
+    );
+    if quick {
+        // The paper is white, so nothing shines through.
+        crate::prep::encode_quick(&crate::prep::Rgb {
+            width: pixmap.width() as usize,
+            height: pixmap.height() as usize,
+            data: pixmap.data().iter().flat_map(|p| [p.r, p.g, p.b]).collect(),
+        })
+    } else {
+        pixmap
+            .into_png()
+            .map_err(|e| anyhow!("could not encode page image: {e:?}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lopdf::{Document, Object, Stream, dictionary};
+
+    #[test]
+    fn one_page_is_drawn_like_all_of_them() {
+        let bytes = pdf(&[20, 90], "", 100, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let all = draw(&open(bytes.clone()).unwrap(), dir.path(), None, true).unwrap();
+        let second = all[1].as_ref().unwrap().png.clone();
+        assert!(page(bytes.clone(), 1).unwrap() == second);
+        assert!(page(bytes.clone(), 0).unwrap() != second);
+        assert!(page(bytes, 2).is_err());
+    }
 
     /// Pages that each draw a line of their own and a picture they share, with `first` objects in
     /// front so that all numbers are different. The width comes from the group of pages.
