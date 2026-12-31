@@ -649,9 +649,9 @@ impl Eru {
         }
         let mut courses = lessons::courses(&db, Local::now().date_naive()).map_err(internal)?;
         if let Some(wanted) = a.course.as_deref().filter(|c| !c.trim().is_empty()) {
-            let wanted = wanted.trim().to_lowercase();
+            let wanted = wanted.trim();
             let names: Vec<String> = courses.iter().map(|c| c.course.clone()).collect();
-            courses.retain(|c| c.course.to_lowercase().contains(&wanted));
+            lessons::find_courses(&mut courses, wanted);
             if courses.is_empty() {
                 return Ok(problem(format!(
                     "There is no course called \"{wanted}\". The courses are: {}.",
@@ -674,7 +674,8 @@ impl Eru {
                 room -= shown;
                 left_out += wanted.len() - shown;
                 json!({ "course": c.course, "percent_learned": c.percent, "learned": c.learned,
-                        "learning": c.learning, "planned": c.planned, "lessons": wanted[..shown] })
+                        "learning": c.learning, "planned": c.planned, "lessons": wanted[..shown],
+                        "pages_in_no_lesson": c.in_no_lesson })
             })
             .collect();
         answer(json!({ "courses": list, "lessons_left_out": left_out }))
@@ -683,7 +684,9 @@ impl Eru {
     #[tool(
         description = "Add lessons to the user's courses or update them, for example to \
         split a notebook into lessons, plan what comes next with dates, or mark something as \
-        learned. Only use it when the user asked for that. What you leave out stays as it is.",
+        learned. Only use it when the user asked for that. What you leave out stays as it is. The \
+        answer has every lesson as it is now: one that is new without a notebook has no notes yet, \
+        so check that you didn't mean another one.",
         annotations(
             title = "Save lessons",
             read_only_hint = false,
@@ -699,10 +702,14 @@ impl Eru {
     ) -> Result<CallToolResult, ErrorData> {
         let names: Vec<&str> = a.lessons.iter().map(|l| l.title.as_str()).collect();
         let db = self.open(&ctx, "save_lessons", &names.join(", "))?;
-        let mut problems = vec![];
+        let (mut problems, mut ids, mut new) = (vec![], vec![], vec![]);
         for l in &a.lessons {
-            if let Err(e) = lessons::save(&db, l) {
-                problems.push(format!("{}: {e}", l.title));
+            match lessons::save(&db, l) {
+                Ok((id, is_new)) => {
+                    ids.push(id);
+                    new.extend(is_new.then_some(id));
+                }
+                Err(e) => problems.push(format!("{}: {e}", l.title)),
             }
         }
         let saved = a.lessons.len() - problems.len();
@@ -712,7 +719,21 @@ impl Eru {
                 problems.join(" ")
             )));
         }
-        answer(json!({ "saved": saved, "problems": problems }))
+        let (now, left) = lessons::after_saving(&db, &ids).map_err(internal)?;
+        let now: Vec<Value> = now
+            .iter()
+            .take(MAX_LESSONS)
+            .map(|l| {
+                json!({ "course": l.course, "title": l.title, "status": l.status, "due": l.due,
+                        "notebook": l.notebook, "first_page": l.first_page,
+                        "last_page": l.last_page, "pages": l.pages,
+                        "new": l.id.is_some_and(|id| new.contains(&id)) })
+            })
+            .collect();
+        answer(
+            json!({ "saved": saved, "problems": problems, "lessons": now,
+                       "pages_in_no_lesson": left }),
+        )
     }
 
     #[tool(
