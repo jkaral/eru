@@ -257,16 +257,18 @@ async function everyScreen(browser) {
 }
 
 // A PDF of one page with writing on it: a few strokes, as a note app saves them.
-const handwriting = () => onPage('3 w 1 0 0 1 60 700 cm ' + Array.from({ length: 40 }, (_, i) => `${i * 11} ${(i * 37) % 30} m ${i * 11 + 8} ${(i * 53) % 34} l S`).join(' '));
+const STROKES = '3 w 1 0 0 1 60 700 cm ' + Array.from({ length: 40 }, (_, i) => `${i * 11} ${(i * 37) % 30} m ${i * 11 + 8} ${(i * 53) % 34} l S`).join(' ');
 // A slide with words that were typed, and a drawing between them.
-const slide = () => onPage('BT /F1 24 Tf 60 700 Td (The nephron filters blood in the kidney) Tj ET 0.1 0.2 0.9 rg 60 300 300 300 re f');
-function onPage(strokes) {
-  const parts = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>', `<< /Length ${strokes.length} >>\nstream\n${strokes}\nendstream`];
+const TYPED = 'BT /F1 24 Tf 60 700 Td (The nephron filters blood in the kidney) Tj ET 0.1 0.2 0.9 rg 60 300 300 300 re f';
+const handwriting = () => pdfOf([STROKES]), slide = () => pdfOf([TYPED]);
+function pdfOf(pages) {
+  const kids = pages.map((_, i) => `${3 + 2 * i} 0 R`).join(' ');
+  const parts = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`, ...pages.flatMap((drawn, i) => [
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents ${4 + 2 * i} 0 R >>`, `<< /Length ${drawn.length} >>\nstream\n${drawn}\nendstream`])];
   let pdf = '%PDF-1.5\n';
   const places = parts.map((p, i) => { const at = pdf.length; pdf += `${i + 1} 0 obj\n${p}\nendobj\n`; return at; });
-  const table = pdf.length;
-  return pdf + `xref\n0 5\n0000000000 65535 f \n${places.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+  const table = pdf.length, size = parts.length + 1;
+  return pdf + `xref\n0 ${size}\n0000000000 65535 f \n${places.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
 }
 
 async function correcting(browser) {
@@ -277,7 +279,7 @@ async function correcting(browser) {
   await page.reload();
   const text = page.locator('#says textarea'), says = (words) => page.locator('#saysDone', { hasText: words }).waitFor({ timeout: SOON }).catch(() => problem(`correcting: it never said “${words}”`));
   const see = async () => { await page.locator('#bookRows [data-img]').click(); await text.waitFor(); };
-  const shut = () => page.locator('#photo .round').click();
+  const shut = () => page.locator('#photo [aria-label=Close]').click();
   await page.locator('nav [data-view=setup]').click();
   await page.locator('#books summary').click();
   await see();
@@ -361,6 +363,33 @@ async function lookingAt(browser) {
   await page.route('**/api/look*', (route) => route.fulfill({ contentType: 'image/png', body: '' }));
   await page.locator('#search [data-note]').click();
   await text.locator('mark', { hasText: 'nephron' }).waitFor({ timeout: SOON }).catch(() => problem('looking at a slide: without the file, its text is not there'));
+}
+
+// From the page that is open to the ones beside it, whether they are written or typed.
+async function turning(browser) {
+  const home = await run({ 'BIO/Kidney.pdf': pdfOf([TYPED, STROKES, TYPED]), 'BIO/Alone.md': 'One page about the liver and what it does.' }, true), page = await open(browser, home, 'turning pages', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 4);
+  await page.reload();
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('#books summary').click();
+  const at = async (dialog, title) => { await page.locator(`${dialog} .head b`, { hasText: title }).waitFor({ timeout: SOON }).catch(() => problem(`turning pages: “${title}” never opened`)); await page.locator(`${dialog} [data-turn=before]`).waitFor({ timeout: SOON }).catch(() => problem(`turning pages: ${title} has no way on`)); };
+  await page.locator('#bookRows [data-note="BIO/Alone"]').click();
+  await page.locator('#note .typed', { hasText: 'liver' }).waitFor({ timeout: SOON }).catch(() => problem('turning pages: a typed notebook does not open from the list'));
+  if (await page.locator('#note [data-turn]:visible').count()) problem('turning pages: a note of one page has arrows');
+  await page.locator('#note [aria-label=Close]').click();
+  await page.locator('#bookRows [data-img]').click();
+  await at('#photo', 'Kidney, page 2');
+  await page.locator('#photo [data-turn=after]').click();
+  await at('#note', 'Kidney, page 3');
+  if (!await page.locator('#note [data-turn=after]').isDisabled()) problem('turning pages: there is a page after the last one');
+  await page.keyboard.press('ArrowLeft');
+  await at('#photo', 'Kidney, page 2');
+  await page.keyboard.press('ArrowLeft');
+  await at('#note', 'Kidney, page 1');
+  if (await page.locator('dialog[open]').count() !== 1) problem('turning pages: two pages are open at once');
+  await page.setViewportSize({ width: 390, height: 700 });
+  await fits(page, 'turning pages at 390');
 }
 
 // All results can be seen, and a search that finds nothing or fails says so.
@@ -603,7 +632,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), more(browser), lookingAt(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), more(browser), lookingAt(browser), turning(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
