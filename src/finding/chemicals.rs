@@ -2,7 +2,7 @@
 //! with the name itself.
 
 /// Names, and their formulas in small letters.
-const NAMES: [(&str, &[&str]); 42] = [
+const NAMES: [(&str, &[&str]); 45] = [
     ("water", &["h2o"]),
     ("hydrogen", &["h2"]),
     ("oxygen", &["o2"]),
@@ -38,6 +38,9 @@ const NAMES: [(&str, &[&str]); 42] = [
     ("calcium", &["ca^2+"]),
     ("magnesium", &["mg^2+"]),
     ("chloride", &["cl^-"]),
+    ("hydronium", &["h3o^+"]),
+    ("proton", &["h^+"]),
+    ("hydrogen ion", &["h^+"]),
     ("hydroxide", &["oh^-"]),
     ("ammonium", &["nh4^+"]),
     ("nitrate", &["no3^-"]),

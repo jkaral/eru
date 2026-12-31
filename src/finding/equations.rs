@@ -8,7 +8,7 @@ use super::{GREEK, is_lowered, is_raised, marks};
 
 /// What people call an equation, and how it can stand on the page: in small letters, without spaces,
 /// brackets and signs for "times". "#" is any number, and behind "~" it can go on.
-const NAMES: [(&str, &[&str]); 49] = [
+const NAMES: [(&str, &[&str]); 57] = [
     ("momentum", &["p=mv", "δp=", "p=γmv"]),
     ("impulse", &["j=fδt", "j=δp", "i=fδt", "fδt=mδv"]),
     ("newton s second law", &["f=ma", "fnet=ma", "σf=ma"]),
@@ -75,6 +75,20 @@ const NAMES: [(&str, &[&str]); 49] = [
     ("alternative hypothesis", &["h1:", "ha:"]),
     ("hypothesis test", &["h0:"]),
     ("quadratic formula", &["x=-b±~"]),
+    ("constant time", &["o(1)", "θ(1)"]),
+    (
+        "logarithmic time",
+        &["o(logn)", "o(log2n)", "o(lgn)", "θ(logn)"],
+    ),
+    ("linear time", &["o(n)", "θ(n)"]),
+    ("quadratic time", &["o(n^2)", "θ(n^2)"]),
+    ("exponential time", &["o(2^n)", "θ(2^n)"]),
+    ("variance", &["σ^2=", "s^2="]),
+    ("standard deviation", &["σ=#", "s=#", "sd=#"]),
+    (
+        "sodium potassium pump",
+        &["na^+/k^+~", "na+/k+~", "na^+-k^+~"],
+    ),
     ("pythagoras", &["a^2+b^2=c^2", "c^2=a^2+b^2"]),
     ("pythagorean theorem", &["a^2+b^2=c^2", "c^2=a^2+b^2"]),
     ("slope", &["y=mx+b", "y=mx+c", "m=y2-y1/x2-x1", "m=δy/δx"]),
@@ -103,7 +117,7 @@ pub fn find(text: &str, asked: usize) -> Option<(usize, usize)> {
     text.split_inclusive('\n').find_map(|line| {
         let from = start;
         start += line.len();
-        if !line.contains(['=', ':']) {
+        if !line.contains(['=', ':', '(', '/', '⁺']) {
             return None;
         }
         let signs = signs(line);
@@ -136,7 +150,10 @@ fn goes_like(line: &[Sign], from: usize, equation: &str) -> Option<usize> {
         if wanted == '~' {
             return Some(at);
         }
-        while line.get(at).is_some_and(|s| s.0 == ' ') {
+        while line
+            .get(at)
+            .is_some_and(|s| " ()".contains(s.0) && s.0 != wanted)
+        {
             at += 1;
         }
         if wanted == '#' {
@@ -191,7 +208,7 @@ fn signs(line: &str) -> Vec<Sign> {
             '}' if rest.starts_with('{') => out.push(('/', from, at)),
             '−' | '–' => out.push(('-', from, at)),
             // "ΔH°" and "a · b"
-            '{' | '}' | '$' | '_' | '(' | ')' | '[' | ']' | '·' | '×' | '*' | '⋅' | '°' => {}
+            '{' | '}' | '$' | '_' | '[' | ']' | '·' | '×' | '*' | '⋅' | '°' => {}
             c if c.is_whitespace() => out.push((' ', from, at)),
             c => match GREEK.iter().find(|(_, signs)| signs.contains(&c)) {
                 Some((_, signs)) => out.push((signs[0], from, at)),
@@ -244,6 +261,10 @@ mod tests {
             ("degrees of freedom", "df = n − 1", "df ="),
             ("correlation coefficient", "r = −0.87", "r = −0.87"),
             ("alternative hypothesis", "Hₐ: μ ≠ 5", "Hₐ:"),
+            ("linear time", "one pass, O(n) steps", "O(n)"),
+            ("quadratic time", r"$O(n^2)$", "O(n^2)"),
+            ("logarithmic time", r"$O(\log n)$", r"O(\log n)"),
+            ("sodium potassium pump", "the Na⁺/K⁺-ATPase", "Na⁺/K⁺"),
             ("z score", "z = (x − μ)/σ", "z = (x − μ)/σ"),
             (
                 "quadratic formula",
@@ -272,6 +293,8 @@ mod tests {
             ("speed of light", "c = 3, d = 4"),
             ("ohm s law", "V = irrational numbers"),
             ("correlation coefficient", "r = 5 cm"),
+            ("linear time", "(on) time: go on"),
+            ("linear time", "O(n²) and O(n log n)"),
             ("a moment", "p = mv"),
             ("momentum", "é = "),
             ("momentum", "\\"),
