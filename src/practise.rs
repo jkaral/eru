@@ -5,7 +5,7 @@
 
 mod answered;
 mod apps;
-mod around;
+pub mod around;
 pub mod parts;
 pub mod shown;
 mod written;
