@@ -355,7 +355,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("GET", "/api/state") => state(),
         ("GET", "/api/notebooks") => notebooks(),
         ("GET", "/api/stats") => stats(),
-        ("GET", "/api/search") => search(&param(query, "q")),
+        ("GET", "/api/search") => search(&param(query, "q"), &param(query, "most")),
         ("GET", "/api/note") => note(&param(query, "notebook"), &param(query, "page")),
         ("GET", "/api/calls") => calls(),
         ("POST", "/api/folders/add") => edit_folders(body, true),
@@ -727,10 +727,18 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
-fn search(q: &str) -> Result<Value> {
+fn search(q: &str, most: &str) -> Result<Value> {
+    // Nobody looks through more than this.
+    const MOST: i64 = 300;
+    let most = most.parse().unwrap_or(12).clamp(1, MOST);
     let cfg = config()?;
     let db = Db::open(&cfg.db_path())?;
-    let mut hits = embed::search(&cfg.data_dir, &db, q, None, 12)?;
+    let mut hits = embed::search(&cfg.data_dir, &db, q, None, most)?;
+    // Copies of a page are left out after counting, so fewer than asked for can still have more behind.
+    let count = hits.len() as i64;
+    let more = count >= most
+        || count >= most / 2
+            && embed::search(&cfg.data_dir, &db, q, None, most * 2)?.len() > hits.len();
     for h in &mut hits {
         h.image_path = image_url(h.image_path.take());
     }
@@ -741,7 +749,7 @@ fn search(q: &str) -> Result<Value> {
             Ok(practise::shown::formulas_from(&h.snippet, printed))
         })
         .collect::<Result<_>>()?;
-    Ok(json!({ "hits": hits, "formulas": formulas }))
+    Ok(json!({ "hits": hits, "formulas": formulas, "more": more && most < MOST }))
 }
 
 #[derive(Deserialize)]

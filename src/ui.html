@@ -959,18 +959,30 @@ $('#save').onclick = () => save(`study-report-${new Date().toLocaleDateString('s
 
 // ---- Search ----
 let timer;
-$('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(search, 200); };
+$('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => search(), 200); };
 document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !$('dialog[open]')) { e.preventDefault(); $('#q').focus(); } });
-async function search() {
+const SOME = 12; // results at once
+let results = { q: '', hits: [], formulas: [], more: false };
+$('#q').onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(timer); search(); } };
+async function search(most = SOME) {
   const q = $('#q').value.trim();
   if (!q) { if (view === 'search') show('dash'); return; }
-  const { hits, formulas } = await api('/api/search?q=' + encodeURIComponent(q));
+  let found;
+  try { found = await api(`/api/search?q=${encodeURIComponent(q)}&most=${most}`); } catch (e) { found = { hits: [], formulas: [], error: e.message }; }
   if ($('#q').value.trim() !== q) return;
-  $('#search').innerHTML = hits.map((h, i) => `<div class="panel hit">${h.image_path ? `<button class="thumb" data-img="${esc(h.image_path)}" data-name="${esc(short(h.notebook))}, page ${h.page}" aria-label="See the page"><img src="${esc(h.image_path)}" alt=""></button>` : ''}
-      <div><div class="muted small">${esc(named(h.notebook))}, page ${h.page}${h.handwritten ? ', handwritten' : ''}</div><p>${withFormulas(h.snippet, formulas[i], (t) => marked(tidy(t), q))}</p></div>${h.image_path ? '' : `<button class="btn light sm" data-note="${esc(h.notebook)}" data-page="${h.page}" data-name="${esc(short(h.notebook))}, page ${h.page}">See the page</button>`}</div>`).join('')
-    || `<div class="panel empty"><h2>Nothing matched “${esc(q)}”</h2><p class="muted">Try fewer or simpler words.</p></div>`;
+  const before = most > SOME && results.q === q ? results : { hits: [], formulas: [] };
+  // Looking for more can change the order. What is on the screen stays where it is.
+  const added = found.hits.map((h, i) => i).filter((i) => !before.hits.some((h) => h.notebook === found.hits[i].notebook && h.page === found.hits[i].page));
+  results = { q, hits: [...before.hits, ...added.map((i) => found.hits[i])], formulas: [...before.formulas, ...added.map((i) => found.formulas[i])], more: found.more && added.length > 0 };
+  const unread = state.counts.unread;
+  $('#search').innerHTML = results.hits.map(hit).join('') + (found.error ? `<div class="panel empty" role="alert"><h2>That didn’t work</h2><p class="muted">${esc(found.error)}</p></div>`
+    : !results.hits.length ? `<div class="panel empty"><h2>Nothing matched “${esc(q)}”</h2><p class="muted">Try fewer or simpler words.${unread ? ` It can also be on ${unread === 1 ? 'the handwritten page' : `one of the ${unread.toLocaleString()} handwritten pages`} eru hasn’t read yet.` : ''}</p></div>`
+    : results.more ? '<div class="line"><button class="btn light" id="more">Show more results</button></div>' : '');
+  if (results.more) $('#more').onclick = async (e) => { const at = results.hits.length; e.target.disabled = true; await search(at + SOME); $$('#search .hit')[at]?.querySelector('button')?.focus({ preventScroll: true }); };
   if (view !== 'search') show('search');
 }
+const hit = (h, i) => { const name = `${esc(short(h.notebook))}, page ${h.page}`; return `<div class="panel hit">${h.image_path ? `<button class="thumb" data-img="${esc(h.image_path)}" data-name="${name}" aria-label="See the page"><img src="${esc(h.image_path)}" alt=""></button>` : ''}
+      <div><div class="muted small">${esc(named(h.notebook))}, page ${h.page}${h.handwritten ? ', handwritten' : ''}</div><p>${withFormulas(h.snippet, results.formulas[i], (t) => marked(tidy(t), results.q))}</p></div>${h.image_path ? '' : `<button class="btn light sm" data-note="${esc(h.notebook)}" data-page="${h.page}" data-name="${name}">See the page</button>`}</div>`; };
 
 // ---- Setup ----
 // Before notes go, the button asks. The question stays there when the screen is drawn again, which happens every second while eru reads.
