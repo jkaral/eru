@@ -2062,6 +2062,21 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_word_with_a_greek_letter_in_front() {
+        for (query, text, other) in [
+            (
+                "alpha helix",
+                "the α-helix of a protein",
+                "alpha male, a helix",
+            ),
+            ("beta blocker", "β-blockers slow it", "a blocker, beta test"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_the_size_of_a_matrix() {
         for (query, text) in [
             ("3x3 matrix", "a 3×3 matrix"),
