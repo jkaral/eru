@@ -2,11 +2,10 @@
 //! teacher", "❓", "- [ ] go over chapter 3", "#revise".
 
 /// Tags that say it.
-const TAGS: [&str; 10] = [
+const TAGS: [&str; 9] = [
     "#revise",
     "#revisit",
     "#relearn",
-    "#redo",
     "#confused",
     "#confusing",
     "#unclear",
@@ -60,11 +59,10 @@ const AGAIN: [&str; 4] = ["review this", "revise this", "go over this", "look at
 const WHEN: [&str; 6] = ["again", "later", "before", "tonight", "tomorrow", "for"];
 
 /// What they plan, after "TODO" or in a box that isn't ticked.
-const PLANS: [&str; 8] = [
+const PLANS: [&str; 7] = [
     "review",
     "revise",
     "relearn",
-    "redo",
     "go over",
     "ask",
     "understand",
@@ -170,6 +168,7 @@ mod tests {
             "he asked the teacher",
             "- [x] review eigenvalues",
             "- [ ] buy bread",
+            "- [ ] redo the lab",
             "peer review this year",
             "f(?) = 3",
             "voters were confused about the ballot",
