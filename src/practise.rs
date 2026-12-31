@@ -10,6 +10,7 @@ mod apps;
 pub mod around;
 mod kinds;
 pub mod parts;
+mod prompts;
 pub mod shown;
 mod templates;
 mod worth;
@@ -216,6 +217,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                     || whole && questions.contains_key(&p.page)
                     || worth::is_worth(kind, &part.name, without_properties(text)) && !is_sources()
             });
+            if parts.len() > 1 {
+                let prompts = prompts::prompts(db, notebook, &parts)?;
+                parts.retain(|part| !prompts.contains(&part.name));
+            }
         }
         split.push((p, parts, own));
     }
@@ -1328,6 +1333,59 @@ mod tests {
             let headings: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
             assert_eq!(headings, [asked], "{note}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_template_says_in_every_note_is_not_asked() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let prompt = "Write 2-3 sentences in your own words.";
+        let note = |subject: &str, summary: &str| {
+            format!(
+                "# {subject}\n\n## Key ideas\n{subject} is about how much of it there is\n\n\
+                 ## Details\nWhoever knows {subject} can tell what comes next\n\n## Summary\n{summary}\n"
+            )
+        };
+        let add = |notebook: &str, text: &str| {
+            let source_path = &format!("/n/{notebook}.md");
+            let page = PageInput {
+                source_path,
+                notebook,
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())
+        };
+        let asked = |notebook: &str| -> Result<Vec<String>> {
+            Ok(round(&db, notebook)?
+                .into_iter()
+                .map(|c| c.heading)
+                .collect())
+        };
+        let all = ["Key ideas", "Details", "Summary"];
+        add("Bio/Osmosis", &note("Osmosis", prompt))?;
+        add("Bio/Mitosis", &note("Mitosis", prompt))?;
+        // Versions of one note, and one with the prompt under another heading.
+        add("Bio/Osmosis old", &note("Osmosis", prompt))?;
+        add(
+            "Bio/Writing",
+            &format!("# Writing\n\n## Advice\n{prompt}\n"),
+        )?;
+        assert_eq!(asked("Bio/Osmosis")?, all);
+        add(
+            "Bio/Enzymes",
+            &note("Enzymes", "They make reactions faster"),
+        )?;
+        add("Bio/Cells", &note("Cells", &format!("{prompt}\r\n")))?;
+        assert_eq!(asked("Bio/Osmosis")?, all[..2]);
+        assert_eq!(asked("Bio/Enzymes")?, all);
+        // The student marked it.
+        add("Bio/Mitosis", &note("Mitosis", &format!("{prompt} ??")))?;
+        assert_eq!(asked("Bio/Mitosis")?, ["Summary", "Key ideas", "Details"]);
         Ok(())
     }
 
