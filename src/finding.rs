@@ -2846,11 +2846,18 @@ mod tests {
 
     #[test]
     fn finds_notes_with_a_sharp() {
-        for (query, text, other) in [(
-            "c# minor",
-            "a sonata in C♯ minor",
-            "a sonata in C minor, minor",
-        )] {
+        for (query, text, other) in [
+            (
+                "c# minor",
+                "a sonata in C♯ minor",
+                "a sonata in C minor, minor",
+            ),
+            (
+                "f# major",
+                "a sonata in F♯ major",
+                "a sonata in F major, major",
+            ),
+        ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
         }
