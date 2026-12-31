@@ -4,6 +4,7 @@
 
 mod functions;
 mod glued;
+mod labels;
 mod places;
 pub mod short_names;
 mod topped;
@@ -38,6 +39,8 @@ enum Piece {
     Topped(topped::Topped),
     /// "nlogn", which the page writes as "n log n".
     Function(functions::Function),
+    /// "q3", which the page writes as "Question 3".
+    Label(labels::Label),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "dna", which stands in "DNAは" without a space.
@@ -429,6 +432,9 @@ impl Piece {
         for function in functions::asked(query) {
             add(Piece::Function(function));
         }
+        for label in labels::asked(query) {
+            add(Piece::Label(label));
+        }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
             let sides = word.split_once('^');
@@ -621,6 +627,7 @@ impl Piece {
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
+            Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
@@ -639,6 +646,7 @@ impl Piece {
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
+            Piece::Label(label) => labels::find(text, label),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
@@ -2493,6 +2501,28 @@ mod tests {
             lessons::find_notebook(&both, "week 3").unwrap(),
             "Bio/Week 3"
         );
+    }
+
+    #[test]
+    fn a_question_or_theorem_is_found_by_its_short_name() {
+        let pages = [
+            ("exam", "Question 3. Name the parts of a cell"),
+            ("other", "Question 5. Name 3 cells"),
+            ("algebra", "Theorem 2.1. Every group"),
+            ("later", "Theorem 2.4, on page 1"),
+            ("picture", "Look at Figure 4"),
+        ];
+        let db = notes(&pages);
+        for (query, notebook) in [
+            ("q3", "exam"),
+            ("question 3", "exam"),
+            ("thm 2.1", "algebra"),
+            ("theorem 2.1", "algebra"),
+            ("fig 4", "picture"),
+            ("fig. 4", "picture"),
+        ] {
+            assert_eq!(first(&db, query), notebook, "{query}");
+        }
     }
 
     #[test]
