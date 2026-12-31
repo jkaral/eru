@@ -159,7 +159,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let first = pages.first().map_or(1, |p| p.page);
     let is_slide = |p: &PageText| {
         let is_typed = p.image_path.is_none() || office::has_pictures(&p.text);
-        is_typed && (p.in_pdf || notebook.to_lowercase().ends_with(".pptx"))
+        is_typed && (p.in_pdf || office::is_slides(Path::new(notebook)))
     };
     let is_worth = |p: &PageText| {
         let is_around = || is_slide(p) && around::is_around(&p.text, p.page == first);
@@ -1175,21 +1175,29 @@ mod tests {
             "Learning objectives\n\n• Explain mitosis ??",
             "Meiosis\n\n• Makes four different cells",
         ];
-        for (page, text) in (1..).zip(slides) {
-            let page = PageInput {
-                source_path: "/n/Bio.pdf",
-                notebook: "Bio",
-                page,
-                text,
-                image_path: None,
-                flagged: false,
-                handwritten: false,
-                fingerprint: "",
-            };
-            db.upsert_page(&page, Utc::now())?;
+        for (notebook, source_path) in [
+            ("Bio", "/n/Bio.pdf"),
+            ("Bio.pptx", "/n/Bio.pptx"),
+            ("Bio.odp", "/n/Bio.odp"),
+        ] {
+            for (page, text) in (1..).zip(slides) {
+                let page = PageInput {
+                    source_path,
+                    notebook,
+                    page,
+                    text,
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                };
+                db.upsert_page(&page, Utc::now())?;
+            }
+            // What the student marked is asked, wherever it stands.
+            let asked = round(&db, notebook)?;
+            let asked: Vec<i64> = asked.iter().map(|c| c.page).collect();
+            assert_eq!(asked, [4, 3, 5], "{notebook}");
         }
-        // What the student marked is asked, wherever it stands.
-        assert_eq!(pages(&db), [4, 3, 5]);
         Ok(())
     }
 
