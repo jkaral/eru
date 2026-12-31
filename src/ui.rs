@@ -356,6 +356,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("GET", "/api/notebooks") => notebooks(),
         ("GET", "/api/stats") => stats(),
         ("GET", "/api/search") => search(&param(query, "q")),
+        ("GET", "/api/note") => note(&param(query, "notebook"), &param(query, "page")),
         ("GET", "/api/calls") => calls(),
         ("POST", "/api/folders/add") => edit_folders(body, true),
         ("POST", "/api/folders/remove") => edit_folders(body, false),
@@ -631,13 +632,7 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
         .iter()
         .zip(value["cards"].as_array_mut().into_iter().flatten())
     {
-        let text = if office::is_office(Path::new(&c.notebook)) {
-            practise::shown::office(&c.text)
-        } else if c.in_pdf {
-            practise::shown::printed(&c.text)
-        } else {
-            practise::shown::note(&c.text)
-        };
+        let text = as_it_reads(&c.notebook, &c.text, c.in_pdf);
         let heading = if c.in_pdf && c.question.is_none() {
             practise::shown::printed_line(&c.heading)
         } else {
@@ -650,6 +645,30 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
         });
     }
     Ok(value)
+}
+
+fn as_it_reads(notebook: &str, text: &str, in_pdf: bool) -> String {
+    if office::is_office(Path::new(notebook)) {
+        practise::shown::office(text)
+    } else if in_pdf {
+        practise::shown::printed(text)
+    } else {
+        practise::shown::note(text)
+    }
+}
+
+/// A typed page, the way it reads. "Cells.md" and "Cells.pdf" can both have it.
+fn note(notebook: &str, page: &str) -> Result<Value> {
+    let page: i64 = page.parse()?;
+    let pages = Db::open(&config()?.db_path())?.read_pages(notebook, page, page)?;
+    let typed = pages.iter().filter(|p| p.image_path.is_none());
+    let shown: Vec<String> = typed
+        .map(|p| as_it_reads(notebook, &p.text, p.in_pdf))
+        .collect();
+    if shown.is_empty() {
+        return Err(anyhow!("That page isn't in your notes any more."));
+    }
+    Ok(json!({ "shown": shown.join("<hr>") }))
 }
 
 #[derive(Deserialize)]
