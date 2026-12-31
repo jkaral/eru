@@ -55,6 +55,26 @@ tsh/thyroid stimulating hormone
 adh/antidiuretic hormone
 gaba/gamma aminobutyric acid
 ssri/selective serotonin reuptake inhibitor
+bp/blood pressure
+hr/heart rate
+htn/hypertension
+mi/myocardial infarction/heart attack
+sob/shortness of breath
+chf/congestive heart failure
+copd/chronic obstructive pulmonary disease
+dvt/deep vein thrombosis
+uti/urinary tract infection
+aki/acute kidney injury
+ckd/chronic kidney disease
+icu/intensive care unit
+cbc/complete blood count
+rbc/red blood cell
+wbc/white blood cell
+t2dm/type 2 diabetes/type ii diabetes
+t1dm/type 1 diabetes/type i diabetes
+gpcr/g protein coupled receptor
+ros/reactive oxygen species
+nadh/nicotinamide adenine dinucleotide
 hiv/human immunodeficiency virus
 ptsd/post traumatic stress disorder
 ocd/obsessive compulsive disorder
@@ -122,7 +142,8 @@ pub fn others(query: &str) -> Vec<(&'static str, &'static str)> {
         words.windows(name.len()).any(|at| {
             at.iter().zip(&name).all(|(word, part)| {
                 // "Un" is a word in French, and "EU" isn't. "Who" is one in English.
-                let is_word = part.len() < 3 || is_common(part);
+                // Alone, it is what someone looks for.
+                let is_word = words.len() > 1 && (part.len() < 3 || is_common(part));
                 let is_name = name.len() > 1 || !is_word || !word.contains(char::is_lowercase);
                 is_name && word.eq_ignore_ascii_case(part)
             })

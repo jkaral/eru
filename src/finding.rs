@@ -2653,6 +2653,22 @@ mod tests {
     }
 
     #[test]
+    fn finds_short_names_of_medicine() {
+        for (query, text, other) in [
+            (
+                "blood pressure",
+                "BP was 140/90",
+                "the pressure of blood oranges",
+            ),
+            ("htn", "hypertension is common", "a tent"),
+            ("hr", "the heart rate rises", "a tent"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_a_power_however_it_is_written() {
         let db = notes(&[
             ("latex", r"One mole is $6.02 \times 10^{23}$ particles"),
