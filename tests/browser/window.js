@@ -9,6 +9,8 @@ const SCREENS = ['dash', 'review', 'agents', 'setup'];
 const running = [], folders = [];
 // How long something may take that is there at once on most computers. GitHub's are sometimes busy.
 const SOON = 20000;
+// How many checks run side by side.
+const AT_ONCE = 5;
 
 // Stands for GitHub's page of the latest release, so every screen is also checked with an update to install.
 const github = require('http').createServer((_, answer) => answer.writeHead(302, { Location: 'https://github.com/jkaral/eru/releases/tag/v99.0.0' }).end());
@@ -662,7 +664,10 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), reporting(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), more(browser), lookingAt(browser), turning(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    // All at once, a small computer has no time left to draw, and buttons never stand still to be clicked.
+    const left = [firstRun, tidied, formulas, results, removing, finished, reporting, withProblem, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, exam, choosing, manyCourses, pasting];
+    const next = async () => { while (left.length) await left.shift()(browser); };
+    await Promise.all(Array.from({ length: AT_ONCE }, next));
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }
