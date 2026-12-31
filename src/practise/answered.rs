@@ -5,6 +5,7 @@
 //! to them, unless "Answer: b" stands below them.
 
 mod apart;
+mod exercise;
 
 use super::parts::marked_up;
 use super::shown_line;
@@ -54,6 +55,7 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
             continue;
         }
         let found = apart::chosen(from)
+            .or_else(|| exercise::exercise(from))
             .or_else(|| lettered(from))
             .or_else(|| boxed(from))
             .or_else(|| listed(from))
