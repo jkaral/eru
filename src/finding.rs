@@ -27,6 +27,7 @@ mod primes;
 mod relations;
 mod sections;
 pub mod short_names;
+mod signed;
 mod topped;
 mod whole;
 
@@ -104,6 +105,8 @@ enum Piece {
     Sum(money::Sum),
     /// Ω, % or °C, which someone asked for by name. The number is its place in `UNITS`.
     Unit(usize),
+    /// "negative 5", which the page writes as "−5".
+    Signed(signed::Signed),
     /// "1950s", which the page writes as "the 50s" or "the fifties".
     Decade(decades::Decade),
     /// "h2o" for someone who typed "h20", or the other way around, and the place of what they typed
@@ -619,6 +622,9 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
+        for found in signed::asked(query) {
+            add(Piece::Signed(found));
+        }
         for (_, c) in signs(query) {
             if let Some((name, _)) = GREEK.iter().find(|(_, signs)| signs.contains(&c)) {
                 add(Piece::Greek(name));
@@ -744,6 +750,7 @@ impl Piece {
         match self {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
             Piece::Swapped(f, _) => find_formula(squeezed, f).is_some(),
+            Piece::Signed(asked) => signed::find(text, asked).is_some(),
             Piece::Unit(unit) => unit_at(text, *unit).is_some(),
             Piece::Date(asked) => dates::find(text, asked).is_some(),
             Piece::Named(name) => short_names::find(text, name).is_some(),
@@ -795,6 +802,7 @@ impl Piece {
             Piece::Greek(name) => greek_at(text, name),
             Piece::Relation(asked) => relations::find(text, asked),
             Piece::Topped(letter) => topped::find(text, *letter),
+            Piece::Signed(asked) => signed::find(text, asked),
             Piece::Named(name) => short_names::find(text, name),
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Inverse(asked) => inverses::find(text, asked),
@@ -2573,6 +2581,17 @@ mod tests {
             ("log base 2", "log₂ 8 = 3", "the base of 2 trees"),
             ("natural log", "ln x is", "a log in natural woods"),
             ("null hypothesis", "H₀: μ = 5", "null and void"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_a_number_with_its_sign() {
+        for (query, text, other) in [
+            ("negative 5", "the answer is −5", "5 negative people"),
+            ("at least 30", "n ≥ 30 for the theorem", "at last 30 people"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
