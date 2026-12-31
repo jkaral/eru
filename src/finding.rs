@@ -6,6 +6,7 @@ mod amounts;
 mod circles;
 mod counted;
 mod decades;
+mod eras;
 mod functions;
 mod glued;
 mod labels;
@@ -57,6 +58,8 @@ enum Piece {
     Beside(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
     Glued(String),
+    /// "500 BC", which the page writes as "500 BCE".
+    Year(eras::Year),
     /// "c++", which is only a C to the word index.
     PlusSigns(String),
     /// A Greek letter, its capital, or its English name. `museum` is not μ.
@@ -453,6 +456,9 @@ impl Piece {
         for label in labels::asked(query) {
             add(Piece::Label(label));
         }
+        for found in eras::asked(query) {
+            add(Piece::Year(found));
+        }
         for amount in amounts::asked(query) {
             add(Piece::Amount(amount));
         }
@@ -659,6 +665,7 @@ impl Piece {
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
+            Piece::Year(asked) => eras::find(text, asked).is_some(),
             Piece::Decade(asked) => decades::find(text, asked).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked).is_some(),
@@ -685,6 +692,7 @@ impl Piece {
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Decade(asked) => decades::find(text, asked),
             Piece::Glued(word) => glued::find(text, word),
+            Piece::Year(asked) => eras::find(text, asked),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
@@ -1892,6 +1900,18 @@ mod tests {
             initials_at(text, "usa").map(|(a, b)| &text[a..b]),
             Some("U.S.A.")
         );
+    }
+
+    #[test]
+    fn finds_a_year_before_christ() {
+        for (query, text) in [
+            ("500 bc", "500 BCE in Greece"),
+            ("44 bce", "44 B.C.: Caesar dies"),
+            ("200 ad", "in AD 200 Rome"),
+        ] {
+            let db = notes(&[("other", "200 ads, 44 or 500 cars"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
