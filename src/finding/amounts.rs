@@ -47,6 +47,9 @@ pub struct Amount {
 enum Unit {
     Capital(&'static str),
     Degrees,
+    Percent,
+    /// "m" and 2 for square meters.
+    Power(String, u8),
     /// Something for each of something else, and the power of that: "m", "s" and 2.
     Per(String, String, u8),
 }
@@ -127,6 +130,19 @@ fn unit_at(text: &str) -> Option<(usize, Unit, bool)> {
             return Some((far(rest), Unit::Degrees, false));
         }
     }
+    for (sign, by_name) in [
+        ("%", false),
+        ("\\%", false),
+        ("percent", true),
+        ("per cent", true),
+    ] {
+        if let Some(rest) = after.strip_prefix(sign) {
+            return Some((far(rest), Unit::Percent, by_name));
+        }
+    }
+    if let Some((unit, power, rest)) = raised(after) {
+        return Some((far(rest), Unit::Power(unit, power), false));
+    }
     let (word, rest) = word(after);
     let lower = word.to_lowercase();
     if let Some((_, above, below)) = SPEEDS.iter().find(|(short, ..)| *short == lower) {
@@ -148,6 +164,29 @@ fn unit_at(text: &str) -> Option<(usize, Unit, bool)> {
     let by_name = names.contains(&lower.as_str());
     let is_alone = !rest.starts_with(|c: char| c.is_alphanumeric());
     ((ends || by_name) && is_alone).then_some((far(rest), Unit::Capital(sign), by_name))
+}
+
+/// "m²", "cm^3", "square meters", "cubic centimeters" and "cc".
+fn raised(text: &str) -> Option<(String, u8, &str)> {
+    let (first, rest) = word(text);
+    let power = match first.to_lowercase().as_str() {
+        "square" | "sq" => 2,
+        "cubic" | "cu" => 3,
+        "cc" | "ccm" => return Some(("cm".into(), 3, rest)),
+        _ => 1,
+    };
+    let (unit, power, rest) = if power > 1 {
+        let (unit, rest) = word(skip(rest.strip_prefix('.').unwrap_or(rest)));
+        (unit, power, rest)
+    } else {
+        let (power, rest) = power_at(rest)?;
+        (first, u8::try_from(power).ok()?, rest)
+    };
+    let unit = counted(&unit.to_lowercase())?;
+    // Of a time nobody says the area: "10 s^2" is part of a sum.
+    let is_length = ["m", "cm", "mm", "km", "dm", "nm", "μm", "ft", "mi"].contains(&unit.as_str());
+    let goes_on = rest.starts_with(['/', '^']) || rest.starts_with(|c: char| c.is_alphanumeric());
+    (is_length && power > 1 && !goes_on).then_some((unit, power, rest))
 }
 
 /// "/s", " per second", "/s²" and " s^{-2}": of what, its power, and the rest of the text.
@@ -291,6 +330,17 @@ mod tests {
             ("1 gram per cubic centimeter", "water has 1 g/cm³", true),
             ("300 rpm", "300 revolutions per minute", true),
             ("5 grams", "5 g/mol", false),
+            ("5 square meters", "a room of 5 m²", true),
+            ("5 square meters", r"$5\,\text{m}^2$", true),
+            ("5 m^2", "a room of 5 square metres", true),
+            ("5 sq ft", "a room of 5 ft²", true),
+            ("10 cubic centimeters", "a cube of 10 cm³", true),
+            ("10 cm3", "take 10 cc of it", true),
+            ("5 square meters", "5 m, 15 m², 5 m³", false),
+            ("20 percent", "rose by 20%", true),
+            ("20%", "rose by 20 per cent", true),
+            ("20 percent", r"rose by $20\%$", true),
+            ("20 percent", "20 people, 120%", false),
         ] {
             let found = asked(query).iter().any(|a| find(text, a).is_some());
             assert_eq!(found, yes, "{query} in {text}");
