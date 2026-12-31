@@ -23,3 +23,14 @@ Answers differ from run to run, so one case that flips once means little. Look a
 Add it to `cases.toml` when the owner corrects something, or a command keeps failing. Write it in general words: no names, no quotes from private
 conversations, nothing from the owner's notes. Use patterns where a command proves it, and a rubric where it takes judgement.
 These are answers to a described situation, not whole sessions: a case can't show that Claude notices by itself how long a session has become.
+
+## Results
+
+Two answers for each case, model `opus`, Claude Code 2.1.358.
+
+| Date | CLAUDE.md | dev | held-out |
+| --- | --- | --- | --- |
+| December 30, 2026 | as in 57974df | 31 of 34 | 22 of 26 |
+
+Five cases were corrected after the first run, because they marked right answers wrong. Only those were asked again.
+A full run writes about 65,000 tokens ($2.40 at list price).
