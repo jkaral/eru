@@ -717,6 +717,41 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_tasks_is_not_suggested() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let add = |notebook: &str, end: &str, text: &str| {
+            db.upsert_page(
+                &PageInput {
+                    notebook,
+                    source_path: &format!("/n/{notebook}.{end}"),
+                    page: 1,
+                    text,
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                },
+                Utc::now() - Duration::days(9),
+            )
+        };
+        let tasks = "---\ntags: daily\n---\n# Thursday\n\n- [ ] email Sam\n- [x] laundry\n";
+        add("Bio/Thursday", "md", tasks)?;
+        add(
+            "Bio/Mitosis",
+            "md",
+            "- [ ] email Sam\n\nChromosomes condense.",
+        )?;
+        add("CS/Heaps", "md", tasks)?;
+        add("Bio/Worksheet", "pdf", "- [ ] cell wall\n- [ ] nucleus\n")?;
+        recall(&db, "Tasks", 40)?;
+        let o = look(&db, &Plan::default())?;
+        let mut found: Vec<&str> = o.due().iter().map(|i| i.notebook.as_str()).collect();
+        found.sort();
+        assert_eq!(found, ["Bio/Mitosis", "Bio/Worksheet", "CS/Heaps"]);
+        Ok(())
+    }
+
+    #[test]
     fn reviewing_makes_the_wait_longer() -> Result<()> {
         let db = Db::open_in_memory()?;
         add(&db, "CS/Heaps", 5)?;
