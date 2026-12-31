@@ -327,10 +327,10 @@ async function asItReads(browser) {
 }
 
 async function practising(browser) {
-  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Empty.md': '# Hm\n\n1 + 1\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Deck.md': '#flashcards\n\nWhat is ATP::Energy currency\n', 'BIO 110/Empty.md': '# Hm\n\n1 + 1\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n' }, true);
   const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 4);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: SOON }).catch(() => problem(`practising: it never said “${words}”`));
@@ -360,6 +360,16 @@ async function practising(browser) {
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.locator('[data-answer=not]').click();
   await says('You knew 0 of 1');
+  await page.locator('#enough').click();
+  // A flashcard in a note: its own question, then its answer, and nothing to delete.
+  await begin('BIO 110/Deck');
+  await says('What is ATP');
+  if ((await page.locator('#round').innerText()).includes('currency')) problem('practising: the back of a flashcard shows before it is asked for');
+  await page.locator('#look', { hasText: 'Show the answer' }).click();
+  await says('Energy currency');
+  if (await page.locator('#badQ').count()) problem("practising: a flashcard in a note can't be deleted here");
+  await page.locator('[data-answer=knew]').click();
+  await says('You knew 1 of 1');
   await page.locator('#enough').click();
   await page.locator('.rank', { hasText: '15% sure' }).waitFor({ timeout: SOON }).catch(() => problem("practising: the review screen doesn't show how it went"));
 }
