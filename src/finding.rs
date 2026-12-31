@@ -52,6 +52,8 @@ enum Piece {
     Below(String),
     /// "x̄", which the page can write as `\bar{x}`.
     Topped(topped::Topped),
+    /// "united states" of someone who typed "U.S.".
+    Named(&'static str),
     /// "1800s", which the page writes as "19th century".
     Century(centuries::Century),
     /// "nlogn", which the page writes as "n log n".
@@ -471,6 +473,12 @@ impl Piece {
         for found in centuries::asked(query) {
             add(Piece::Century(found));
         }
+        for (_, other) in short_names::others(query) {
+            // Those are looked for as formulas.
+            if !other.contains(|c: char| c.is_ascii_digit()) {
+                add(Piece::Named(other));
+            }
+        }
         for function in functions::asked(query) {
             add(Piece::Function(function));
         }
@@ -698,6 +706,7 @@ impl Piece {
             Piece::Swapped(f, _) => find_formula(squeezed, f).is_some(),
             Piece::Unit(unit) => unit_at(text, *unit).is_some(),
             Piece::Date(asked) => dates::find(text, asked).is_some(),
+            Piece::Named(name) => short_names::find(text, name).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
             Piece::Century(asked) => centuries::find(text, asked).is_some(),
@@ -740,6 +749,7 @@ impl Piece {
             Piece::PlusSigns(asked) => plus_signs::find(text, asked),
             Piece::Greek(name) => greek_at(text, name),
             Piece::Topped(letter) => topped::find(text, *letter),
+            Piece::Named(name) => short_names::find(text, name),
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
@@ -2497,6 +2507,19 @@ mod tests {
     }
 
     /// The + in an equation is no charge.
+    #[test]
+    fn finds_what_has_a_short_name_with_points() {
+        for (query, text, other) in [
+            ("united states", "The U.S. entered the war", "states united"),
+            ("U.S.", "The United States entered the war", "us and them"),
+            ("IMF", "the International Monetary Fund", "money"),
+            ("jfk", "John F. Kennedy was shot", "John"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
     #[test]
     fn finds_a_power_with_a_plus_behind_it() {
         for (page, query, found) in [
