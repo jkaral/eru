@@ -17,7 +17,7 @@ use crate::pdfscan::added::COMMENT;
 use crate::practise::parts;
 use crate::reader::Reader;
 use crate::watch::settings_time;
-use crate::{db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
+use crate::{canvas, db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
 
 /// File types eru knows how to read.
 pub fn is_supported(path: &Path) -> bool {
@@ -32,7 +32,7 @@ pub fn is_supported(path: &Path) -> bool {
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
             .as_deref(),
-        Some("md" | "markdown" | "txt" | "pdf")
+        Some("md" | "markdown" | "txt" | "pdf" | "canvas")
     )
 }
 
@@ -135,8 +135,8 @@ fn asks(line: &str) -> bool {
         })
 }
 
-/// The notebook name: the file's path inside its notes folder, without extension. Slides and
-/// documents keep theirs, because the same lecture is often there as a PDF with notes on it too.
+/// The notebook name: the file's path inside its notes folder, without extension. Slides,
+/// documents and mind maps keep theirs, because the same lecture is often there as a PDF or a note too.
 fn notebook_name(cfg: &Config, path: &Path) -> String {
     let rel = cfg
         .root_for(path)
@@ -145,7 +145,7 @@ fn notebook_name(cfg: &Config, path: &Path) -> String {
     let bundle = rel.parent().filter(|_| is_text_of_bundle(rel));
     let name = if let Some(bundle) = bundle {
         bundle.with_extension("")
-    } else if office::is_office(path) {
+    } else if office::is_office(path) || canvas::is_canvas(path) {
         rel.to_path_buf()
     } else {
         rel.with_extension("")
@@ -242,17 +242,30 @@ fn extract(cfg: &Config, path: &Path, quick: bool) -> Result<Extracted> {
         });
     }
     if !is_pdf(path) {
-        let text = typed::without_data(&pdftext::as_typed(decode(&std::fs::read(path)?)));
+        let mut text = decode(&std::fs::read(path)?);
+        let mut damaged = false;
+        if canvas::is_canvas(path) {
+            text = canvas::text(&text).unwrap_or_else(|e| {
+                warn!(file = %path.display(), error = %e, "could not read");
+                damaged = true;
+                String::new()
+            });
+        }
+        let text = typed::without_data(&pdftext::as_typed(text));
         return Ok(Extracted {
             path: path.to_path_buf(),
-            raw: vec![RawPage {
-                text,
-                needs_reading: false,
-                unspelled: false,
-                image: None,
-            }],
+            // A damaged one keeps the page it had.
+            raw: (!damaged)
+                .then_some(RawPage {
+                    text,
+                    needs_reading: false,
+                    unspelled: false,
+                    image: None,
+                })
+                .into_iter()
+                .collect(),
             stamp,
-            damaged: false,
+            damaged,
         });
     }
     let bytes = std::fs::read(path)?;
@@ -1507,6 +1520,28 @@ mod tests {
         assert_eq!(index(&cfg, &db)?, 1);
         let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
+        Ok(())
+    }
+
+    #[test]
+    fn a_mind_map_is_a_notebook_of_its_own() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        std::fs::write(dir.path().join("Cells.md"), "Mitosis")?;
+        let map = dir.path().join("Cells.canvas");
+        let card = r#"{"nodes":[{"id":"a","type":"text","text":"Osmosis moves water"}]}"#;
+        std::fs::write(&map, card)?;
+        let db = Db::open_in_memory()?;
+        index(&cfg, &db)?;
+        let found = |word: &str| db.search(word, None, 5).unwrap();
+        assert_eq!(found("osmosis")[0].notebook, "Cells.canvas");
+        assert_eq!(found("mitosis")[0].notebook, "Cells");
+        assert_eq!(lessons::find_notebook(&db, "cells.canvas")?, "Cells.canvas");
+
+        // Half of it, while it is being saved, doesn't take the page away.
+        std::fs::write(&map, &card[..30])?;
+        index(&cfg, &db)?;
+        assert_eq!(found("osmosis").len(), 1);
         Ok(())
     }
 
