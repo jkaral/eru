@@ -98,7 +98,7 @@ fn is_named(before: &str) -> bool {
 }
 
 /// Does a number or a name go on here?
-fn is_inside(before: &str) -> bool {
+pub fn is_inside(before: &str) -> bool {
     in_number(before) || before.ends_with(|c: char| c.is_alphanumeric())
 }
 

@@ -8,6 +8,7 @@ mod counted;
 mod functions;
 mod glued;
 mod labels;
+mod magnitudes;
 mod places;
 mod plus_signs;
 pub mod short_names;
@@ -77,6 +78,8 @@ enum Piece {
     Fraction(char),
     /// "dy/dx", which the page writes as `\frac{dy}{dx}`, or "2/5" as ⅖.
     Over(String, String),
+    /// "5 million", which the page writes as "5,000,000", or "3e8" as 3 × 10⁸.
+    Magnitude(magnitudes::Magnitude),
     /// "10000", which the page writes as "10,000" or "10 000", unlike the search. The word index
     /// finds the way it was typed.
     Number { digits: String, typed: Grouping },
@@ -599,6 +602,9 @@ impl Piece {
                 add(Piece::Number { digits, typed });
             }
         }
+        for found in magnitudes::asked(query) {
+            add(Piece::Magnitude(found));
+        }
         for word in query
             .nfkc()
             .collect::<String>()
@@ -656,6 +662,7 @@ impl Piece {
             Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
+            Piece::Magnitude(asked) => magnitudes::find(text, asked).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Term(asked) => circles::find(text, asked).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
@@ -682,6 +689,7 @@ impl Piece {
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
                 .map(|(at, ..)| at),
+            Piece::Magnitude(asked) => magnitudes::find(text, asked),
             Piece::Over(above, below) => over_at(text, above, below),
             Piece::Term(asked) => circles::find(text, asked),
             Piece::Fraction(sign) => fraction_at(text, *sign),
@@ -2060,6 +2068,19 @@ mod tests {
         assert!(inside("sin^2", "sin²x") && inside("tan^-1", "tan⁻¹x"));
         for other in ["sin²⁰", "sin^20", "sin^20x", "arcsin²x", "cos²x"] {
             assert!(!inside("sin^2", other), "{other}");
+        }
+    }
+
+    #[test]
+    fn finds_big_numbers_and_powers_of_ten() {
+        for (query, text, other) in [
+            ("5 million", "it cost 5,000,000", "5 people, a million"),
+            ("$5 million", "it cost $5M", "5 people, a million"),
+            ("3x10^8", "c = 3 × 10⁸ m/s", "10^8 people and 3x more"),
+            ("10 billion", "about 10bn people", "10 people, a billion"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
