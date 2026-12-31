@@ -58,7 +58,7 @@ fn unsure(line: &str) -> bool {
                 s = rest.to_string();
             }
         }
-        while s.ends_with(|c: char| "*_=)]>）".contains(c)) {
+        while s.ends_with(|c: char| "*_=)]>）.!,:;…\"“”'’".contains(c)) {
             s.pop();
         }
         if let Some(hat) = s.rfind('^') {
@@ -1453,6 +1453,28 @@ mod tests {
             "https://example.org/?q=??&x=1",
         ] {
             assert!(!is_flagged(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn flags_a_double_question_before_punctuation() {
+        let rows = [
+            ("Krebs cycle ??.", true),
+            ("Krebs cycle ??!", true),
+            ("Krebs cycle ??:", true),
+            ("Krebs cycle ??;", true),
+            ("Krebs cycle??…", true),
+            ("Krebs cycle (??).", true),
+            ("\"Krebs cycle??\"", true),
+            ("“Krebs cycle??”", true),
+            ("Krebs cycle ???.", true),
+            ("Krebs cycle ??", true),
+            ("a ?? b.", false),
+            ("Krebs cycle?.", false),
+            ("let x = a ?? b;", false),
+        ];
+        for (line, weak) in rows {
+            assert_eq!(is_flagged(line), weak, "{line}");
         }
     }
 
