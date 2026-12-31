@@ -508,17 +508,21 @@ impl Db {
                  COMMIT;"
             ))?;
         }
-        // Until 0.9, "Literature review:" also marked a page.
+        // Until 0.9, "Literature review:" also marked a page, and "I don't get this" didn't.
         if version < 3 {
             let tx = conn.unchecked_transaction()?;
-            let marked: Vec<(i64, String)> = tx
-                .prepare("SELECT id, text FROM pages WHERE flagged = 1")?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            let changed: Vec<(i64, bool)> = tx
+                .prepare("SELECT id, flagged, text FROM pages")?
+                .query_map([], |r| {
+                    let is_marked = is_flagged(r.get_ref(2)?.as_str()?);
+                    let was_marked: bool = r.get(1)?;
+                    Ok((is_marked != was_marked).then_some((r.get(0)?, is_marked)))
+                })?
+                .filter_map(Result::transpose)
                 .collect::<Result<_, _>>()?;
-            for (id, text) in marked {
-                if !crate::ingest::is_flagged(&text) {
-                    tx.execute("UPDATE pages SET flagged = 0 WHERE id = ?1", params![id])?;
-                }
+            for (id, is_marked) in changed {
+                let sql = "UPDATE pages SET flagged = ?2 WHERE id = ?1";
+                tx.execute(sql, params![id, is_marked])?;
             }
             tx.execute_batch("PRAGMA user_version = 3;")?;
             tx.commit()?;
@@ -2317,10 +2321,13 @@ mod tests {
         let db = Db::open_in_memory()?;
         db.upsert_page(&page("Literature review: sleep", 1, true), Utc::now())?;
         db.upsert_page(&page("Review: sleep", 2, true), Utc::now())?;
+        db.upsert_page(&page("I don't get this step", 3, false), Utc::now())?;
         db.conn.execute_batch("PRAGMA user_version = 2;")?;
         let db = Db::prepare(db.conn)?;
-        let marked = |db: &Db| db.weak_spots(3, 10).unwrap().len();
-        assert_eq!(marked(&db), 1);
+        let marked = db.weak_spots(3, 10)?;
+        let mut pages: Vec<i64> = marked.iter().map(|w| w.page).collect();
+        pages.sort();
+        assert_eq!(pages, [2, 3]);
         Ok(())
     }
 

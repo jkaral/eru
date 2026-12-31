@@ -602,7 +602,7 @@ impl Eru {
 
     #[tool(
         description = "Pages the user struggled with: revised many times or marked with \
-        '??', '#review' or 'review:', and topics they were unsure of when an AI app last went over \
+        '??', '#review', 'review:' or words like 'I don't get this', and topics they were unsure of when an AI app last went over \
         them. Use these to pitch explanations at their level.",
         annotations(title = "Weak spots", read_only_hint = true, open_world_hint = false)
     )]

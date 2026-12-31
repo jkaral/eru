@@ -22,6 +22,7 @@ use crate::watch::settings_time;
 use crate::{canvas, db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
 use names::Names;
 
+mod doubts;
 mod names;
 
 /// File types eru knows how to read.
@@ -93,7 +94,7 @@ fn unsure(line: &str) -> bool {
     s.ends_with("??") || s.ends_with("？？")
 }
 
-/// Pages marked "??", "#review" or "review:" are treated as weak spots. "Literature review:" and
+/// Pages marked "??", "#review" or "review:", or with a doubt in words, are weak spots. "Literature review:" and
 /// "#reviewers" are about something else.
 pub fn is_flagged(text: &str) -> bool {
     is_flagged_in(text, typed::has_flashcards(text))
@@ -121,6 +122,7 @@ pub fn is_flagged_in(text: &str, has_flashcards: bool) -> bool {
                 || l.trim() == "?"
         })
         || parts::marked_up(text).any(|(line, code)| !code && asks(line))
+        || parts::marked_up(&lower).any(|(line, code)| !code && doubts::says(line))
 }
 
 /// "?? ask in class" and "no idea?? it was on slide 4". In "a ?? b" the marks stand alone.

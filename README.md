@@ -130,7 +130,7 @@ chatgpt.com and claude.ai in a browser can't reach programs on your computer. Us
 | `save_questions` | Saves questions about your notes, which eru asks you again later under Review |
 | `save_confidence` | Saves how well you knew a topic, from 0 to 100, after it quizzed you |
 | `get_recent_study_activity` | Which notebooks changed and when, how many pages changed, and notebooks you haven't reviewed lately |
-| `get_weak_spots` | Pages you revised many times or marked with `??`, `#review` or `review:`, and topics you aren't sure of yet |
+| `get_weak_spots` | Pages you revised many times or marked with `??`, `#review`, `review:` or words like “I don’t get this”, and topics you aren't sure of yet |
 
 When an app connects, eru also tells it which notebooks changed in the last week and which are due for review. Many apps connect once, when you open them.
 
