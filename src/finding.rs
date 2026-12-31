@@ -10,6 +10,7 @@ mod circles;
 mod counted;
 mod dates;
 mod decades;
+mod equations;
 mod eras;
 mod functions;
 mod glued;
@@ -102,6 +103,8 @@ enum Piece {
     /// "5 choose 2", which the page writes as "⁵C₂".
     Mark(marks::Mark),
     Said(aloud::Said),
+    /// "momentum", which the page writes as "p = mv". The number is its place in the list.
+    Equation(usize),
     /// ∞, √ or ∫: the sign, its LaTeX command, or what people call it in a search. The number is its
     /// place in `SIGNS`.
     Sign(usize),
@@ -820,6 +823,7 @@ impl Piece {
             .map(Piece::Sign)
             .chain(units.map(Piece::Unit))
             .chain(marks::asked(&words).into_iter().map(Piece::Mark))
+            .chain(equations::asked(&words).map(Piece::Equation))
             .chain(marks::quantities(&words).flat_map(Piece::all_in))
             .chain(
                 chemicals::asked(query)
@@ -871,6 +875,7 @@ impl Piece {
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
             Piece::Mark(mark) => marks::find(text, *mark).is_some(),
             Piece::Said(asked) => aloud::find(text, asked).is_some(),
+            Piece::Equation(one) => equations::find(text, *one).is_some(),
             Piece::Number { digits, typed } => number_at(text, digits, *typed).is_some(),
         }
     }
@@ -898,6 +903,7 @@ impl Piece {
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Mark(mark) => marks::find(text, *mark),
             Piece::Said(asked) => aloud::find(text, asked),
+            Piece::Equation(one) => equations::find(text, *one),
             Piece::Function(f) => functions::find(text, *f),
             Piece::Ion(asked) => oxidation::find(text, asked),
             Piece::Isotope(one) => {
@@ -1231,7 +1237,8 @@ impl Db {
         let whole = format!(" {} ", words.join(" "));
         let mut signs = SIGNS.iter().flat_map(|(.., names)| names.iter());
         let is_it = |name: &&str| whole.len() <= name.len() + 3 && marks::has(&whole, name);
-        words.len() > 1 && (signs.any(&is_it) || marks::is_name(&whole))
+        words.len() > 1
+            && (signs.any(&is_it) || marks::is_name(&whole) || equations::is_name(&whole))
     }
 
     /// Does a search say which lecture or chapter it is about?
