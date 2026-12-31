@@ -173,6 +173,15 @@ impl Overview {
 }
 
 impl Weak {
+    /// This, and what the page is about when the marked line doesn't say so. "Why??" can be on any.
+    pub fn shown(&self) -> serde_json::Value {
+        let mut shown = serde_json::json!(self);
+        if let Some(title) = practise::title_beside(&self.spot.text, &self.spot.snippet) {
+            shown["about"] = title.into();
+        }
+        shown
+    }
+
     pub fn is_solid(&self) -> bool {
         self.confidence.is_some_and(|c| c >= SOLID)
     }
@@ -448,6 +457,22 @@ pub fn say_about(db: &Db, items: &mut [Item]) -> Result<()> {
     Ok(())
 }
 
+/// What "Results" or "Definition" is about: the title of its page, or else of the notebook. It
+/// reads those, so only for a list someone will see.
+pub fn subject_of(db: &Db, t: &Topic) -> Result<Option<String>> {
+    if !practise::is_general(&t.topic) {
+        return Ok(None);
+    }
+    for page in [t.page.unwrap_or(1), 1] {
+        let text = db.read_pages(&t.notebook, page, page)?.into_iter().next();
+        let title = text.and_then(|p| practise::title_beside(&p.text, &t.topic));
+        if title.is_some() {
+            return Ok(title);
+        }
+    }
+    Ok(None)
+}
+
 /// The same lecture can be there more than once, as "Lecture 5 (1)" or in another folder. It is
 /// reviewed as one: this has the name that stands for each of the others. That's one in a wanted
 /// area if there is one, of those the one with the most pages, and then the shortest name.
@@ -616,6 +641,48 @@ mod tests {
             [area("Analysis", Most), area("Physik", Light)]
         );
         assert_eq!(areas(vec![area("Klausuren", Most)])?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn results_say_what_they_are_about() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (page, text) in [
+            (1, "Titration of acids\nSlowly"),
+            (2, "Results\nIt was 0.1 M"),
+        ] {
+            db.upsert_page(
+                &PageInput {
+                    notebook: "Lab 3",
+                    source_path: "/n/Lab 3.pdf",
+                    page,
+                    text,
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                },
+                Utc::now(),
+            )?;
+        }
+        let about = |topic: &str, page| {
+            let recall = Recall {
+                at: Utc::now(),
+                app: "eru".into(),
+                notebook: "Lab 3".into(),
+                page,
+                topic: topic.into(),
+                confidence: 15,
+                note: String::new(),
+            };
+            subject_of(&db, &topics(&[recall], &HashSet::new())[0])
+        };
+        let wanted = Some("Titration of acids".to_string());
+        for page in [None, Some(1), Some(2)] {
+            assert_eq!(about("Results", page)?, wanted, "{page:?}");
+        }
+        assert_eq!(about("Results, page 2", Some(2))?, wanted);
+        assert_eq!(about("Burette", None)?, None);
         Ok(())
     }
 

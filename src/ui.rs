@@ -548,13 +548,23 @@ fn stats() -> Result<Value> {
     review::say_about(&db, &mut review.items)?;
     // Scores count here also when their notebook is outside the areas studied now.
     let all = review::overview(&db, &Plan::default(), &courses, now, &Local)?;
+    let topics: Vec<Value> = all
+        .topics
+        .iter()
+        .take(50)
+        .map(|t| {
+            let mut topic = json!(t);
+            topic["about"] = json!(review::subject_of(&db, t)?);
+            Ok(topic)
+        })
+        .collect::<Result<_>>()?;
     let (marked, revised) = review.weak_counts();
     let weak_spots: Vec<Value> = review
         .weak_spots
         .iter()
         .take(30)
         .map(|w| {
-            let mut spot = json!(w);
+            let mut spot = w.shown();
             spot["image"] = json!(image_url(w.spot.image_path.clone()));
             spot["formulas"] = json!(practise::shown::formulas_from(
                 &w.spot.snippet,
@@ -570,7 +580,7 @@ fn stats() -> Result<Value> {
         "weak_spots": weak_spots,
         "review": { "areas": review.areas, "items": review.items, "exams": review.exams },
         "confidence": all.confidence,
-        "topics": all.topics.iter().take(50).collect::<Vec<_>>(),
+        "topics": topics,
         "apart": lessons::apart(&names(&db)?),
     }))
 }
