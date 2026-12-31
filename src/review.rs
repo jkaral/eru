@@ -147,14 +147,21 @@ pub struct Overview {
 impl Overview {
     /// Notebooks due for another look, most overdue first.
     pub fn due(&self) -> Vec<&Item> {
-        let anything_chosen = self.areas.iter().any(|a| a.chosen);
-        let mut due: Vec<&Item> = self
-            .items
-            .iter()
-            .filter(|i| i.overdue >= 0 && (anything_chosen || i.days_ago <= FORGOTTEN_AFTER))
-            .collect();
+        let mut due: Vec<&Item> = self.studied_now().filter(|i| i.overdue >= 0).collect();
         due.sort_by_cached_key(|i| (Reverse(i.overdue), in_order(&i.notebook)));
         due
+    }
+
+    /// The notebooks of the chosen areas, or without any, all but those of finished courses.
+    fn studied_now(&self) -> impl Iterator<Item = &Item> {
+        let anything_chosen = self.areas.iter().any(|a| a.chosen);
+        let is_now = move |i: &&Item| anything_chosen || i.days_ago <= FORGOTTEN_AFTER;
+        self.items.iter().filter(is_now)
+    }
+
+    /// The names of those.
+    pub fn now(&self) -> HashSet<&str> {
+        self.studied_now().map(|i| i.notebook.as_str()).collect()
     }
 
     /// Weak pages the user isn't sure of yet: (marked, rewritten often).
