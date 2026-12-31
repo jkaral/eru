@@ -52,7 +52,14 @@ fn all(text: &str, letter: usize, is_page: bool) -> impl Iterator<Item = (usize,
         // "The delta A" can be about a river, so on a page the name needs a "\" or more letters.
         let is_word = !is_sign && !text[from..].starts_with('\\');
         let rest = &text[end..];
-        let after = rest.trim_start_matches([' ', '\u{a0}', '_', '^', '{', '\\', '}', '-', '‑']);
+        let after = rest.trim_start_matches([
+            ' ', '\u{a0}', '_', '^', '{', '\\', '}', '-', '‑', '⁻', '⁺', '−', '+',
+        ]);
+        // "Beta plus decay" is β⁺ decay.
+        let sign = ["plus ", "minus "]
+            .iter()
+            .find_map(|s| after.strip_prefix(s));
+        let after = sign.filter(|_| !is_page).unwrap_or(after);
         let raised = rest.starts_with(['^', '²', '³']);
         let long = after.find(|c: char| !(c.is_alphanumeric() || c == '°'));
         let with = &after[..long.unwrap_or(after.len())];
@@ -101,6 +108,8 @@ mod tests {
             ("alpha helix", "an α-helix of it", true),
             ("beta blocker", "with β-blockers", true),
             ("β-sheet", "a \\beta sheet", true),
+            ("beta decay", "in β⁻ decay", true),
+            ("beta plus decay", "in β⁺ decay", true),
             ("alpha helix", "α decays, a helix", false),
             ("delta g", "so ΔH < 0", false),
             ("mu 0", "with μ₁ in it", false),

@@ -185,7 +185,7 @@
   .choose input::before { content: ""; position: absolute; left: 4px; top: 4px; width: 18px; height: 18px; background: #fff; transition: translate .4s var(--spring); } .choose input:checked::before { translate: 16px 0; }
   .field:hover { border-color: var(--blue); } .field:hover, .find input:hover { box-shadow: 0 0 0 4px #1230e01a; }
   .choose .exam { grid-column: 1 / -1; padding-left: 54px; flex-wrap: wrap; min-height: 0; font-size: 14px; } .choose .exam input, .choose .exam input:checked { appearance: auto; width: auto !important; height: 38px !important; border-radius: 14px; padding: 0 14px; background: #fff; border: 1px solid var(--line); font-size: 14px; cursor: auto; } .choose .exam input::before { content: none; }
-  details::details-content { height: 0; opacity: 0; overflow: clip; transition: height .45s var(--glide), opacity .3s, content-visibility .45s allow-discrete; } details[open]::details-content { height: auto; opacity: 1; }
+  details::details-content { height: 0; opacity: 0; overflow: clip; overflow-clip-margin: 6px; transition: height .45s var(--glide), opacity .3s, content-visibility .45s allow-discrete; } details[open]::details-content { height: auto; opacity: 1; }
 
   /* Settings */
   .nbs summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; } .nbs summary::-webkit-details-marker { display: none; } .nbs summary > svg { color: var(--muted); transition: transform .45s var(--spring); } .nbs[open] summary > svg { transform: rotate(180deg); }
@@ -1104,8 +1104,13 @@ const STAY = 'eru starts with your computer and stays next to the clock when you
 const stayBody = () => `<p class="muted">${STAY}</p><div class="line"><button class="btn ${state.always_on.on ? 'light' : ''}" data-stay="${state.always_on.on ? '' : 1}">${state.always_on.on ? 'Turn off' : 'Turn on'}</button></div>`;
 let booksOpen = false, bookFilter = '';
 function bookRows() {
-  const wanted = bookFilter.trim().toLowerCase(), list = books.filter((b) => b.notebook.toLowerCase().includes(wanted));
-  $('#bookRows').innerHTML = list.map((b) => `<div class="item"><div><div class="cut" title="${esc(b.notebook)}">${esc(short(b.notebook))}</div><div class="muted small cut">${[parent(b.notebook), plural(b.pages, 'page'), b.handwritten ? 'handwritten' : 'typed', 'changed ' + when(b.last_touched, false).replace(/^(To|Yes)/, (m) => m.toLowerCase())].filter(Boolean).map(esc).join(' · ')}</div></div>${b.image ? `<button class="btn light sm" data-img="${esc(b.image)}" data-name="${esc(short(b.notebook))}">See a page</button>` : `<button class="btn light sm" data-note="${esc(b.notebook)}" data-page="1" data-name="${esc(short(b.notebook))}">See a page</button>`}</div>`).join('') || `<p class="muted">${books.length ? 'No notebook has that in its name.' : 'No notebooks yet.'}</p>`;
+  // Every word that was typed is in the name or its folders, in any order. A backup changes many notebooks on one day: those go by name.
+  const wanted = words(bookFilter), day = (b) => new Date(b.last_touched).setHours(0, 0, 0, 0);
+  const list = books.filter((b) => { const name = words(named(b.notebook)).join(' '); return wanted.every((w) => name.includes(w)); })
+    .sort((a, b) => day(b) - day(a) || short(a.notebook).localeCompare(short(b.notebook), undefined, { numeric: true }) || a.notebook.localeCompare(b.notebook, undefined, { numeric: true }));
+  // The folder, and the one that tells it apart from others with its name.
+  const place = (nb) => { const own = parent(nb), other = stats.apart[nb]; return other && !other.split(', ').includes(own) ? [other, own].filter(Boolean).join(', ') : other || own; };
+  $('#bookRows').innerHTML = list.map((b) => `<div class="item"><div><div class="cut" title="${esc(b.notebook)}">${esc(short(b.notebook))}</div><div class="muted small cut">${[place(b.notebook), plural(b.pages, 'page'), b.handwritten ? 'handwritten' : 'typed', 'changed ' + when(b.last_touched, false).replace(/^(To|Yes)/, (m) => m.toLowerCase())].filter(Boolean).map(esc).join(' · ')}</div></div>${b.image ? `<button class="btn light sm" data-img="${esc(b.image)}" data-name="${esc(short(b.notebook))}">See a page</button>` : `<button class="btn light sm" data-note="${esc(b.notebook)}" data-page="1" data-name="${esc(short(b.notebook))}">See a page</button>`}</div>`).join('') || `<p class="muted">${books.length ? 'No notebook has that in its name.' : 'No notebooks yet.'}</p>`;
 }
 async function showBooks() { booksOpen = true; await show('setup'); $('#books').scrollIntoView({ block: 'center' }); $('#bookFilter').focus({ preventScroll: true }); }
 const downloadBody = (d, id, text) => `${d.running || d.message ? `<p class="muted">${d.running ? loading : ''}${esc(d.message)}</p><div class="bar"><i style="width:${d.total ? Math.round(d.done / d.total * 100) : 0}%"></i></div>` : ''}

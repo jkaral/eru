@@ -367,6 +367,26 @@ async function lookingAt(browser) {
   await text.locator('mark', { hasText: 'nephron' }).waitFor({ timeout: SOON }).catch(() => problem('looking at a slide: without the file, its text is not there'));
 }
 
+// The list in Settings finds a notebook by any words of its name and folders, and says which of two with one name it is.
+async function listed(browser) {
+  const home = await run(Object.fromEntries(['Year 11/Biologie/Lecture 10', 'Year 12/Biologie/Lecture 2', 'Year 11/Biologie/Lecture 2', 'Year 11/Français/Révolution'].map((name) => [`${name}.md`, `What ${name} is about.`])), true);
+  const page = await open(browser, home, 'list of notebooks', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 4);
+  await page.reload();
+  await page.locator('nav [data-view=setup]').click();
+  await page.locator('#books summary').click();
+  const rows = async (typed, wanted) => {
+    await page.locator('#bookFilter').fill(typed);
+    const shown = (await page.locator('#bookRows .item').allInnerTexts()).map((row) => row.split('\n').slice(0, 2).join(', ').split(' · ')[0]);
+    if (shown.join('; ') !== wanted.join('; ')) problem(`list of notebooks: “${typed}” shows ${shown.join('; ')}`);
+  };
+  await rows('', ['Lecture 2, Year 11, Biologie', 'Lecture 2, Year 12, Biologie', 'Lecture 10, Biologie', 'Révolution, Français']);
+  await rows('francais revol', ['Révolution, Français']);
+  await rows('lecture year 12', ['Lecture 2, Year 12, Biologie']);
+  await rows('chemistry', []);
+}
+
 // From the page that is open to the ones beside it, whether they are written or typed.
 async function turning(browser) {
   const home = await run({ 'BIO/Kidney.pdf': pdfOf([TYPED, STROKES, TYPED]), 'BIO/Alone.md': 'One page about the liver and what it does.' }, true), page = await open(browser, home, 'turning pages', { viewport: { width: 1200, height: 800 } });
@@ -665,7 +685,7 @@ async function manyCourses(browser) {
   const browser = await start();
   try {
     // All at once, a small computer has no time left to draw, and buttons never stand still to be clicked.
-    const left = [firstRun, tidied, formulas, results, removing, finished, reporting, withProblem, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, exam, choosing, manyCourses, pasting];
+    const left = [firstRun, tidied, formulas, results, removing, finished, reporting, withProblem, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
     const next = async () => { while (left.length) await left.shift()(browser); };
     await Promise.all(Array.from({ length: AT_ONCE }, next));
   } finally {
