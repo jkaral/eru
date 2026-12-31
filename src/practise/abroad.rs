@@ -224,10 +224,11 @@ pub fn is_date(line: &str) -> bool {
 pub fn is_place(line: &str) -> bool {
     let words = words(line);
     let is_name = |word: &String| PLACES.contains(&word.as_str());
-    words.iter().any(is_number) && words.iter().all(|word| is_number(word) || is_name(word))
+    words.iter().any(|word| is_number(word))
+        && words.iter().all(|word| is_number(word) || is_name(word))
 }
 
-fn is_number(word: &String) -> bool {
+fn is_number(word: &str) -> bool {
     word.chars().all(|c| c.is_ascii_digit())
 }
 
