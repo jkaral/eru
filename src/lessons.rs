@@ -4,6 +4,7 @@
 //! a lesson until the user's AI app splits it up or plans more.
 
 mod abroad;
+mod apart;
 pub mod names;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, PageInfo, SavedLesson};
 use crate::finding::{has_words, plain};
+pub use apart::{apart, name_with};
 
 /// How far a lesson can be.
 pub const STATUSES: [&str; 3] = ["planned", "learning", "learned"];

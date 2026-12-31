@@ -571,8 +571,13 @@ fn stats() -> Result<Value> {
         "review": { "areas": review.areas, "items": review.items, "exams": review.exams },
         "confidence": all.confidence,
         "topics": all.topics.iter().take(50).collect::<Vec<_>>(),
+        "apart": lessons::apart(&names(&db)?),
         "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
     }))
+}
+
+fn names(db: &Db) -> Result<Vec<String>> {
+    Ok(db.notebooks()?.into_iter().map(|n| n.notebook).collect())
 }
 
 fn image_url(path: Option<String>) -> Option<String> {
@@ -606,7 +611,9 @@ fn calendar() -> Result<Value> {
     let courses = lessons::courses(&db, Local::now().date_naive())?;
     let mut review = review::overview(&db, &cfg.plan, &courses, now, &Local)?;
     review::say_about(&db, &mut review.items)?;
-    let ics = exams::calendar(&review.exams, &review.items, now);
+    let names = names(&db)?;
+    let apart = lessons::apart(&names);
+    let ics = exams::calendar(&review.exams, &review.items, &apart, now);
     Ok(json!({ "ics": ics }))
 }
 
