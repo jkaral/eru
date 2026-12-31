@@ -145,12 +145,23 @@ fn notebook_name(cfg: &Config, path: &Path) -> String {
         .root_for(path)
         .and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or(path);
-    let name = if office::is_office(path) {
+    let bundle = rel.parent().filter(|_| is_text_of_bundle(rel));
+    let name = if let Some(bundle) = bundle {
+        bundle.with_extension("")
+    } else if office::is_office(path) {
         rel.to_path_buf()
     } else {
         rel.with_extension("")
     };
     name.to_string_lossy().replace('\\', "/")
+}
+
+/// Bear and other Markdown apps can save a note as a folder "Cells.textbundle", with the note in
+/// "text.md" and its pictures next to it.
+fn is_text_of_bundle(path: &Path) -> bool {
+    let folder = path.parent().and_then(|f| f.extension());
+    folder.is_some_and(|e| e.eq_ignore_ascii_case("textbundle"))
+        && path.file_stem().is_some_and(|n| n == "text")
 }
 
 /// One page as read from the file, before handwriting reading.
@@ -1521,6 +1532,30 @@ mod tests {
         assert_eq!(index(&cfg, &db)?, 1);
         let hits = db.search("queue", None, 5)?;
         assert_eq!(hits[0].notebook, "cs/graphs");
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_from_bear_has_its_own_name() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        for (file, name) in [
+            ("Biology/Cells.textbundle/text.md", "Biology/Cells"),
+            ("Dr. Who.TextBundle/text.markdown", "Dr. Who"),
+            (
+                "Cells.textbundle/assets/Slides.pdf",
+                "Cells.textbundle/assets/Slides",
+            ),
+            ("Biology/text.md", "Biology/text"),
+        ] {
+            assert_eq!(notebook_name(&cfg, &dir.path().join(file)), name);
+        }
+        let bundle = dir.path().join("Biology/Cells.textbundle");
+        std::fs::create_dir_all(&bundle)?;
+        std::fs::write(bundle.join("text.md"), "# Cells\nMitosis has phases")?;
+        let db = Db::open_in_memory()?;
+        index(&cfg, &db)?;
+        assert_eq!(db.notebooks()?[0].notebook, "Biology/Cells");
         Ok(())
     }
 
