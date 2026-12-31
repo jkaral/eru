@@ -618,6 +618,31 @@ async function choosing(browser) {
   await page.locator('#setup', { hasText: 'Now choose the folders' }).waitFor({ timeout: SOON }).catch(() => problem("choosing: a folder can't be removed"));
 }
 
+// The study report leaves out what is known by now, and names a notebook once.
+async function reporting(browser) {
+  const days = (n) => new Date(Date.now() - n * 864e5);
+  const notes = { 'OLD/Rome.md': '# Rome\nBuilt on seven hills.\n', 'BIO/2026-09-07.md': '# Osmosis\nWhy does water move??\n', 'BIO/Cells.md': '# Cells\nWhat is a ribosome??\nIt makes proteins.\n' };
+  const home = await run(notes, true, '', { 'OLD/Rome.md': days(200), 'BIO/2026-09-07.md': days(20), 'BIO/Cells.md': days(20) });
+  const page = await open(browser, home, 'reporting', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 3);
+  await page.reload();
+  await page.locator('nav [data-view=review]').click();
+  await page.locator('[data-practise="BIO/Cells"]').last().click();
+  await page.locator('#look').click();
+  await page.locator('[data-answer=knew]').click();
+  await page.locator('#enough').click();
+  await page.locator('#report').click();
+  await page.locator('#paper[open]').waitFor();
+  const report = await page.locator('#text').inputValue();
+  const under = (title) => (report.split(`\n## ${title}\n\n`)[1] || '').split('\n\n')[0].trim();
+  for (const [title, wanted] of [
+    ['Due for review', '- BIO/2026-09-07 (Osmosis): last opened 20 days ago'],
+    ['Weak spots', '- BIO/2026-09-07, page 1 (marked for review): Osmosis: Why does water move??'],
+    ['Not due, but not opened for two weeks', '- OLD/Rome: last opened 200 days ago'],
+  ]) if (under(title) !== wanted) problem(`reporting: under “${title}” is “${under(title)}”`);
+}
+
 // With more courses than fit on the screen, the questions still have their white panel behind them.
 async function manyCourses(browser) {
   const home = await run(Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`Course ${i + 1}/Notes.md`, `# Lecture ${i + 1}\n\nSomething to remember.\n`])), true);
@@ -637,7 +662,7 @@ async function manyCourses(browser) {
 (async () => {
   const browser = await start();
   try {
-    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), more(browser), lookingAt(browser), turning(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
+    await Promise.all([firstRun(browser), tidied(browser), formulas(browser), results(browser), removing(browser), finished(browser), reporting(browser), withProblem(browser), everyScreen(browser), correcting(browser), practising(browser), asItReads(browser), opening(browser), more(browser), lookingAt(browser), turning(browser), exam(browser), choosing(browser), manyCourses(browser), pasting(browser)]);
   } finally {
     await browser.close();
     for (const child of running) { child.removeAllListeners('exit'); child.kill(); }

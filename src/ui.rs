@@ -572,7 +572,6 @@ fn stats() -> Result<Value> {
         "confidence": all.confidence,
         "topics": all.topics.iter().take(50).collect::<Vec<_>>(),
         "apart": lessons::apart(&names(&db)?),
-        "neglected": db.neglected(14, now)?.into_iter().take(6).collect::<Vec<_>>(),
     }))
 }
 
