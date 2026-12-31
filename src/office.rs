@@ -655,6 +655,28 @@ fn styles(xml: &str) -> Result<HashMap<String, Style>> {
     Ok(found)
 }
 
+/// Many people make a heading by hand: a short line of its own, all of it in bold.
+fn is_name_in_bold(paragraph: Node, words: &str) -> bool {
+    const LONGEST: usize = 60;
+    let words = words.trim();
+    let is_short = words.chars().count() <= LONGEST && words.contains(char::is_alphabetic);
+    let is_line =
+        is_short && !words.contains(['*', '[', '\n', '\t']) && !words.ends_with(['.', ',', ';']);
+    if !is_line || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
+        return false;
+    }
+    let is_bold = |run: Node| {
+        let bold = child(run, "rPr").and_then(|r| child(r, "b"));
+        bold.is_some_and(|b| !matches!(value(b, "val"), Some("0" | "false" | "off")))
+    };
+    let said = paragraph.descendants().filter(|n| named(n, "t"));
+    let said = said.filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()));
+    let runs: Vec<Option<Node>> = said.map(|t| t.parent()).collect();
+    let all_bold = |run: &Option<Node>| run.is_some_and(|run| named(&run, "r") && is_bold(run));
+    // A picture has no text of its own.
+    !runs.is_empty() && runs.iter().all(all_bold)
+}
+
 /// The heading level set on a style or paragraph itself. 9 is ordinary text.
 fn outline(node: Node) -> Option<usize> {
     let level = value(child(child(node, "pPr")?, "outlineLvl")?, "val")?;
@@ -821,6 +843,10 @@ impl Writer {
             Some(Style::Heading(_)) => {}
             style => {
                 let listed = style.is_some() || is_listed || number.is_some() || level > 0;
+                if !listed && is_name_in_bold(node, words) {
+                    *out += &format!("\n**{}**\n", words.trim());
+                    return;
+                }
                 if listed && !words.trim().is_empty() {
                     let sign = number.as_deref().unwrap_or("-");
                     *out += &format!("{}{sign} ", "  ".repeat(level));
@@ -1197,6 +1223,37 @@ pub mod tests {
             [
                 "# Cell division\n\n## Mitosis\n\nOne cell becomes\ntwo.\n  - Prophase\n\n\
               | Phase | a\\|b |\n| --- | --- |\n| Ana phase |  |\n\nIn a box"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_in_bold_stays_in_bold() -> Result<()> {
+        let bold = |words: &str| format!("<w:r><w:rPr><w:b/></w:rPr><w:t>{words}</w:t></w:r>");
+        let plain = |words: &str| {
+            format!(r#"<w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>{words}</w:t></w:r>"#)
+        };
+        let lines = [
+            bold("Causes of ") + &plain(" ") + &bold("the war"),
+            plain("Taxes and bread."),
+            bold("Who led it?"),
+            bold("Robespierre") + &plain(" did."),
+            bold("This whole sentence matters."),
+            bold(""),
+            bold("1914"),
+            plain("The end"),
+        ];
+        let table = format!(
+            "<w:tbl><w:tr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>",
+            bold("Year")
+        );
+        let body = lines.map(|l| format!("<w:p>{l}</w:p>")).concat() + &table;
+        assert_eq!(
+            read("Bold.docx", &[word(&body)])?,
+            [
+                "**Causes of  the war**\nTaxes and bread.\n\n**Who led it?**\nRobespierre did.\n\
+              This whole sentence matters.\n\n1914\nThe end\n\n| Year |\n| --- |"
             ]
         );
         Ok(())
