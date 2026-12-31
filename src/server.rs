@@ -54,7 +54,8 @@ pub struct SearchArgs {
     pub notebook: Option<String>,
     /// Most results to return (default 8).
     pub limit: Option<i64>,
-    /// Also return the page image of the top result so diagrams and handwriting can be seen.
+    /// Also return the page image of the top result so diagrams and handwriting can be seen. Slides
+    /// and other pages of a PDF have one too.
     /// Defaults to true when the top result is a handwritten page.
     pub include_image: Option<bool>,
 }
@@ -70,7 +71,8 @@ pub struct ReadArgs {
     /// Where to read on in a first_page that is too long for one answer: the next_part of the
     /// last answer, or the part that search_notes names.
     pub part: Option<usize>,
-    /// Also return pictures of the pages (at most 3), to see diagrams, formulas and handwriting.
+    /// Also return pictures of the pages (at most 3), to see diagrams, formulas and handwriting. Ask
+    /// for them when the text of a PDF page or slide points to a figure that isn't in it.
     /// Pages whose handwriting isn't read properly yet (no text, or rough_text) come with their
     /// picture anyway, unless this is false.
     pub include_images: Option<bool>,
@@ -302,13 +304,39 @@ where
     }
 }
 
+/// The picture eru keeps of a page, or a page of a PDF the way it looks now. A cloud drive that
+/// doesn't give the file must not keep the app waiting.
+fn picture_of(
+    notebook: &str,
+    page: i64,
+    kept: Option<&str>,
+    pdf: Option<String>,
+) -> Option<Vec<u8>> {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
+    if let Some(path) = kept {
+        return std::fs::read(path).ok();
+    }
+    let (path, notebook) = (pdf?, notebook.to_string());
+    let (done, drawn) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(ingest::draw_page(&path, page));
+    });
+    match drawn.recv_timeout(PATIENCE) {
+        Ok(Ok(png)) => Some(png),
+        Ok(Err(e)) => {
+            tracing::warn!(notebook, page, error = %e, "could not draw a page");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
 /// Page pictures, made small enough that they fit in one answer together.
-fn pictures(paths: &[&str]) -> Vec<ContentBlock> {
-    let max = prep::MAX_ANSWER_IMAGE / paths.len().max(1);
-    paths
-        .iter()
-        .filter_map(|path| {
-            let png = prep::for_assistant(std::fs::read(path).ok()?, max).ok()?;
+fn pictures(pngs: Vec<Vec<u8>>) -> Vec<ContentBlock> {
+    let max = prep::MAX_ANSWER_IMAGE / pngs.len().max(1);
+    pngs.into_iter()
+        .filter_map(|png| {
+            let png = prep::for_assistant(png, max).ok()?;
             let data = base64::engine::general_purpose::STANDARD.encode(png);
             Some(ContentBlock::image(data, "image/png"))
         })
@@ -462,15 +490,20 @@ impl Eru {
             }
             list.push(hit);
         }
-        drop(db);
         let with_picture = a.include_image.unwrap_or(hits[0].handwritten);
+        let pdf = db
+            .pdf_of(&hits[0].notebook, hits[0].page)
+            .map_err(internal)?;
+        drop(db);
         if let Some(id) = rough.filter(|_| with_picture) {
             list[0]["picture"] = id.into();
             list[0]["note"] = SAVE_IT.into();
         }
         let mut content = vec![ContentBlock::json(list)?];
         if with_picture {
-            content.extend(pictures(hits[0].image_path.as_deref().as_slice()));
+            let (top, pdf) = (&hits[0], pdf.filter(|_| with_picture));
+            let png = picture_of(&top.notebook, top.page, top.image_path.as_deref(), pdf);
+            content.extend(pictures(png.into_iter().collect()));
         }
         Ok(CallToolResult::success(content))
     }
@@ -515,7 +548,6 @@ impl Eru {
         if pages.is_empty() {
             return Ok(problem(db.no_page(&notebook, first).map_err(internal)?));
         }
-        drop(db);
         // Stop where the answer is full, but always return something.
         let (mut length, mut fit) = (0, 0);
         for p in &pages {
@@ -565,21 +597,31 @@ impl Eru {
         };
         // Handwriting that hasn't been turned into good text can still be read from its picture.
         let unread = |p: &db::PageText| p.text.trim().is_empty() || p.rough_text;
-        let mut paths = vec![];
+        let mut wanted = vec![];
         for p in &mut pages {
-            let wanted = a.include_images.unwrap_or(unread(p)) && paths.len() < MAX_IMAGES;
-            match &p.image_path {
-                Some(path) if wanted => paths.push(path.clone()),
-                // Only what the assistant has seen can be saved.
-                _ => p.picture = None,
+            let is_wanted = a.include_images.unwrap_or(unread(p)) && wanted.len() < MAX_IMAGES;
+            let pdf = match &p.image_path {
+                None if is_wanted && p.in_pdf => db.pdf_of(&notebook, p.page).map_err(internal)?,
+                _ => None,
+            };
+            if is_wanted && (p.image_path.is_some() || pdf.is_some()) {
+                wanted.push((p.page, p.image_path.clone(), pdf));
+            }
+            // Only what the assistant has seen can be saved.
+            if !is_wanted || p.image_path.is_none() {
+                p.picture = None;
             }
         }
-        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        drop(db);
+        let pngs = wanted
+            .into_iter()
+            .filter_map(|(page, kept, pdf)| picture_of(&notebook, page, kept.as_deref(), pdf))
+            .collect();
         let mut content = vec![ContentBlock::json(json!({
             "notebook": notebook, "pages": pages, "next_part": next_part, "next_page": next,
             "note": note,
         }))?];
-        content.extend(pictures(&paths));
+        content.extend(pictures(pngs));
         Ok(CallToolResult::success(content))
     }
 
