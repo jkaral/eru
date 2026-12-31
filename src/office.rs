@@ -1,9 +1,12 @@
 //! Word documents and PowerPoint slides as text. Both are zip files with XML inside, so Office
 //! isn't needed. The pictures and pen strokes that can have writing on them are drawn for the
 //! handwriting reader (`pictures.rs`). The others are left out, with a sign where they were.
+//! LibreOffice's files are different inside (`open.rs`), and come out the same way.
 
 mod charts;
+mod mathml;
 mod numbers;
+mod open;
 mod pictures;
 mod signs;
 pub use signs::{in_formula, in_pdf, is_base, is_index, is_power, is_private, is_variable, piece};
@@ -50,6 +53,10 @@ pub struct Pages {
 
 pub fn pages(path: &Path) -> Result<Pages> {
     let mut file = Parts::open(path)?;
+    if ["odt", "odp"].iter().any(|e| has_extension(path, e)) {
+        let texts = open::pages(&mut file)?;
+        return Ok(Pages { texts, drawn: None });
+    }
     let (texts, sheets) = if is_slides(path) {
         slides(&mut file)?
     } else {
@@ -131,7 +138,10 @@ pub fn matters(text: &str) -> bool {
 }
 
 pub fn is_office(path: &Path) -> bool {
-    is_slides(path) || has_extension(path, "docx")
+    is_slides(path)
+        || ["docx", "odt", "odp"]
+            .iter()
+            .any(|e| has_extension(path, e))
 }
 
 fn is_slides(path: &Path) -> bool {
@@ -653,15 +663,7 @@ impl Writer {
     fn text_of(&self, node: Node) -> String {
         let mut out = String::new();
         self.write(node, 0, &mut out);
-        let mut text = String::new();
-        // Empty paragraphs are how many people make space. One empty line is enough.
-        for line in out.lines().map(str::trim_end) {
-            if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
-                text += line;
-                text.push('\n');
-            }
-        }
-        text.trim_end().to_string()
+        squeezed(&out)
     }
 
     fn write(&self, node: Node, depth: usize, out: &mut String) {
@@ -791,16 +793,32 @@ impl Writer {
             }
             above = cells;
         }
-        let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-        for (i, cells) in rows.iter_mut().enumerate() {
-            cells.resize(columns, String::new());
-            *out += &format!("| {} |\n", cells.join(" | "));
-            if i == 0 {
-                *out += &format!("|{}\n", " --- |".repeat(columns));
-            }
-        }
-        out.push('\n');
+        drawn_table(rows, out);
     }
+}
+
+/// Empty paragraphs are how many people make space. One empty line is enough.
+fn squeezed(out: &str) -> String {
+    let mut text = String::new();
+    for line in out.lines().map(str::trim_end) {
+        if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
+            text += line;
+            text.push('\n');
+        }
+    }
+    text.trim_end().to_string()
+}
+
+fn drawn_table(mut rows: Vec<Vec<String>>, out: &mut String) {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    for (i, cells) in rows.iter_mut().enumerate() {
+        cells.resize(columns, String::new());
+        *out += &format!("| {} |\n", cells.join(" | "));
+        if i == 0 {
+            *out += &format!("|{}\n", " --- |".repeat(columns));
+        }
+    }
+    out.push('\n');
 }
 
 /// Is this cell part of the one above it?
@@ -838,9 +856,12 @@ fn picture(node: Node, sheet: Option<&usize>, out: &mut String) {
     let about = around
         .and_then(|d| inside(d, "docPr"))
         .or_else(|| inside(node, "cNvPr"))
-        .and_then(|n| n.attribute("descr"))
-        .map(one_line)
-        .unwrap_or_default();
+        .and_then(|n| n.attribute("descr"));
+    *out += &picture_of(about.unwrap_or_default(), sheet);
+}
+
+fn picture_of(about: &str, sheet: Option<&usize>) -> String {
+    let about = one_line(about);
     let about = about
         .trim_end_matches("AI-generated content may be incorrect.")
         .trim();
@@ -851,15 +872,16 @@ fn picture(node: Node, sheet: Option<&usize>, out: &mut String) {
             "png", "jpg", "jpeg", "gif", "bmp", "wmf", "emf", "svg", "tif", "tiff",
         ]
         .contains(&end.as_str());
-    *out += "[Picture";
+    let mut out = "[Picture".to_string();
     if !about.is_empty() && !is_file {
-        *out += &format!(": {about}");
+        out += &format!(": {about}");
     }
     if let Some(sheet) = sheet {
         // The text is page 1.
-        *out += &format!(", see page {}", sheet + 2);
+        out += &format!(", see page {}", sheet + 2);
     }
     out.push(']');
+    out
 }
 
 fn one_line(text: &str) -> String {
