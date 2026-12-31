@@ -2080,6 +2080,24 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_fraction_in_words() {
+        for (query, text, other) in [
+            ("2/3", "two thirds here", "2 of 3"),
+            ("two thirds", "2/3 here", "thirds of two"),
+            ("three-quarters", "it is ¾ full", "three people in quarters"),
+            (
+                "1/4",
+                "a quarter of it",
+                "a quarter-final on 1 April, 4 people",
+            ),
+            ("one half", "it is ½ full", "one person, half asleep"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_a_big_number_with_and_without_commas() {
         check(&[
             ("1000", "about 1,000 joules", true),
@@ -2653,24 +2671,6 @@ mod tests {
                 "There are 3 stages",
                 "the stages of grief and stages",
             ),
-        ] {
-            let db = notes(&[("other", other), ("page", text)]);
-            assert_eq!(first(&db, query), "page", "{query}");
-        }
-    }
-
-    #[test]
-    fn finds_a_fraction_in_words() {
-        for (query, text, other) in [
-            ("2/3", "two thirds here", "2 of 3"),
-            ("two thirds", "2/3 here", "thirds of two"),
-            ("three-quarters", "it is ¾ full", "three people in quarters"),
-            (
-                "1/4",
-                "a quarter of it",
-                "a quarter-final on 1 April, 4 people",
-            ),
-            ("one half", "it is ½ full", "one person, half asleep"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
