@@ -355,8 +355,10 @@ fn bare_side(side: &str) -> String {
         match GREEK.iter().find(|(_, signs)| signs.contains(&c)) {
             Some((name, _)) => out += name,
             None if c == '∂' => out += "partial",
+            // "d²y" as "d2y"
+            None if is_raised(c) => out.extend(c.nfkd()),
             None if c.is_alphanumeric() => out.extend(c.to_lowercase()),
-            None if "{}\\_ $,".contains(c) => {}
+            None if "{}\\_ $,^".contains(c) => {}
             // "x^2" and "x+1" keep what makes them different.
             None => out.push(c),
         }
@@ -373,13 +375,26 @@ fn over_at(text: &str, above: &str, below: &str) -> Option<(usize, usize)> {
         let from = text[..at].rfind('\\')?;
         same.then_some((from, end))
     });
-    latex.or_else(|| {
+    let sign = latex.or_else(|| {
         let signs = text.char_indices().filter(|(_, c)| matches!(c, '⅐'..='⅞'));
         let mut same = signs.filter(|(_, c)| {
             let typed: String = c.nfkd().collect();
             typed.split_once('\u{2044}') == Some((above, below))
         });
         same.next().map(|(at, c)| (at, at + c.len_utf8()))
+    });
+    sign.or_else(|| {
+        // "π/2" and "d²y/dx²" on one line. Without these signs, the word index finds it.
+        let is_side = |c: char| c.is_alphanumeric() || "∂^".contains(c);
+        text.match_indices('/').find_map(|(at, _)| {
+            let (before, after) = (&text[..at], &text[at + 1..]);
+            let from = before.trim_end_matches(is_side).len();
+            let end = text.len() - after.trim_start_matches(is_side).len();
+            let same =
+                bare_side(&before[from..]) == above && bare_side(&text[at + 1..end]) == below;
+            (same && !(before[..from].ends_with('/') || text[end..].starts_with('/')))
+                .then_some((from, end))
+        })
     })
 }
 
@@ -2251,6 +2266,17 @@ mod tests {
             ("x = -3", "the root is x = −3", "the root is x = 3"),
             ("p < .05", "so p < 0.05 here", "see p. 05"),
             ("0.5", "a half is .5 here", "0 and 5 people"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_one_thing_over_another_on_one_line() {
+        for (query, text, other) in [
+            ("pi/2", "an angle of π/2 rad", "pi and 2"),
+            ("d2y/dx2", "so d²y/dx² = 3", "dy and dx"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
