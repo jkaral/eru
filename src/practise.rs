@@ -8,6 +8,7 @@ mod abroad;
 mod answered;
 mod apps;
 pub mod around;
+mod general;
 mod kinds;
 pub mod parts;
 mod prompts;
@@ -58,6 +59,8 @@ pub struct Card {
     pub page: i64,
     /// What is shown before the page is uncovered: a question, or the page's first line.
     pub heading: String,
+    /// What it is about, when the heading is "Results" or "Definition".
+    pub subject: Option<String>,
     /// What the score is saved under. No two pages or questions have the same.
     pub topic: String,
     /// The rest of a typed page. A handwritten one has its picture.
@@ -221,6 +224,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 let prompts = prompts::prompts(db, notebook, &parts)?;
                 parts.retain(|part| !prompts.contains(&part.name));
             }
+            let has_text = |part: &Part| part.marked || !general::is_only_questions(&part.text);
+            if parts.iter().any(has_text) {
+                parts.retain(has_text);
+            }
         }
         split.push((p, parts, own));
     }
@@ -232,7 +239,17 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     // Asked after the others, or they would give each other's answer away.
     let mut later = vec![];
     let mut done: HashSet<(i64, String)> = HashSet::new();
+    // The last heading that said something, for slides called "Example" after it.
+    let mut before_it: Option<String> = None;
+    let says = |name: &&str| {
+        !name.is_empty() && !general::is_general(name) && !only_words_of(name, &[LABELS, PLACES])
+    };
     for (p, parts, own) in split {
+        let title = heading(&p.text);
+        let is_part = parts.iter().any(|part| part.name == title);
+        let title = (is_note(&p) && !is_part).then_some(title.as_str());
+        let title = title.filter(says);
+        let of_file = title_of_file(notebook).filter(says);
         let files = &on_page[&p.page];
         let only = files.len() == 1;
         let mut asked = vec![];
@@ -251,6 +268,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             notebook: notebook.into(),
             page: p.page,
             heading,
+            subject: None,
             topic,
             text,
             image: p.image_path.clone(),
@@ -331,7 +349,20 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             } else {
                 (seen_of(p.page, &topic), part.text.as_str())
             };
-            let card = card(part.name.clone(), topic, text.to_string(), None);
+            let last = before_it.as_deref();
+            let subject = match is_note(&p) {
+                true => title.or(of_file).or(last),
+                false => last.or(of_file),
+            };
+            let subject = subject.filter(|_| general::is_general(&part.name));
+            let subject = subject.map(|s| s.trim_end_matches(':').to_string());
+            if p.image_path.is_none() && says(&part.name.as_str()) {
+                before_it = Some(part.name.clone());
+            }
+            let card = Card {
+                subject,
+                ..card(part.name.clone(), topic, text.to_string(), None)
+            };
             add(seen, part.marked, card);
         }
     }
@@ -1243,6 +1274,79 @@ mod tests {
             fingerprint: "",
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_heading_that_says_nothing_is_asked_with_its_subject() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let add = |notebook: &str, page, text: &str, ending: &str| {
+            let source = format!("/n/{notebook}.{ending}");
+            let page = crate::db::PageInput {
+                notebook,
+                source_path: &source,
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())
+        };
+        let lab = "# Lab 3: Titration\n\n## Aim\nFind out how much acid there is.\n\n\
+                   ## Results\nThe average volume was 21.4 mL.\n\n\
+                   ## Questions\n- Where did it go wrong?\n- Why pink?\n";
+        add("Chem/Lab 3", 1, lab, "md")?;
+        let loose = "## Definition\nA catalyst that is not used up.\n\n\
+                     ## Amylase\nBreaks starch into maltose.\n";
+        add("Bio/Enzymes", 1, loose, "md")?;
+        for (page, text) in [
+            (
+                1,
+                "Newton's second law\nA force makes a mass go faster and faster.",
+            ),
+            (
+                2,
+                "Example\nA cart of two kilograms is pulled with four newtons.",
+            ),
+            (
+                3,
+                "Friction\nIt works against the direction something moves in.",
+            ),
+            (
+                4,
+                "Example 2\nA box on a rough floor stops after three metres.",
+            ),
+        ] {
+            add("Physics/Forces", page, text, "pdf")?;
+        }
+        let asked = |notebook: &str| -> Result<Vec<(String, Option<String>)>> {
+            let deck = deck(&db, notebook)?.into_iter();
+            let mut all: Vec<_> = deck
+                .map(|(_, _, c)| (c.page, c.heading, c.subject))
+                .collect();
+            all.sort_by_key(|(page, ..)| *page);
+            Ok(all.into_iter().map(|(_, h, t)| (h, t)).collect())
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), Some(b.to_string()));
+        assert_eq!(
+            asked("Chem/Lab 3")?,
+            [
+                pair("Aim", "Lab 3: Titration"),
+                pair("Results", "Lab 3: Titration")
+            ]
+        );
+        assert_eq!(
+            asked("Bio/Enzymes")?,
+            [pair("Definition", "Enzymes"), ("Amylase".to_string(), None)]
+        );
+        let slides = asked("Physics/Forces")?.into_iter().map(|(_, s)| s);
+        let of = |s: &str| Some(s.to_string());
+        assert_eq!(
+            slides.collect::<Vec<_>>(),
+            [None, of("Newton's second law"), None, of("Friction")]
+        );
         Ok(())
     }
 

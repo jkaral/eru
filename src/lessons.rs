@@ -318,7 +318,7 @@ fn has_topic(folder: &str) -> bool {
 
 /// The words of a name in small letters, without accents, numbers and signs. "2nd semester" and
 /// "2º semestre" have a number too.
-fn only_letters(name: &str) -> String {
+pub fn only_letters(name: &str) -> String {
     const BEHIND_A_NUMBER: [&str; 12] = [
         "st", "nd", "rd", "th", "er", "re", "ere", "e", "eme", "o", "a", "de",
     ];
