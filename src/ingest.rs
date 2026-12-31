@@ -458,8 +458,12 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
         .zip(&pictures)
         .map(|(r, picture)| db::page_hash(&r.text, picture, r.needs_reading))
         .collect();
-    // Half a file doesn't say which pages were taken out.
-    if !damaged {
+    let same_file = match stamped {
+        Some((size, modified)) => db.same_file(&source, size, modified)?,
+        None => false,
+    };
+    // Half a file doesn't say which pages were taken out. In the same file every page is where it was.
+    if !(damaged || same_file && db.pages_in_file(&source)? == count) {
         db.follow_pages(&source, &notebook, &hashes)?;
     }
     let mut changed = 0;
@@ -538,7 +542,7 @@ fn save(cfg: &Config, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize,
             handwritten: raw.needs_reading,
             fingerprint: &hash,
         };
-        if db.upsert_page(&input, at)? {
+        if db.store_page(&input, at, same_file)? {
             changed += 1;
         }
     }
@@ -2300,6 +2304,42 @@ mod tests {
             confidence: 40,
             note: String::new(),
         })
+    }
+
+    #[test]
+    fn a_file_that_eru_reads_better_was_not_studied() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Maths.pdf");
+        std::fs::copy("tests/fixtures/powers.pdf", &path)?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        index(&cfg, &db)?;
+        let better = texts(&db, "Maths");
+        // As an older version left it: with other words, long before the file was saved last.
+        let long_ago = (Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+        db.conn_for_tests().execute(
+            "UPDATE pages SET text = 'x n i=1', hash = 'old', last_changed = ?1",
+            [&long_ago],
+        )?;
+        db.conn_for_tests()
+            .execute("UPDATE events SET at = ?1", [&long_ago])?;
+        let before = revisions(&db);
+        db.keep("pdf_comments", Some("yes"))?;
+        index(&cfg, &db)?;
+        assert_eq!(texts(&db, "Maths"), better);
+        assert_eq!(revisions(&db), before);
+        assert_eq!(studied(&db, "Maths"), [30]);
+        // Once is enough.
+        assert!(changed_files(&cfg, &db)?.is_empty());
+
+        // A file that someone changed at the same time still counts.
+        db.conn_for_tests()
+            .execute("UPDATE pages SET text = 'x n i=1', hash = 'old'", [])?;
+        db.keep("pdf_comments", Some("yes"))?;
+        set_age(&path, 1)?;
+        index(&cfg, &db)?;
+        assert_eq!(studied(&db, "Maths"), [0, 30]);
+        Ok(())
     }
 
     #[test]

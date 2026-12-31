@@ -143,8 +143,8 @@ impl Db {
             return Ok(None);
         };
         // A better reader may have come since, so the file is looked at again.
-        tx.execute(
-            "DELETE FROM files WHERE source_path IN (SELECT source_path FROM pages WHERE hash = ?1)",
+        self.look_again(
+            "source_path IN (SELECT source_path FROM pages WHERE hash = ?1)",
             params![picture],
         )?;
         tx.execute(
