@@ -35,7 +35,7 @@ pub fn asked(query: &str) -> Vec<Counted> {
         at = to;
         let number = number_of(token, true);
         if let Some(Number { number, is_order }) = number {
-            let mut add = |word: &str, is_behind| {
+            let mut add = |word: &str, is_behind: bool| {
                 let is_word = word.chars().count() >= 2 && word.chars().all(char::is_alphabetic);
                 // Those have rules of their own.
                 let short = word.to_lowercase();
@@ -44,7 +44,7 @@ pub fn asked(query: &str) -> Vec<Counted> {
                     out.push(Counted {
                         word: one(&plain(word)).to_string(),
                         number,
-                        is_order,
+                        is_order: is_order && !is_behind,
                         is_behind,
                     });
                 }
@@ -56,6 +56,10 @@ pub fn asked(query: &str) -> Vec<Counted> {
             }
             if !is_order && is_gap(&query[from - gap(query, from)..from], true) {
                 add(before, true);
+            }
+            // "Henry the Eighth" is Henry VIII.
+            if is_order && let Some(name) = named(query, from) {
+                add(name, true);
             }
         }
         before = token;
@@ -92,6 +96,18 @@ pub fn find(text: &str, asked: &Counted) -> Option<(usize, usize)> {
             }
             if asked.is_behind {
                 let (a, b) = next_token(text, to)?;
+                let the = text[a..b].eq_ignore_ascii_case("the");
+                let number = |(c, d)| Some((d, number_of(&text[c..d], false)?));
+                let order = next_token(text, b).filter(|(c, _)| the && *c == b + 1);
+                if let Some((end, order)) = order.and_then(number)
+                    && order.is_order
+                    && order.number == asked.number
+                    && text[a..].starts_with('t')
+                    && a == to + 1
+                    && form.starts_with(char::is_uppercase)
+                {
+                    return Some((from, end));
+                }
                 let fits = is_gap(&text[to..a], true) && number_of(&text[a..b], false)? == wanted;
                 // "Type 2.5" and "chapter 2:1" go on.
                 return (fits && !goes_on(&text[b..])).then_some((from, b));
@@ -129,6 +145,13 @@ fn is_gap(between: &str, is_behind: bool) -> bool {
 /// How long what stands between two words is, in front of this place.
 fn gap(text: &str, at: usize) -> usize {
     at - text[..at].trim_end_matches(BETWEEN).len()
+}
+
+/// "Henry" of "henry the eighth", whose number starts at this place.
+fn named(text: &str, number: usize) -> Option<&str> {
+    let before = text[..number].strip_suffix(" the ")?;
+    let start = token_before(before, before.len())?;
+    Some(&before[start..])
 }
 
 /// The next word, or number with its ending. "pH7" is a word and a number, "x2y" is neither.
@@ -218,6 +241,11 @@ mod tests {
             ("type 1", "Type I diabetes", true),
             ("louis 14", "Louis XIV built", true),
             ("louis XIV", "Louis XVI lost", false),
+            ("henry the eighth", "Henry VIII had six wives", true),
+            ("henry the 8th", "Henry VIII had six wives", true),
+            ("henry VIII", "Henry the Eighth had six", true),
+            ("henry the eighth", "Henry VII had one", false),
+            ("read 2", "Read one the second time", false),
             ("ph 7", "water has pH7", true),
             ("ph 7", "water has pH = 7.", true),
             ("ph 7", "water has pH 7.4", false),
