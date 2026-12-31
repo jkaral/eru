@@ -17,6 +17,8 @@ const PIECE: usize = 1_200;
 const OTHER: usize = 7;
 /// Longer lines in bold or capitals are sentences.
 const LONGEST_NAME: usize = 60;
+/// A first line with more words than this is no title, unless it is written as one.
+const MOST_WORDS: usize = 4;
 
 #[derive(Debug, PartialEq)]
 pub struct Part {
@@ -27,8 +29,9 @@ pub struct Part {
     pub marked: bool,
 }
 
-/// The parts of a typed note, in order. Empty when it's short enough to be asked about whole.
-pub fn parts(note: &str) -> Vec<Part> {
+/// The parts of a typed note, in order. Empty when it's short enough to be asked about whole. `file`
+/// is the title of the note's file, if it says something.
+pub fn parts(note: &str, file: Option<&str>) -> Vec<Part> {
     let body = without_properties(note);
     let has_cards = has_flashcards(note);
     let is_flagged = |text: &str| is_flagged_in(text, has_cards);
@@ -45,9 +48,12 @@ pub fn parts(note: &str) -> Vec<Part> {
         if letters(&section.text, char::is_alphanumeric) < least && !marked {
             continue;
         }
-        for (i, text) in pieces(&section.text).into_iter().enumerate() {
+        let pieces = pieces(&section.text);
+        let file = file.filter(|_| pieces.len() == 1 && !has_title(&section.text));
+        for (i, text) in pieces.into_iter().enumerate() {
             let first = heading(&text);
             let name = match (section.name.as_str(), i) {
+                ("", _) if let Some(file) = file => file.to_string(),
                 ("", _) => first,
                 (name, 0) => name.to_string(),
                 (name, _) if first.is_empty() => format!("{name}, part {}", i + 1),
@@ -64,6 +70,28 @@ pub fn parts(note: &str) -> Vec<Part> {
         out.clear();
     }
     out
+}
+
+/// Does a note begin with a sentence, and not with a title? In Obsidian the title is the name of the
+/// file. The first sentence as a question would give the answer away.
+pub fn begins_with_text(note: &str, first: &str) -> bool {
+    let all = sections(without_properties(note));
+    let top = &all[0];
+    letters(&top.text, char::is_alphanumeric) > 0
+        && heading(&top.text) == first
+        && !has_title(&top.text)
+}
+
+/// Is the first line of a text a title, such as "Krebs cycle", with something below it?
+fn has_title(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    let is_plain = |c: char| c.is_alphanumeric() || " -'’()/&".contains(c);
+    let is_point = first.starts_with(['-', '(']) || first.starts_with(|c: char| c.is_ascii_digit());
+    let is_short = first.split_whitespace().count() <= MOST_WORDS && first.chars().all(is_plain);
+    is_short && !is_point && lines.next().is_some()
 }
 
 /// The one part of a note that has something in it, when `first`, the first heading there is, has
@@ -281,6 +309,10 @@ fn tidy(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parts(note: &str) -> Vec<Part> {
+        super::parts(note, None)
+    }
 
     fn names(note: &str) -> Vec<String> {
         parts(note).into_iter().map(|p| p.name).collect()
