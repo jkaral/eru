@@ -123,6 +123,8 @@ struct Writer {
     based_on: HashMap<String, String>,
     /// Is text with this style above the line (or below it)?
     raised: HashMap<String, bool>,
+    /// Is text with this style in bold? Only the styles that say so.
+    bold: HashMap<String, bool>,
     lists: HashMap<String, Vec<Level>>,
     /// The lists so far, because one can go on after a paragraph.
     before: RefCell<Before>,
@@ -162,6 +164,11 @@ impl Writer {
                         self.based_on.insert(name.into(), parent.into());
                     }
                     let about = child(node, "text-properties");
+                    if let Some(weight) = about.and_then(|a| value(a, "font-weight")) {
+                        let is_bold = weight == "bold"
+                            || weight.parse::<u32>().is_ok_and(|weight| weight >= 600);
+                        self.bold.insert(name.into(), is_bold);
+                    }
                     // "super 58%", "-8% 80%", and "0% 100%" for the line itself.
                     let at = about.and_then(|a| value(a, "text-position"));
                     let at = at.and_then(|a| a.split_whitespace().next());
@@ -199,6 +206,33 @@ impl Writer {
             }
             if let Some(level) = name.strip_prefix("Heading_20_") {
                 return level.parse::<usize>().ok().map(|l| l.clamp(1, 6));
+            }
+            name = self.based_on.get(name)?;
+        }
+        None
+    }
+
+    /// Is this a line of its own with all of it in bold? Many people make a heading that way.
+    fn is_name_in_bold(&self, paragraph: Node, words: &str) -> bool {
+        let is_alone = |p: Node| named(&p, "text") || named(&p, "section");
+        if !super::is_like_a_name(words) || !paragraph.parent().is_some_and(is_alone) {
+            return false;
+        }
+        let said = paragraph.descendants().filter(|n| n.is_text());
+        let mut said = said.filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()));
+        said.all(|text| {
+            let around = text.ancestors().filter(|n| n.is_element());
+            let mut around = around.take_while(|n| Some(*n) != paragraph.parent());
+            around.find_map(|n| self.weight(n)).unwrap_or(false)
+        })
+    }
+
+    /// Whether the style of this node says that text is bold or that it isn't.
+    fn weight(&self, node: Node) -> Option<bool> {
+        let mut name = value(node, "style-name")?;
+        for _ in 0..5 {
+            if let Some(bold) = self.bold.get(name) {
+                return Some(*bold);
             }
             name = self.based_on.get(name)?;
         }
@@ -333,6 +367,8 @@ impl Writer {
             let number = sign.filter(|s| s != "-");
             let number = number.map_or(String::new(), |n| format!("{n} "));
             *out += &format!("\n{} {number}{}\n", "#".repeat(level), one_line(words));
+        } else if sign.is_none() && self.is_name_in_bold(node, words) {
+            *out += &format!("\n**{words}**\n");
         } else {
             if let Some(sign) = sign {
                 *out += &format!("{}{sign} ", "  ".repeat(place.level));
@@ -640,7 +676,7 @@ mod tests {
 
     use crate::office::{pages, tests::write};
 
-    const NAMES: &str = r#"xmlns:office="office" xmlns:text="text" xmlns:style="style" xmlns:table="table" xmlns:draw="draw" xmlns:presentation="presentation" xmlns:xlink="xlink" xmlns:svg="svg" xmlns:dc="dc""#;
+    const NAMES: &str = r#"xmlns:office="office" xmlns:text="text" xmlns:style="style" xmlns:table="table" xmlns:draw="draw" xmlns:presentation="presentation" xmlns:xlink="xlink" xmlns:svg="svg" xmlns:dc="dc" xmlns:fo="fo""#;
 
     fn read(name: &str, styles: &str, body: &str, more: &[(&str, String)]) -> Result<Vec<String>> {
         let dir = tempfile::tempdir()?;
@@ -699,6 +735,33 @@ mod tests {
             | Group | a\\|b |  |\n| --- | --- | --- |\n| Group | x y |  |\n\n\
             Look: [Picture: A leaf]\nIn a box\n\nFootnotes:\n[1] See page 9\n\nComment: Why two?";
         assert_eq!(read("Notes.odt", STYLES, body, &[])?, [text]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_in_bold_stays_in_bold() -> Result<()> {
+        let styles = r#"
+          <style:style style:name="B"><style:text-properties fo:font-weight="bold"/></style:style>
+          <style:style style:name="B2" style:parent-style-name="B"/>
+          <style:style style:name="N"><style:text-properties fo:font-weight="normal"/></style:style>
+          <text:list-style style:name="L"><text:list-level-style-bullet text:level="1"/></text:list-style>"#;
+        let body = r#"<office:text>
+          <text:p text:style-name="B">Causes</text:p><text:p>Bread was dear.</text:p>
+          <text:p><text:span text:style-name="B2">The </text:span><text:span text:style-name="B">Terror</text:span></text:p>
+          <text:p text:style-name="B">Robespierre <text:span text:style-name="N">did</text:span></text:p>
+          <text:p text:style-name="B">All of this matters.</text:p>
+          <text:p text:style-name="B"><draw:frame><draw:image/></draw:frame></text:p>
+          <text:list text:style-name="L"><text:list-item><text:p text:style-name="B">A point</text:p></text:list-item></text:list>
+          <table:table><table:table-row><table:table-cell><text:p text:style-name="B">Year</text:p></table:table-cell></table:table-row></table:table>
+        </office:text>"#;
+        let read = read("Notes.odt", styles, body, &[])?.remove(0);
+        let start = "**Causes**\nBread was dear.\n\n**The Terror**\nRobespierre did\nAll of this matters.\n";
+        assert!(read.starts_with(start), "{read}");
+        assert!(
+            read.contains("- A point") && read.contains("| Year |"),
+            "{read}"
+        );
+        assert_eq!(read.matches("**").count(), 4, "{read}");
         Ok(())
     }
 
