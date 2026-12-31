@@ -1,0 +1,173 @@
+//! Slides around what a lecture teaches: its title, what comes today, what is due, and "Any
+//! questions?". Nobody has to know those by heart.
+
+use super::letters;
+
+/// Longer slides say more than their title does.
+const LONGEST: usize = 600;
+/// Titles of such slides, in small letters.
+const TITLES: [&str; 44] = [
+    "agenda",
+    "outline",
+    "lecture outline",
+    "today",
+    "today's agenda",
+    "today's plan",
+    "today's topics",
+    "plan for today",
+    "topics for today",
+    "lecture overview",
+    "roadmap",
+    "objectives",
+    "learning objectives",
+    "learning goals",
+    "learning outcomes",
+    "lecture objectives",
+    "announcements",
+    "reminders",
+    "admin",
+    "logistics",
+    "reading",
+    "readings",
+    "required reading",
+    "further reading",
+    "reading assignment",
+    "homework for next week",
+    "next time",
+    "next lecture",
+    "next class",
+    "contact",
+    "contact information",
+    "acknowledgements",
+    "acknowledgments",
+    "image credits",
+    "gliederung",
+    "lernziele",
+    "ankündigungen",
+    "nächste woche",
+    "plan du cours",
+    "plan de la séance",
+    "objectifs",
+    "orden del día",
+    "objetivos",
+    "objetivos de aprendizaje",
+];
+/// The last slide. A slide with more on it can have questions to answer.
+const ENDS: [&str; 13] = [
+    "questions",
+    "any questions",
+    "questions and answers",
+    "q&a",
+    "thank you",
+    "thanks",
+    "the end",
+    "fragen",
+    "vielen dank",
+    "danke",
+    "merci",
+    "gracias",
+    "preguntas",
+];
+const LONGEST_END: usize = 60;
+/// What stands with a title: "Learning objectives (cont.)", "Reading for next week".
+const BEHIND: [&str; 7] = ["for", "cont", "continued", "today", "this", "next", "very"];
+/// Who teaches it, where and when.
+const COURSE: [&str; 18] = [
+    "prof",
+    "professor",
+    "dr",
+    "instructor",
+    "lecturer",
+    "university",
+    "college",
+    "department",
+    "faculty",
+    "semester",
+    "fall",
+    "spring",
+    "winter",
+    "summer",
+    "universität",
+    "université",
+    "universidad",
+    "wise",
+];
+
+/// Is this one of them?
+pub fn is_around(text: &str, is_first: bool) -> bool {
+    let long = letters(text, char::is_alphanumeric);
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(title) = lines.next() else {
+        return false;
+    };
+    let title = title.trim_start_matches(['#', ' ']).replace('’', "'");
+    let title = title.to_lowercase();
+    let has = |names: &[&str]| {
+        names.iter().any(|name| {
+            let after = title
+                .strip_prefix(name)
+                .filter(|a| !a.starts_with(char::is_alphanumeric));
+            after.is_some_and(|after| {
+                let mut words = after.split(|c: char| !c.is_alphabetic());
+                let next = words.find(|w| !w.is_empty());
+                next.is_none_or(|word| BEHIND.contains(&word))
+            })
+        })
+    };
+    if long <= LONGEST && has(&TITLES) || long <= LONGEST_END && has(&ENDS) {
+        return true;
+    }
+    is_first && is_title(lines, long)
+}
+
+/// The first slide, with nothing below its title but the course, the teacher and the date.
+fn is_title<'a>(lines: impl Iterator<Item = &'a str>, long: usize) -> bool {
+    let below: Vec<String> = lines.map(str::to_lowercase).collect();
+    let is_list = below.iter().any(|l| l.starts_with(['•', '-', '|']));
+    let names_course = below.iter().any(|line| {
+        let mut words = line.split(|c: char| !c.is_alphanumeric());
+        line.contains('@') || words.any(|w| COURSE.contains(&w))
+    });
+    (1..=6).contains(&below.len()) && long <= 200 && !is_list && names_course
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slides_around_a_lecture_are_known_by_their_title() {
+        for text in [
+            "# Agenda\n\nRecap\nThe cell cycle",
+            "Learning Objectives (cont.)\n\n• Explain mitosis",
+            "Today’s plan\n\nMitosis",
+            "Outline\n\n• Mitosis",
+            "Reading for next week\n\n• Campbell, chapter 13",
+            "Announcements:\n\nMidterm on February 12",
+            "Thank you for your attention!\n\nAny questions?\nanna@university.edu",
+            "Questions?",
+            "Lernziele\n\nMitose",
+        ] {
+            assert!(is_around(text, false), "{text}");
+        }
+        let first = "Lecture 4: Cell Division\n\nBIO 101\nProf. Anna Smith\nJanuary 5, 2027";
+        assert!(is_around(first, true));
+        assert!(!is_around(first, false));
+        for text in [
+            "",
+            "é",
+            "Mitosis\n\n• Prophase",
+            "Objective functions\n\n• A function to minimize",
+            "Today's enzymes\n\n• Amylase",
+            "Reading frames\n\n• Three in each strand",
+            "Questions\n\n1. What is ATP and where does a cell make it?\n2. Why does the cell need so much of it all the time?",
+            "Objectives of monetary policy\n\n• Stable prices",
+            "The end of the Cold War\n\n• 1991",
+            "End products\n\n• ATP",
+            "Lecture 4\n\n• The college of cardinals chooses the pope",
+            "Dopamine\n\nIt makes us want things.",
+        ] {
+            assert!(!is_around(text, true), "{text}");
+        }
+    }
+}
