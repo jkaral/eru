@@ -5,6 +5,7 @@
 mod amounts;
 mod circles;
 mod counted;
+mod dates;
 mod decades;
 mod functions;
 mod glued;
@@ -53,6 +54,8 @@ enum Piece {
     Counted(counted::Counted),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
+    /// "14 July 1789", which the page writes as "14/07/1789".
+    Date(dates::Date),
     /// "dna", which stands in "DNAは" without a space.
     Beside(String),
     /// An Arabic or Hebrew word, whatever is stuck to the front of it.
@@ -520,6 +523,9 @@ impl Piece {
         for found in counted::asked(query) {
             add(Piece::Counted(found));
         }
+        for found in dates::asked(query) {
+            add(Piece::Date(found));
+        }
         for run in query.split(|c| !without_spaces(c)) {
             // Nobody writes the question the way the page does, so every two letters count too.
             let letters: Vec<char> = run.chars().collect();
@@ -655,6 +661,7 @@ impl Piece {
             Piece::Formula(f) => find_formula_or_ion(squeezed, f).is_some(),
             Piece::Swapped(f, _) => find_formula(squeezed, f).is_some(),
             Piece::Unit(unit) => unit_at(text, *unit).is_some(),
+            Piece::Date(asked) => dates::find(text, asked).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
@@ -681,6 +688,7 @@ impl Piece {
     fn place(&self, text: &str) -> Option<(usize, usize)> {
         match self {
             Piece::Beside(word) => beside_at(text, word),
+            Piece::Date(asked) => dates::find(text, asked),
             Piece::Counted(asked) => counted::find(text, asked),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Decade(asked) => decades::find(text, asked),
@@ -1757,6 +1765,22 @@ mod tests {
             let db = notes(&[("page", text), ("another", "Nothing of the kind")]);
             let expected = if *found { "page" } else { "" };
             assert_eq!(first(&db, query), expected, "{query} in {text}");
+        }
+    }
+
+    #[test]
+    fn finds_a_day_however_it_is_written() {
+        for (query, text, other) in [
+            (
+                "14/07/1789",
+                "14 July 1789: the Bastille",
+                "14 people, 07 of 1789",
+            ),
+            ("July 14 1789", "it fell on 14/07/1789", "14 people in 1789"),
+            ("jan 5", "January 5: the lecture", "5 people, Jan de Vries"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
