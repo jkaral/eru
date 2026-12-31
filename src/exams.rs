@@ -2,7 +2,7 @@
 //! before its exam. Also as a file for a calendar app.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
@@ -106,6 +106,19 @@ pub fn schedule(
             .filter(|r| r.due <= day && day < r.exam)
             .collect();
         now.sort_by(|a, b| order(a).cmp(&order(b)));
+        // Two exams on one day take turns, or the second one would get what little is left.
+        let mut turns: BTreeMap<_, usize> = BTreeMap::new();
+        let mut now: Vec<_> = now
+            .into_iter()
+            .map(|r| {
+                let group = (r.looks, r.exam, Reverse(r.item.emphasis));
+                let turn = turns.entry((group, key(&r.item.area))).or_default();
+                *turn += 1;
+                ((group, *turn), r)
+            })
+            .collect();
+        now.sort_by_key(|(place, _)| *place);
+        let mut now: Vec<&mut Road> = now.into_iter().map(|(_, r)| r).collect();
         now.truncate(a_day.saturating_sub(done));
         if now.is_empty() {
             continue;
@@ -273,6 +286,19 @@ mod tests {
                 confidence: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn two_exams_on_one_day_share_the_days_before() {
+        let mut items = notebooks("History", 14, 20);
+        items.extend(notebooks("Physics", 3, 2));
+        let both = [("History", 2), ("Physics", 2)];
+        let s = schedule(&plan(&both), &items, day(0), |n| n.into());
+        let physics = |d: &Day| d.notebooks.iter().filter(|n| n.starts_with("Ph")).count();
+        assert_eq!(s.days.iter().map(physics).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(s.days[0].notebooks[0], "History/00");
+        let left: Vec<usize> = s.exams.iter().map(|e| e.too_many).collect();
+        assert_eq!(left, [7, 0]);
     }
 
     fn plan(exams: &[(&str, i64)]) -> Plan {
