@@ -828,6 +828,29 @@ impl Db {
             .is_some())
     }
 
+    /// What a note says, if it seems to show pictures.
+    pub fn text_with_pictures(&self, source_path: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT text FROM pages WHERE source_path = ?1 AND page = 1
+             AND (text LIKE '%![%' OR text LIKE '%<img %')",
+        )?;
+        Ok(stmt.query_row([source_path], |r| r.get(0)).optional()?)
+    }
+
+    /// The files of the notes that name this picture.
+    pub fn notes_that_show(&self, picture: &Path) -> Result<Vec<String>> {
+        let Some(name) = picture.file_name().map(|n| n.to_string_lossy()) else {
+            return Ok(vec![]);
+        };
+        // In an address, a space can be "%20".
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT source_path FROM pages WHERE page = 1
+             AND source_path NOT LIKE '%.pdf' AND (instr(text, ?1) OR instr(text, ?2))",
+        )?;
+        let rows = stmt.query_map([&*name, &name.replace(' ', "%20")], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Remember that a file was read, and which reader read its handwriting ("" for none).
     pub fn mark_file(
         &self,
