@@ -13,6 +13,7 @@ mod functions;
 mod glued;
 mod labels;
 mod magnitudes;
+mod oxidation;
 mod places;
 mod plus_signs;
 mod sections;
@@ -55,6 +56,8 @@ enum Piece {
     Function(functions::Function),
     /// "q3", which the page writes as "Question 3".
     Label(labels::Label),
+    /// "iron(II)", which the page writes as "Fe²⁺".
+    Ion(oxidation::Ion),
     /// "5 amps", which the page writes as "5 A".
     Amount(amounts::Amount),
     /// "2nd law", which the page writes as "second law", or "photosystem 2" as "Photosystem II".
@@ -584,6 +587,9 @@ impl Piece {
                 add(Piece::Greek(name));
             }
         }
+        for found in oxidation::asked(query) {
+            add(Piece::Ion(found));
+        }
         for found in plus_signs::asked(query) {
             add(Piece::PlusSigns(found));
         }
@@ -693,6 +699,7 @@ impl Piece {
             Piece::Section(asked) => sections::find(text, asked).is_some(),
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
+            Piece::Ion(asked) => oxidation::find(text, asked).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
             Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
@@ -723,6 +730,7 @@ impl Piece {
             Piece::Section(asked) => sections::find(text, asked),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
+            Piece::Ion(asked) => oxidation::find(text, asked),
             Piece::Label(label) => labels::find(text, label),
             Piece::Amount(amount) => amounts::find(text, amount),
             Piece::Initials(letters) => initials_at(text, letters),
@@ -1757,6 +1765,17 @@ mod tests {
             ("plus or minus", r"x = \frac{-b \pm \sqrt{D}}{2a}", true),
             ("±", r"so $\pm 3$", true),
         ]);
+    }
+
+    #[test]
+    fn finds_an_ion_by_its_name() {
+        for (query, text) in [
+            ("iron(II)", "Fe²⁺ is pale green in water"),
+            ("Fe3+", "iron(III) ions are brown"),
+        ] {
+            let db = notes(&[("other", "iron is a metal"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
