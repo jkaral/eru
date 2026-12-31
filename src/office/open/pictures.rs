@@ -179,6 +179,27 @@ fn find_boxes<'a, 'i>(node: Node<'a, 'i>, depth: usize, out: &mut Vec<(Node<'a, 
     }
 }
 
+/// Where something on a slide is, with everything in it.
+pub fn frame_of(node: Node) -> Option<Frame> {
+    if !named(&node, "g") {
+        return frame(node);
+    }
+    let mut boxes = vec![];
+    find_boxes(node, 0, &mut boxes);
+    let mut frames = boxes.into_iter().map(|(_, f)| f);
+    let first = frames.next()?;
+    Some(frames.fold(first, |a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Frame {
+            x,
+            y,
+            width: (a.x + a.width).max(b.x + b.width) - x,
+            height: (a.y + a.height).max(b.y + b.height) - y,
+            turn: 0.0,
+        }
+    }))
+}
+
 /// The pictures of a document, each on a sheet of its own, and on which sheet (from 0) each is.
 pub fn in_document(file: &mut Parts, body: Node) -> (Vec<Sheet>, HashMap<NodeId, usize>) {
     let mut sheets = vec![];

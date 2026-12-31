@@ -95,6 +95,21 @@ impl Place {
     }
 }
 
+/// Where something on a slide is, when it says so itself.
+pub fn frame_of(node: Node, depth: usize) -> Option<Frame> {
+    let xfrm = match node.tag_name().name() {
+        "AlternateContent" if depth < super::DEEPEST => {
+            let first = child(node, "Choice").or_else(|| child(node, "Fallback"))?;
+            let mut inside = first.children().filter(|n| n.is_element());
+            return inside.find_map(|n| frame_of(n, depth + 1));
+        }
+        "grpSp" => child(child(node, "grpSpPr")?, "xfrm"),
+        "graphicFrame" => child(node, "xfrm"),
+        _ => child(child(node, "spPr")?, "xfrm"),
+    };
+    WHOLE.frame(xfrm?)
+}
+
 /// What is worth looking at on one slide.
 #[derive(Default)]
 struct Found<'a, 'i> {
