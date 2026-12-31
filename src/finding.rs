@@ -2651,6 +2651,17 @@ mod tests {
     }
 
     #[test]
+    fn finds_kings_by_their_number() {
+        for (query, text) in [
+            ("henry the eighth", "Henry VIII had six wives"),
+            ("henry viii", "Henry the Eighth had six wives"),
+        ] {
+            let db = notes(&[("other", "Henry was the first of eight"), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_words_with_others_stuck_to_them() {
         let db = notes(&[
             ("תא", "התא הוא יחידת החיים, ובממברנה יש תעלות."),
