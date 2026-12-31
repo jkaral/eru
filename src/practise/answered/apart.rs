@@ -1,0 +1,359 @@
+//! Questions whose answer isn't on the next line of a list: a question in bold with a paragraph below
+//! it, the left column of a table, one with choices and "Answer: b", and a list of questions with the
+//! answers in a list of their own at the end.
+
+use super::super::parts::marked_up;
+use super::super::shown_line;
+use super::super::written::{Written, add, tidy};
+use super::{Found, answer, has_choices, is_answer_name, is_heading};
+
+/// A longer text below a question in bold is about more than the question.
+const LONGEST: usize = 800;
+
+/// "**Is it stable?**" with the answer below it, up to the next line in bold or heading.
+pub fn bold(lines: &[(&str, bool)]) -> Option<Found> {
+    let front = bold_line(lines[0].0)?;
+    if !is_question(front) {
+        return None;
+    }
+    let ends = |line: &str| is_heading(line) || bold_line(line).is_some() || is_rule(line);
+    let below = lines[1..].iter().take_while(|(l, code)| *code || !ends(l));
+    let mut long = below.count();
+    while long > 0 && lines[long].0.trim().is_empty() {
+        long -= 1;
+    }
+    let back: Vec<&str> = lines[1..=long].iter().map(|l| l.0).collect();
+    let back = tidy(&back);
+    let is_answer = !back.is_empty() && back.chars().count() <= LONGEST && !has_choices(&back);
+    is_answer.then(|| (front.to_string(), back, long + 1))
+}
+
+/// What is in "**…**" when that's the whole line.
+fn bold_line(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let mark = ["**", "__"].into_iter().find(|m| line.starts_with(m))?;
+    let inside = line.strip_prefix(mark)?.strip_suffix(mark)?;
+    (!inside.contains(mark)).then_some(inside.trim())
+}
+
+/// "Why??" is something the student doesn't know yet.
+fn is_question(text: &str) -> bool {
+    let plain = shown_line(text);
+    plain.ends_with('?') && !plain.ends_with("??")
+}
+
+fn is_rule(line: &str) -> bool {
+    let line = line.trim();
+    line.len() >= 3 && line.chars().all(|c| "-*_ ".contains(c))
+}
+
+/// A table with a question at the start of every row, such as cues and notes. How many lines it has.
+pub fn table(lines: &[(&str, bool)]) -> Option<(Vec<(String, String)>, usize)> {
+    let head = cells(lines[0].0)?;
+    let rule = lines.get(1).filter(|l| !l.1 && l.0.contains("--"))?.0;
+    if head.len() != 2 || !rule.trim().chars().all(|c| "|-: ".contains(c)) {
+        return None;
+    }
+    let rows = lines[2..]
+        .iter()
+        .take_while(|(l, code)| !code && l.contains('|'));
+    let mut out = vec![];
+    for (row, _) in rows {
+        let row = cells(row).filter(|row| row.len() == 2)?;
+        if !is_question(&row[0]) || row[1].is_empty() {
+            return None;
+        }
+        out.push((row[0].clone(), row[1].replace("<br>", "\n")));
+    }
+    let long = out.len() + 2;
+    (!out.is_empty()).then_some((out, long))
+}
+
+/// The cells of a row. The line in "[[Cell|the cell]]", "\|" and `a | b` is not between two.
+fn cells(line: &str) -> Option<Vec<String>> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let line = line.strip_suffix('|').unwrap_or(line);
+    let mut out = vec![String::new()];
+    let (mut in_link, mut in_code, mut before) = (false, false, ' ');
+    for c in line.chars() {
+        match c {
+            '`' => in_code = !in_code,
+            '[' if before == '[' => in_link = true,
+            ']' if before == ']' => in_link = false,
+            _ => {}
+        }
+        if c == '|' && !in_link && !in_code && before != '\\' {
+            out.push(String::new());
+        } else if let Some(cell) = out.last_mut() {
+            cell.push(c);
+        }
+        before = c;
+    }
+    let out: Vec<String> = out.iter().map(|cell| cell.trim().to_string()).collect();
+    (out.len() > 1).then_some(out)
+}
+
+/// A question with choices below it, and "Answer: b" behind them.
+pub fn chosen(lines: &[(&str, bool)]) -> Option<Found> {
+    let first = lines[0].0.trim();
+    let front = numbered(first).map_or(first, |(_, text)| text);
+    if front.is_empty() || choice(front).is_some() || is_heading(front) || answer(front).is_some() {
+        return None;
+    }
+    let mut choices: Vec<(char, &str)> = vec![];
+    let mut at = 1;
+    let right = loop {
+        let (line, code) = *lines.get(at)?;
+        at += 1;
+        if code {
+            return None;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(found) = choice(line).filter(|(c, _)| is_next(*c, choices.len())) {
+            choices.push(found);
+        } else {
+            break answer(line)?;
+        }
+    };
+    if choices.len() < 2 {
+        return None;
+    }
+    let all: Vec<String> = choices.iter().map(|(c, t)| format!("{c}) {t}")).collect();
+    let back = named(right, &choices)?;
+    let front = bold_line(front).unwrap_or(front);
+    Some((format!("{front}\n{}", all.join("\n")), back, at))
+}
+
+fn is_next(letter: char, before: usize) -> bool {
+    letter as usize == 'a' as usize + before
+}
+
+/// "b) a dog", "**B.** a dog" or "- (b) a dog", with its letter small.
+fn choice(line: &str) -> Option<(char, &str)> {
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*+(".contains(c));
+    let mut signs = line.chars();
+    let letter = signs.next().filter(char::is_ascii_alphabetic)?;
+    let text = signs.as_str().strip_prefix([')', '.'])?;
+    let text = text.trim_start_matches('*');
+    let is_apart = text.starts_with([' ', '\t']) && !text.trim().is_empty();
+    is_apart.then(|| (letter.to_ascii_lowercase(), text.trim()))
+}
+
+/// The choice that "b", "(b)" or "B, because …" stands for.
+fn named(right: &str, choices: &[(char, &str)]) -> Option<String> {
+    let text = right.trim_matches(|c: char| c.is_whitespace() || "*_".contains(c));
+    let start = text.trim_start_matches('(');
+    let letter = start.chars().next()?.to_ascii_lowercase();
+    let after = &start[start.chars().next()?.len_utf8()..];
+    if after.starts_with(char::is_alphanumeric) {
+        // The answer in words.
+        return Some(text.to_string());
+    }
+    let (_, says) = choices.iter().find(|(c, _)| *c == letter)?;
+    let after = after.trim_start_matches(|c: char| c.is_whitespace() || ").,:*".contains(c));
+    let more = !after.is_empty() && !says.eq_ignore_ascii_case(after);
+    let more = if more {
+        format!("\n{after}")
+    } else {
+        String::new()
+    };
+    Some(format!("{letter}) {says}{more}"))
+}
+
+/// "12. What is ATP?" and "12) …".
+fn numbered(line: &str) -> Option<(u32, &str)> {
+    let line = line.trim_start_matches("**");
+    let text = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = line[..line.len() - text.len()].parse().ok()?;
+    let text = text.strip_prefix(['.', ')'])?;
+    text.starts_with([' ', '\t', '*'])
+        .then(|| (number, text.trim()))
+}
+
+struct Numbered {
+    number: u32,
+    from: usize,
+    to: usize,
+}
+
+/// The numbered points between two lines, each with what is below it. None if a number is there twice.
+fn points(lines: &[(&str, bool)], from: usize, to: usize) -> Option<Vec<Numbered>> {
+    let mut out: Vec<Numbered> = vec![];
+    for (at, (line, code)) in lines.iter().enumerate().take(to).skip(from) {
+        let is_point = !code && !line.starts_with([' ', '\t']);
+        if is_point && let Some((number, _)) = numbered(line) {
+            if out.iter().any(|p| p.number == number) {
+                return None;
+            }
+            out.push(Numbered {
+                number,
+                from: at,
+                to: at + 1,
+            });
+        } else if let Some(last) = out.last_mut()
+            && !line.trim().is_empty()
+            && (*code || last.to == at || line.starts_with([' ', '\t']))
+        {
+            last.to = at + 1;
+        }
+    }
+    Some(out)
+}
+
+/// Takes out numbered questions that have an answer with the same number under "Answers".
+pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
+    let lines: Vec<(&str, bool)> = marked_up(body).collect();
+    let mut gone = vec![false; lines.len()];
+    let mut start = 0;
+    for at in 0..lines.len() {
+        let (line, code) = lines[at];
+        let name = bold_line(line).unwrap_or(line.trim().trim_start_matches('#'));
+        if code || !is_answer_name(name.trim().trim_end_matches(':')) {
+            continue;
+        }
+        let rest = lines[at + 1..].iter();
+        let below = rest.take_while(|(l, code)| *code || !is_heading(l)).count();
+        let end = at + 1 + below;
+        // The last list above it: an earlier part can have a list from 1 too.
+        let mut from = at;
+        while from > start && (lines[from - 1].1 || !is_heading(lines[from - 1].0)) {
+            from -= 1;
+        }
+        let both = (points(&lines, from, at), points(&lines, at + 1, end));
+        start = end;
+        let (Some(questions), Some(answers)) = both else {
+            continue;
+        };
+        let matching = |a: &&Numbered| questions.iter().any(|q| q.number == a.number);
+        if answers.len() < 2 || !answers.iter().all(|a| matching(&a)) {
+            continue;
+        }
+        let text = |p: &Numbered| {
+            let first = numbered(lines[p.from].0).map_or("", |(_, text)| text);
+            let more: Vec<&str> = lines[p.from + 1..p.to].iter().map(|l| l.0).collect();
+            format!("{first}\n{}", tidy(&more)).trim().to_string()
+        };
+        for a in &answers {
+            let Some(q) = questions.iter().find(|q| q.number == a.number) else {
+                continue;
+            };
+            let choices: Vec<_> = lines[q.from + 1..q.to]
+                .iter()
+                .filter_map(|l| choice(l.0))
+                .collect();
+            let back = text(a);
+            let back = match choices.len() {
+                0 | 1 => back,
+                _ => named(&back, &choices).unwrap_or(back),
+            };
+            if add(out, &text(q), &back, false) {
+                gone[q.from..q.to].fill(true);
+                gone[a.from..a.to].fill(true);
+            }
+        }
+    }
+    let left = lines.iter().zip(gone).filter(|(_, gone)| !gone);
+    left.map(|((line, _), _)| *line).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::take;
+
+    fn pairs(note: &str) -> (Vec<(String, String)>, String) {
+        let mut out = vec![];
+        let rest = take(note, &mut out);
+        (out.into_iter().map(|c| (c.front, c.back)).collect(), rest)
+    }
+
+    fn both(note: &str, left: &str) {
+        let (found, rest) = pairs(note);
+        let found: Vec<_> = found
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let wanted = [
+            ("What is ATP?", "Energy."),
+            ("Where is DNA?", "In the nucleus."),
+        ];
+        assert_eq!(found, wanted, "{note}");
+        assert_eq!(rest.trim(), left, "{note}");
+    }
+
+    #[test]
+    fn answers_that_stand_apart_are_found() {
+        both(
+            "**What is ATP?**\nEnergy.\n\n**Where is DNA?**\n\nIn the nucleus.\n\n## More\ntext",
+            "## More\ntext",
+        );
+        both(
+            "Cues | Notes\n--- | ---\nWhat is ATP? | Energy.\nWhere is DNA? | In the nucleus.\n\nSummary",
+            "Summary",
+        );
+        both(
+            "| **Q** | A |\n|:--|--|\n| What is ATP? | Energy. |\n| Where is DNA? | In the nucleus. |",
+            "",
+        );
+        both(
+            "# Quiz\n1. What is ATP?\n2. Where is DNA?\n\n## Answers\n1. Energy.\n2. In the nucleus.\n",
+            "# Quiz\n\n## Answers",
+        );
+        both(
+            "1) What is ATP?\n\n2) Where is DNA?\n\n**Answer key:**\n\n1) Energy.\n2) In the nucleus.",
+            "**Answer key:**",
+        );
+    }
+
+    #[test]
+    fn a_choice_is_shown_with_its_words() {
+        let wanted = [(
+            "Which is passive?\na) Osmosis\nb) A pump".to_string(),
+            "a) Osmosis".to_string(),
+        )];
+        for note in [
+            "1. Which is passive?\na) Osmosis\nb) A pump\nAnswer: a",
+            "**Which is passive?**\nA. Osmosis\nB. A pump\n\n**Answer:** A",
+            "Which is passive?\n- (a) Osmosis\n- (b) A pump\nAns: (a) Osmosis",
+        ] {
+            let (found, rest) = pairs(note);
+            assert_eq!(found, wanted, "{note}");
+            assert_eq!(rest.trim(), "", "{note}");
+        }
+        let (found, _) = pairs(
+            "1. Which?\na) One\nb) Two\n2. Who?\na) Ann\nb) Ben\n\n# Answers\n1. b\n2. a, she was first",
+        );
+        assert_eq!(found[0].1, "b) Two");
+        assert_eq!(found[1].1, "a) Ann\nshe was first");
+    }
+
+    #[test]
+    fn what_is_no_question_with_an_answer_stays() {
+        let long = format!("**Why does it matter?**\n{}", "Many words. ".repeat(90));
+        for note in [
+            "",
+            "é",
+            "**Why??**\nno idea",
+            "**Mitosis**\nCells divide.",
+            "**What is ATP?**\n\n**Where is DNA?**\n",
+            "**Which?** I don't know\nEnergy.",
+            &long,
+            "| dog | el perro |\n|--|--|\n| cat | el gato |",
+            "| What? | That |\n|--|--|\n| ATP | energy |",
+            "| a | b |\n|--|--|",
+            "```\n**What?**\nThat.\n```",
+            "1. One\n2. Two\n\n## Answers\nSee the book.",
+            "1. One\n2. Two\n\n## Answers\n1. A\n2. B\n3. C",
+            "## Answers\n1. A\n2. B",
+            "Which?\na) One\nb) Two",
+            "Which?\na) One\nAnswer: a",
+            "Which?\na) One\nb) Two\nAnswer: e",
+        ] {
+            let (found, rest) = pairs(note);
+            assert!(found.is_empty(), "{note}: {found:?}");
+            assert_eq!(rest, note);
+        }
+    }
+}
