@@ -2845,6 +2845,18 @@ mod tests {
     }
 
     #[test]
+    fn finds_notes_with_a_sharp() {
+        for (query, text, other) in [(
+            "c# minor",
+            "a sonata in C♯ minor",
+            "a sonata in C minor, minor",
+        )] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_what_has_a_short_name() {
         for (search, text) in [
             ("ww2", "World War II began in 1939"),
