@@ -368,6 +368,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
         ("GET", "/api/notebooks") => notebooks(),
         ("GET", "/api/stats") => stats(),
         ("GET", "/api/search") => search(&param(query, "q"), &param(query, "most")),
+        ("GET", "/api/beside") => beside(query),
         ("GET", "/api/note") => note(&param(query, "notebook"), &param(query, "page")),
         ("GET", "/api/calls") => calls(),
         ("POST", "/api/folders/add") => edit_folders(body, true),
@@ -775,6 +776,22 @@ fn opened(body: &str) -> Result<Value> {
     let arg: PathArg = serde_json::from_str(body)?;
     Db::open(&config()?.db_path())?.ask_for_picture(&arg.path)?;
     Ok(json!({ "ok": true }))
+}
+
+/// The pages before and after one, which has a picture or is typed.
+fn beside(query: &str) -> Result<Value> {
+    let db = Db::open(&config()?.db_path())?;
+    let (notebook, page) = match param(query, "path") {
+        path if path.is_empty() => (param(query, "notebook"), param(query, "page").parse()?),
+        path => match db.page_with(&path)? {
+            Some(place) => place,
+            None => return Ok(json!({})),
+        },
+    };
+    let [before, after] = db
+        .beside(&notebook, page)?
+        .map(|found| found.map(|(page, image)| json!({ "page": page, "image": image_url(image) })));
+    Ok(json!({ "notebook": notebook, "page": page, "before": before, "after": after }))
 }
 
 /// What eru read on a page, to correct it next to its picture.

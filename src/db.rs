@@ -413,6 +413,9 @@ fn is_busy(e: &anyhow::Error) -> bool {
     code == Some(rusqlite::ErrorCode::DatabaseBusy)
 }
 
+/// The number of a page and its picture.
+type Beside = (i64, Option<String>);
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
@@ -1661,6 +1664,30 @@ impl Db {
         let phrase = format!("\"{}\"", words.join(" "));
         let rows = stmt.query_map(params![phrase, notebook, MOST], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Which page has this picture.
+    pub fn page_with(&self, image: &str) -> Result<Option<(String, i64)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT notebook, page FROM pages WHERE image_path = ?1")?;
+        Ok(stmt
+            .query_row([image], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// The pages before and after one in its notebook, each with its picture if it has one.
+    pub fn beside(&self, notebook: &str, page: i64) -> Result<[Option<Beside>; 2]> {
+        let next = |sign: &str, way: &str| -> Result<_> {
+            // Two files can have one name, and then a page with a picture goes first.
+            let mut stmt = self.conn.prepare_cached(&format!(
+                "SELECT page, image_path FROM pages WHERE notebook = ?1 AND page {sign} ?2
+                 ORDER BY page {way}, image_path IS NULL LIMIT 1"
+            ))?;
+            let found = stmt.query_row(params![notebook, page], |r| Ok((r.get(0)?, r.get(1)?)));
+            Ok(found.optional()?)
+        };
+        Ok([next("<", "DESC")?, next(">", "ASC")?])
     }
 
     /// The PDF that a page without a picture of its own is in.
