@@ -1988,7 +1988,9 @@ const LONGEST_LIST: usize = 1000;
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
 /// left out, unless there is nothing else: a short printed question is full of them.
 fn to_fts_query(q: &str) -> String {
+    // "US" is also a small word, and to the word index both are one.
     let others = short_names::others(q).into_iter().map(|(_, other)| other);
+    let others = others.filter(|other| other.len() > 2 && !is_common(other));
     let words = query_words(q).into_iter().chain(others).chain(decimals(q));
     let words = words.map(|w| format!("\"{w}\""));
     words.collect::<Vec<_>>().join(" OR ")
