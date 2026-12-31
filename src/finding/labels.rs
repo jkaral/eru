@@ -101,6 +101,11 @@ fn letter_at(text: &str) -> Option<(usize, char)> {
     ends.then(|| (text.len() - after.len(), letter.to_ascii_lowercase()))
 }
 
+/// Is this word the name of something with a number?
+pub fn is_name(word: &str) -> bool {
+    KINDS.iter().any(|all| all.contains(&word))
+}
+
 /// The name that ends before a number, and where it begins.
 fn name_before(text: &str) -> Option<(usize, String)> {
     let front = text.trim_end_matches([' ', '\u{a0}', '~', '(', '.', '#', '*']);
@@ -109,8 +114,7 @@ fn name_before(text: &str) -> Option<(usize, String)> {
     }
     let rest = front.trim_end_matches(|c: char| c.is_ascii_alphabetic());
     let name = front[rest.len()..].to_ascii_lowercase();
-    let is_name = KINDS.iter().any(|all| all.contains(&name.as_str()));
-    (is_name && !rest.ends_with(char::is_alphanumeric)).then_some((rest.len(), name))
+    (is_name(&name) && !rest.ends_with(char::is_alphanumeric)).then_some((rest.len(), name))
 }
 
 #[cfg(test)]
