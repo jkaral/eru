@@ -118,8 +118,23 @@ pub fn search(
     } else {
         found.push(signs);
     }
+    // "Evolve" also finds the pages about evolution, below all others.
+    let related = match db.with_families(query)? {
+        Some(words) => here(db.search(&words, notebook, many as i64)?),
+        None => vec![],
+    };
+    let finish = |found| -> Result<Vec<SearchHit>> {
+        let mut all = merge(found);
+        for hit in related {
+            let is_it = |h: &SearchHit| h.notebook == hit.notebook && h.page == hit.page;
+            if !all.iter().any(is_it) {
+                all.push(hit);
+            }
+        }
+        each_slide_once(db, each_copy_once(db, all)?, limit as usize)
+    };
     if !is_installed(data_dir) || query.trim().is_empty() {
-        return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
+        return finish(found);
     }
     // The question goes in with the words the model was trained to expect.
     let question: String = query.chars().take(PIECE).collect();
@@ -130,14 +145,14 @@ pub fn search(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(error = %e, "searching by words only");
-            return each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize);
+            return finish(found);
         }
     };
     let closest = db.closest(MODEL, notebook, many, ALIKE, &|stored| {
         alike(&wanted, stored)
     })?;
     found.push(here(closest));
-    each_slide_once(db, each_copy_once(db, merge(found))?, limit as usize)
+    finish(found)
 }
 
 /// Merge rankings: what is high in one of them, or in more than one, comes first.
@@ -337,6 +352,43 @@ mod model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_family_of_a_word_below_the_word() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (notebook, text) in [
+            ("Darwin", "Evolution by natural selection"),
+            ("Finches", "How beaks evolve on islands"),
+            ("Letters", "Envelopes and stamps"),
+            ("Democracy", "Democracy in Athens"),
+            ("Stripes", "Zebras divided into herds pay dividends"),
+            ("Cells", "Division of a cell"),
+            ("Hand", "Xrays pass through skin"),
+        ] {
+            let page = crate::db::PageInput {
+                notebook,
+                source_path: &format!("/n/{notebook}.md"),
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, chrono::Utc::now())?;
+        }
+        let found = |query: &str| -> Result<Vec<String>> {
+            let hits = search(Path::new("/none"), &db, query, None, 10)?;
+            Ok(hits.into_iter().map(|h| h.notebook).collect())
+        };
+        assert_eq!(found("evolve")?, ["Finches", "Darwin"]);
+        assert_eq!(found("evolution")?, ["Darwin", "Finches"]);
+        // Not a word that only looks like it.
+        assert_eq!(found("democratic")?, ["Democracy"]);
+        assert_eq!(found("divide")?, ["Stripes", "Cells"]);
+        assert_eq!(found("x ray")?, ["Hand"]);
+        Ok(())
+    }
 
     #[test]
     fn cuts_pages_into_pieces() {
