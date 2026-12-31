@@ -10,12 +10,13 @@ pub mod names;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, PageInfo, SavedLesson};
 use crate::finding::{has_words, plain};
+use crate::practise;
 pub use apart::{apart, name_with};
 
 /// How far a lesson can be.
@@ -835,18 +836,73 @@ fn stands_in(name: &str, wanted: &str) -> bool {
 /// How many notebooks to name when a name fits several.
 const MOST_NAMED: usize = 10;
 
-/// Find a notebook from what someone calls it: its full name, its short name, part of it, or its
-/// words. Accents, capitals and the ending of the file don't matter.
+/// Find a notebook from what someone calls it: its name, or the title on its first page.
 pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
+    if let Some(notebook) = notebook_named(db, name)? {
+        return Ok(notebook);
+    }
+    notebook_titled(db, name)?.ok_or_else(|| {
+        let name = name.trim();
+        anyhow!("There is no notebook called \"{name}\". list_notebooks shows them all.")
+    })
+}
+
+/// The one of these that fits, or a list of them if there are several.
+fn only_one(name: &str, mut fits: Vec<&str>) -> Result<Option<String>> {
+    if fits.len() < 2 {
+        return Ok(fits.pop().map(str::to_string));
+    }
+    // The ones that changed last come first.
+    let more = match fits.len().saturating_sub(MOST_NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more, which list_notebooks shows"),
+    };
+    fits.truncate(MOST_NAMED);
+    bail!(
+        "More than one notebook matches \"{name}\": {}{more}. Use the full name.",
+        fits.join("; ")
+    )
+}
+
+/// The notebook whose first page has this title. "Contract cases" can be in a file called
+/// "Notes 4".
+pub fn notebook_titled(db: &Db, name: &str) -> Result<Option<String>> {
+    let name = name.trim();
+    let mut titled = vec![];
+    for n in db.notebooks()? {
+        if let Some(first) = db.read_pages(&n.notebook, 0, 1)?.first() {
+            titled.push((n.notebook, practise::title_of(&first.text)));
+        }
+    }
+    // One word of a whole sentence is no title.
+    let is_most = |title: &str| {
+        let words = |text: &str| text.split_whitespace().count();
+        words(title) <= 5 * words(name)
+    };
+    let is_part = |title: &str| is_most(title) && names::fits(title, name);
+    let tests: [&dyn Fn(&str) -> bool; 2] = [&|title| names::is_same(title, name), &is_part];
+    for test in tests {
+        let found = titled.iter().filter(|(_, title)| test(title));
+        let found: Vec<&str> = found.map(|(notebook, _)| notebook.as_str()).collect();
+        if !found.is_empty() {
+            return only_one(name, found);
+        }
+    }
+    Ok(None)
+}
+
+/// The notebook with this full name, short name, part of it, or its words. Accents, capitals and the
+/// ending of the file don't matter.
+pub fn notebook_named(db: &Db, name: &str) -> Result<Option<String>> {
     let all: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
     let name = name.trim();
     let whole = plain(name);
     let ending = whole.rsplit_once('.').filter(|(_, e)| ENDINGS.contains(e));
     let wanted = ending.map_or(whole.as_str(), |(name, _)| name);
     if let Some(n) = all.iter().find(|n| *n == name) {
-        return Ok(n.clone());
+        return Ok(Some(n.clone()));
     }
-    let tests: [&dyn Fn(&str) -> bool; 7] = [
+    let tests: [&dyn Fn(&str) -> bool; 8] = [
         // Slides and documents have it in their name: they can be there as a PDF too.
         &|n| plain(n) == whole,
         &|n| plain(short(n)) == whole,
@@ -855,28 +911,16 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
         &|n| stands_in(&plain(n), wanted),
         &|n| !wanted.is_empty() && plain(n).contains(wanted),
         &|n| has_words(n, wanted),
+        // "Lec 5" and "calc 2"
+        &|n| names::fits(n, wanted),
     ];
     for test in tests {
-        let found: Vec<&String> = all.iter().filter(|n| test(n)).collect();
-        match found.as_slice() {
-            [] => {}
-            [one] => return Ok((*one).clone()),
-            many => {
-                // The ones that changed last come first.
-                let mut names: Vec<&str> = many.iter().map(|n| n.as_str()).collect();
-                let more = match names.len().saturating_sub(MOST_NAMED) {
-                    0 => String::new(),
-                    more => format!(" and {more} more, which list_notebooks shows"),
-                };
-                names.truncate(MOST_NAMED);
-                bail!(
-                    "More than one notebook matches \"{name}\": {}{more}. Use the full name.",
-                    names.join("; ")
-                );
-            }
+        let found: Vec<&str> = all.iter().map(String::as_str).filter(|n| test(n)).collect();
+        if !found.is_empty() {
+            return only_one(name, found);
         }
     }
-    bail!("There is no notebook called \"{name}\". list_notebooks shows them all.")
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -897,6 +941,41 @@ mod tests {
         );
         let few = find_notebook(&db, "week 1").unwrap();
         assert_eq!(few, "Physics/Week 1");
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_is_found_by_the_title_on_its_first_page() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, "Law/Notes 4", 1, "# Contract cases\n\nCarlill")?;
+        add(&db, "Law/Notes 4", 2, "# Tort\n\nDonoghue")?;
+        add(
+            &db,
+            "Law/Lecture 5",
+            1,
+            "# Lecture 5: Trusts\n\nBeneficiaries",
+        )?;
+        add(
+            &db,
+            "Law/Lecture 6",
+            1,
+            "# Lecture 6: Trusts again\n\nTrustees",
+        )?;
+        assert_eq!(find_notebook(&db, "contract cases")?, "Law/Notes 4");
+        assert_eq!(find_notebook(&db, "Contract")?, "Law/Notes 4");
+        assert_eq!(find_notebook(&db, "lec 5")?, "Law/Lecture 5");
+        let several = find_notebook(&db, "trusts").unwrap_err().to_string();
+        assert!(several.contains("Law/Lecture 5"), "{several}");
+        add(
+            &db,
+            "Law/Diary",
+            1,
+            "Today we read all about evidence\n\nLong",
+        )?;
+        for none in ["Tort", "", "!", "Evidence"] {
+            let said = find_notebook(&db, none).unwrap_err().to_string();
+            assert!(said.contains("There is no notebook"), "{none}: {said}");
+        }
         Ok(())
     }
 

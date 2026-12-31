@@ -804,6 +804,11 @@ pub fn title_beside(page: &str, words: &str) -> Option<String> {
     (says && !lessons::only_letters(words).contains(&letters)).then_some(title)
 }
 
+/// What a page says it is about.
+pub fn title_of(page: &str) -> String {
+    heading(page)
+}
+
 /// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
     // The reader's doubts, and where a cell of its tables ends.
