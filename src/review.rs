@@ -808,6 +808,8 @@ mod tests {
         )?;
         add("CS/Heaps", "md", tasks)?;
         add("Bio/Worksheet", "pdf", "- [ ] cell wall\n- [ ] nucleus\n")?;
+        let template = "# {{title}}\n\n## Summary\nWrite two sentences.\n";
+        add("Bio/Lecture template", "md", template)?;
         recall(&db, "Tasks", 40)?;
         let o = look(&db, &Plan::default())?;
         let mut found: Vec<&str> = o.due().iter().map(|i| i.notebook.as_str()).collect();
