@@ -24,12 +24,18 @@ fn all(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
             at = from + number.len();
             let before = &text[..from];
             let words = before.trim_end_matches([' ', '\u{a0}', '.', '~']);
+            // "s. 7" is how laws are cited, and "Newton's 7" isn't.
+            let is_law = before[words.len()..].starts_with('.')
+                && [" s", " ss", "(s", "\ns"]
+                    .iter()
+                    .any(|s| words.ends_with(s))
+                || ["s.", "ss.", "S.", "SS."].contains(&before.trim_end());
             let start = match words.ends_with('§') {
                 true => words.trim_end_matches('§').len(),
                 false => words.trim_end_matches(char::is_alphabetic).len(),
             };
             let name = words[start..].to_lowercase();
-            let is_name = name.starts_with('§') || NAMES.contains(&name.as_str());
+            let is_name = name.starts_with('§') || NAMES.contains(&name.as_str()) || is_law;
             // "30 sec 5" is a time.
             let is_time = words[..start]
                 .trim_end()
@@ -53,6 +59,9 @@ mod tests {
             ("section 12.3", "see § 12.3.", true),
             ("§12.3", "in Section 12.3 of", true),
             ("sec 4", "in Sec. 4 of", true),
+            ("section 7", "in s. 7 of the Charter", true),
+            ("s. 7", "in section 7 of the Charter", true),
+            ("section 7", "Newton's 7 laws", false),
             ("section 12.3", "see §12.31", false),
             ("section 12", "see §12.3", false),
             ("section 5", "after 30 sec 5 of", false),

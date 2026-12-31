@@ -2721,6 +2721,25 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_section_of_a_law() {
+        for (query, text, other) in [
+            (
+                "section 7 charter",
+                "s. 7 of the Charter protects life",
+                "a section of the Charter",
+            ),
+            (
+                "article 5",
+                "Art. 5 of the treaty",
+                "5 articles of clothing",
+            ),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_words_in_text_without_spaces() {
         let db = notes(&[
             (

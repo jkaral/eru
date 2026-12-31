@@ -1,7 +1,7 @@
 //! "q3" and "Question 3", "thm 2.1" and "Theorem 2.1", "fig 4" and "Figure 4": people type the
 //! short name, and the page has the long one, or the other way around.
 
-const KINDS: [&[&str]; 12] = [
+const KINDS: [&[&str]; 13] = [
     &["question", "questions", "q"],
     &["problem", "problems", "prob"],
     &["exercise", "exercises", "ex"],
@@ -14,6 +14,7 @@ const KINDS: [&[&str]; 12] = [
     &["figure", "figures", "fig", "figs"],
     &["equation", "equations", "eq", "eqn", "eqs"],
     &["table", "tables"],
+    &["article", "articles", "art", "arts"],
 ];
 
 /// "Question 3b": what it is, the number and the letter behind it.
