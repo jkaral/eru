@@ -4,6 +4,7 @@
 pub fn asked(query: &str) -> Vec<String> {
     let words = query.split(|c: char| c.is_whitespace() || "/,;()\"'?!:".contains(c));
     let words = words.map(|w| w.trim_end_matches('.').to_lowercase());
+    let words = words.map(|w| w.replace('♯', "#"));
     let mut out: Vec<String> = words.filter(|w| has_signs(w)).collect();
     out.dedup();
     out
@@ -35,7 +36,8 @@ fn has_signs(word: &str) -> bool {
 pub fn find(text: &str, asked: &str) -> Option<(usize, usize)> {
     let (name, signs) = asked.split_at(asked.find(['+', '#'])?);
     let bytes = text.as_bytes();
-    let places = text.match_indices(&signs[..1]).map(|(at, _)| at);
+    let is_sign = |c: char| signs.starts_with(c) || signs == "#" && c == '♯';
+    let places = text.match_indices(is_sign).map(|(at, _)| at);
     places.into_iter().find_map(|at| {
         let end = at - usize::from(text[..at].ends_with('\\'));
         let from = end.checked_sub(name.len())?;
@@ -43,7 +45,7 @@ pub fn find(text: &str, asked: &str) -> Option<(usize, usize)> {
         if !is_name || text[..from].ends_with(|c: char| c.is_alphanumeric()) {
             return None;
         }
-        let mut to = at + 1;
+        let mut to = at + text[at..].chars().next()?.len_utf8();
         if signs.len() > 1 {
             let rest = &text[to..];
             let after = rest.strip_prefix('\\').unwrap_or(rest).strip_prefix('+')?;
