@@ -1054,8 +1054,8 @@ impl Db {
         let mut rows = stmt.query(params![notebook])?;
         let (mut all, mut on) = (0, vec![0; pieces.len()]);
         let mut found: Vec<(i64, bool, Vec<bool>)> = vec![];
-        while let Some(row) = rows.next()? {
-            let text = row.get_ref(1)?.as_str()?;
+        // Which pieces a page has.
+        let look = |text: &str| -> Vec<bool> {
             let short = if formulas || below && has_below(text) {
                 squeezed(text)
             } else {
@@ -1067,14 +1067,32 @@ impl Db {
                 Piece::Beside(_) => unspaced && p.is_in(text, &short),
                 _ => p.is_in(text, &short),
             };
-            let has: Vec<bool> = pieces.iter().map(has).collect();
-            all += 1;
-            if has.contains(&true) {
-                for (on, has) in on.iter_mut().zip(&has) {
-                    *on += usize::from(*has);
+            pieces.iter().map(has).collect()
+        };
+        // Looking takes longer than reading from the disk, so many pages are looked at side by side.
+        loop {
+            let mut pages: Vec<(i64, bool, String)> = vec![];
+            while pages.len() < AT_ONCE
+                && let Some(row) = rows.next()?
+            {
+                let text: String = row.get(1)?;
+                let own = is_own(row.get(2)?, row.get_ref(3)?.as_str()?, &text);
+                pages.push((row.get(0)?, own, text));
+            }
+            all += pages.len();
+            let looked = on_cores(&pages, |part| {
+                part.iter().map(|(.., text)| look(text)).collect::<Vec<_>>()
+            });
+            for ((id, own, _), has) in pages.iter().zip(looked.into_iter().flatten()) {
+                if has.contains(&true) {
+                    for (on, has) in on.iter_mut().zip(&has) {
+                        *on += usize::from(*has);
+                    }
+                    found.push((*id, *own, has));
                 }
-                let own = is_own(row.get(2)?, row.get_ref(3)?.as_str()?, text);
-                found.push((row.get(0)?, own, has));
+            }
+            if pages.len() < AT_ONCE {
+                break;
             }
         }
         // What is on few pages says more than what is on many.
@@ -1229,6 +1247,34 @@ fn has_same_words(notebook: &str, text: &str) -> bool {
         .collect();
     let has = |word: &Vec<String>| name.windows(word.len()).any(|got| got == word.as_slice());
     !wanted.is_empty() && wanted.iter().all(has)
+}
+
+/// How many pages are read before they are looked at. All at once would need much memory.
+pub const AT_ONCE: usize = 512;
+
+/// The answers for the parts of a list, in order, worked out on up to four cores. Not on the threads that
+/// read new notes: during the first index those are busy for seconds, and a search would wait.
+pub fn on_cores<T: Sync, A: Send>(all: &[T], answer: impl Fn(&[T]) -> A + Sync) -> Vec<A> {
+    /// Fewer than this are done before another thread has started.
+    const FEW: usize = 32;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let each = all.len().div_ceil(cores).max(FEW);
+    let (first, others) = all.split_at(each.min(all.len()));
+    let answer = &answer;
+    std::thread::scope(|scope| {
+        let others: Vec<_> = others
+            .chunks(each)
+            .map(|part| scope.spawn(move || answer(part)))
+            .collect();
+        let mut out = vec![answer(first)];
+        for part in others {
+            match part.join() {
+                Ok(done) => out.push(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        out
+    })
 }
 
 /// Did the student write this page? The same as `OWN` in `db.rs`.
@@ -3233,5 +3279,28 @@ mod tests {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
         }
+    }
+
+    #[test]
+    fn on_cores_keeps_the_order() {
+        for many in [0, 1, 31, 32, 33, 512, 1000] {
+            let all: Vec<usize> = (0..many).collect();
+            assert_eq!(on_cores(&all, <[usize]>::to_vec).concat(), all);
+        }
+    }
+
+    #[test]
+    fn finds_a_page_behind_many_others() -> Result<()> {
+        let names: Vec<String> = (0..AT_ONCE * 2).map(|i| format!("Notes/{i}")).collect();
+        let mut pages: Vec<_> = names.iter().map(|n| (n.as_str(), "nothing")).collect();
+        let last = names.len() - 1;
+        pages[last].1 = "The osmotic pressure is 5 kg";
+        let db = notes(&pages);
+        let hits = db.written_inside("5kg", None, 5)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].notebook, names[last]);
+        assert!(db.with_close_words("osmotci")?.ends_with(" osmotic"));
+        assert!(db.with_close_words("nothign")?.ends_with(" nothing"));
+        Ok(())
     }
 }

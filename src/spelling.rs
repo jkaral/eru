@@ -12,6 +12,7 @@ use rusqlite::params;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::db::{Db, is_common};
+use crate::finding::{AT_ONCE, on_cores};
 
 /// Shorter words have too many others that differ by one letter.
 const SHORTEST: usize = 5;
@@ -126,6 +127,88 @@ struct Missing {
     allowed: usize,
     /// Same word with accents removed, so a hyphen or an apostrophe can be put back.
     plain: String,
+}
+
+/// What was found on the pages for the words of a search that are on none of them.
+struct Seen {
+    /// For every missing word: the words like it, with how many letters differ and how often
+    /// they are written.
+    close: Vec<HashMap<Vec<char>, (usize, usize)>>,
+    /// The words that begin like it, for someone who hasn't typed all of it.
+    begun: Vec<HashMap<Vec<char>, usize>>,
+    halves: Vec<Option<(String, String)>>,
+    number_halves: Vec<Option<(String, String)>>,
+}
+
+impl Seen {
+    fn new(missing: usize, numbers: usize) -> Self {
+        Seen {
+            close: vec![HashMap::new(); missing],
+            begun: vec![HashMap::new(); missing],
+            halves: vec![None; missing],
+            number_halves: vec![None; numbers],
+        }
+    }
+
+    fn look(&mut self, text: &str, missing: &[Missing], numbers: &[String]) {
+        // Most pages have neither, and every page is looked at.
+        if has_join(text) {
+            for (first, second) in hyphened(text) {
+                let mut joined = crate::finding::plain(first);
+                joined.push_str(&crate::finding::plain(second));
+                let words = missing.iter().map(|m| &m.plain).zip(&mut self.halves);
+                let numbers = numbers.iter().zip(&mut self.number_halves);
+                for (want, halves) in words.chain(numbers) {
+                    if halves.is_none() && joined == *want {
+                        *halves = Some((first.into(), second.into()));
+                    }
+                }
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        for word in words(text) {
+            let found = self.close.iter_mut().zip(&mut self.begun);
+            for (m, (close, begun)) in missing.iter().zip(found) {
+                if begins(&m.word, word) {
+                    *begun.entry(lower(word)).or_default() += 1;
+                }
+                if !could_be(m, word) {
+                    continue;
+                }
+                let letters = lower(word);
+                if let Some((_, times)) = close.get_mut(&letters) {
+                    *times += 1;
+                } else {
+                    let wrong = different(&m.word, &letters);
+                    if wrong <= m.allowed {
+                        close.insert(letters, (wrong, 1));
+                    }
+                }
+            }
+        }
+    }
+
+    /// What was found on pages after these.
+    fn add(&mut self, after: Seen) {
+        for (all, more) in self.close.iter_mut().zip(after.close) {
+            for (word, (wrong, times)) in more {
+                all.entry(word).or_insert((wrong, 0)).1 += times;
+            }
+        }
+        for (all, more) in self.begun.iter_mut().zip(after.begun) {
+            for (word, times) in more {
+                *all.entry(word).or_default() += times;
+            }
+        }
+        for (first, later) in self.halves.iter_mut().zip(after.halves) {
+            *first = first.take().or(later);
+        }
+        for (first, later) in self.number_halves.iter_mut().zip(after.number_halves) {
+            *first = first.take().or(later);
+        }
+    }
 }
 
 impl Db {
@@ -262,58 +345,33 @@ impl Db {
         if missing.is_empty() && numbers.is_empty() {
             return Ok(out);
         }
-        // For every missing word: the words like it, with how many letters differ and how often
-        // they are written.
-        let mut close: Vec<HashMap<Vec<char>, (usize, usize)>> =
-            vec![HashMap::new(); missing.len()];
-        // The words that begin like it, for someone who hasn't typed all of it.
-        let mut begun: Vec<HashMap<Vec<char>, usize>> = vec![HashMap::new(); missing.len()];
-        let mut halves: Vec<Option<(String, String)>> = vec![None; missing.len()];
-        let mut number_halves: Vec<Option<(String, String)>> = vec![None; numbers.len()];
+        let mut seen = Seen::new(missing.len(), numbers.len());
         let mut pages = self.conn.prepare("SELECT text FROM pages")?;
         let mut rows = pages.query([])?;
-        while let Some(row) = rows.next()? {
-            let text = row.get_ref(0)?.as_str()?;
-            // Most pages have neither, and this loop runs over every page.
-            if has_join(text) {
-                for (first, second) in hyphened(text) {
-                    let mut joined = crate::finding::plain(first);
-                    joined.push_str(&crate::finding::plain(second));
-                    for (m, halves) in missing.iter().zip(&mut halves) {
-                        if halves.is_none() && joined == m.plain {
-                            *halves = Some((first.into(), second.into()));
-                        }
-                    }
-                    for (want, halves) in numbers.iter().zip(&mut number_halves) {
-                        if halves.is_none() && joined == *want {
-                            *halves = Some((first.into(), second.into()));
-                        }
-                    }
-                }
+        loop {
+            let mut texts: Vec<String> = vec![];
+            while texts.len() < AT_ONCE
+                && let Some(row) = rows.next()?
+            {
+                texts.push(row.get(0)?);
             }
-            if missing.is_empty() {
-                continue;
-            }
-            for word in words(text) {
-                for ((m, close), begun) in missing.iter().zip(&mut close).zip(&mut begun) {
-                    if begins(&m.word, word) {
-                        *begun.entry(lower(word)).or_default() += 1;
-                    }
-                    if !could_be(m, word) {
-                        continue;
-                    }
-                    let letters = lower(word);
-                    if let Some((_, times)) = close.get_mut(&letters) {
-                        *times += 1;
-                    } else {
-                        let wrong = different(&m.word, &letters);
-                        if wrong <= m.allowed {
-                            close.insert(letters, (wrong, 1));
-                        }
-                    }
-                }
+            let parts = on_cores(&texts, |part| {
+                let mut seen = Seen::new(missing.len(), numbers.len());
+                part.iter()
+                    .for_each(|text| seen.look(text, &missing, &numbers));
+                seen
+            });
+            parts.into_iter().for_each(|part| seen.add(part));
+            if texts.len() < AT_ONCE {
+                break;
             }
         }
+        let Seen {
+            close,
+            begun,
+            halves,
+            number_halves,
+        } = seen;
         for ((close, begun), halves) in close.into_iter().zip(begun).zip(halves) {
             if let Some((first, second)) = halves {
                 out += &format!(" {first} {second}");
