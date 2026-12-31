@@ -652,14 +652,17 @@ fn styles(xml: &str) -> Result<HashMap<String, Style>> {
     Ok(found)
 }
 
-/// Many people make a heading by hand: a short line of its own, all of it in bold.
-fn is_name_in_bold(paragraph: Node, words: &str) -> bool {
+/// Can this line be the name of what comes after it?
+fn is_like_a_name(words: &str) -> bool {
     const LONGEST: usize = 60;
     let words = words.trim();
     let is_short = words.chars().count() <= LONGEST && words.contains(char::is_alphabetic);
-    let is_line =
-        is_short && !words.contains(['*', '[', '\n', '\t']) && !words.ends_with(['.', ',', ';']);
-    if !is_line || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
+    is_short && !words.contains(['*', '[', '\n', '\t']) && !words.ends_with(['.', ',', ';'])
+}
+
+/// Many people make a heading by hand: a short line of its own, all of it in bold.
+fn is_name_in_bold(paragraph: Node, words: &str) -> bool {
+    if !is_like_a_name(words) || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
         return false;
     }
     let is_bold = |run: Node| {
