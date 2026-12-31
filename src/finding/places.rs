@@ -77,7 +77,8 @@ const KINDS: [&[&str]; 25] = [
     &["exam", "exams"],
 ];
 
-const NUMBERS: [(&str, &str, &str); 20] = [
+/// The numbers up to twenty, their order, and how Rome wrote them.
+pub const NUMBERS: [(&str, &str, &str); 20] = [
     ("one", "first", "i"),
     ("two", "second", "ii"),
     ("three", "third", "iii"),
@@ -122,6 +123,11 @@ const MONTHS: [&[&str]; 12] = [
         "diciembre",
     ],
 ];
+
+/// Is this a word for a lecture or a chapter, or a month?
+pub fn is_name(word: &str) -> bool {
+    KINDS.iter().any(|all| all.contains(&word)) || MONTHS.iter().any(|all| all.contains(&word))
+}
 
 /// "Lecture 5": the kind by its place in `KINDS`, and the number. A day has its month behind those.
 #[derive(Debug, PartialEq)]

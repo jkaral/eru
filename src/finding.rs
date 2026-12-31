@@ -4,6 +4,7 @@
 
 mod amounts;
 mod circles;
+mod counted;
 mod functions;
 mod glued;
 mod labels;
@@ -45,6 +46,8 @@ enum Piece {
     Label(labels::Label),
     /// "5 amps", which the page writes as "5 A".
     Amount(amounts::Amount),
+    /// "2nd law", which the page writes as "second law", or "photosystem 2" as "Photosystem II".
+    Counted(counted::Counted),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "dna", which stands in "DNAは" without a space.
@@ -505,6 +508,9 @@ impl Piece {
                 add(Piece::Formula(format!("{number}kω")));
             }
         }
+        for found in counted::asked(query) {
+            add(Piece::Counted(found));
+        }
         for run in query.split(|c| !without_spaces(c)) {
             // Nobody writes the question the way the page does, so every two letters count too.
             let letters: Vec<char> = run.chars().collect();
@@ -632,6 +638,7 @@ impl Piece {
             Piece::Swapped(f, _) => find_formula(squeezed, f).is_some(),
             Piece::Unit(unit) => unit_at(text, *unit).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
+            Piece::Counted(asked) => counted::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
@@ -653,6 +660,7 @@ impl Piece {
     fn place(&self, text: &str) -> Option<(usize, usize)> {
         match self {
             Piece::Beside(word) => beside_at(text, word),
+            Piece::Counted(asked) => counted::find(text, asked),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
             Piece::Glued(word) => glued::find(text, word),
             Piece::Greek(name) => greek_at(text, name),
@@ -2000,6 +2008,19 @@ mod tests {
     }
 
     #[test]
+    fn finds_circles_and_roots_by_the_names_of_their_signs() {
+        for (query, text, other) in [
+            ("2 pi r", "the edge is 2πr long", "pi day, and an r with 2"),
+            ("pi r^2", "the area is πr²", "r² is in the table"),
+            ("sqrt 2", "√2 is no fraction", "√3 and 2"),
+            ("square root of 2", "√2 is no fraction", "√3 and 2"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
     fn finds_the_power_of_a_function_in_front_of_its_angle() {
         check(&[
             ("sin^2", "so sin²θ is one", true),
@@ -2597,12 +2618,33 @@ mod tests {
     }
 
     #[test]
-    fn finds_circles_and_roots_by_the_names_of_their_signs() {
+    fn a_number_beside_a_word_is_found_however_it_is_written() {
         for (query, text, other) in [
-            ("2 pi r", "the edge is 2πr long", "pi day, and an r with 2"),
-            ("pi r^2", "the area is πr²", "r² is in the table"),
-            ("sqrt 2", "√2 is no fraction", "√3 and 2"),
-            ("square root of 2", "√2 is no fraction", "√3 and 2"),
+            (
+                "2nd law",
+                "Newton's second law says",
+                "The first law is about the law",
+            ),
+            (
+                "19th century",
+                "in the nineteenth century",
+                "in the 18th century, a long century",
+            ),
+            (
+                "photosystem 2",
+                "Photosystem II splits water",
+                "photosystem I is one photosystem",
+            ),
+            (
+                "type II error",
+                "a type 2 error",
+                "a type I error is a type of error",
+            ),
+            (
+                "three stages",
+                "There are 3 stages",
+                "the stages of grief and stages",
+            ),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
