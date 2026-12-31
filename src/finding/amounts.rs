@@ -98,7 +98,7 @@ fn is_named(before: &str) -> bool {
 }
 
 /// Does a number or a name go on here?
-fn is_inside(before: &str) -> bool {
+pub fn is_inside(before: &str) -> bool {
     in_number(before) || before.ends_with(|c: char| c.is_alphanumeric())
 }
 
@@ -238,7 +238,7 @@ fn word(text: &str) -> (&str, &str) {
 }
 
 /// The text without spaces and what LaTeX puts between a number and its unit.
-fn skip(mut text: &str) -> &str {
+pub fn skip(mut text: &str) -> &str {
     const BETWEEN: [&str; 15] = [
         " ", "\u{a0}", "\u{2009}", "\u{202f}", "~", "$", "{", "}", "\\,", "\\;", "\\ ", "\\text",
         "\\mathrm", "\\rm", "\\cdot",
