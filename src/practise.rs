@@ -784,6 +784,22 @@ pub fn score(db: &Db, notebook: &str, page: i64, topic: &str, answer: Answer) ->
     })
 }
 
+/// Is this what a score is saved under for a heading that many notes have, like "Results, page 3"?
+pub fn is_general(topic: &str) -> bool {
+    let heading = topic.split(", page ").next().unwrap_or(topic);
+    general::is_general(heading)
+}
+
+/// The title of a page, unless these words of it have that too.
+pub fn title_beside(page: &str, words: &str) -> Option<String> {
+    let title = heading(page);
+    let letters = lessons::only_letters(&title);
+    let says = !letters.is_empty()
+        && !general::is_general(&title)
+        && !only_words_of(&title, &[LABELS, PLACES]);
+    (says && !lessons::only_letters(words).contains(&letters)).then_some(title)
+}
+
 /// The first line that says something, without Markdown, HTML and LaTeX around it.
 fn heading(text: &str) -> String {
     // The reader's doubts, and where a cell of its tables ends.
@@ -1275,6 +1291,24 @@ mod tests {
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
         Ok(())
+    }
+
+    #[test]
+    fn a_marked_line_gets_the_title_of_its_page() {
+        let page = "Lecture 5\nOsmosis in plant cells\nwater moves in\nreview: this step\n";
+        let title = |words: &str| title_beside(page, words);
+        assert_eq!(
+            title("review: this step").as_deref(),
+            Some("Osmosis in plant cells")
+        );
+        assert_eq!(title("Osmosis in plant cells: why??"), None);
+        assert_eq!(title_beside("Lecture 5\nwhy??", "why??"), None);
+        assert_eq!(
+            title_beside("## Why does it stop??", "## Why does it stop??"),
+            None
+        );
+        assert_eq!(title_beside("Lab report\nwhy??", "why??"), None);
+        assert_eq!(title_beside("", ""), None);
     }
 
     #[test]

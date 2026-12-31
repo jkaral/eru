@@ -664,8 +664,8 @@ impl Eru {
         let mut topics: Vec<_> = o.topics.iter().collect();
         topics.sort_by_key(|t| !is_now(&t.notebook));
         answer(
-            json!({ "pages": spots.iter().take(limit).collect::<Vec<_>>(),
-                       "topics_not_solid_yet": not_solid(topics, limit) }),
+            json!({ "pages": spots.iter().take(limit).map(review::Weak::shown).collect::<Vec<_>>(),
+                       "topics_not_solid_yet": not_solid(&db, topics, limit).map_err(internal)? }),
         )
     }
 
@@ -1081,19 +1081,27 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
         "exams": review.exams.exams,
         "days_before_the_exams": review.exams.days.iter().take(14).collect::<Vec<_>>(),
         "due_for_review": due,
-        "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).collect::<Vec<_>>(),
-        "topics_not_solid_yet": not_solid(
-            review.topics.iter().filter(|t| studied.contains(t.notebook.as_str())), 10),
+        "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).map(review::Weak::shown).collect::<Vec<_>>(),
+        "topics_not_solid_yet": not_solid(db,
+            review.topics.iter().filter(|t| studied.contains(t.notebook.as_str())), 10)?,
         "confidence_in_shaky_topics": review.confidence,
     }))
 }
 
 /// What the user didn't know well the last time, in the order it comes in.
-fn not_solid<'a>(topics: impl IntoIterator<Item = &'a review::Topic>, most: usize) -> Vec<Value> {
+fn not_solid<'a>(
+    db: &Db,
+    topics: impl IntoIterator<Item = &'a review::Topic>,
+    most: usize,
+) -> anyhow::Result<Vec<Value>> {
     let topics = topics.into_iter().filter(|t| t.confidence < review::SOLID);
     let as_json = |t: &review::Topic| {
-        json!({ "topic": t.topic, "notebook": t.notebook, "page": t.page,
-                "confidence": t.confidence, "note": t.note, "last_reviewed": t.at })
+        let mut topic = json!({ "topic": t.topic, "notebook": t.notebook, "page": t.page,
+                "confidence": t.confidence, "note": t.note, "last_reviewed": t.at });
+        if let Some(about) = review::subject_of(db, t)? {
+            topic["about"] = about.into();
+        }
+        Ok(topic)
     };
     topics.take(most).map(as_json).collect()
 }
