@@ -19,6 +19,7 @@ mod oxidation;
 mod places;
 mod plus_signs;
 mod primes;
+mod relations;
 mod sections;
 pub mod short_names;
 mod topped;
@@ -103,6 +104,8 @@ enum Piece {
     Size(String, String),
     /// ½, 1/2 or `\frac{1}{2}`, by the sign.
     Fraction(char),
+    /// "p < .05", which the page writes as "p < 0.05".
+    Relation(relations::Relation),
     /// "dy/dx", which the page writes as `\frac{dy}{dx}`, or "2/5" as ⅖.
     Over(String, String),
     /// "5 million", which the page writes as "5,000,000", or "3e8" as 3 × 10⁸.
@@ -563,6 +566,9 @@ impl Piece {
                 add(Piece::Letters(two.iter().collect()));
             }
         }
+        for found in relations::asked(query) {
+            add(Piece::Relation(found));
+        }
         for word in other_keyboard(query) {
             add(Piece::Letters(word));
         }
@@ -712,6 +718,7 @@ impl Piece {
             Piece::Year(asked) => eras::find(text, asked).is_some(),
             Piece::Decade(asked) => decades::find(text, asked).is_some(),
             Piece::Glued(word) => glued::find(text, word).is_some(),
+            Piece::Relation(asked) => relations::find(text, asked).is_some(),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked).is_some(),
             Piece::Greek(name) => greek_at(text, name).is_some(),
             Piece::Section(asked) => sections::find(text, asked).is_some(),
@@ -746,6 +753,7 @@ impl Piece {
             Piece::Year(asked) => eras::find(text, asked),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked),
             Piece::Greek(name) => greek_at(text, name),
+            Piece::Relation(asked) => relations::find(text, asked),
             Piece::Topped(letter) => topped::find(text, *letter),
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Section(asked) => sections::find(text, asked),
@@ -2167,6 +2175,18 @@ mod tests {
             let hits = crate::embed::search(Path::new("/nowhere"), &db, query, None, 8).unwrap();
             let last = hits.last().map(|h| h.notebook.as_str());
             assert_eq!((hits.len(), last), (4, Some("other")), "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_what_something_is_equal_to() {
+        for (query, text, other) in [
+            ("x = -3", "the root is x = −3", "the root is x = 3"),
+            ("p < .05", "so p < 0.05 here", "see p. 05"),
+            ("0.5", "a half is .5 here", "0 and 5 people"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
