@@ -12,6 +12,7 @@ mod eras;
 mod functions;
 mod glued;
 mod greek_pairs;
+mod joined;
 mod labels;
 mod magnitudes;
 mod oxidation;
@@ -62,6 +63,8 @@ enum Piece {
     Ion(oxidation::Ion),
     /// "5 amps", which the page writes as "5 A".
     Amount(amounts::Amount),
+    /// "data base", which the page writes as "database".
+    Joined(joined::Joined),
     /// "2nd law", which the page writes as "second law", or "photosystem 2" as "Photosystem II".
     Counted(counted::Counted),
     /// "f'(x)", which the page writes as "f′(x)".
@@ -613,6 +616,9 @@ impl Piece {
                 add(Piece::Initials(letters.to_ascii_lowercase()));
             }
         }
+        for found in joined::asked(query) {
+            add(Piece::Joined(found));
+        }
         for found in circles::asked(query) {
             add(Piece::Term(found));
         }
@@ -714,6 +720,7 @@ impl Piece {
             Piece::Ion(asked) => oxidation::find(text, asked).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
             Piece::Label(label) => labels::find(text, label).is_some(),
+            Piece::Joined(asked) => joined::find(text, asked).is_some(),
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Primed(asked) => primes::find(text, asked).is_some(),
@@ -747,6 +754,7 @@ impl Piece {
             Piece::Ion(asked) => oxidation::find(text, asked),
             Piece::Label(label) => labels::find(text, label),
             Piece::Amount(amount) => amounts::find(text, amount),
+            Piece::Joined(asked) => joined::find(text, asked),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
@@ -1802,6 +1810,19 @@ mod tests {
         ];
         assert_eq!(first(&notes(&pages), "3.5%"), "growth");
         assert_eq!(first(&notes(&pages), "3.5 percent"), "growth");
+    }
+
+    #[test]
+    fn finds_a_word_written_as_one_and_as_two() {
+        for (query, text, other) in [
+            ("data base", "a database stores it", "data on the base"),
+            ("hashmap", "a hash map stores it", "a map of roads"),
+            ("e-mail", "an email was sent", "a male e"),
+            ("pre-war", "prewar Germany", "war pre"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
