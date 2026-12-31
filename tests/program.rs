@@ -426,6 +426,50 @@ fn the_overview_names_what_the_student_got_wrong() {
     assert_eq!(topics[0]["topic"], "Deleting");
 }
 
+/// Two courses, of which one is studied. The other one was left alone the longest.
+#[test]
+fn ai_apps_hear_about_the_courses_studied_now_first() {
+    let (old, new) = ("History 2024/Venice", "Biology/Osmosis");
+    let pc = Computer::with_notes(&[
+        ("History 2024/Venice.md", "# Venice\n\nWhy trade by sea??\n"),
+        ("Biology/Osmosis.md", "# Osmosis\n\nWhy does water move??\n"),
+    ]);
+    for (name, days) in [(old, 40), (new, 20)] {
+        let file = pc.notes().join(format!("{name}.md"));
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(days * 86400);
+        file.set_modified(then).unwrap();
+    }
+    let config = pc.home().join("config/config.toml");
+    let settings = std::fs::read_to_string(&config).unwrap();
+    let mut settings: toml::Table = settings.parse().unwrap();
+    let plan: toml::Table = "areas = [{ name = \"Biology\" }]".parse().unwrap();
+    settings.insert("plan".into(), plan.into());
+    std::fs::write(&config, settings.to_string()).unwrap();
+    pc.eru(&["index"]);
+
+    let mut app = App::connect(&pc);
+    let mut ask = |tool: &str, about: Value| -> Value {
+        serde_json::from_str(&app.call(tool, about)).unwrap()
+    };
+    let names = |list: &Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|x| x["notebook"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let activity = ask("get_recent_study_activity", json!({}));
+    assert_eq!(names(&activity["not_reviewed_recently"]), [new, old]);
+    for (notebook, topic) in [(new, "Osmosis"), (old, "Venice")] {
+        let score = json!({ "notebook": notebook, "topic": topic, "confidence": 30 });
+        ask("save_confidence", score);
+    }
+    let weak = ask("get_weak_spots", json!({}));
+    assert_eq!(names(&weak["pages"]), [new, old]);
+    assert_eq!(names(&weak["topics_not_solid_yet"]), [new, old]);
+    let overview = ask("get_study_overview", json!({}));
+    assert_eq!(names(&overview["topics_not_solid_yet"]), [new]);
+}
+
 #[test]
 fn a_question_from_an_ai_app_waits_in_the_window() {
     let pc = Computer::with_notes(&[("Trees.md", "Red-black trees stay balanced.")]);

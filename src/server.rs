@@ -608,8 +608,8 @@ impl Eru {
 
     #[tool(
         description = "Which notebooks changed recently and how many pages, plus notebooks they \
-        have not reviewed in a while. The times are when eru saw the change, often a backup of \
-        a whole notebook. They don't say how long the user studied.",
+        have not reviewed in a while, those they study now first. The times are when eru saw the \
+        change, often a backup of a whole notebook. They don't say how long the user studied.",
         annotations(title = "Recent study", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_recent_study_activity(
@@ -623,9 +623,13 @@ impl Eru {
         let sessions = db
             .sessions(now - Duration::days(days), session_gap())
             .map_err(internal)?;
-        let neglected = db
+        let mut neglected = db
             .neglected(a.stale_after_days.unwrap_or(7), now)
             .map_err(internal)?;
+        // Finished courses were left alone the longest, and would fill the list.
+        let o = look(&db, &plan()).map_err(internal)?;
+        let studied = o.now();
+        neglected.sort_by_key(|n| !studied.contains(n.notebook.as_str()));
         answer(json!({
             "changes": sessions.iter().take(200).collect::<Vec<_>>(),
             "not_reviewed_recently": neglected.iter().take(50).collect::<Vec<_>>(),
@@ -635,7 +639,7 @@ impl Eru {
     #[tool(
         description = "Pages the user struggled with: revised many times or marked with \
         '??', '#review', 'review:' or words like 'I don't get this', and topics they were unsure of when an AI app last went over \
-        them. Use these to pitch explanations at their level.",
+        them. What they study now comes first. Use these to pitch explanations at their level.",
         annotations(title = "Weak spots", read_only_hint = true, open_world_hint = false)
     )]
     async fn get_weak_spots(
@@ -645,17 +649,23 @@ impl Eru {
     ) -> Result<CallToolResult, ErrorData> {
         let db = self.open(&ctx, "get_weak_spots", "")?;
         let limit = a.limit.unwrap_or(10).clamp(1, 100) as usize;
-        let spots = db
+        let o = look(&db, &plan()).map_err(internal)?;
+        let studied = o.now();
+        let mut spots = db
             .recalls()
             .and_then(|r| {
                 let min = a.min_revisions.unwrap_or(lessons::WEAK_REVISIONS);
-                review::weak_spots(&db, &r, min, &review::copies(&db, |_| true)?)
+                let copies = review::copies(&db, |n| studied.contains(n))?;
+                review::weak_spots(&db, &r, min, &copies)
             })
             .map_err(internal)?;
-        let o = look(&db, &plan()).map_err(internal)?;
+        let is_now = |notebook: &str| studied.contains(notebook);
+        spots.sort_by_key(|w| (w.is_solid(), !is_now(&w.spot.notebook)));
+        let mut topics: Vec<_> = o.topics.iter().collect();
+        topics.sort_by_key(|t| !is_now(&t.notebook));
         answer(
             json!({ "pages": spots.iter().take(limit).collect::<Vec<_>>(),
-                       "topics_not_solid_yet": not_solid(&o.topics, limit) }),
+                       "topics_not_solid_yet": not_solid(topics, limit) }),
         )
     }
 
@@ -1051,6 +1061,7 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
     let review = review::overview(db, &cfg.plan, &courses, now, &Local)?;
     let mut due: Vec<_> = review.due().into_iter().take(15).cloned().collect();
     review::say_about(db, &mut due)?;
+    let studied = review.now();
     Ok(json!({
         "today": today,
         "learning_plan": {
@@ -1071,14 +1082,15 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
         "days_before_the_exams": review.exams.days.iter().take(14).collect::<Vec<_>>(),
         "due_for_review": due,
         "weak_spots": review.weak_spots.iter().filter(|w| !w.is_solid()).take(10).collect::<Vec<_>>(),
-        "topics_not_solid_yet": not_solid(&review.topics, 10),
+        "topics_not_solid_yet": not_solid(
+            review.topics.iter().filter(|t| studied.contains(t.notebook.as_str())), 10),
         "confidence_in_shaky_topics": review.confidence,
     }))
 }
 
-/// What the user didn't know well the last time, the latest first.
-fn not_solid(topics: &[review::Topic], most: usize) -> Vec<Value> {
-    let topics = topics.iter().filter(|t| t.confidence < review::SOLID);
+/// What the user didn't know well the last time, in the order it comes in.
+fn not_solid<'a>(topics: impl IntoIterator<Item = &'a review::Topic>, most: usize) -> Vec<Value> {
+    let topics = topics.into_iter().filter(|t| t.confidence < review::SOLID);
     let as_json = |t: &review::Topic| {
         json!({ "topic": t.topic, "notebook": t.notebook, "page": t.page,
                 "confidence": t.confidence, "note": t.note, "last_reviewed": t.at })
