@@ -622,7 +622,7 @@ async function choosing(browser) {
 async function reporting(browser) {
   const days = (n) => new Date(Date.now() - n * 864e5);
   const notes = { 'OLD/Rome.md': '# Rome\nBuilt on seven hills.\n', 'BIO/2026-09-07.md': '# Osmosis\nWhy does water move??\n', 'BIO/Cells.md': '# Cells\nWhat is a ribosome??\nIt makes proteins.\n', 'BIO/Diffusion.md': 'Diffusion in a leaf\n\nreview: this step\n' };
-  const home = await run(notes, true, '', { 'BIO/Diffusion.md': days(20), 'OLD/Rome.md': days(200), 'BIO/2026-09-07.md': days(20), 'BIO/Cells.md': days(20) });
+  const home = await run(notes, true, '', { 'BIO/Diffusion.md': days(21), 'OLD/Rome.md': days(200), 'BIO/2026-09-07.md': days(20), 'BIO/Cells.md': days(20) });
   const page = await open(browser, home, 'reporting', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
   await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 4);
@@ -637,7 +637,7 @@ async function reporting(browser) {
   const report = await page.locator('#text').inputValue();
   const under = (title) => (report.split(`\n## ${title}\n\n`)[1] || '').split('\n\n')[0].trim();
   for (const [title, wanted] of [
-    ['Due for review', '- BIO/2026-09-07 (Osmosis): last opened 20 days ago\n- BIO/Diffusion: last opened 20 days ago'],
+    ['Due for review', '- BIO/Diffusion: last opened 21 days ago\n- BIO/2026-09-07 (Osmosis): last opened 20 days ago'],
     ['Weak spots', '- BIO/2026-09-07, page 1 (marked for review): Osmosis: Why does water move??\n- BIO/Diffusion, page 1 (marked for review): Diffusion in a leaf: review: this step'],
     ['Not due, but not opened for two weeks', '- OLD/Rome: last opened 200 days ago'],
   ]) if (under(title) !== wanted) problem(`reporting: under “${title}” is “${under(title)}”`);
