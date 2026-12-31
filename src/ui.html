@@ -566,7 +566,7 @@ function drawCard(open) {
   if (!card) {
     const knew = answers.filter((a) => a === 'knew').length, again = cards.filter((c, i) => answers[i] !== 'knew');
     el.innerHTML = cards.length ? `<h3 tabindex="-1">You knew ${knew} of ${cards.length}</h3><p class="muted said">${knew === cards.length ? 'Nicely done.' : notebook ? 'The others come first next time.' : 'Go over these pages. They come first next time.'}${notebook ? ` ${esc(short(notebook))} counts as reviewed today.` : ''}</p>${notebook ? '' : `<div class="rows" style="display:block">${again.map((c) => { const name = `${short(c.notebook)}, page ${c.page}`; return `<div class="item"><div style="flex:1;min-width:0"><div class="cut">${esc(c.heading || `Page ${c.page}`)}</div><div class="muted small cut">${esc(name)}</div></div>${c.image ? `<button class="btn light sm" data-img="${esc(c.image)}" data-name="${esc(name)}">See the page</button>` : ''}</div>`; }).join('')}</div>`}<div class="line"><button class="btn" id="again">${notebook ? 'Practise more' : 'Another test'}</button><button class="btn light" id="enough">Done</button></div>`
-      : '<h3 tabindex="-1">Nothing to practise yet</h3><p class="muted said">eru needs to know what these pages say first. Handwritten pages can be practised once they are read.</p><div class="line"><button class="btn" id="enough">Close</button></div>';
+      : '<h3 tabindex="-1">Nothing to practise yet</h3><p class="muted said">There is nothing on these pages to ask about. Handwritten pages can be practised once eru has read them.</p><div class="line"><button class="btn" id="enough">Close</button></div>';
     if (cards.length) $('#again').onclick = () => practise(notebook, area);
     $('#enough').onclick = () => $('#practise').close();
   } else {

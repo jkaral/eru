@@ -8,6 +8,7 @@ mod apps;
 pub mod around;
 pub mod parts;
 pub mod shown;
+mod worth;
 mod written;
 
 use std::collections::{HashMap, HashSet};
@@ -191,6 +192,18 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 text: String::new(),
             });
         }
+        // Tasks, links and office hours are nothing to know by heart. Slides have their own list.
+        if is_note(&p) && !is_office {
+            parts.retain(|part| {
+                let text = if part.text.is_empty() {
+                    &p.text
+                } else {
+                    &part.text
+                };
+                let is_asked = part.text.is_empty() && questions.contains_key(&p.page);
+                part.marked || is_asked || worth::is_worth(&part.name, text)
+            });
+        }
         split.push((p, parts, own));
     }
     let mut named: HashMap<String, usize> = HashMap::new();
@@ -248,7 +261,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 add(seen, false, new);
             }
         }
-        let whole = parts.len() == 1;
+        // One part that is left of several has a text of its own.
+        let whole = parts.len() == 1 && parts[0].text.is_empty();
         // The picture of a slide has only what isn't in its text.
         let text = if p.image_path.is_some() && !office::has_pictures(&p.text) {
             ""
@@ -1113,6 +1127,24 @@ mod tests {
             fingerprint: "",
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_round_leaves_out_what_is_nothing_to_know() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let note = "# Week 3\n\n## Tasks\n- [ ] email Sam\n\n## Office hours\nTuesday, room 204\n\n\
+            ## Mitosis\nProphase, metaphase, anaphase\n";
+        add(&db, 1, note, 1)?;
+        let cards = round(&db, "Bio")?;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].heading, "Mitosis");
+        assert_eq!(cards[0].text, "Prophase, metaphase, anaphase");
+        // What the student marked is asked anyway.
+        add(&db, 1, &note.replace("email Sam", "email Sam ??"), 1)?;
+        assert_eq!(round(&db, "Bio")?.len(), 2);
+        add(&db, 1, "# Biology\n\n- [[Mitosis]]\n- [[Meiosis]]\n", 1)?;
+        assert!(round(&db, "Bio")?.is_empty());
         Ok(())
     }
 
