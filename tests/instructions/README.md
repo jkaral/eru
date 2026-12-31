@@ -31,6 +31,7 @@ Two answers for each case, model `opus`, Claude Code 2.1.358.
 | Date | CLAUDE.md | dev | held-out |
 | --- | --- | --- | --- |
 | December 30, 2026 | as in 57974df | 31 of 34 | 22 of 26 |
+| December 30, 2026 | with "Long sessions" | 34 of 34 | 25 of 26 |
 
 Five cases were corrected after the first run, because they marked right answers wrong. Only those were asked again.
 A full run writes about 65,000 tokens ($2.40 at list price).

@@ -133,6 +133,15 @@ commits, issues or pull requests: say what a student would notice and how it was
   If only its last step fails, `attach.yml` puts the files it built on the release.
 - The owner uses Windows 11 with Goodnotes backing up to `G:\My Drive\GoodNotes` (Google Drive for desktop).
 
+## Long sessions
+
+- Long sessions cost the most: every step sends the whole conversation again. From about 200k tokens of context on, don't start another job in the same session.
+  The same goes before a long break, at any size: when the owner leaves for the night or the day.
+- First finish the small step you are in and push it. Then hand over in at most six lines: the goal, what was decided, the branch or pull request
+  and its state, what is left, and the exact next step. End by proposing a fresh session for the next job.
+- If nobody is there to answer, start the fresh session or thread yourself, or ask the coordinator for it. If you can't, carry on: work doesn't stop for this rule.
+- Questions and one-line fixes are answered right away, however long the session is. Below 200k tokens, take the next job without mentioning any of this.
+
 ## Software factory (factory/)
 
 - Jobs that agents repeat, called lines. Read `factory/README.md` and the line's own file before working on one; handwriting reading
