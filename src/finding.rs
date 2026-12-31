@@ -4,6 +4,7 @@
 
 mod functions;
 mod glued;
+mod labels;
 mod places;
 pub mod short_names;
 mod topped;
@@ -38,6 +39,8 @@ enum Piece {
     Topped(topped::Topped),
     /// "nlogn", which the page writes as "n log n".
     Function(functions::Function),
+    /// "q3", which the page writes as "Question 3".
+    Label(labels::Label),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "dna", which stands in "DNAは" without a space.
@@ -207,6 +210,7 @@ const UNITS: &[(&[&str], &[&str])] = &[
     ),
     (&["≈", "\\approx"], &["approximately"]),
     (&["∴", "\\therefore"], &["therefore"]),
+    (&["!"], &["factorial", "factorials"]),
 ];
 
 /// Where a unit stands. "Ångström" is a name, and "50 µmol" are no micrometers.
@@ -216,7 +220,42 @@ fn unit_at(text: &str, unit: usize) -> Option<(usize, usize)> {
         let mut places = text
             .match_indices(sign)
             .map(|(at, _)| (at, at + sign.len()));
-        places.find(|(_, end)| !(sign.ends_with(is_letter) && text[*end..].starts_with(is_letter)))
+        places.find(|(at, end)| match *sign {
+            "!" => is_factorial(&text[..*at], &text[*end..]),
+            _ => !(sign.ends_with(is_letter) && text[*end..].starts_with(is_letter)),
+        })
+    })
+}
+
+/// "n!", "5!" and "(n-1)!". "Exam on May 5!", "Study (a lot)!" and "x != 3" are none.
+fn is_factorial(before: &str, after: &str) -> bool {
+    if after.starts_with(['=', '!', '[', '(']) {
+        return false;
+    }
+    let inside = before
+        .strip_suffix(')')
+        .and_then(|inside| Some(inside.rsplit_once('(')?.1));
+    if let Some(inside) = inside {
+        let mut words = inside.split(|c: char| !c.is_alphanumeric());
+        let is_short = |w: &str| w.chars().count() < 2 || w.bytes().all(|b| b.is_ascii_digit());
+        return !inside.is_empty() && words.all(is_short);
+    }
+    let number = before.trim_end_matches(|c: char| c.is_ascii_digit());
+    let rest = match number.len() == before.len() {
+        true => before.strip_suffix(|c: char| c.is_ascii_alphabetic()),
+        false => Some(number),
+    };
+    // Behind a word, a number is one only when the sum goes on.
+    let goes_on = after
+        .trim_start()
+        .starts_with(['=', '/', '*', '·', '×', '+', '-', '}', ')']);
+    rest.is_some_and(|rest| {
+        let words = rest.trim_end();
+        !rest.ends_with(|c: char| c.is_alphanumeric() || "'’".contains(c))
+            && (goes_on
+                || words.is_empty()
+                || !words.ends_with(char::is_alphabetic)
+                || before.ends_with(|c: char| "nkmrNKMR".contains(c)))
     })
 }
 
@@ -393,6 +432,9 @@ impl Piece {
         for function in functions::asked(query) {
             add(Piece::Function(function));
         }
+        for label in labels::asked(query) {
+            add(Piece::Label(label));
+        }
         // "10^23" and "s^-1". The word index only sees a 10 and a 23 somewhere on the page.
         for word in squeezed(query).split(|c: char| !(c.is_alphanumeric() || "^+-".contains(c))) {
             let sides = word.split_once('^');
@@ -441,6 +483,17 @@ impl Piece {
                 && let Some(unit) = tokens.get(i + 1).copied().filter(|u| is_unit(u))
             {
                 add(Piece::Formula(format!("{token}{unit}")));
+            }
+            // "10k ohm" and "10 k ohm"
+            let thousand = match token.strip_suffix('k') {
+                Some("") => i.checked_sub(1).map(|before| tokens[before]),
+                number => number,
+            };
+            if let Some(number) = thousand
+                && number.chars().all(is_digit_or_point)
+                && tokens.get(i + 1).is_some_and(|unit| is_ohm(unit))
+            {
+                add(Piece::Formula(format!("{number}kω")));
             }
         }
         for run in query.split(|c| !without_spaces(c)) {
@@ -574,6 +627,7 @@ impl Piece {
             Piece::Topped(letter) => topped::find(text, *letter).is_some(),
             Piece::Sign(sign) => sign_at(text, *sign).is_some(),
             Piece::Function(f) => functions::find(text, *f).is_some(),
+            Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Fraction(sign) => fraction_at(text, *sign).is_some(),
@@ -592,6 +646,7 @@ impl Piece {
             Piece::Sign(sign) => sign_at(text, *sign),
             Piece::Unit(unit) => unit_at(text, *unit),
             Piece::Function(f) => functions::find(text, *f),
+            Piece::Label(label) => labels::find(text, label),
             Piece::Initials(letters) => initials_at(text, letters),
             Piece::Size(a, b) => sizes(text)
                 .find(|(_, x, y)| x.eq_ignore_ascii_case(a) && y.eq_ignore_ascii_case(b))
@@ -1174,8 +1229,15 @@ fn find_amount(text: &str, formula: &str) -> Option<(usize, usize)> {
             let after = &rest[gap..];
             let end = after.find(|c: char| !(c.is_alphabetic() || c == '°'));
             let written = &after[..end.unwrap_or(after.len())];
-            (as_unit(written) == as_unit(unit))
-                .then_some((at, at + num.len() + gap + written.len()))
+            let start = at + num.len() + gap;
+            if as_unit(written) == as_unit(unit) {
+                return Some((at, start + written.len()));
+            }
+            // "10 kΩ" can be "10k ohm" on the page.
+            let ohm = (after.strip_prefix("k ")?)
+                .split(|c: char| !c.is_alphabetic())
+                .next()?;
+            (is_ohm(ohm) && as_unit(unit) == "kω").then_some((at, start + 2 + ohm.len()))
         })
 }
 
@@ -1206,6 +1268,9 @@ fn is_unit(word: &str) -> bool {
 /// Unicode twice.
 fn as_unit(word: &str) -> String {
     let word = word.to_lowercase().replace('µ', "μ");
+    if let Some(unit) = named_unit(&word) {
+        return unit;
+    }
     let word = match word.strip_suffix("ohms").or(word.strip_suffix("ohm")) {
         Some(size) => format!("{size}ω"),
         None => word,
@@ -1214,6 +1279,62 @@ fn as_unit(word: &str) -> String {
         Some(unit) if !unit.is_empty() => format!("μ{unit}"),
         _ => word,
     }
+}
+
+/// "kilometers" as "km" and "volts" as "v".
+fn named_unit(word: &str) -> Option<String> {
+    const SIZES: [(&str, &str); 9] = [
+        ("kilo", "k"),
+        ("centi", "c"),
+        ("milli", "m"),
+        ("micro", "μ"),
+        ("nano", "n"),
+        ("pico", "p"),
+        ("deci", "d"),
+        ("mega", "m"),
+        ("giga", "g"),
+    ];
+    const NAMES: [(&str, &str); 14] = [
+        ("meter", "m"),
+        ("metre", "m"),
+        ("gram", "g"),
+        ("liter", "l"),
+        ("litre", "l"),
+        ("second", "s"),
+        ("volt", "v"),
+        ("watt", "w"),
+        ("joule", "j"),
+        ("newton", "n"),
+        ("pascal", "pa"),
+        ("hertz", "hz"),
+        ("mole", "mol"),
+        ("ohm", "ω"),
+    ];
+    let one = word.strip_suffix('s').unwrap_or(word);
+    match one {
+        // "Part 1 second law" and "chapter 3 Newton" ask for no amount.
+        "second" | "newton" if one == word => return None,
+        "minute" => return Some("min".into()),
+        "hour" => return Some("h".into()),
+        "kelvin" => return Some("k".into()),
+        // Kiloohm is said without its first "o".
+        "kilohm" => return Some("kω".into()),
+        "megohm" => return Some("mω".into()),
+        _ => {}
+    }
+    NAMES.iter().find_map(|(name, sign)| {
+        let size = one.strip_suffix(name)?;
+        let size = SIZES.iter().find(|(long, _)| *long == size);
+        match size {
+            Some((_, short)) => Some(format!("{short}{sign}")),
+            None => (one == *name).then(|| sign.to_string()),
+        }
+    })
+}
+
+/// Is this what stands behind the "k" of "10k ohm"?
+fn is_ohm(word: &str) -> bool {
+    as_unit(word) == "ω"
 }
 
 fn amount_of(token: &str) -> Option<String> {
@@ -1757,6 +1878,17 @@ mod tests {
             ("omega", "a 5 Ω resistor", true),
             ("mu", "5 µm wide", true),
             ("ohm", "the word omega", false),
+            ("factorial", "n! = n(n-1)(n-2)", true),
+            ("factorial", "so 5! = 120", true),
+            ("factorial", "that is 5!", false),
+            ("factorial", "5!", true),
+            ("factorial", "= (n-1)! ways", true),
+            ("factorial", r"$\frac{n!}{k!}$", true),
+            ("factorial", "Good luck on May 5!", false),
+            ("factorial", "Do it (now)!", false),
+            ("factorial", "Study!", false),
+            ("factorial", "if x != 3", false),
+            ("factorial", "vitamin ![pic](a.png)", false),
             ("micrometer", "5 µmol of it", false),
             ("angstrom", "Ångel wrote it", false),
         ] {
@@ -2372,6 +2504,28 @@ mod tests {
     }
 
     #[test]
+    fn a_question_or_theorem_is_found_by_its_short_name() {
+        let pages = [
+            ("exam", "Question 3. Name the parts of a cell"),
+            ("other", "Question 5. Name 3 cells"),
+            ("algebra", "Theorem 2.1. Every group"),
+            ("later", "Theorem 2.4, on page 1"),
+            ("picture", "Look at Figure 4"),
+        ];
+        let db = notes(&pages);
+        for (query, notebook) in [
+            ("q3", "exam"),
+            ("question 3", "exam"),
+            ("thm 2.1", "algebra"),
+            ("theorem 2.1", "algebra"),
+            ("fig 4", "picture"),
+            ("fig. 4", "picture"),
+        ] {
+            assert_eq!(first(&db, query), notebook, "{query}");
+        }
+    }
+
+    #[test]
     fn finds_an_amount_with_or_without_a_space() {
         let row = |pages: &[(&str, &str)], query: &str, notebook: &str| {
             assert_eq!(first(&notes(pages), query), notebook, "{query}");
@@ -2388,6 +2542,18 @@ mod tests {
         row(&[("cell", "is 10 \u{b5}m wide")], "10um", "cell");
         row(&[("part", "of 4 kΩ")], "4kohm", "part");
         row(&[("part", "of 4 kohms")], "4 k\u{2126}", "part");
+        row(&[("part", "of 4 kΩ")], "4k ohm", "part");
+        row(&[("part", "of 4 kΩ")], "4 k ohm", "part");
+        row(&[("part", "of 4k ohm")], "4 kΩ", "part");
+        row(&[("part", "of 4 kΩ")], "4 kilohms", "part");
+        row(&[("east", "ran 10 km east")], "10 kilometres", "east");
+        row(&[("east", "ran 10 kilometers east")], "10km", "east");
+        row(&[("battery", "a 9 V battery")], "9 volts", "battery");
+        row(&[("push", "a push of 20 N")], "20 newtons", "push");
+        row(&[("cell", "is 10 μm wide")], "10 micrometers", "cell");
+        row(&[("wait", "for 30 s")], "30 seconds", "wait");
+        row(&[("cold", "at 300 K")], "300 kelvin", "cold");
+        assert_eq!((amount_of("3newton"), amount_of("1second")), (None, None));
         row(&[("longer", "ran 110 km")], "10km", "");
         row(&[("moles", "ran 10 kmol")], "10km", "");
         row(&[("bigger", "a 15kg mass")], "5 kg", "");

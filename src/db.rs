@@ -533,10 +533,16 @@ impl Db {
         Ok(Self { conn })
     }
 
+    #[cfg(test)]
+    pub fn upsert_page(&self, p: &PageInput, at: DateTime<Utc>) -> Result<bool> {
+        self.store_page(p, at, false)
+    }
+
     /// Store a page. Returns true when it is new or its content changed,
     /// in which case an edit event is recorded for study tracking. Note apps save while someone
     /// writes, so it only counts as revised when they come back to it later.
-    pub fn upsert_page(&self, p: &PageInput, at: DateTime<Utc>) -> Result<bool> {
+    /// In the `same_file` as last time nobody changed a page, whatever eru reads in it now.
+    pub fn store_page(&self, p: &PageInput, at: DateTime<Utc>, same_file: bool) -> Result<bool> {
         let with_text = text_hash(p.text, p.fingerprint);
         let hash = page_hash(p.text, p.fingerprint, p.handwritten);
         let now = at.to_rfc3339();
@@ -559,7 +565,13 @@ impl Db {
         };
 
         let id = match existing {
-            Some((id, old, typed, _)) if old == hash || old == with_text || same_typed(&typed) => {
+            Some((id, old, typed, _))
+                if same_file || old == hash || old == with_text || same_typed(&typed) =>
+            {
+                if same_file && old != hash {
+                    self.corrected_page_changed(&old, &hash)?;
+                    self.read_page_changed(&old, &hash)?;
+                }
                 self.conn.execute(
                     "UPDATE pages SET text=?1, hash=?2, image_path=?3, flagged=?4, handwritten=?5
                      WHERE id=?6 AND (text != ?1 OR hash != ?2 OR image_path IS NOT ?3
@@ -696,8 +708,7 @@ impl Db {
                 *unseen && text.chars().filter(|c| c.is_alphanumeric()).count() < LITTLE
             });
             if lost {
-                self.conn
-                    .execute("DELETE FROM files WHERE source_path = ?1", [&source])?;
+                self.look_again("source_path = ?1", params![source])?;
             }
             let tx = self.conn.unchecked_transaction()?;
             for (((id, _, _), old), new) in
@@ -715,15 +726,36 @@ impl Db {
     }
 
     /// Versions before 0.9 didn't see what someone adds to a PDF: text boxes, comments and pen
-    /// strokes. Look at every PDF again, once.
+    /// strokes. Every PDF, document and slide deck is looked at again, once for each `READ_AS`.
     pub fn look_for_comments(&self) -> Result<()> {
+        /// Raise this before a release that reads these files better than the one before it, or
+        /// only files that change later get the better text.
+        const READ_AS: &str = "2";
         const DONE: &str = "pdf_comments";
-        if self.kept(DONE)?.is_none() {
-            self.conn
-                .execute("DELETE FROM files WHERE source_path LIKE '%.pdf'", [])?;
-            self.keep(DONE, Some("yes"))?;
+        if self.kept(DONE)?.as_deref() != Some(READ_AS) {
+            self.look_again(
+                "source_path LIKE '%.pdf' OR source_path LIKE '%.docx' OR source_path LIKE '%.pptx'",
+                params![],
+            )?;
+            self.keep(DONE, Some(READ_AS))?;
         }
         Ok(())
+    }
+
+    /// Have these files read again although nobody changed them. Their size is kept as a number
+    /// below zero, so that `same_file` still knows them.
+    pub fn look_again(&self, which: &str, params: impl rusqlite::Params) -> Result<()> {
+        self.conn.execute(
+            &format!("UPDATE files SET size = -1 - size WHERE size >= 0 AND ({which})"),
+            params,
+        )?;
+        Ok(())
+    }
+
+    /// Is this file as it was when eru read it last?
+    pub fn same_file(&self, source_path: &str, size: i64, modified: i64) -> Result<bool> {
+        Ok(self.file_unchanged(source_path, size, modified)?
+            || self.file_unchanged(source_path, -1 - size, modified)?)
     }
 
     /// The text a handwritten page has now, if it still shows the same picture.
@@ -775,6 +807,14 @@ impl Db {
         Ok(())
     }
 
+    pub fn pages_in_file(&self, source_path: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM pages WHERE source_path = ?1",
+            params![source_path],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Was this file indexed before with the same size and modification time?
     pub fn file_unchanged(&self, source_path: &str, size: i64, modified: i64) -> Result<bool> {
         Ok(self
@@ -786,6 +826,29 @@ impl Db {
             )
             .optional()?
             .is_some())
+    }
+
+    /// What a note says, if it seems to show pictures.
+    pub fn text_with_pictures(&self, source_path: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT text FROM pages WHERE source_path = ?1 AND page = 1
+             AND (text LIKE '%![%' OR text LIKE '%<img %')",
+        )?;
+        Ok(stmt.query_row([source_path], |r| r.get(0)).optional()?)
+    }
+
+    /// The files of the notes that name this picture.
+    pub fn notes_that_show(&self, picture: &Path) -> Result<Vec<String>> {
+        let Some(name) = picture.file_name().map(|n| n.to_string_lossy()) else {
+            return Ok(vec![]);
+        };
+        // In an address, a space can be "%20".
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT source_path FROM pages WHERE page = 1
+             AND source_path NOT LIKE '%.pdf' AND (instr(text, ?1) OR instr(text, ?2))",
+        )?;
+        let rows = stmt.query_map([&*name, &name.replace(' ', "%20")], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Remember that a file was read, and which reader read its handwriting ("" for none).
@@ -809,14 +872,12 @@ impl Db {
     /// Otherwise a different reader doesn't start over: that could take hours.
     /// Older versions didn't mark every handwritten page, so any page with a picture counts.
     pub fn forget_unread(&self, reader: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM files WHERE
-             (reader = '' OR (reader IN ('apple', 'windows') AND ?1 NOT IN ('apple', 'windows')))
+        self.look_again(
+            "(reader = '' OR (reader IN ('apple', 'windows') AND ?1 NOT IN ('apple', 'windows')))
              AND source_path IN
              (SELECT source_path FROM pages WHERE handwritten = 1 OR image_path IS NOT NULL)",
             params![reader],
-        )?;
-        Ok(())
+        )
     }
 
     /// Every file that has pages in the index.
@@ -955,9 +1016,9 @@ impl Db {
     /// time eru looks through the folders.
     pub fn forget_ai_readings(&self) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
+        self.look_again(
             &format!(
-                "DELETE FROM files WHERE source_path IN (SELECT source_path FROM pages WHERE {})",
+                "source_path IN (SELECT source_path FROM pages WHERE {})",
                 Self::AI_READ
             ),
             params![BY_AI],

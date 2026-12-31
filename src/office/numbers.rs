@@ -197,7 +197,7 @@ fn number(text: Option<&str>) -> Option<usize> {
 }
 
 /// 3 as "3", "c" or "iii".
-fn written(n: usize, format: &str) -> String {
+pub fn written(n: usize, format: &str) -> String {
     match format {
         "lowerLetter" | "upperLetter" if (1..=26 * 5).contains(&n) => {
             // After z come aa, bb and cc.

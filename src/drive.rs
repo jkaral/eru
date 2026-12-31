@@ -2,8 +2,8 @@
 //! folder straight into eru, with no Google Drive desktop app needed.
 //!
 //! Files are mirrored into `<data_dir>/drive/<folder name>/`, which eru indexes like any
-//! other notes folder. Only PDF, Word, PowerPoint and Markdown files are downloaded, and only when
-//! they change. Google Docs and Slides aren't files, so Google makes a Word or PowerPoint file.
+//! other notes folder. Only PDF, Word, PowerPoint, LibreOffice, Markdown and Obsidian Canvas
+//! files are downloaded, and only when they change. Google Docs and Slides aren't files, so Google makes a Word or PowerPoint file.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -409,8 +409,11 @@ pub fn plan(
 fn has_note_ending(name: &str) -> bool {
     let name = name.to_lowercase();
     // "~$" is the small file next to one that is open in Office.
-    [".pdf", ".md"].iter().any(|e| name.ends_with(e))
-        || (!name.starts_with("~$") && [".docx", ".pptx"].iter().any(|e| name.ends_with(e)))
+    [".pdf", ".md", ".canvas"].iter().any(|e| name.ends_with(e))
+        || (!name.starts_with("~$")
+            && [".docx", ".pptx", ".odt", ".odp"]
+                .iter()
+                .any(|e| name.ends_with(e)))
 }
 
 fn wanted(f: &RemoteFile) -> bool {
@@ -1704,5 +1707,18 @@ mod tests {
         assert!(is_signed_out(&other));
         assert_eq!(std::fs::read_to_string(&dest)?, "a document");
         Ok(())
+    }
+
+    #[test]
+    fn downloads_every_kind_of_file_that_eru_reads() {
+        for name in [
+            "a.PDF", "a.md", "a.canvas", "a.docx", "a.pptx", "a.odt", "a.ODP",
+        ] {
+            assert!(has_note_ending(name), "{name}");
+            assert!(crate::ingest::is_supported(Path::new(name)), "{name}");
+        }
+        for name in ["~$a.docx", "~$a.odt", "a.xlsx", "a.png", "canvas"] {
+            assert!(!has_note_ending(name), "{name}");
+        }
     }
 }

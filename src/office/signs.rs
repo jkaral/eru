@@ -64,6 +64,28 @@ pub fn text(node: Node) -> String {
     format!("{open}{text}{end}")
 }
 
+/// Letters that stand above or below the line, between what is before and behind them.
+pub fn raised(before: &str, letters: &str, behind: &str, up: bool) -> String {
+    let steps = has_steps(letters);
+    if up {
+        return match (is_power(letters), steps) {
+            (false, _) => letters.into(),
+            (true, true) => format!("^({letters})"),
+            (true, false) => format!("^{letters}"),
+        };
+    }
+    let index = is_index(letters);
+    if !index && !is_base(before, letters) {
+        return letters.into();
+    }
+    if steps || !index && !letters.chars().all(char::is_alphanumeric) {
+        return format!("_({letters})");
+    }
+    // "log_2 8" and "log_28" are two things.
+    let close = behind.starts_with(char::is_alphanumeric);
+    format!("_{letters}{}", if close { " " } else { "" })
+}
+
 /// The letters of a run, whatever they look like.
 fn written(run: Node) -> String {
     let texts = run.children().filter(|n| named(n, "t"));

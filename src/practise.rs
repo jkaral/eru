@@ -6,8 +6,10 @@
 mod apps;
 pub mod parts;
 pub mod shown;
+mod written;
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
@@ -19,6 +21,7 @@ use crate::office;
 use crate::review::{SHAKY, SOLID};
 use crate::typed::without_properties;
 use parts::Part;
+use written::Written;
 
 /// How many pages one round has. Short enough to finish.
 const ROUND: usize = 5;
@@ -53,13 +56,14 @@ pub struct Card {
     pub image: Option<String>,
     #[serde(skip)]
     pub in_pdf: bool,
-    /// A question an AI app wrote, with its answer.
+    /// A question an AI app wrote or the student has in their note, with its answer.
     pub question: Option<Question>,
 }
 
 /// A question about one page, kept to be asked again.
 #[derive(Debug, Clone, Serialize)]
 pub struct Question {
+    /// 0 for a flashcard that is in the note itself.
     pub id: i64,
     #[serde(skip)]
     pub page: i64,
@@ -107,7 +111,8 @@ pub fn test(db: &Db, notebooks: &[String]) -> Result<Vec<Card>> {
 /// Everything in a notebook that can be practised, with how soon it should be: first what the
 /// student marked or was shaky on, then what they never practised, then what they practised longest
 /// ago. A page with questions is asked about with one of them. A long typed note is asked about
-/// part by part, and with each of its questions.
+/// part by part, and with each of its questions. Flashcards in a typed note are asked one by one, and
+/// only what is left of the note is a part.
 fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut by_topic: HashMap<(i64, String), (DateTime<Utc>, i64)> = HashMap::new();
     for r in db.recalls()? {
@@ -133,8 +138,13 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         questions.entry(q.page).or_default().push(q);
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
+    let is_office = office::is_office(Path::new(notebook));
+    let has_cards =
+        |p: &PageText| is_note(p) && !is_office && !written::cards(&p.text).0.is_empty();
     pages.retain(|p| {
-        questions.contains_key(&p.page) || letters(&p.text, char::is_alphanumeric) >= ALMOST_EMPTY
+        questions.contains_key(&p.page)
+            || letters(&p.text, char::is_alphanumeric) >= ALMOST_EMPTY
+            || has_cards(p)
     });
     // "Lecture 5.md" and "Lecture 5.pdf" are one notebook, with a first page each.
     let mut on_page: HashMap<i64, Vec<String>> = HashMap::new();
@@ -151,30 +161,36 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     pages.retain(|p| !steps.contains(&p.page) || questions.contains_key(&p.page));
     let printed = on_every_page(&pages);
     // The parts of each page. Most have one: the whole page.
-    let mut split: Vec<(PageText, Vec<Part>)> = vec![];
-    for p in pages {
+    let mut split: Vec<(PageText, Vec<Part>, Vec<Written>)> = vec![];
+    for mut p in pages {
+        let mut own = vec![];
+        if has_cards(&p) {
+            (own, p.text) = written::cards(&p.text);
+        }
         // Handwriting has its picture, and that shows the whole page.
         let mut parts = if p.image_path.is_some() {
             vec![]
         } else {
             parts::parts(&p.text)
         };
-        if parts.is_empty() {
+        if parts.is_empty() && (own.is_empty() || says_more(&p.text)) {
             parts.push(Part {
                 name: own_heading(&p, &printed),
                 marked: is_flagged(&p.text),
                 text: String::new(),
             });
         }
-        split.push((p, parts));
+        split.push((p, parts, own));
     }
     let mut named: HashMap<String, usize> = HashMap::new();
-    for part in split.iter().flat_map(|(_, parts)| parts) {
+    for part in split.iter().flat_map(|(_, parts, _)| parts) {
         *named.entry(part.name.clone()).or_default() += 1;
     }
     let mut cards = vec![];
+    // Asked after the others, or they would give each other's answer away.
+    let mut later = vec![];
     let mut done: HashSet<(i64, String)> = HashSet::new();
-    for (p, parts) in split {
+    for (p, parts, own) in split {
         let files = &on_page[&p.page];
         let only = files.len() == 1;
         let mut asked = vec![];
@@ -199,6 +215,28 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             in_pdf: p.in_pdf,
             question,
         };
+        let has_own = !own.is_empty();
+        for one in own {
+            let topic = short(&one.topic());
+            // The same card can be in the note twice.
+            if topic.is_empty() || !done.insert((p.page, topic.to_lowercase())) {
+                continue;
+            }
+            let question = Question {
+                id: 0,
+                page: p.page,
+                question: topic.clone(),
+                answer: one.back,
+            };
+            let seen = seen_of(p.page, &topic);
+            let front = one.front.lines().map(str::trim).collect::<Vec<_>>();
+            let new = card(front.join(" "), topic, String::new(), Some(question));
+            if one.later {
+                later.push((order(seen, false), seen.map(|s| s.0), new));
+            } else {
+                add(seen, false, new);
+            }
+        }
         let whole = parts.len() == 1;
         // The picture of a slide has only what isn't in its text.
         let text = if p.image_path.is_some() && !office::has_pictures(&p.text) {
@@ -242,7 +280,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             if !only && !done.insert((p.page, topic.to_lowercase())) {
                 continue;
             }
-            let (seen, text) = if whole && only {
+            let (seen, text) = if whole && only && !has_own {
                 (by_page.get(&p.page), text)
             } else if whole {
                 (seen_of(p.page, &topic), text)
@@ -254,7 +292,23 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
+    later.sort_by_key(|(order, when, card): &Turn| (*order, *when, card.page));
+    cards.extend(later);
+    cards.sort_by_key(|(order, when, _)| (*order, *when));
     Ok(cards)
+}
+
+/// Did the student type this page? The files of Office have their own kind of text.
+fn is_note(p: &PageText) -> bool {
+    !p.in_pdf && p.image_path.is_none()
+}
+
+/// Is there more in what is left of a note with flashcards than titles and tags?
+fn says_more(text: &str) -> bool {
+    let is_title = |l: &str| l.trim_start().starts_with('#') || only_markup(l);
+    let lines = without_properties(text).lines().filter(|l| !is_title(l));
+    let left: usize = lines.map(|l| letters(l, char::is_alphanumeric)).sum();
+    left >= ALMOST_EMPTY
 }
 
 /// How many lines at the top of a page can belong to its header.
@@ -923,6 +977,7 @@ fn plain_line(line: &str) -> String {
             .strip_prefix("[ ]")
             .or_else(|| t.strip_prefix("[x]"))
             .or_else(|| t.strip_prefix("[X]"))
+            .or_else(|| t.strip_prefix("[-] "))
         {
             s = rest.to_string();
             continue;
@@ -1306,6 +1361,59 @@ mod tests {
     }
 
     #[test]
+    fn asks_the_flashcards_in_a_note_one_by_one() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let note =
+            "#flashcards\n# Energy\nWhat is **ATP**::Energy currency\nNADH:::Carries electrons\n";
+        add(&db, 1, note, 9)?;
+        let asked = || -> Vec<(String, String)> {
+            let cards = round(&db, "Bio").unwrap().into_iter();
+            cards
+                .map(|c| (c.topic, c.question.map(|q| q.answer).unwrap_or_default()))
+                .collect()
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let atp = pair("What is ATP", "Energy currency");
+        let nadh = pair("NADH", "Carries electrons");
+        let turned = pair("Carries electrons", "NADH");
+        assert_eq!(asked(), [atp.clone(), nadh.clone(), turned.clone()]);
+
+        // Each has its own score, and one that didn't go well comes back first.
+        save(&db, "Bio", 1, &atp.0, Answer::Knew)?;
+        save(&db, "Bio", 1, &turned.0, Answer::Not)?;
+        assert_eq!(asked(), [turned, nadh, atp]);
+
+        // What else is in the note is asked about too.
+        add(
+            &db,
+            1,
+            &format!("{note}\nCells keep only a little of it in store."),
+            1,
+        )?;
+        let all = round(&db, "Bio")?;
+        assert_eq!(all.len(), 4);
+        let rest = all.iter().find(|c| c.question.is_none()).unwrap();
+        assert!(rest.text.contains("Cells keep") && !rest.text.contains("NADH"));
+        Ok(())
+    }
+
+    #[test]
+    fn asks_for_the_words_in_the_gaps_of_a_sentence() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let note = "The {{c1::cell}} makes {{c2::ATP}}\nIts {{c1::wall}} is thick\n";
+        add(&db, 1, note, 9)?;
+        let asked: Vec<_> = round(&db, "Bio")?.into_iter().map(|c| c.topic).collect();
+        // The second gap of a sentence comes last: the first one's question has its answer in it.
+        let all = [
+            "The […] makes ATP",
+            "Its […] is thick",
+            "The cell makes […]",
+        ];
+        assert_eq!(asked, all);
+        Ok(())
+    }
+
+    #[test]
     fn scores_follow_a_page_that_is_read_better() -> Result<()> {
         let db = Db::open_in_memory()?;
         add(&db, 1, "Osmasis woter moves to where the solt is", 9)?;
@@ -1416,6 +1524,7 @@ mod tests {
             ),
             ("See [[Biology/Week 1|week 1]] first", "See week 1 first"),
             ("- [ ] Learn the Krebs cycle", "Learn the Krebs cycle"),
+            ("- [-] Learn the Krebs cycle", "Learn the Krebs cycle"),
             ("> [!note] Enzymes", "Enzymes"),
             ("1. **Mitosis** and meiosis", "1. Mitosis and meiosis"),
             ("==Osmosis== moves water", "Osmosis moves water"),

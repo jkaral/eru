@@ -219,7 +219,7 @@ fn without_comments(text: &str) -> String {
 fn special_box(line: &str) -> Option<(&str, &str)> {
     let start = line.trim_start();
     let words = start.strip_prefix(['-', '*', '+'])?.strip_prefix(" [")?;
-    let sign = words.chars().next().filter(|c| "/>-!?*<".contains(*c))?;
+    let sign = words.chars().next().filter(|c| "/>!?*<".contains(*c))?;
     let after = words[sign.len_utf8()..].strip_prefix(']')?;
     let before = line.len() - words.len() - 1;
     after.starts_with(' ').then_some((&line[..before], after))
