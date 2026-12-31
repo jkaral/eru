@@ -1929,22 +1929,61 @@ fn gist(text: &str) -> String {
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "._-".contains(c)))
         .filter(says_something)
         .collect();
-    let marked = lines.iter().position(|l| crate::ingest::is_flagged(l));
-    let from = marked.unwrap_or(0);
     // "Why??" says little without the heading it is under.
-    let heading = lines[..from].iter().rev().find_map(|l| {
-        let name = l.trim_start_matches('#');
-        let is_heading = name.len() < l.len() && name.starts_with(' ');
-        is_heading.then(|| name.trim().trim_end_matches(':'))
-    });
-    let heading = heading.filter(|_| !lines[from].starts_with('#'));
-    let mut text = lines[from..].join("\n");
-    if let Some(heading) = heading {
-        // Quotes and tables start at the start of a line.
-        text = format!("{heading}: {}", text.trim_start_matches(['>', '|', ' ']));
+    let heading = |at: usize| {
+        let mut before = lines[..at].iter().rev();
+        let name = before.find_map(|l| {
+            let name = l.trim_start_matches('#');
+            let is_heading = name.len() < l.len() && name.starts_with(' ');
+            is_heading.then(|| name.trim().trim_end_matches(':'))
+        });
+        name.filter(|_| !lines[at].starts_with('#'))
+    };
+    // Quotes and tables start at the start of a line.
+    let below = |heading: &str, text: &str| {
+        let text = text.trim_start_matches(['>', '|', ' ']);
+        format!("{heading}: {text}")
+    };
+    let marked = (0..lines.len()).filter(|at| crate::ingest::is_flagged(lines[*at]));
+    let mut marked: Vec<usize> = marked.collect();
+    // "#review" alone says that it is all of it, and the other marks say what.
+    if marked.len() > 1 {
+        let is_tag = |at: &usize| lines[*at].split_whitespace().all(|w| w.starts_with('#'));
+        marked.retain(|at| !is_tag(at));
     }
-    text.chars().take(240).collect()
+    if marked.len() < 2 {
+        let from = marked.first().copied().unwrap_or(0);
+        let text = lines[from..].join("\n");
+        let text = heading(from).map_or(text.clone(), |name| below(name, &text));
+        return text.chars().take(LONGEST_GIST).collect();
+    }
+    // A typed note is one page, however long, and everything marked in it counts.
+    let mut out = String::new();
+    let mut last = None;
+    for (i, &at) in marked.iter().enumerate() {
+        let line: String = lines[at].chars().take(LONGEST_GIST).collect();
+        let name = heading(at);
+        let line = match name.filter(|_| name != last) {
+            Some(name) => below(name, &line),
+            None => line,
+        };
+        if i > 0 && out.chars().count() + line.chars().count() > LONGEST_LIST {
+            let left = marked.len() - i;
+            out += &format!("\n… and {left} more marked for review");
+            break;
+        }
+        if i > 0 {
+            out.push('\n');
+        }
+        out += &line;
+        last = name;
+    }
+    out
 }
+
+/// How many letters say what a weak page is about, and how many when many lines are marked.
+const LONGEST_GIST: usize = 240;
+const LONGEST_LIST: usize = 1000;
 
 /// Turn free text into a safe FTS5 query: each word quoted, any word may match. Common words are
 /// left out, unless there is nothing else: a short printed question is full of them.
@@ -2476,6 +2515,20 @@ mod tests {
         let table = "# Cells\n| Ribosome | what?? |\n| Nucleus | DNA |";
         assert_eq!(gist(table), "Cells: Ribosome | what?? |\n| Nucleus | DNA |");
         assert_eq!(gist("# Cells\n## Osmosis??\nWater"), "## Osmosis??\nWater");
+        // Everything that is marked in a long note, not only the first.
+        let note = "#review\n# Osmosis\nWhy down??\nIt is water\nWhere to??\n# Mitosis\n- How many phases??\nFour";
+        assert_eq!(
+            gist(note),
+            "Osmosis: Why down??\nWhere to??\nMitosis: How many phases??"
+        );
+        let many = gist(&format!(
+            "# Osmosis\n{}",
+            "Why does it go down??\n".repeat(60)
+        ));
+        assert!(
+            many.ends_with(" more marked for review") && many.len() < 1100,
+            "{many}"
+        );
         assert_eq!(
             gist("---\ntags: [bio]\ncreated: today\n---\n# Cells"),
             "# Cells"
