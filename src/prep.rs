@@ -77,6 +77,11 @@ pub fn for_assistant(png: Vec<u8>, max: usize) -> Result<Vec<u8>> {
         return Ok(png);
     }
     let page = decode(&png)?;
+    // It may only be packed quickly (`encode_quick`).
+    let out = encode(&page)?;
+    if out.len() <= max {
+        return Ok(out);
+    }
     let mut scale = 0.75;
     loop {
         let small = shrink(&page, scale);
@@ -89,15 +94,25 @@ pub fn for_assistant(png: Vec<u8>, max: usize) -> Result<Vec<u8>> {
 }
 
 pub fn encode(img: &Rgb) -> Result<Vec<u8>> {
+    pack(img, png::Compression::default())
+}
+
+/// About nine times as fast, for a file that is 40 to 50% bigger.
+pub fn encode_quick(img: &Rgb) -> Result<Vec<u8>> {
+    pack(img, png::Compression::Fast)
+}
+
+fn pack(img: &Rgb, compression: png::Compression) -> Result<Vec<u8>> {
     let mut out = vec![];
     let mut encoder = png::Encoder::new(&mut out, img.width as u32, img.height as u32);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(compression);
     encoder.write_header()?.write_image_data(&img.data)?;
     Ok(out)
 }
 
-fn decode(bytes: &[u8]) -> Result<Rgb> {
+pub fn decode(bytes: &[u8]) -> Result<Rgb> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info()?;
