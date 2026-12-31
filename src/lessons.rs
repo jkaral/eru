@@ -5,7 +5,7 @@
 
 mod abroad;
 mod apart;
-mod names;
+pub mod names;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
