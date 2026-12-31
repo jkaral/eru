@@ -825,7 +825,8 @@ fn changed_files(cfg: &Config, db: &Db) -> Result<Vec<PathBuf>> {
     let mut found = vec![];
     for root in &cfg.folders {
         for path in notes_in(root).filter(|p| !is_hidden(p, root)) {
-            if changed_on_disk(db, &path)? {
+            // One of these folders can be inside another one. Then its notes come up twice.
+            if cfg.root_for(&path) == Some(root) && changed_on_disk(db, &path)? {
                 found.push(path);
             }
         }
@@ -1526,6 +1527,21 @@ mod tests {
         let db = Db::open_in_memory()?;
         index(&cfg, &db)?;
         assert_eq!(db.notebooks()?[0].notebook, "Biology/Cells");
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_inside_another_one_is_read_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("Biology"))?;
+        std::fs::write(dir.path().join("Biology/Cells.md"), "Mitosis")?;
+        std::fs::write(dir.path().join("Plan.md"), "Exams in May")?;
+        let mut cfg = test_cfg(dir.path());
+        cfg.folders.push(dir.path().join("Biology"));
+        let db = Db::open_in_memory()?;
+        assert_eq!(changed_files(&cfg, &db)?.len(), 2);
+        cfg.folders.reverse();
+        assert_eq!(changed_files(&cfg, &db)?.len(), 2);
         Ok(())
     }
 
