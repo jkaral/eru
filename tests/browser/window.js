@@ -441,10 +441,10 @@ async function asItReads(browser) {
 }
 
 async function practising(browser) {
-  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Deck.md': '#flashcards\n\nWhat is ATP::Energy currency\n', 'BIO 110/Empty.md': '# Hm\n\n1 + 1\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n', 'BIO 110/Lab 3.md': '# Titration, $1 < pH$\n\n## Results\nIt took 21.4 mL.\n\n## Colours\nPink at the end.\n' }, true);
+  const home = await run({ 'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n', 'BIO 110/Deck.md': '#flashcards\n\nWhat is ATP::Energy currency\n', 'BIO 110/Empty.md': '# Hm\n\n1 + 1\n', 'BIO 110/Hebrew.md': '# התא\n\nהתא הוא יחידת החיים.\nThe cell.\n', 'BIO 110/Lab 3.md': '# Titration, $1 < pH$\n\n## Results\nIt took 21.4 mL.\n\n## Colours\nPink at the end.\n', 'LAW/Lab 3.md': '# Moot court\n\nWho speaks first in court.\n' }, true);
   const page = await open(browser, home, 'practising', { viewport: { width: 1200, height: 800 } });
   await page.goto(home);
-  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 5);
+  await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).counts.pages === 6);
   await page.reload();
   await page.locator('nav [data-view=review]').click();
   const says = (words) => page.locator('#round', { hasText: words }).waitFor({ timeout: SOON }).catch(() => problem(`practising: it never said “${words}”`));
@@ -464,6 +464,7 @@ async function practising(browser) {
   await page.locator('#practise [aria-label=Close]').click();
   await begin('BIO 110/Lab 3');
   await says('Results (Titration');
+  if (await page.locator('#practiseT').innerText() !== 'Practise Lab 3 (BIO 110)') problem('two notebooks with one name look the same');
   if (!await page.locator('#round h3 .muted math').count()) problem('practising: a formula in the subject is not drawn');
   await page.locator('#practise [aria-label=Close]').click();
   await begin('BIO 110/Cells');

@@ -8,7 +8,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
 
 use crate::config::{Plan, Style};
-use crate::lessons::{in_order, without_id};
+use crate::lessons::{in_order, name_with, without_id};
 use crate::review::{Item, SHAKY, fitted_wait};
 
 /// More notebooks than this in a day is a plan nobody keeps.
@@ -183,7 +183,13 @@ fn a_day(roads: &[Road], today: NaiveDate) -> usize {
 
 /// The plan as an iCalendar file: whole days, so it never says at what time to study. `items` say what
 /// notebooks are about whose names don't.
-pub fn calendar(s: &Schedule, items: &[Item], now: DateTime<Utc>) -> String {
+/// `apart` tells notebooks with the same name apart.
+pub fn calendar(
+    s: &Schedule,
+    items: &[Item],
+    apart: &HashMap<&str, String>,
+    now: DateTime<Utc>,
+) -> String {
     let abouts = items
         .iter()
         .filter_map(|i| Some((&*i.notebook, i.about.as_deref()?)));
@@ -231,11 +237,8 @@ pub fn calendar(s: &Schedule, items: &[Item], now: DateTime<Utc>) -> String {
     }
     for d in &s.days {
         let short = |n: &String| {
-            let name = without_id(n.rsplit('/').next().unwrap_or(n));
-            match abouts.get(n.as_str()) {
-                Some(about) => format!("{name} ({about})"),
-                None => name.to_string(),
-            }
+            let place = apart.get(n.as_str()).map(String::as_str);
+            name_with(n, &[place, abouts.get(n.as_str()).copied()])
         };
         let whole = |n: &String| n.split('/').map(without_id).collect::<Vec<_>>().join("/");
         let names: Vec<String> = d.notebooks.iter().map(short).collect();
@@ -397,7 +400,12 @@ mod tests {
     fn the_calendar_follows_the_format() {
         let mut items = notebooks("Bio", 1, 9);
         items[0].notebook = format!("Bio/Cells, tissues; {}", "ü".repeat(60));
-        let ics = calendar(&make(&[("Bio", 2)], &items), &items, Utc::now());
+        let ics = calendar(
+            &make(&[("Bio", 2)], &items),
+            &items,
+            &HashMap::new(),
+            Utc::now(),
+        );
         assert!(ics.starts_with("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
         assert!(ics.ends_with("END:VEVENT\r\nEND:VCALENDAR\r\n"));
         assert!(
@@ -415,7 +423,12 @@ mod tests {
         let id = "0123456789abcdef".repeat(2);
         let mut items = notebooks("Bio", 1, 9);
         items[0].notebook = format!("Bio {id}/Cells {id}/Energy {id}");
-        let ics = calendar(&make(&[("Bio", 2)], &items), &items, Utc::now());
+        let ics = calendar(
+            &make(&[("Bio", 2)], &items),
+            &items,
+            &HashMap::new(),
+            Utc::now(),
+        );
         let whole = ics.replace("\r\n ", "");
         assert!(whole.contains("SUMMARY:Go over Energy\r\nDESCRIPTION:Bio/Cells/Energy\r\n"));
     }
@@ -425,8 +438,28 @@ mod tests {
         let mut items = notebooks("Daily", 1, 9);
         items[0].notebook = "Daily/2026-12-07".into();
         items[0].about = Some("Biology, History".into());
-        let ics = calendar(&make(&[("Daily", 2)], &items), &items, Utc::now());
+        let ics = calendar(
+            &make(&[("Daily", 2)], &items),
+            &items,
+            &HashMap::new(),
+            Utc::now(),
+        );
         let whole = ics.replace("\r\n ", "");
         assert!(whole.contains("SUMMARY:Go over 2026-12-07 (Biology\\, History)\r\n"));
+    }
+
+    #[test]
+    fn the_calendar_tells_notebooks_with_one_name_apart() {
+        let mut items = notebooks("Bio", 2, 9);
+        for (item, year) in items.iter_mut().zip(["Year 12", "Year 13"]) {
+            item.notebook = format!("Bio/{year}/Cells");
+        }
+        let names: Vec<String> = items.iter().map(|i| i.notebook.clone()).collect();
+        let apart = crate::lessons::apart(&names);
+        let ics = calendar(&make(&[("Bio", 2)], &items), &items, &apart, Utc::now());
+        let whole = ics.replace("\r\n ", "");
+        for year in ["Year 12", "Year 13"] {
+            assert!(whole.contains(&format!("Cells ({year})")), "{whole}");
+        }
     }
 }
