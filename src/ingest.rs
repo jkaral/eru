@@ -1250,6 +1250,10 @@ pub fn prune(cfg: &Config, db: &Db) -> Result<()> {
             db.remove_file(&source)?;
         }
     }
+    db.rename_notebooks(|source| {
+        let path = Path::new(source);
+        cfg.root_for(path).map(|_| notebook_name(cfg, path))
+    })?;
     db.forget_old_last_reads()?;
     db.forget_long_gone()?;
     db.forget_old_corrections()
@@ -2462,6 +2466,48 @@ mod tests {
         assert_eq!(studied(&db, "Maths"), [2, 5, 10]);
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
         assert_eq!(db.recalls()?[0].notebook, "Maths");
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_stays_whole_when_the_folder_around_it_is_chosen() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Biology/Cells.pdf");
+        let mut cfg = test_cfg(&dir.path().join("Biology"));
+        let db = Db::open_in_memory()?;
+        write_drawing(&path, &[20, 30, 40])?;
+        set_age(&path, 60 * 24 * 10)?;
+        index(&cfg, &db)?;
+        quiz(&db, "Cells", 3)?;
+        db.mark_reviewed("Cells", Utc::now() - chrono::Duration::days(2))?;
+
+        // A folder with the same name inside it, so that one name goes to another notebook.
+        let inner = dir.path().join("Biology/Biology/Cells.pdf");
+        write_drawing(&inner, &[50])?;
+        index(&cfg, &db)?;
+        db.mark_reviewed("Biology/Cells", Utc::now())?;
+
+        cfg.folders = vec![dir.path().to_path_buf()];
+        index(&cfg, &db)?;
+        assert_eq!(studied(&db, "Biology/Biology/Cells"), [0]);
+        db.remove_file(&inner.to_string_lossy())?;
+        std::fs::remove_file(&inner)?;
+        let names = |db: &Db| -> Result<Vec<(String, i64)>> {
+            let all = db.notebooks()?.into_iter();
+            Ok(all.map(|n| (n.notebook, n.pages)).collect())
+        };
+        assert_eq!(names(&db)?, [("Biology/Cells".into(), 3)]);
+        assert_eq!(studied(&db, "Biology/Cells"), [2, 10]);
+        assert_eq!(db.recalls()?[0].notebook, "Biology/Cells");
+
+        // Also when an older version already broke it in two.
+        db.conn_for_tests()
+            .execute("UPDATE pages SET notebook = 'Cells' WHERE page != 2", [])?;
+        db.conn_for_tests()
+            .execute("UPDATE recalls SET notebook = 'Cells'", [])?;
+        index(&cfg, &db)?;
+        assert_eq!(names(&db)?, [("Biology/Cells".into(), 3)]);
+        assert_eq!(db.recalls()?[0].notebook, "Biology/Cells");
         Ok(())
     }
 

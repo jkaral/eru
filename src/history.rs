@@ -192,6 +192,38 @@ impl Db {
         Ok(())
     }
 
+    /// Give the notebooks whose files `name` calls something else by now that name, with all that is
+    /// stored under the old one. Their files are where they were: the student chose the folder around
+    /// the one they had chosen before, or the folder inside it.
+    pub fn rename_notebooks(&self, name: impl Fn(&str) -> Option<String>) -> Result<()> {
+        let all: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT DISTINCT source_path, notebook FROM pages")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut all: Vec<(String, String, String)> = all
+            .into_iter()
+            .filter_map(|(source, old)| Some((name(&source)?, source, old)))
+            .filter(|(new, _, old)| new != old)
+            .collect();
+        // "Biology/Cells" gets its longer name before "Cells" takes that one, and the other way
+        // around when names get shorter.
+        all.sort_by_key(|(new, _, old)| {
+            let long = old.len() as i64;
+            if new.len() > old.len() { -long } else { long }
+        });
+        for (new, source, old) in all {
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE pages SET notebook = ?3 WHERE source_path = ?1 AND notebook = ?2",
+                params![source, old, new],
+            )?;
+            move_name(&tx, (&old, &source), (&new, &source))?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
     /// What a course is called whose notebooks were last seen moving to another folder.
     pub fn new_name_of(&self, course: &str) -> Result<Option<String>> {
         self.kept(&renamed(course))
@@ -381,7 +413,16 @@ fn rename_notebook(conn: &Connection, gone: &str, source: &str, new: &str) -> Re
         |r| r.get(0),
     )?;
     conn.execute("DELETE FROM gone WHERE source_path = ?1", params![gone])?;
-    if old != new && !others_named(conn, &old, gone)? {
+    move_name(conn, (&old, gone), (new, source))
+}
+
+/// Move what is stored under a notebook's name to its new one. Both come with their file.
+fn move_name(
+    conn: &Connection,
+    (old, gone): (&str, &str),
+    (new, source): (&str, &str),
+) -> Result<()> {
+    if old != new && !others_named(conn, old, gone)? {
         for table in ["reviews", "recalls", "lessons", "questions"] {
             conn.execute(
                 &format!("UPDATE OR REPLACE {table} SET notebook = ?2 WHERE notebook = ?1"),
@@ -390,7 +431,7 @@ fn rename_notebook(conn: &Connection, gone: &str, source: &str, new: &str) -> Re
         }
     }
     // The courses to study and their exams are in the settings, by name.
-    let (from, to) = (course_of(&old, gone), course_of(new, source));
+    let (from, to) = (course_of(old, gone), course_of(new, source));
     if from.to_lowercase() != to.to_lowercase() {
         conn.execute(
             "UPDATE OR IGNORE lessons SET course = ?3 WHERE notebook = ?1 AND course = ?2",
