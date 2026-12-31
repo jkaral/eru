@@ -9,6 +9,11 @@ on:
   workflow_dispatch:
   pull_request:
     paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs, src/store.rs, src/connect.rs]
+  # Only to build the libraries once and keep them. A pull request can use what main has kept, but not what
+  # another pull request has, so without this nearly every one builds all of them again.
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml, .cargo/**, Cargo.toml, Cargo.lock, desktop/Cargo.toml, desktop/Cargo.lock]
 
 permissions:
   contents: read
@@ -66,6 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
         env:
           # Optional: a Google OAuth "Desktop app" client, so users can sign in to Drive
@@ -123,6 +129,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Window library (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
@@ -232,6 +239,7 @@ jobs:
 
   # Install it like a user would, open it, and remove it again.
   try:
+    if: github.event_name != 'push'
     needs: desktop
     strategy:
       fail-fast: false
@@ -279,6 +287,7 @@ jobs:
   # The Microsoft Store version, see desktop/store/README.md. `publish` doesn't wait for it, and its
   # name doesn't start with eru-, so it isn't offered as a download: only the Store can sign it.
   store:
+    if: github.event_name != 'push'
     needs: [build, desktop]
     runs-on: windows-latest
     timeout-minutes: 20
