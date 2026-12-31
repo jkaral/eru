@@ -2490,8 +2490,8 @@ mod tests {
         cfg.folders = vec![dir.path().to_path_buf()];
         index(&cfg, &db)?;
         assert_eq!(studied(&db, "Biology/Biology/Cells"), [0]);
-        db.remove_file(&inner.to_string_lossy())?;
         std::fs::remove_file(&inner)?;
+        index(&cfg, &db)?;
         let names = |db: &Db| -> Result<Vec<(String, i64)>> {
             let all = db.notebooks()?.into_iter();
             Ok(all.map(|n| (n.notebook, n.pages)).collect())
