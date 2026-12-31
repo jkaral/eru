@@ -184,7 +184,8 @@ const SAME_SITTING_HOURS: i64 = 3;
 /// app such as Obsidian or Word.
 /// A slide with only pictures from someone else on it isn't (see `office::IN_PICTURES`).
 const OWN: &str = "((p.handwritten = 1 AND instr(p.text, 'In the pictures:') = 0)
-    OR (p.source_path NOT LIKE '%.pdf' AND p.source_path NOT LIKE '%.pptx'))";
+    OR (p.source_path NOT LIKE '%.pdf' AND p.source_path NOT LIKE '%.pptx'
+        AND p.source_path NOT LIKE '%.odp'))";
 /// Is this page (`p`) in handwriting, as far as the student is told?
 const BY_HAND: &str = "(p.handwritten = 1 AND instr(p.text, 'In the pictures:') = 0)";
 /// How much more a match counts on those pages. In the made-up notes in `tests/finding`, the page
@@ -361,7 +362,7 @@ fn text_hash(text: &str, fingerprint: &str) -> String {
 fn title(notebook: &str) -> String {
     let name = notebook.rsplit('/').next().unwrap_or(notebook);
     let name = name.to_lowercase();
-    let mut left = [".docx", ".pptx"]
+    let mut left = [".docx", ".pptx", ".odt", ".odp"]
         .iter()
         .find_map(|e| name.strip_suffix(e))
         .unwrap_or(&name)
@@ -742,7 +743,8 @@ impl Db {
         const DONE: &str = "pdf_comments";
         if self.kept(DONE)?.as_deref() != Some(READ_AS) {
             self.look_again(
-                "source_path LIKE '%.pdf' OR source_path LIKE '%.docx' OR source_path LIKE '%.pptx'",
+                "source_path LIKE '%.pdf' OR source_path LIKE '%.docx' OR source_path LIKE '%.pptx'
+                 OR source_path LIKE '%.odt' OR source_path LIKE '%.odp'",
                 params![],
             )?;
             self.keep(DONE, Some(READ_AS))?;
@@ -1487,7 +1489,7 @@ impl Db {
         // Pages of a PDF and slides aren't notes with tasks: only an empty one counts there.
         let mut stmt = self.conn.prepare(
             "SELECT notebook, text,
-             lower(source_path) LIKE '%.pdf' OR lower(source_path) LIKE '%.pptx'
+             source_path LIKE '%.pdf' OR source_path LIKE '%.pptx' OR source_path LIKE '%.odp'
              OR notebook IN (SELECT notebook FROM recalls UNION SELECT notebook FROM questions)
              FROM pages GROUP BY notebook
              HAVING COUNT(*) = SUM(handwritten = 0 AND image_path IS NULL AND length(text) < 4000)
@@ -2125,6 +2127,19 @@ mod tests {
             flagged,
             handwritten: false,
             fingerprint: "",
+        }
+    }
+
+    #[test]
+    fn a_copy_has_the_same_title_whatever_wrote_it() {
+        for name in [
+            "Bio/Lecture 5",
+            "Lecture 5 (1).docx",
+            "Lecture 5.pptx",
+            "Lecture 5 (1).odt",
+            "Old/lecture 5.odp",
+        ] {
+            assert_eq!(title(name), "lecture 5", "{name}");
         }
     }
 

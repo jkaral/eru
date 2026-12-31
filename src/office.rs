@@ -138,14 +138,11 @@ pub fn matters(text: &str) -> bool {
 }
 
 pub fn is_office(path: &Path) -> bool {
-    is_slides(path)
-        || ["docx", "odt", "odp"]
-            .iter()
-            .any(|e| has_extension(path, e))
+    is_slides(path) || has_extension(path, "docx") || has_extension(path, "odt")
 }
 
-fn is_slides(path: &Path) -> bool {
-    has_extension(path, "pptx")
+pub fn is_slides(path: &Path) -> bool {
+    has_extension(path, "pptx") || has_extension(path, "odp")
 }
 
 fn has_extension(path: &Path, wanted: &str) -> bool {

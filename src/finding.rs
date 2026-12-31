@@ -1277,11 +1277,13 @@ pub fn on_cores<T: Sync, A: Send>(all: &[T], answer: impl Fn(&[T]) -> A + Sync) 
     })
 }
 
+const SLIDES_OR_PDF: [&str; 3] = [".pdf", ".pptx", ".odp"];
+
 /// Did the student write this page? The same as `OWN` in `db.rs`.
 fn is_own(handwritten: bool, source: &str, text: &str) -> bool {
     let source = source.to_lowercase();
     (handwritten && !text.contains(IN_PICTURES))
-        || !(source.ends_with(".pdf") || source.ends_with(".pptx"))
+        || !SLIDES_OR_PDF.iter().any(|e| source.ends_with(e))
 }
 
 /// Letters of languages that don't put spaces around each word.
