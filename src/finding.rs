@@ -738,10 +738,39 @@ fn fraction_at(text: &str, sign: char) -> Option<(usize, usize)> {
         format!("frac{{{above}}}{{{below}}}"),
         format!("frac{above}{below}"),
     ];
-    latex.iter().find_map(|latex| {
+    let latex = latex.iter().find_map(|latex| {
         let at = text.find(latex.as_str())?;
         // From the backslash on.
         Some((text[..at].rfind('\\').unwrap_or(at), at + latex.len()))
+    });
+    latex.or_else(|| fraction_in_words(text, sign))
+}
+
+/// "Two thirds" and "two-thirds". A half is too much else.
+fn fraction_in_words(text: &str, sign: char) -> Option<(usize, usize)> {
+    let (first, second): (&[&str], &[&str]) = match sign {
+        '½' => (&["one"], &["half"]),
+        '⅓' => (&["one", "a"], &["third"]),
+        '⅔' => (&["two"], &["thirds"]),
+        '¼' => (&["one", "a"], &["quarter", "fourth"]),
+        '¾' => (&["three"], &["quarters", "fourths"]),
+        '⅕' => (&["one", "a"], &["fifth"]),
+        _ => (&["one", "an"], &["eighth"]),
+    };
+    let lower = text.to_ascii_lowercase();
+    second.iter().find_map(|name| {
+        lower.match_indices(name).find_map(|(at, _)| {
+            let end = at + name.len();
+            let before = lower[..at].strip_suffix([' ', '-'])?;
+            let word = first.iter().find(|word| before.ends_with(**word))?;
+            let from = before.len() - word.len();
+            // "A third person" is somebody.
+            let rest = &lower[end..];
+            let is_part = word.len() > 2 || rest.trim_start().starts_with("of ");
+            let is_apart = !lower[..from].ends_with(char::is_alphanumeric)
+                && !rest.starts_with(char::is_alphanumeric);
+            (is_part && is_apart).then_some((from, end))
+        })
     })
 }
 
@@ -2624,6 +2653,24 @@ mod tests {
                 "There are 3 stages",
                 "the stages of grief and stages",
             ),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
+    }
+
+    #[test]
+    fn finds_a_fraction_in_words() {
+        for (query, text, other) in [
+            ("2/3", "two thirds here", "2 of 3"),
+            ("two thirds", "2/3 here", "thirds of two"),
+            ("three-quarters", "it is ¾ full", "three people in quarters"),
+            (
+                "1/4",
+                "a quarter of it",
+                "a quarter-final on 1 April, 4 people",
+            ),
+            ("one half", "it is ½ full", "one person, half asleep"),
         ] {
             let db = notes(&[("other", other), ("page", text)]);
             assert_eq!(first(&db, query), "page", "{query}");
