@@ -16,6 +16,7 @@ mod magnitudes;
 mod oxidation;
 mod places;
 mod plus_signs;
+mod primes;
 mod sections;
 pub mod short_names;
 mod topped;
@@ -62,6 +63,8 @@ enum Piece {
     Amount(amounts::Amount),
     /// "2nd law", which the page writes as "second law", or "photosystem 2" as "Photosystem II".
     Counted(counted::Counted),
+    /// "f'(x)", which the page writes as "f′(x)".
+    Primed(primes::Primed),
     /// Letters of a language without spaces, as they are on the page.
     Letters(String),
     /// "14 July 1789", which the page writes as "14/07/1789".
@@ -610,6 +613,9 @@ impl Piece {
         for found in circles::asked(query) {
             add(Piece::Term(found));
         }
+        for found in primes::asked(query) {
+            add(Piece::Primed(found));
+        }
         for (_, a, b) in sizes(query) {
             add(Piece::Size(a.to_lowercase(), b.to_lowercase()));
         }
@@ -704,6 +710,7 @@ impl Piece {
             Piece::Label(label) => labels::find(text, label).is_some(),
             Piece::Amount(amount) => amounts::find(text, amount).is_some(),
             Piece::Size(..) | Piece::Initials(_) => self.place(text).is_some(),
+            Piece::Primed(asked) => primes::find(text, asked).is_some(),
             Piece::Magnitude(asked) => magnitudes::find(text, asked).is_some(),
             Piece::Over(above, below) => over_at(text, above, below).is_some(),
             Piece::Term(asked) => circles::find(text, asked).is_some(),
@@ -739,6 +746,7 @@ impl Piece {
                 .map(|(at, ..)| at),
             Piece::Magnitude(asked) => magnitudes::find(text, asked),
             Piece::Over(above, below) => over_at(text, above, below),
+            Piece::Primed(asked) => primes::find(text, asked),
             Piece::Term(asked) => circles::find(text, asked),
             Piece::Fraction(sign) => fraction_at(text, *sign),
             Piece::Number { digits, typed } => number_at(text, digits, *typed),
@@ -2300,6 +2308,17 @@ mod tests {
             ("1200", "marks 1 200 30", false),
         ]);
         assert!(numbers("1,00 12,3456 0,5 1000,5 x1000").is_empty());
+    }
+
+    #[test]
+    fn finds_a_letter_with_a_prime() {
+        for (query, text, other) in [
+            ("f'(x)", "then f′(x) = 2x", "then f(x) = x²"),
+            ("5' end", "the 5′ end of DNA", "in the end, 5 people"),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
+        }
     }
 
     #[test]
