@@ -3,6 +3,7 @@
 //! (Korean) or beginnings (Arabic, Hebrew), and notebooks by their name.
 
 mod amounts;
+mod centuries;
 mod circles;
 mod counted;
 mod decades;
@@ -43,6 +44,8 @@ enum Piece {
     Below(String),
     /// "x̄", which the page can write as `\bar{x}`.
     Topped(topped::Topped),
+    /// "1800s", which the page writes as "19th century".
+    Century(centuries::Century),
     /// "nlogn", which the page writes as "n log n".
     Function(functions::Function),
     /// "q3", which the page writes as "Question 3".
@@ -447,6 +450,9 @@ impl Piece {
                 add(Piece::Below(short));
             }
         }
+        for found in centuries::asked(query) {
+            add(Piece::Century(found));
+        }
         for function in functions::asked(query) {
             add(Piece::Function(function));
         }
@@ -657,6 +663,7 @@ impl Piece {
             Piece::Unit(unit) => unit_at(text, *unit).is_some(),
             Piece::Below(word) => squeezed.contains(word) && below_at(text, word).is_some(),
             Piece::Counted(asked) => counted::find(text, asked).is_some(),
+            Piece::Century(asked) => centuries::find(text, asked).is_some(),
             Piece::Letters(l) => text.contains(l),
             Piece::Beside(word) => beside_at(text, word).is_some(),
             Piece::Decade(asked) => decades::find(text, asked).is_some(),
@@ -683,6 +690,7 @@ impl Piece {
             Piece::Beside(word) => beside_at(text, word),
             Piece::Counted(asked) => counted::find(text, asked),
             Piece::Letters(l) => text.find(l).map(|at| (at, at + l.len())),
+            Piece::Century(asked) => centuries::find(text, asked),
             Piece::Decade(asked) => decades::find(text, asked),
             Piece::Glued(word) => glued::find(text, word),
             Piece::PlusSigns(asked) => plus_signs::find(text, asked),
@@ -1840,6 +1848,21 @@ mod tests {
         }
         for (query, text) in [("a^2+b^2", "so a + b is"), ("10^-3", "so 10³ is")] {
             row_inside(query, text, false);
+        }
+    }
+
+    #[test]
+    fn finds_a_century_by_its_other_names() {
+        for (query, text, other) in [
+            ("1800s", "industry in the 19th century", "1800 people came"),
+            (
+                "19th century",
+                "industry in the 1800s",
+                "19 people in a century",
+            ),
+        ] {
+            let db = notes(&[("other", other), ("page", text)]);
+            assert_eq!(first(&db, query), "page", "{query}");
         }
     }
 
