@@ -923,6 +923,7 @@ fn plain_line(line: &str) -> String {
             .strip_prefix("[ ]")
             .or_else(|| t.strip_prefix("[x]"))
             .or_else(|| t.strip_prefix("[X]"))
+            .or_else(|| t.strip_prefix("[-] "))
         {
             s = rest.to_string();
             continue;
@@ -1416,6 +1417,7 @@ mod tests {
             ),
             ("See [[Biology/Week 1|week 1]] first", "See week 1 first"),
             ("- [ ] Learn the Krebs cycle", "Learn the Krebs cycle"),
+            ("- [-] Learn the Krebs cycle", "Learn the Krebs cycle"),
             ("> [!note] Enzymes", "Enzymes"),
             ("1. **Mitosis** and meiosis", "1. Mitosis and meiosis"),
             ("==Osmosis== moves water", "Osmosis moves water"),
