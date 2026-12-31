@@ -304,6 +304,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 name if named[name] > 1 => format!("{name}, page {}", p.page),
                 name => name.to_string(),
             };
+            let topic = short(&topic);
             // The PDF can be made from the note, with the same headings.
             if !only && !done.insert((p.page, topic.to_lowercase())) {
                 continue;
@@ -537,7 +538,9 @@ type Turn = (u8, Option<DateTime<Utc>>, Card);
 
 /// What a score is saved under is never longer than this.
 fn short(topic: &str) -> String {
-    topic.chars().take(120).collect()
+    let short: String = topic.trim().chars().take(120).collect();
+    // The cut can be right behind a word, and a score is saved without the space.
+    short.trim_end().to_string()
 }
 
 /// The most questions an AI app can save in one go, and the longest question and answer.
@@ -1519,6 +1522,22 @@ mod tests {
         ## Membranes\nTwo layers of lipids keep the water out.\n\
         ## Mitochondria\nThey make most of the ATP a cell uses.\n\
         ## Ribosomes ??\nThey build proteins from mRNA.\n";
+
+    #[test]
+    fn a_long_question_is_known_after_it_was_answered() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        // The 120th letter of the first question is a space.
+        let long = |start: &str| format!("{start}{} the cell?", "why does water ".repeat(9));
+        let (first, second) = (long(""), long("So "));
+        assert_eq!(first.chars().nth(119), Some(' '));
+        let note = format!("Q: {first}\nA: Osmosis\n\nQ: {second}\nA: Pumps\n");
+        add(&db, 1, &note, 1)?;
+        let card = &round(&db, "Bio")?[0];
+        assert!(card.heading.starts_with("why"));
+        save(&db, "Bio", 1, &card.topic, Answer::Knew)?;
+        assert!(round(&db, "Bio")?[0].heading.starts_with("So"));
+        Ok(())
+    }
 
     #[test]
     fn a_long_note_is_asked_about_in_parts() -> Result<()> {
