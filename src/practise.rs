@@ -188,7 +188,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     }
     let mut cards = vec![];
     // Asked after the others, or they would give each other's answer away.
-    let mut turned = vec![];
+    let mut later = vec![];
     let mut done: HashSet<(i64, String)> = HashSet::new();
     for (p, parts, own) in split {
         let files = &on_page[&p.page];
@@ -231,8 +231,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             let seen = seen_of(p.page, &topic);
             let front = one.front.lines().map(str::trim).collect::<Vec<_>>();
             let new = card(front.join(" "), topic, String::new(), Some(question));
-            if one.turned {
-                turned.push((order(seen, false), seen.map(|s| s.0), new));
+            if one.later {
+                later.push((order(seen, false), seen.map(|s| s.0), new));
             } else {
                 add(seen, false, new);
             }
@@ -292,8 +292,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
-    turned.sort_by_key(|(order, when, card): &Turn| (*order, *when, card.page));
-    cards.extend(turned);
+    later.sort_by_key(|(order, when, card): &Turn| (*order, *when, card.page));
+    cards.extend(later);
     cards.sort_by_key(|(order, when, _)| (*order, *when));
     Ok(cards)
 }
@@ -1394,6 +1394,22 @@ mod tests {
         assert_eq!(all.len(), 4);
         let rest = all.iter().find(|c| c.question.is_none()).unwrap();
         assert!(rest.text.contains("Cells keep") && !rest.text.contains("NADH"));
+        Ok(())
+    }
+
+    #[test]
+    fn asks_for_the_words_in_the_gaps_of_a_sentence() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let note = "The {{c1::cell}} makes {{c2::ATP}}\nIts {{c1::wall}} is thick\n";
+        add(&db, 1, note, 9)?;
+        let asked: Vec<_> = round(&db, "Bio")?.into_iter().map(|c| c.topic).collect();
+        // The second gap of a sentence comes last: the first one's question has its answer in it.
+        let all = [
+            "The […] makes ATP",
+            "Its […] is thick",
+            "The cell makes […]",
+        ];
+        assert_eq!(asked, all);
         Ok(())
     }
 
