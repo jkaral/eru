@@ -423,7 +423,8 @@ impl Text {
         } else {
             // The cells of a table can have a few lines too.
             let is_short = last.split_whitespace().count() < 6;
-            up > size * 5.0 && (is_whole || is_short || larger.abs() > size * 0.05)
+            larger > size * 0.1 && up > size * 1.5
+                || up > size * 5.0 && (is_whole || is_short || larger.abs() > size * 0.05)
         }
     }
 
@@ -1315,6 +1316,26 @@ mod tests {
         // A sentence goes on, and so does a row of a table.
         assert!(then(200.0, 200.0, "energy").ends_with("F = ma\nenergy"));
         assert!(then(200.0, 172.0, "Energy").ends_with("F = ma\nEnergy"));
+        // A larger title begins the box beside a small one.
+        let print = |size: f64| {
+            let mut text = Text::new();
+            for (x, y, size, word) in [
+                (0.0, 50.0, size, "Mitosis"),
+                (0.0, 30.0, 10.0, "Two cells"),
+                (200.0, 50.0, size, "Meiosis"),
+            ] {
+                text.begin_word().unwrap();
+                for (i, letter) in word.chars().enumerate() {
+                    let x = x + size * 0.5 * i as f64;
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+                    text.output_character(&at, 0.5, 0.0, size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish()
+        };
+        assert!(print(13.0).ends_with("Two cells\n\nMeiosis"));
+        assert!(print(10.0).ends_with("Two cells\nMeiosis"));
         let middle = [(0.0, 50.0, "Short."), (90.0, 20.0, "Cells")];
         assert_eq!(turned(0.0, &middle), "Short.\n\nCells");
     }
