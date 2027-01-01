@@ -790,7 +790,7 @@ fn is_print_date(line: &str) -> bool {
         let parts: Vec<&str> = word.split(['/', '.', '-']).collect();
         let is_part =
             |p: &&str| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
-        parts.len() == 3 && parts.iter().all(|p| is_part(&p))
+        parts.len() == 3 && parts.iter().all(is_part)
     };
     let mut words = day.split_whitespace();
     let has_year = words.clone().any(|w| {
