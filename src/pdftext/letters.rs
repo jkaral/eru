@@ -3,10 +3,12 @@
 //! leaves out all of it, and some say that the Greek letters of the font "Symbol" are Latin ones. Either
 //! way "ΔG" reads "DG". So this writes those lists again before it reads the page.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use super::tex;
 use crate::office::in_formula;
 
 pub fn repair(doc: &mut Document) {
@@ -31,9 +33,19 @@ pub fn repair(doc: &mut Document) {
             None => None,
         };
         let new = new.or_else(|| joined(doc, font)).or(single);
-        let named = |list: &[u8]| by_name(list, &joined_names(doc, font));
-        let better = new.as_deref().or(list.as_deref()).and_then(named);
-        let new = better.or(new);
+        let names = sign_names(doc, font);
+        let now = new.as_deref().or(list.as_deref());
+        let named = now.and_then(|list| by_name(list, &joined_names(&names)));
+        let now = named.as_deref().or(now);
+        let signs = tex::signs(font, &names, now);
+        let in_tex = (!signs.is_empty()).then(|| {
+            let signs = signs.iter().map(|(code, sign)| {
+                let letter = format!("{:04x}", u32::from(*sign));
+                (*code, letter)
+            });
+            with(now.unwrap_or(NO_SIGNS), &signs.collect::<Vec<_>>())
+        });
+        let new = in_tex.or(named).or(new);
         lists.extend(new.map(|new| (*id, new)));
     }
     for (id, list) in lists {
@@ -107,8 +119,8 @@ fn joined(doc: &Document, font: &Dictionary) -> Option<Vec<u8>> {
     Some(out.into_bytes())
 }
 
-/// The codes of a font that are called "ff", "fi", "fl", "ffi" and "ffl", with their letters.
-fn joined_names(doc: &Document, font: &Dictionary) -> Vec<(i64, &'static str)> {
+/// How a PDF itself calls the signs of a font.
+fn sign_names(doc: &Document, font: &Dictionary) -> HashMap<u8, String> {
     let has = |from: &Dictionary, key: &[u8]| -> Option<Object> {
         Some(doc.dereference(from.get(key).ok()?).ok()?.1.clone())
     };
@@ -117,49 +129,59 @@ fn joined_names(doc: &Document, font: &Dictionary) -> Vec<(i64, &'static str)> {
         .and_then(|names| names.as_array().ok().cloned())
         .unwrap_or_default();
     let mut code = 0;
-    let mut out = vec![];
+    let mut out = HashMap::new();
     for name in names {
         if let Ok(first) = name.as_i64() {
             code = first;
             continue;
         }
-        let letters = match name.as_name().unwrap_or_default() {
-            b"ff" => Some("00660066"),
-            b"fi" => Some("00660069"),
-            b"fl" => Some("0066006c"),
-            b"ffi" => Some("006600660069"),
-            b"ffl" => Some("00660066006c"),
-            _ => None,
-        };
-        out.extend(letters.map(|letters| (code, letters)));
+        if let (Ok(code), Ok(name)) = (u8::try_from(code), name.as_name()) {
+            out.insert(code, String::from_utf8_lossy(name).into_owned());
+        }
         code += 1;
     }
     out
 }
 
-/// The list with the letters of these codes. Some programs write "f" there, or a sign that can't be
-/// seen: "eect" in place of "effect", and "frst". `None` when the list has all of them right.
-fn by_name(list: &[u8], names: &[(i64, &str)]) -> Option<Vec<u8>> {
-    let text = String::from_utf8_lossy(list).to_lowercase();
-    let text: String = text.split_whitespace().collect();
-    let wrong: Vec<_> = names
+/// Those that are called "ff", "fi", "fl", "ffi" and "ffl", with their letters.
+fn joined_names(names: &HashMap<u8, String>) -> Vec<(u8, String)> {
+    let mut out: Vec<(u8, String)> = names
         .iter()
-        .filter(|(code, letters)| {
-            (0..256).contains(code) && !text.contains(&format!("<{code:02x}><{letters}>"))
+        .filter(|(_, name)| ["ff", "fi", "fl", "ffi", "ffl"].contains(&name.as_str()))
+        .map(|(code, name)| {
+            let letters = name.bytes().map(|letter| format!("{letter:04x}"));
+            (*code, letters.collect())
         })
         .collect();
-    if wrong.is_empty() {
-        return None;
-    }
-    let mut more = format!("\n{} beginbfchar\n", wrong.len());
-    for (code, letters) in wrong {
+    out.sort_unstable();
+    out
+}
+
+/// The list with the letters of these codes. Some programs write "f" there, or a sign that can't be
+/// seen: "eect" in place of "effect", and "frst". `None` when the list has all of them right.
+fn by_name(list: &[u8], names: &[(u8, String)]) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(list).to_lowercase();
+    let text: String = text.split_whitespace().collect();
+    let is_wrong =
+        |(code, letters): &&(u8, String)| !text.contains(&format!("<{code:02x}><{letters}>"));
+    let wrong: Vec<_> = names.iter().filter(is_wrong).cloned().collect();
+    (!wrong.is_empty()).then(|| with(list, &wrong))
+}
+
+/// A list that knows nothing yet.
+const NO_SIGNS: &[u8] = b"1 begincodespacerange\n<00> <ff>\nendcodespacerange\n";
+
+/// The list with these letters behind the others: the last one counts.
+fn with(list: &[u8], letters: &[(u8, String)]) -> Vec<u8> {
+    let mut more = format!("\n{} beginbfchar\n", letters.len());
+    for (code, letters) in letters {
         let _ = writeln!(more, "<{code:02x}> <{letters}>");
     }
     more += "endbfchar\n";
     let end = b"endcmap";
     let at = list.windows(end.len()).rposition(|w| w == end);
     let (before, after) = list.split_at(at.unwrap_or(list.len()));
-    Some([before, more.as_bytes(), after].concat())
+    [before, more.as_bytes(), after].concat()
 }
 
 /// "ABCDEF+SymbolMT" with one byte for each sign.
@@ -402,10 +424,11 @@ mod tests {
         ];
         let encoding = Dictionary::from_iter([("Differences", Object::Array(names))]);
         let font = Dictionary::from_iter([("Encoding", Object::Dictionary(encoding))]);
-        let named = joined_names(&Document::with_version("1.5"), &font);
+        let named = joined_names(&sign_names(&Document::with_version("1.5"), &font));
+        let wanted = [(11, "00660066"), (12, "00660069"), (34, "0066006c")];
         assert_eq!(
             named,
-            [(11, "00660066"), (12, "00660069"), (34, "0066006c")]
+            wanted.map(|(code, letters)| (code, letters.to_string()))
         );
         let list = b"1 beginbfchar\n<0C> <0066>\nendbfchar\nendcmap\nend";
         let wanted = "1 beginbfchar\n<0C> <0066>\nendbfchar\n\n2 beginbfchar\n<0b> <00660066>\n<0c> <00660069>\nendbfchar\nendcmap\nend";
