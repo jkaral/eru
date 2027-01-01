@@ -118,7 +118,16 @@ pub fn schedule(
             })
             .collect();
         now.sort_by_key(|(place, _)| *place);
-        let mut now: Vec<&mut Road> = now.into_iter().map(|(_, r)| r).collect();
+        // The day before an exam, half of the day is for what was seen for it already. New
+        // notebooks for a later exam would take all of it.
+        let half = a_day.div_ceil(2);
+        let is_last = |r: &Road| r.exam - day == Duration::days(1);
+        let (mut first, later): (Vec<_>, Vec<_>) = now.into_iter().partition(|(_, r)| is_last(r));
+        // What wasn't seen yet still goes first: these are in order.
+        let new = first.iter().filter(|(_, r)| r.looks == 0).count();
+        let over = first.split_off(first.len().min(new.max(half)));
+        let now = first.into_iter().chain(later).chain(over);
+        let mut now: Vec<&mut Road> = now.map(|(_, r)| r).collect();
         now.truncate(a_day.saturating_sub(done));
         if now.is_empty() {
             continue;
@@ -370,6 +379,21 @@ mod tests {
         let s = make(&[("Maths", 6), ("Bio", 6)], &items);
         assert!(items.iter().all(|i| times(&s, &i.notebook) >= 1), "{s:?}");
         assert!(s.days.iter().all(|d| d.notebooks.len() <= 2));
+    }
+
+    #[test]
+    fn the_day_before_an_exam_is_for_that_exam() {
+        let mut items = notebooks("Bio", 3, 9);
+        items.extend(notebooks("Maths", 40, 9));
+        let s = make(&[("Bio", 5), ("Maths", 12)], &items);
+        let before = s.days.iter().find(|d| d.date == day(4)).unwrap();
+        assert_eq!(
+            before.notebooks[..3],
+            ["Bio/00", "Bio/01", "Bio/02"].map(String::from)
+        );
+        // The other exam keeps the rest of it.
+        assert_eq!(before.notebooks.len(), 5);
+        assert!(before.notebooks[3].starts_with("Maths"));
     }
 
     #[test]
