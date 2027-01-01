@@ -21,6 +21,8 @@ pub fn repair(doc: &mut Document) {
             continue;
         }
         let list = font.get(b"ToUnicode").ok().and_then(|list| said(doc, list));
+        let single = list.as_deref().and_then(single);
+        let list = single.clone().or(list);
         let new = match &list {
             Some(list) if is_symbol(font) && says_latin(list) => Some(in_greek()),
             // Without names next to the font there is nothing better for the signs it doesn't know.
@@ -28,7 +30,7 @@ pub fn repair(doc: &mut Document) {
             Some(list) => readable(list),
             None => None,
         };
-        let new = new.or_else(|| joined(doc, font));
+        let new = new.or_else(|| joined(doc, font)).or(single);
         lists.extend(new.map(|new| (*id, new)));
     }
     for (id, list) in lists {
@@ -165,6 +167,53 @@ fn readable(list: &[u8]) -> Option<Vec<u8>> {
     (is_before && has_def).then(|| [&list[..from], b"/CIDSystemInfo 0", &list[to + 2..]].concat())
 }
 
+/// The list with one letter for a sign that Word on a Mac gives several: the space between two words is a
+/// tab, a new line and two spaces there, which tears every line, and a point of a list is "§" and the
+/// point. `None` when there are none of those.
+fn single(list: &[u8]) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = vec![];
+    let mut is_new = false;
+    for (n, part) in list.split(|b| *b == b'<').enumerate() {
+        if n > 0 {
+            out.push(b'<');
+        }
+        let end = part.iter().position(|b| *b == b'>').unwrap_or(0);
+        match one_letter(&part[..end]) {
+            Some(letter) => {
+                is_new = true;
+                out.extend(format!("{letter:04x}").bytes());
+                out.extend(&part[end..]);
+            }
+            None => out.extend(part),
+        }
+    }
+    is_new.then_some(out)
+}
+
+/// The one letter that "0009 000d 0020 00a0" and "00a7 f0a7" stand for.
+fn one_letter(codes: &[u8]) -> Option<u32> {
+    let codes: String = codes
+        .iter()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|b| char::from(*b))
+        .collect();
+    if codes.len() < 8 || !codes.len().is_multiple_of(4) {
+        return None;
+    }
+    let letters: Vec<u32> = codes
+        .as_bytes()
+        .chunks(4)
+        .map(|c| u32::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
+        .collect::<Option<_>>()?;
+    match letters[..] {
+        [a, b] if b == a | 0xf000 && a < 0x100 => Some(b),
+        _ => {
+            let is_space = |l: &u32| matches!(l, 0x09 | 0x0a | 0x0d | 0x20 | 0xa0);
+            letters.iter().all(is_space).then_some(0x20)
+        }
+    }
+}
+
 /// The list without the signs it says it doesn't know, which it has as "\u{fffd}". The names next to
 /// the font are better for those. `None` when it knows no sign at all, or is written in another way.
 fn known(list: &[u8]) -> Option<Vec<u8>> {
@@ -191,21 +240,32 @@ fn known(list: &[u8]) -> Option<Vec<u8>> {
         {
             return None;
         }
-        let good: Vec<&[&str]> = signs
-            .chunks(parts)
-            .filter(|s| s[parts - 1] != "fffd")
-            .collect();
+        let mut good: Vec<String> = vec![];
+        for signs in signs.chunks(parts).filter(|s| s[parts - 1] != "fffd") {
+            let (sign, codes) = signs.split_last()?;
+            // A tab or the end of a line, which stands at the end of a line anyway.
+            if !matches!(*sign, "0009" | "000a" | "000d") {
+                good.push(format!("<{}> <{sign}>", codes.join("> <")));
+                continue;
+            }
+            // Of more than one code, the next ones are the letters behind it.
+            let first = u32::from_str_radix(codes[0], 16).ok()?;
+            let last = u32::from_str_radix(codes.last()?, 16).ok()?;
+            let start = u32::from_str_radix(sign, 16).ok()?;
+            for code in first..=last.min(first + 0xff) {
+                let letter = match start + code - first {
+                    0x09 | 0x0a | 0x0d => 0x20,
+                    other => other,
+                };
+                let code = format!("{code:0width$x}", width = codes[0].len());
+                let codes = vec![code; parts - 1].join("> <");
+                good.push(format!("<{codes}> <{letter:04x}>"));
+            }
+        }
         if !good.is_empty() {
             let _ = writeln!(out, "{} beginbf{kind}", good.len());
-            for signs in good {
-                let (sign, codes) = signs.split_last()?;
-                // A tab or the end of a line, which stands at the end of a line anyway.
-                let sign = if matches!(*sign, "0009" | "000a" | "000d") {
-                    "0020"
-                } else {
-                    sign
-                };
-                let _ = writeln!(out, "<{}> <{sign}>", codes.join("> <"));
+            for line in good {
+                let _ = writeln!(out, "{line}");
             }
             let _ = writeln!(out, "endbf{kind}");
             is_empty = false;
@@ -270,6 +330,21 @@ mod tests {
             known(b"begincmap 1 beginbfrange <28> <29> [<0041> <0042>] endbfrange"),
             None
         );
+    }
+
+    #[test]
+    fn ends_of_lines_are_spaces() {
+        let list = b"begincmap 2 beginbfrange <1e> <1f> <0009> <20> <7a> <0020> endbfrange";
+        let wanted = "begincmap\n3 beginbfrange\n<1e> <1e> <0020>\n<1f> <1f> <0020>\n<20> <7a> <0020>\nendbfrange\n";
+        assert_eq!(known(list), Some(wanted.into()));
+    }
+
+    #[test]
+    fn signs_from_word_on_a_mac_are_one_letter() {
+        let list = b"/CIDSystemInfo << /Supplement 0 >> def\n2 beginbfchar\n<23><0009 000d 0020 00a0>\n<21><00a7 f0a7>\n<24><00660069>\n<25><0050>\nendbfchar";
+        let wanted = b"/CIDSystemInfo << /Supplement 0 >> def\n2 beginbfchar\n<23><0020>\n<21><f0a7>\n<24><00660069>\n<25><0050>\nendbfchar";
+        assert_eq!(single(list), Some(wanted.to_vec()));
+        assert_eq!(single(wanted), None);
     }
 
     #[test]
