@@ -283,7 +283,11 @@ fn is_right_above(title: &str, below: &[&str]) -> bool {
     let next = below.first().copied().unwrap_or_default();
     // A poem and an address have lines that are all as short.
     let begins = |c: char| c.is_uppercase() || c.is_ascii_digit() || "“\"„«".contains(c);
+    // "7.012: Biology" is the name of a course.
+    let first = next.split_whitespace().next().unwrap_or("");
+    let is_code = first.starts_with(|c: char| c.is_ascii_digit()) && first.contains('.');
     let is_text = next.starts_with(begins)
+        && !is_code
         && next.split_whitespace().count() > 3
         && !title.contains(": ")
         && below
