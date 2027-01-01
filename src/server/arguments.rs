@@ -15,6 +15,17 @@ fn fields(all: &Map<String, Value>, schema: &Map<String, Value>, given: &mut Map
     for (name, value) in given {
         if let Some(wanted) = wanted.get(name) {
             one(all, wanted, value);
+            // 0.8 is 80 of 100.
+            if name == "confidence"
+                && let Some(part) = value.as_f64().filter(|_| value.is_f64())
+            {
+                let of_100 = if part > 0.0 && part < 1.0 {
+                    part * 100.0
+                } else {
+                    part
+                };
+                *value = whole(Some(of_100.round())).unwrap_or(value.take());
+            }
         }
     }
 }
@@ -102,6 +113,10 @@ mod tests {
             repaired::<ConfidenceArgs>(json!({ "confidence": "85%", "topic": "7", "note": "" })),
             json!({ "confidence": 85, "topic": "7", "note": "" })
         );
+        for (given, meant) in [(0.8, 80), (72.5, 73), (0.0, 0)] {
+            let fixed = repaired::<ConfidenceArgs>(json!({ "confidence": given }));
+            assert_eq!(fixed, json!({ "confidence": meant }));
+        }
         let whole = json!({ "questions": [{ "page": 2, "question": "Q", "answer": "4" }] });
         for given in [
             json!({ "questions": [{ "page": "2", "question": "Q", "answer": "4" }] }),

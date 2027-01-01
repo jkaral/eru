@@ -270,6 +270,32 @@ fn an_ai_app_finds_and_reads_indexed_notes() {
     assert!(pdf.contains("Hello eru notes"), "{pdf}");
 }
 
+#[test]
+fn an_ai_app_that_leaves_something_out_still_gets_an_answer() {
+    let pc = Computer::with_notes(&[
+        ("Bio/Cells.md", "# Cells\n\nRibosomes build proteins."),
+        (
+            "Art/Colours.md",
+            "# Colours\n\nRed and green are opposites.",
+        ),
+    ]);
+    pc.eru(&["index"]);
+    let mut app = App::connect(&pc);
+    // Not "nothing", when it only looked in one place.
+    let said = app.call(
+        "search_notes",
+        json!({ "query": "ribosomes", "notebook": "Art" }),
+    );
+    assert!(said.contains("but page 1 of Bio/Cells does"), "{said}");
+    let question = json!({ "question": "What builds proteins?", "answer": "Ribosomes" });
+    let questions = json!({ "notebook": "Cells", "questions": [question] });
+    let said = app.call("save_questions", questions);
+    assert!(said.contains(r#""saved":1"#), "{said}");
+    let pages = json!({ "notebook": "Cells", "first_page": 3, "last_page": 1 });
+    let said = app.call("read_notes", pages);
+    assert!(said.contains("Ribosomes"), "{said}");
+}
+
 /// Slides have figures that aren't in their text.
 #[test]
 fn an_ai_app_sees_a_typed_page_when_it_asks() {
