@@ -531,12 +531,16 @@ const GIVES: [&str; 14] = [
     "adapted with permission",
 ];
 /// What a line has in it that says who may use one.
-const ALLOWS: [&str; 7] = [
+const ALLOWS: [&str; 11] = [
     "on wikimedia commons",
     "used with permission",
     "is excluded from our creative",
     "commons license. for more information",
     "image is in the public domain",
+    "image is in public domain",
+    "image is public domain",
+    "images are in the public domain",
+    "images are public domain",
     "photograph in the public domain",
     "image in the public domain",
 ];
@@ -590,10 +594,28 @@ pub fn without_sources(slide: &str) -> String {
     // Alone on a slide it says why there is nothing else.
     let is_long = letters(slide, char::is_alphanumeric) > LONGEST_GONE;
     let is_gone = |line: &str| is_long && line.len() <= LONGEST_GONE && is_removed(line);
-    let lines = slide.split_inclusive('\n');
-    lines
-        .filter(|line| !is_source(line) && !is_gone(line))
-        .collect()
+    let lines: Vec<&str> = slide.split_inclusive('\n').collect();
+    // "This image is" above "public domain", and "Image removed due to" above "copyright restrictions".
+    let in_two = |at: usize| {
+        let (one, next) = (lines[at].trim(), lines.get(at + 1).map_or("", |l| l.trim()));
+        let small = format!("{one} {next}").to_lowercase();
+        let is_begun = small.starts_with("image") || small.starts_with("this image");
+        let is_it = is_gone(&small) || ALLOWS.iter().any(|a| small.ends_with(a));
+        is_begun && !next.is_empty() && small.len() <= LONGEST_GONE && is_it
+    };
+    let mut kept = String::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if is_source(lines[at]) || is_gone(lines[at]) {
+            at += 1;
+        } else if in_two(at) {
+            at += 2;
+        } else {
+            kept += lines[at];
+            at += 1;
+        }
+    }
+    kept
 }
 
 /// Is this one of them?
@@ -663,7 +685,7 @@ fn is_part_of_school(line: &str) -> bool {
 
 /// "10.37 Reaction Engineering, Spring 2007", "Massachusetts Institute of Technology", "Fall 2017",
 /// "Prof. Ann Lee".
-fn names_course(line: &str) -> bool {
+pub fn names_course(line: &str) -> bool {
     const SEASONS: [&str; 6] = ["fall", "spring", "summer", "winter", "wise", "sose"];
     let small = line.to_lowercase();
     let words: Vec<&str> = small
@@ -961,6 +983,9 @@ mod tests {
             "Source: https://commons.wikimedia.org/wiki/File:Cell.png",
             "Image from www.cells.org (2021)",
             "https://www.cells.org/a.png",
+            "This image is public domain.",
+            "These images are public domain",
+            "This image is\npublic domain",
         ] {
             assert_eq!(
                 without_sources(&format!("{slide}{line}\n")),
@@ -975,6 +1000,8 @@ mod tests {
             "Read https://www.cells.org/a.png and write about it",
             "(c) 3 cells",
             "Picture a cell",
+            "Images help\nto remember it",
+            "Books in the public domain are free",
         ] {
             let slide = format!("{slide}{line}");
             assert_eq!(without_sources(&slide), slide, "{line}");
