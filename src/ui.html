@@ -807,6 +807,10 @@ function nowPanel() {
 }
 function drawDash() {
   const el = $('#dash'), s = stats, c = state.counts;
+  if (!c.pages && state.index.running) {
+    el.innerHTML = `<div class="panel empty"><h2>Reading your notes</h2><p class="muted">${loading}${esc(state.index.message)}</p></div>`;
+    return later(1000);
+  }
   if (!c.pages) {
     el.innerHTML = `<div class="panel empty"><h2>Let's find your notes</h2><p class="muted">eru reads your Goodnotes, Notability and Obsidian notes and lets your AI assistant use them.</p><button class="btn" data-go="setup">Start setup</button></div>`;
     return;
@@ -1206,10 +1210,12 @@ function welcome(at = 0, only = false) {
 }
 function closeWelcome() { $('#welcome').hidden = true; $('main').inert = false; draw(); if (wiz.from?.id) $('#' + wiz.from.id)?.focus(); }
 async function finish(skip) {
-  const body = skip ? {} : { name: wiz.name };
+  const body = skip ? {} : { name: wiz.name }, first = !state.plan.onboarded;
   if (!skip) state.plan.style = wiz.style;
   await savePlan(skip ? state.plan.areas : wiz.areas.filter((a) => a.on), body);
   await load(); closeWelcome();
+  // eru opened on Settings when there were no notes yet.
+  if (first) show(state.counts.pages || state.index.running ? 'dash' : 'setup');
 }
 function drawWelcome(turned) {
   const w = wiz, [pic, aside, title, text] = PAGES[w.at], last = w.at === (w.only ? 2 : PAGES.length - 1), first = w.at === (w.only ? 1 : 0), idx = state.index;
@@ -1235,8 +1241,8 @@ function drawWelcome(turned) {
   const f = $('#welcome form'), say = (text, bad) => { w.said = text; w.bad = bad; keep(); drawWelcome(); };
   const keep = () => { if (f.elements.name) w.name = f.elements.name.value; if (f.elements.path) w.path = f.elements.path.value; if (f.elements.area) w.area = f.elements.area.value; };
   w.keep = keep;
-  const run = async (path, arg, good) => { try { const r = await api(path, arg); await load(); if (f.elements.path) f.elements.path.value = ''; say(good(r), false); } catch (e) { say(e.message, true); } };
-  const add = async (path) => { await run('/api/folders/add', { path }, () => ''); if (!w.bad) { await api('/api/index', {}); watch(); } };
+  const run = async (path, arg, good, after) => { try { const r = await api(path, arg); await after?.(); await load(); if (f.elements.path) f.elements.path.value = ''; say(good(r), false); } catch (e) { say(e.message, true); } };
+  const add = async (path) => { await run('/api/folders/add', { path }, () => '', () => api('/api/index', {})); };
   const newArea = () => { const n = f.elements.area.value.trim(); if (!n) return false; f.elements.area.value = w.area = ''; const old = w.areas.find((a) => a.name.toLowerCase() === n.toLowerCase()); if (old) old.on = true; else w.areas.push({ name: n, emphasis: 'normal', on: true }); return true; };
   f.onsubmit = async (e) => {
     e.preventDefault(); keep(); w.said = '';
