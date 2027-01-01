@@ -268,7 +268,7 @@ impl Db {
                 out.push_str(other);
             }
         }
-        for word in words(query).take(MOST) {
+        for word in words(query).filter(|w| !is_common(w)).take(MOST) {
             for other in verbs::forms(&word.to_lowercase()) {
                 if !words(&out).any(|w| w.eq_ignore_ascii_case(other)) && self.is_written(other)? {
                     out.push(' ');
@@ -276,7 +276,7 @@ impl Db {
                 }
             }
         }
-        for word in words(query).take(MOST) {
+        for word in words(query).filter(|w| !is_common(w)).take(MOST) {
             for other in spellings(&word.to_lowercase()) {
                 if !words(&out).any(|w| w.eq_ignore_ascii_case(&other))
                     && self.is_written(&other)?
@@ -722,6 +722,25 @@ mod tests {
             db.upsert_page(&input, chrono::Utc::now()).unwrap();
         }
         db
+    }
+
+    #[test]
+    fn small_words_of_a_question_stay_out() {
+        let db = Db::open(std::path::Path::new(":memory:")).unwrap();
+        let page = crate::db::PageInput {
+            notebook: "a",
+            source_path: "a",
+            page: 1,
+            text: "What is chunking? They are done, it was given. Exam tip",
+            image_path: None,
+            flagged: false,
+            handwritten: false,
+            fingerprint: "",
+        };
+        db.upsert_page(&page, chrono::Utc::now()).unwrap();
+        for query in ["when is my exam", "what was the exam", "how do i do this"] {
+            assert_eq!(db.with_close_words(query).unwrap(), query);
+        }
     }
 
     #[test]
