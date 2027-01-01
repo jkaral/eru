@@ -10,6 +10,7 @@ mod letters;
 mod limits;
 mod lines;
 mod nuclides;
+mod order;
 mod rtl;
 mod tables;
 mod widths;
@@ -37,9 +38,9 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
     lines::repair(&mut doc);
     let read = |n: u32| {
         unless_it_panics(|| {
-            let mut page = layout::Text::new();
+            let mut page = order::Page::default();
             pdf_extract::output_doc_page(&doc, &mut page, n)?;
-            let text = nuclides::marked(&page.finish());
+            let text = nuclides::marked(&page.finish()?);
             Ok(rtl::in_reading_order(&doc, n, text)?)
         })
     };

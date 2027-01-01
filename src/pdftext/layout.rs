@@ -90,6 +90,7 @@ impl Way {
 }
 
 impl Text {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
