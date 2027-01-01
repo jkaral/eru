@@ -348,6 +348,59 @@ fn choices_of<'a>(lines: &[(&'a str, bool)], q: &Numbered) -> Vec<(char, &'a str
 /// Takes out numbered questions that have an answer with the same number under "Answers".
 pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
     let lines: Vec<(&str, bool)> = marked_up(body).collect();
+    let (found, gone) = with_key(&lines, |_| true);
+    out.extend(found.into_iter().map(|(_, card)| card));
+    let left = lines.iter().zip(gone).filter(|(_, gone)| !gone);
+    left.map(|((line, _), _)| *line).collect()
+}
+
+/// The same for the pages of a typed PDF, where the key can stand on the last one: the questions of each
+/// page, and what is left of it. Nothing marks a heading there, so "Solutions" above a list can be what a
+/// chapter is about: most of what is asked has to be a question.
+pub fn on_pages(pages: &[&str]) -> Vec<(Vec<Written>, String)> {
+    let mut lines: Vec<(&str, bool)> = vec![];
+    let mut of_page = vec![];
+    for (i, page) in pages.iter().enumerate() {
+        // Without the empty line, the top of the next page would go on with the last question.
+        let all = page.split_inclusive('\n').chain(["\n"]);
+        lines.extend(all.map(|l| (l, false)));
+        of_page.resize(lines.len(), i);
+    }
+    let (found, gone) = with_key(&lines, |questions| {
+        let is_asked = |q: &&String| has_choices_below(q) || q.lines().any(super::asks);
+        questions.iter().filter(is_asked).count() * 2 > questions.len()
+    });
+    let mut out: Vec<(Vec<Written>, String)> = vec![];
+    out.resize_with(pages.len(), Default::default);
+    if found.is_empty() {
+        let same = pages.iter().map(|page| (vec![], page.to_string()));
+        return same.collect();
+    }
+    for (at, card) in found {
+        out[of_page[at]].0.push(card);
+    }
+    for (i, (line, _)) in lines.iter().enumerate().filter(|(i, _)| !gone[*i]) {
+        out[of_page[i]].1 += line;
+    }
+    out
+}
+
+fn has_choices_below(question: &str) -> bool {
+    question.lines().filter(|l| choice(l).is_some()).count() > 1
+}
+
+/// The questions with their answers and the line each begins on, and which lines are gone with them.
+fn with_key(
+    lines: &[(&str, bool)],
+    are_asked: impl Fn(&[String]) -> bool,
+) -> (Vec<(usize, Written)>, Vec<bool>) {
+    let mut out: Vec<(usize, Written)> = vec![];
+    let mut add = |from: usize, front: &str, back: &str| {
+        let mut card = vec![];
+        let is_new = add(&mut card, front, back, false);
+        out.extend(card.into_iter().map(|card| (from, card)));
+        is_new
+    };
     let mut gone = vec![false; lines.len()];
     let mut start = 0;
     for at in 0..lines.len() {
@@ -362,7 +415,7 @@ pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
         // The last list above it: an earlier part can have a list from 1 too.
         // An exam in sections goes on counting, and then the key belongs to all of them.
         let key = exam::key(&lines[at + 1..end]);
-        let numbers: Vec<u32> = match (&key, points(&lines, at + 1, end)) {
+        let numbers: Vec<u32> = match (&key, points(lines, at + 1, end)) {
             (Some(key), _) => key.iter().map(|k| k.0).collect(),
             (_, Some(answers)) => answers.iter().map(|a| a.number).collect(),
             _ => vec![],
@@ -373,7 +426,7 @@ pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
             while from > start && (lines[from - 1].1 || !is_heading(lines[from - 1].0)) {
                 from -= 1;
             }
-            let Some(questions) = points(&lines, from, at) else {
+            let Some(questions) = points(lines, from, at) else {
                 break None;
             };
             let is_there = |n: &u32| questions.iter().any(|q| q.number == *n);
@@ -388,19 +441,24 @@ pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
         let Some(questions) = questions.filter(|_| numbers.len() >= 2) else {
             continue;
         };
+        let asked = questions.iter().filter(|q| numbers.contains(&q.number));
+        let asked: Vec<String> = asked.map(|q| text_of(lines, q)).collect();
+        if !are_asked(&asked) {
+            continue;
+        }
         if let Some(key) = key {
             let mut is_done = true;
             for (number, letter) in key {
                 let q = questions.iter().find(|q| q.number == number);
                 let Some(q) = q else { continue };
-                let choices = choices_of(&lines, q);
+                let choices = choices_of(lines, q);
                 let back = match (choices.len(), letter) {
                     (0 | 1, 't') => Some("True".to_string()),
                     (0 | 1, 'f') => Some("False".to_string()),
                     (0 | 1, _) => None,
                     _ => named(&letter.to_string(), &choices),
                 };
-                if back.is_some_and(|back| add(out, &text_of(&lines, q), &back, false)) {
+                if back.is_some_and(|back| add(q.from, &text_of(lines, q), &back)) {
                     gone[q.from..q.to].fill(true);
                 } else {
                     is_done = false;
@@ -411,27 +469,26 @@ pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
             }
             continue;
         }
-        let Some(answers) = points(&lines, at + 1, end) else {
+        let Some(answers) = points(lines, at + 1, end) else {
             continue;
         };
         for a in &answers {
             let Some(q) = questions.iter().find(|q| q.number == a.number) else {
                 continue;
             };
-            let choices = choices_of(&lines, q);
-            let back = text_of(&lines, a);
+            let choices = choices_of(lines, q);
+            let back = text_of(lines, a);
             let back = match choices.len() {
                 0 | 1 => back,
                 _ => named(&back, &choices).unwrap_or(back),
             };
-            if add(out, &text_of(&lines, q), &back, false) {
+            if add(q.from, &text_of(lines, q), &back) {
                 gone[q.from..q.to].fill(true);
                 gone[a.from..a.to].fill(true);
             }
         }
     }
-    let left = lines.iter().zip(gone).filter(|(_, gone)| !gone);
-    left.map(|((line, _), _)| *line).collect()
+    (out, gone)
 }
 
 #[cfg(test)]
@@ -491,6 +548,31 @@ mod tests {
                 "b) Mitochondrion".into()
             )]
         );
+    }
+
+    #[test]
+    fn a_key_can_stand_on_another_page() {
+        let first =
+            "Quiz\n1. Which one makes ATP?\na) Nucleus\nb) Mitochondrion\n2. Explain osmosis.\n";
+        let found = super::on_pages(&[first, "Answers\n1. b\n2. Water moves.\n"]);
+        let cards: Vec<_> = found[0].0.iter().map(|c| (&*c.front, &*c.back)).collect();
+        let wanted = [
+            (
+                "Which one makes ATP?\na) Nucleus\nb) Mitochondrion",
+                "b) Mitochondrion",
+            ),
+            ("Explain osmosis.", "Water moves."),
+        ];
+        assert_eq!(cards, wanted);
+        assert_eq!((found[0].1.trim(), found[1].1.trim()), ("Quiz", "Answers"));
+        // A chapter about solutions.
+        let pages = [
+            "1. Solids\n2. Liquids\n",
+            "Solutions\n1. Salt in water\n2. Air\n",
+        ];
+        for ((cards, left), page) in super::on_pages(&pages).iter().zip(pages) {
+            assert!(cards.is_empty() && left == page);
+        }
     }
 
     #[test]

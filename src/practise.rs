@@ -180,11 +180,29 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             quiz.entry(p.page).or_insert(found);
         }
     }
+    // An exam in a PDF, and its key at the end.
+    let mut exam: HashMap<i64, Vec<Written>> = HashMap::new();
+    if pages.iter().all(|p| p.in_pdf && typed(p)) {
+        let texts: Vec<_> = pages
+            .iter()
+            .map(|p| answered::exam::without_marks(&p.text))
+            .collect();
+        let found = answered::on_pages(&texts.iter().map(|t| &**t).collect::<Vec<_>>());
+        if found.iter().any(|(cards, _)| !cards.is_empty()) {
+            for (p, (cards, left)) in pages.iter_mut().zip(found) {
+                p.text = worth::without_forms(&left);
+                if !cards.is_empty() {
+                    exam.insert(p.page, cards);
+                }
+            }
+        }
+    }
     // A document from Word is a note like any other, but slides aren't.
     let is_note = |p: &PageText| is_note(p) && !has_slides(notebook);
     let has_cards = |p: &PageText| is_note(p) && !written::cards(&p.text).0.is_empty();
     pages.retain(|p| {
         questions.contains_key(&p.page)
+            || exam.contains_key(&p.page)
             || letters(&p.text, char::is_alphanumeric) >= ALMOST_EMPTY
             || has_cards(p)
     });
@@ -235,6 +253,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             if !own.is_empty() {
                 p.text = rest;
             }
+            own.extend(exam.remove(&p.page).unwrap_or_default());
         } else if is_slide(&p) {
             p.text = answered::only_lettered(&p.text, &mut own);
         }
