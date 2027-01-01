@@ -412,7 +412,7 @@ impl Text {
 
     /// Further to the right, does something else begin here? It can be the top of the next column,
     /// where a sentence can go on, or a heading in the middle below a short line.
-    fn is_new_part(&self, up: f64, letters: &str, size: f64) -> bool {
+    fn is_new_part(&self, (gap, up): (f64, f64), letters: &str, size: f64) -> bool {
         let last = self.out.trim_end().lines().next_back().unwrap_or("");
         let is_whole = last.ends_with(['.', '!', '?', ':', ';', '…', '。']);
         let larger = size - self.line.1;
@@ -423,7 +423,12 @@ impl Text {
         } else {
             // The cells of a table can have a few lines too.
             let is_short = last.split_whitespace().count() < 6;
+            // A list ends where its next line would be higher up.
+            let is_point = last
+                .trim_start()
+                .starts_with(['•', '◦', '▪', '–', '●', '○']);
             larger > size * 0.1 && up > size * 1.5
+                || is_point && up > size * 0.5 && gap > size
                 || up > size * 5.0 && (is_whole || is_short || larger.abs() > size * 0.05)
         }
     }
@@ -719,8 +724,8 @@ impl OutputDev for Text {
                     if empty.is_some() {
                         self.out.push('\n');
                     }
-                    if gap >= 0.0 && self.is_new_part(before - down, letters, size) {
-                        self.out.push('\n');
+                    if gap >= 0.0 && self.is_new_part((gap, before - down), letters, size) {
+                        self.out += if empty.is_some() { "\n" } else { "\n\n" };
                     }
                     if gap < 0.0 && far > size * 0.5 {
                         self.out.push('\n');
@@ -1336,6 +1341,18 @@ mod tests {
         };
         assert!(print(13.0).ends_with("Two cells\n\nMeiosis"));
         assert!(print(10.0).ends_with("Two cells\nMeiosis"));
+        let list = |sign: &str| {
+            let point = format!("{sign} Two cells");
+            let words = [
+                (0.0, 50.0, "Mitosis"),
+                (0.0, 38.0, point.as_str()),
+                (200.0, 50.0, "Meiosis"),
+            ];
+            turned(0.0, &words)
+        };
+        assert_eq!(list("•"), "Mitosis\n• Two cells\n\nMeiosis");
+        // The next cell of a table.
+        assert_eq!(list("or"), "Mitosis\nor Two cells Meiosis");
         let middle = [(0.0, 50.0, "Short."), (90.0, 20.0, "Cells")];
         assert_eq!(turned(0.0, &middle), "Short.\n\nCells");
     }
