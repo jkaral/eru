@@ -141,9 +141,55 @@ fn is_listed(line: &str) -> bool {
     sign == "-" || number.is_some_and(|n| n.len() <= 4 && n.chars().all(char::is_alphanumeric))
 }
 
-/// One line, such as a question or a heading.
+/// One line, such as a question or a heading. All of it is in bold already, so "**Why** did it start?"
+/// loses its stars.
 pub fn line(text: &str) -> String {
-    let text = text.trim();
+    let text = without_stars(text.trim());
+    if text.contains(['$', '\\']) {
+        return words_and_formulas(&text);
+    }
+    let mut out = String::new();
+    let mut rest = &*text;
+    while let Some((before, from)) = rest.split_once('`')
+        && let Some((code, after)) = from.split_once('`')
+        && !code.trim().is_empty()
+    {
+        out += &words_and_formulas(before);
+        out += &format!("<code>{}</code>", escape(code));
+        rest = after;
+    }
+    out + &words_and_formulas(rest)
+}
+
+/// "2 ** 3" and "a**b" keep theirs: bold begins at the start of a word.
+fn without_stars(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, from)) = rest.split_once("**") {
+        let inside = from.split_once("**").filter(|(inside, after)| {
+            !inside.is_empty()
+                && inside.trim() == *inside
+                && !before.ends_with(char::is_alphanumeric)
+                && !after.starts_with(char::is_alphanumeric)
+                // In code they are a power.
+                && before.matches('`').count().is_multiple_of(2)
+        });
+        out += before;
+        match inside {
+            Some((inside, after)) => {
+                out += inside;
+                rest = after;
+            }
+            None => {
+                out += "**";
+                rest = from;
+            }
+        }
+    }
+    out + rest
+}
+
+fn words_and_formulas(text: &str) -> String {
     // A heading that is a formula has lost its "$".
     if !text.contains('$')
         && text.contains('\\')
@@ -905,6 +951,20 @@ mod tests {
         );
         assert!(note("$$\nE = mc^2\n$$").contains("<math display=\"block\">"));
         assert!(line("What is $x^2$?").contains("<msup>"));
+        assert!(line("**What** is $x^2$?").starts_with("What is "));
+        for (text, shown) in [
+            ("**Why** did it **start**?", "Why did it start?"),
+            ("**Issue:** is it?", "Issue: is it?"),
+            (
+                "What does `a<b` do in `C`?",
+                "What does <code>a&lt;b</code> do in <code>C</code>?",
+            ),
+            ("What is 2 ** 3 ** 2?", "What is 2 ** 3 ** 2?"),
+            ("What is `2**3**2`?", "What is <code>2**3**2</code>?"),
+            ("One ` alone", "One ` alone"),
+        ] {
+            assert_eq!(line(text), shown);
+        }
         assert!(line("\\int_0^1 x dx").contains("<math"));
         assert!(line("$\\ce{H2O}$").contains("<msub>"));
         for (arrow, tag) in [
