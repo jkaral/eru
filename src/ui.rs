@@ -4,7 +4,7 @@
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
@@ -83,6 +83,8 @@ static SLOW: Mutex<Option<Slow>> = Mutex::new(None);
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// A folder was added, so look again now.
 static LOOK_NOW: AtomicBool = AtomicBool::new(false);
+/// How often eru has looked.
+static LOOKED: AtomicUsize = AtomicUsize::new(0);
 
 fn slow() -> Option<Slow> {
     static LOOKING: AtomicBool = AtomicBool::new(false);
@@ -120,6 +122,7 @@ fn slow() -> Option<Slow> {
                 .filter(|f| !f.starts_with(&cfg.data_dir))
                 .filter_map(|f| detect::nothing_to_read(&f).map(|why| (f, why)))
                 .collect();
+            LOOKED.fetch_add(1, Ordering::SeqCst);
             if let Ok(mut s) = SLOW.lock() {
                 *s = Some(Slow {
                     at: Instant::now(),
@@ -199,6 +202,27 @@ fn tell_app() {
         let _ = writeln!(out, "{now}").and_then(|()| out.flush());
         *said = now;
     }
+}
+
+/// Something that changes when the window may have something new to show. The window asks every few
+/// seconds, so this only looks at when files changed.
+fn pulse() -> Result<Value> {
+    if LOOK_NOW.load(Ordering::SeqCst) {
+        slow();
+    }
+    let db = config()?.db_path();
+    let mut log = db.clone().into_os_string();
+    log.push("-wal");
+    let changed = [Config::path()?, db, log.into()]
+        .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());
+    let index = index_state();
+    let now = (
+        changed,
+        LOOKED.load(Ordering::SeqCst),
+        index.running,
+        index.waiting,
+    );
+    Ok(json!({ "now": format!("{now:?}") }))
 }
 
 /// How eru is doing, in one short line.
@@ -383,6 +407,7 @@ fn handle(req: &Request, port: u16) -> Result<Response> {
             };
         }
         ("GET", "/api/state") => state(),
+        ("GET", "/api/pulse") => pulse(),
         ("GET", "/api/notebooks") => notebooks(),
         ("GET", "/api/stats") => stats(),
         ("GET", "/api/search") => search(&param(query, "q"), &param(query, "most")),

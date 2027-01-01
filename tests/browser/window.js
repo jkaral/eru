@@ -170,6 +170,21 @@ async function wrongKind(browser) {
   await page.locator('#setup', { hasText: "This backup isn't in PDF" }).waitFor({ timeout: SOON }).catch(() => problem("Settings doesn't say that Goodnotes' own files can't be read"));
 }
 
+// A folder that is added in Settings shows up there, although nobody leaves the screen or the field.
+async function arriving(browser) {
+  const more = fs.mkdtempSync(path.join(os.tmpdir(), 'eru-more-'));
+  folders.push(more);
+  fs.writeFileSync(path.join(more, 'Rome.md'), '# Rome\n\nCaesar crossed the Rubicon.\n');
+  const home = await run({ 'BIO/Cells.md': '# Cells\n\nThe smallest unit of life.\n' }, true), page = await open(browser, home, 'arriving', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  const count = (n) => page.locator('#books h2', { hasText: `Notebooks ${n}` }).waitFor({ timeout: SOON });
+  await page.locator('nav [data-view=setup]').click();
+  await count(1).catch(() => problem("arriving: Settings doesn't show the first notebook"));
+  await page.locator('#newpath').fill(more);
+  await page.locator('#newpath').press('Enter');
+  await count(2).catch(() => problem("arriving: Settings doesn't show what came with a new folder"));
+}
+
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
 async function tidied(browser) {
   const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n',
@@ -718,7 +733,7 @@ async function manyCourses(browser) {
   const browser = await start();
   try {
     // All at once, a small computer has no time left to draw, and buttons never stand still to be clicked.
-    const left = [firstRun, pastedFolder, tidied, formulas, results, removing, finished, reporting, withProblem, wrongKind, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
+    const left = [firstRun, pastedFolder, tidied, formulas, results, removing, finished, reporting, withProblem, wrongKind, arriving, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
     const next = async () => { while (left.length) await left.shift()(browser); };
     await Promise.all(Array.from({ length: AT_ONCE }, next));
   } finally {

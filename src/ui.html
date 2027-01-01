@@ -436,7 +436,7 @@ async function load() {
 async function refresh() {
   const v = view; await load();
   const a = document.activeElement;
-  const typing = a && a.matches('input:not([type=checkbox]), textarea') && a.closest('.view');
+  const typing = a && a.matches('input:not([type=checkbox]), textarea') && a.value && a.closest('.view');
   if (!stale || view !== v) return;
   if (typing) later(1500); else draw();
 }
@@ -541,6 +541,17 @@ function draw() {
 let again;
 function later(ms) { clearTimeout(again); const v = view; again = setTimeout(() => { if (view === v && $('#welcome').hidden) refresh().then(() => { if (view === v && busy()) later(ms); }); }, ms); }
 const busy = () => state.index.running || state.reader.download?.running || state.meaning.download?.running || state.update.progress != null || !state.looked;
+// Notes arrive and AI apps save scores while the window is open. It asks whether there is anything new, as long as someone can see it.
+let beat = '';
+async function pulse() {
+  if (!state || document.hidden || !$('#welcome').hidden || document.querySelector('dialog[open]')) return;
+  const { now } = await api('/api/pulse'), old = beat;
+  beat = now;
+  if (old !== now) await refresh();
+}
+const listen = () => setTimeout(() => pulse().catch(() => {}).finally(listen), 3000);
+listen();
+document.addEventListener('visibilitychange', () => pulse().catch(() => {}));
 $$('nav button').forEach((b) => b.onclick = () => show(b.dataset.view));
 $('#home').onclick = () => show('dash');
 $('#me').onclick = async () => { await show('setup'); $('#name').focus(); };
