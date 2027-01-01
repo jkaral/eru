@@ -709,16 +709,46 @@ fn is_above_a_text(paragraph: Node, words: &str) -> bool {
     is_name && is_in_text && next().is_some_and(|n| long(n) >= TEXT)
 }
 
+fn is_bold(run: Node) -> bool {
+    let bold = child(run, "rPr").and_then(|r| child(r, "b"));
+    bold.is_some_and(|b| !matches!(value(b, "val"), Some("0" | "false" | "off")))
+}
+
+/// The bold words that a paragraph of a document begins with.
+fn bold_in_front(paragraph: Node) -> String {
+    let said = paragraph.descendants().filter(|n| named(n, "t"));
+    let bold = said.take_while(|t| {
+        let is_empty = t.text().is_none_or(|t| t.trim().is_empty());
+        is_empty
+            || t.parent()
+                .is_some_and(|run| named(&run, "r") && is_bold(run))
+    });
+    bold.filter_map(|t| t.text()).collect()
+}
+
+/// "**Encoding.** Turning what we see into …": a paragraph that begins with its name keeps it in bold.
+/// `bold` is how much of its front is in bold. Only a sign behind the name tells it from a word that matters.
+fn with_name_in_front(words: &str, bold: &str) -> Option<String> {
+    let words = words.trim();
+    let name = bold.trim();
+    let rest = words.strip_prefix(name)?;
+    let (sign, text) = match rest.chars().next()? {
+        _ if name.ends_with(['.', ':', '?', '–', '—']) => ("", rest),
+        c @ ('.' | ':' | '?') => rest.split_at(c.len_utf8()),
+        _ if [" – ", " — ", " - "].iter().any(|s| rest.starts_with(s)) => ("", rest),
+        _ => return None,
+    };
+    let is_name = is_like_a_name(name.trim_end_matches('.'));
+    (is_name && text.starts_with(' ') && text.contains(char::is_alphabetic))
+        .then(|| format!("**{name}{sign}**{text}"))
+}
+
 /// Many people make a heading by hand: a short line of its own, all of it in bold, underlined or in
 /// larger letters than `usual`.
 fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
     if !is_like_a_name(words) || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
         return false;
     }
-    let is_bold = |run: Node| {
-        let bold = child(run, "rPr").and_then(|r| child(r, "b"));
-        bold.is_some_and(|b| !matches!(value(b, "val"), Some("0" | "false" | "off")))
-    };
     let is_underlined = |run: Node| {
         let line = child(run, "rPr").and_then(|r| child(r, "u"));
         line.is_some_and(|u| value(u, "val") != Some("none"))
@@ -977,6 +1007,14 @@ impl Writer {
                 let listed = style.is_some() || is_listed || number.is_some() || level > 0;
                 if !listed && is_name_by_hand(node, words, self.usual) {
                     *out += &format!("\n**{}**\n", words.trim());
+                    return;
+                }
+                if !listed
+                    && node.parent().is_some_and(|p| named(&p, "body"))
+                    && let Some(words) = with_name_in_front(words, &bold_in_front(node))
+                {
+                    *out += &words;
+                    out.push('\n');
                     return;
                 }
                 if !listed && is_above_a_text(node, words) {
@@ -1481,6 +1519,31 @@ pub mod tests {
               This whole sentence matters.\n\n1914\nThe end\n\n| Year |\n| --- |"
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_that_begins_with_its_name_keeps_it_in_bold() -> Result<()> {
+        let line = |bold: &str, plain: &str| {
+            format!(
+                r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{bold}</w:t></w:r><w:r><w:t xml:space="preserve">{plain}</w:t></w:r></w:p>"#
+            )
+        };
+        let body = line("Encoding. ", "Turning what we see into memory.")
+            + &line("Storage", ": keeping it.")
+            + &line("Retrieval", " – getting it back.")
+            + &line("What is it?", " A store.")
+            + &line("Three", " words matter here.")
+            + &line("1.", " Aim")
+            + &line(
+                "This is a whole sentence that goes on for longer than any name would.",
+                " So.",
+            );
+        let wanted = "**Encoding.** Turning what we see into memory.\n**Storage:** keeping it.\n\
+                      **Retrieval** – getting it back.\n**What is it?** A store.\n\
+                      Three words matter here.\n1. Aim\n\
+                      This is a whole sentence that goes on for longer than any name would. So.";
+        assert_eq!(read("Names.docx", &[word(&body)])?, [wanted]);
         Ok(())
     }
 

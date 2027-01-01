@@ -2,6 +2,7 @@
 //! remember about this?" is only a fair question about a part of it. The headings say where the
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
+mod names;
 mod report;
 mod statements;
 mod unmarked;
@@ -147,6 +148,12 @@ fn sections(body: &str) -> Vec<Section> {
     let has_statements = statements.iter().flatten().count() > 1;
     let report = report::labels(&all);
     let is_report = report.iter().any(Option::is_some);
+    let has_others = is_report || has_statements;
+    let names = if has_others {
+        vec![]
+    } else {
+        names::names(&all)
+    };
     let mut skip = false;
     for (i, (line, code)) in all.iter().enumerate() {
         if std::mem::take(&mut skip) {
@@ -159,7 +166,7 @@ fn sections(body: &str) -> Vec<Section> {
         skip = under.is_some();
         let title = if *code { None } else { title(line) };
         let statement = statements[i].filter(|_| has_statements);
-        if let Some((name, at)) = statement.or(report[i]) {
+        if let Some((name, at)) = statement.or(report[i]).or_else(|| *names.get(i)?) {
             lines.push((&line[..at], Some((OTHER, name))));
             lines.push((&line[at..], None));
             continue;
