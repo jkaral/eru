@@ -938,7 +938,9 @@ impl OutputDev for Text {
                         }
                         self.beside.push(self.out.len());
                     }
-                    if gap < 0.0 && far > size * 0.5 {
+                    // "a." of a list inside another one begins behind the end of a short point.
+                    let is_below = (size * 0.95..size * 2.5).contains(&-up);
+                    if gap < 0.0 && far > size * 0.5 || is_below && !self.out.ends_with('\n') {
                         self.out.push('\n');
                         self.steps.push((far, empty));
                     }
@@ -1609,6 +1611,16 @@ mod tests {
                 format!("{one}\n\nCovers surfaces\n\n{other}\n\nSends signals")
             );
         }
+    }
+
+    #[test]
+    fn a_line_that_begins_behind_the_last_one_is_a_line() {
+        let list = [
+            (0.0, 50.0, "1. Cell"),
+            (40.0, 36.0, "a. Wall"),
+            (40.0, 22.0, "b. Core"),
+        ];
+        assert_eq!(turned(0.0, &list), "1. Cell\na. Wall\nb. Core");
     }
 
     #[test]
