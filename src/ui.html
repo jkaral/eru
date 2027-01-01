@@ -248,7 +248,7 @@
   }
   @media (max-width: 560px) {
     h1 { font-size: 61.440px; } .big { font-size: 61.440px; } .tiles { grid-template-columns: minmax(0, 1fr); } .tile { padding: 20px; min-height: 132px; } .weak .item > div:first-child { flex-basis: 100%; } .panel { padding: 20px; }
-    .acts button { gap: 6px; font-size: 14px; }
+    .acts button { gap: 6px; font-size: 14px; } .roomy { display: none; }
     .rank { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; } .rank .btns { grid-column: 2 / -1; justify-self: start; } .garden { min-height: 0; } .garden h2 { font-size: 40.960px; } .beds { gap: 10px; } .now .cover, .garden:not(.now) .cover { width: 104px; height: 142px; } .cover b, .garden:not(.now) .cover b { font-size: 12px; padding: 6px 10px; } .cover.long b, .garden:not(.now) .cover.long b { font-size: 10.5px; } .grow { display: none; } .first .bed { display: none; } .step2 > header, .step2 .in { padding-left: 20px; padding-right: 20px; } .topic { grid-template-columns: minmax(0, 1fr) auto; } .topic .bits { display: none; } .choose { grid-template-columns: minmax(0, 1fr); gap: 0; } .pick .seg { margin-bottom: 8px; justify-self: start; }
     .item { flex-wrap: wrap; } .hit:has([data-note]) { flex-direction: column; gap: 14px; } .hit:has([data-note]) > div { width: 100%; } .step { grid-template-columns: minmax(0, 1fr); } .hit .thumb { width: 64px; height: 84px; }
     nav button { padding: 0 11px; font-size: 14px; }
@@ -824,7 +824,7 @@ function drawDash() {
   const ask = state.plan.settled && state.always_on.offered && state.always_on.on == null;
   el.innerHTML = (state.update.newer ? `<div class="panel" id="newer" style="margin-bottom:var(--gap)"><h2>eru ${esc(state.update.newer)} is out</h2>${updateBody(state.update)}</div>` : '') + nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
     <div class="cloth">${swatch('deep')}<h2>Notebooks</h2>
-      <div class="tools"><button class="glass" id="allBooks">All Notebooks</button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
+      <div class="tools"><button class="glass" id="allBooks" aria-label="All Notebooks">All<span class="roomy">&nbsp;Notebooks</span></button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
       <div class="big">${c.pages.toLocaleString()}<span> page${c.pages === 1 ? '' : 's'}</span></div>
       <div class="under"><span class="chip">${icon('up')}${s.pages_added.toLocaleString()} this month</span><span>${icon('pen')}${c.handwritten.toLocaleString()} handwritten</span></div>
       <div class="acts"><button data-go="setup">${icon('up')}Add Notes</button><button class="mid ${running ? 'spin' : ''}" id="sync" ${running ? 'disabled' : ''} aria-label="Read my notes now" title="Read my notes now">${icon('sync')}</button><button data-go="agents">${icon('spark')}Connect AI</button></div>

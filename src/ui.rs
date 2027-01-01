@@ -518,7 +518,7 @@ fn state() -> Result<Value> {
         "snippet": connect::snippet()?,
         "reader": {
             "ready": !r.is_none(),
-            "name": r.describe(),
+            "name": r.describe_in_settings(),
             "can_download": reader::can_download(&cfg.data_dir),
             "better": downloaded,
             "download": progress_of(&DOWNLOAD),
