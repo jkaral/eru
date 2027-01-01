@@ -39,6 +39,18 @@ const LETTERS: [&str; 8] = [
     "ℓabcdefghijklmno",
     "pqrstuvwxyzıȷ℘\u{20d7} ",
 ];
+/// Those of msam10 that are not rare, with their numbers and names.
+const MORE: [(u8, &str, char); 9] = [
+    (0x03, "square", '□'),
+    (0x04, "squaresolid", '■'),
+    (0x26, "greaterorsimilar", '≳'),
+    (0x2e, "lessorsimilar", '≲'),
+    (0x36, "lessorequalslant", '⩽'),
+    (0x3e, "greaterorequalslant", '⩾'),
+    (0x49, "trianglerightsld", '▶'),
+    (0x58, "check", '✓'),
+    (0x7b, "complement", '∁'),
+];
 /// How the fonts call them, in the same order. Letters are called what they are.
 const SIGN_NAMES: [&str; 8] = [
     "minus periodcentered multiply asteriskmath divide diamondmath plusminus minusplus circleplus circleminus circlemultiply circledivide circledot circlecopyrt openbullet bullet",
@@ -105,6 +117,9 @@ enum Kind {
     Large,
     Signs,
     Letters,
+    More,
+    /// Words, with the large Greek letters in front.
+    Words,
 }
 
 /// "ABCDEF+CMEX10" has large signs.
@@ -121,6 +136,8 @@ fn kind(font: &Dictionary) -> Option<Kind> {
         "CMEX" | "LMMathExtension" => Some(Kind::Large),
         "CMSY" | "CMBSY" | "LMMathSymbols" => Some(Kind::Signs),
         "CMMI" | "CMMIB" | "LMMathItalic" => Some(Kind::Letters),
+        "MSAM" => Some(Kind::More),
+        "CMR" | "CMBX" | "CMTI" | "CMSL" | "CMSS" | "CMSSBX" => Some(Kind::Words),
         _ => None,
     }
 }
@@ -165,6 +182,18 @@ pub fn signs(
         Kind::Large => &LARGE,
         Kind::Signs => &SIGNS,
         Kind::Letters => &LETTERS,
+        Kind::More => {
+            let signs = MORE.iter().map(|(code, _, sign)| (*code, *sign));
+            return signs
+                .filter(|(code, sign)| is_wrong(*code, *sign))
+                .collect();
+        }
+        Kind::Words => {
+            let signs = (0u8..).zip(LETTERS[0].chars().take(11));
+            return signs
+                .filter(|(code, _)| now(*code) == Some(0xfffd))
+                .collect();
+        }
     };
     let mut out: Vec<(u8, char)> = vec![];
     for (code, sign) in (0u8..).zip(table.iter().flat_map(|row| row.chars())) {
@@ -209,6 +238,14 @@ fn by_name(kind: Kind, name: &str) -> Option<char> {
         Kind::Large => return large(name),
         Kind::Signs => (&SIGN_NAMES, &SIGNS),
         Kind::Letters => (&LETTER_NAMES, &LETTERS),
+        Kind::More => {
+            let known = MORE.iter().find(|(_, known, _)| *known == name);
+            return known.map(|(.., sign)| *sign);
+        }
+        Kind::Words => {
+            let greek = by_name(Kind::Letters, name)?;
+            return ('Γ'..='Ω').contains(&greek).then_some(greek);
+        }
     };
     let mut rows = names.iter().zip(table);
     rows.find_map(|(names, signs)| {
@@ -327,6 +364,12 @@ mod tests {
         let found = signs(&font("CMMI12"), &HashMap::new(), Some(list));
         assert!(found.contains(&(0x0b, 'α')));
         assert!(!found.iter().any(|(code, _)| [0x0c, 0x61].contains(code)));
+        let list = b"1 beginbfchar <03> <fffd> endbfchar";
+        let found = signs(&font("MSAM10"), &HashMap::new(), Some(list));
+        assert!(found.contains(&(0x03, '□')) && found.contains(&(0x49, '▶')));
+        let list = b"1 beginbfrange <00> <0a> <fffd> endbfrange";
+        let found = signs(&font("CMR10"), &HashMap::new(), Some(list));
+        assert_eq!((found.len(), found[0]), (11, (0, 'Γ')));
         assert!(signs(&font("CMR10"), &HashMap::new(), None).is_empty());
         assert!(signs(&font("Times-Roman"), &HashMap::new(), None).is_empty());
     }
