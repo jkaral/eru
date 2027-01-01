@@ -295,6 +295,7 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let (mut sheets, places) = pictures::in_document(file, &doc, &links);
     let notes = doc.descendants().filter_map(note).collect();
     let writer = Writer {
+        usual: usual_size(&doc),
         styles,
         numbers,
         places,
@@ -660,8 +661,52 @@ fn is_like_a_name(words: &str) -> bool {
     is_short && !words.contains(['*', '[', '\n', '\t']) && !words.ends_with(['.', ',', ';'])
 }
 
-/// Many people make a heading by hand: a short line of its own, all of it in bold.
-fn is_name_in_bold(paragraph: Node, words: &str) -> bool {
+/// How large the letters of most of a document are, in half points as Word counts them, when it
+/// says so. Word's own size is 11 or 12 points.
+fn usual_size(doc: &Document) -> usize {
+    const WORDS_OWN: usize = 24;
+    let mut long: HashMap<usize, usize> = HashMap::new();
+    for run in doc.descendants().filter(|n| named(n, "r")) {
+        let text = run.children().filter(|n| named(n, "t"));
+        let letters = text.filter_map(|t| t.text()).map(str::len).sum::<usize>();
+        *long.entry(size(run).unwrap_or(WORDS_OWN)).or_default() += letters;
+    }
+    let most = long
+        .into_iter()
+        .max_by_key(|(size, letters)| (*letters, *size));
+    most.map_or(WORDS_OWN, |(size, _)| size)
+}
+
+fn size(run: Node) -> Option<usize> {
+    value(child(child(run, "rPr")?, "sz")?, "val")?.parse().ok()
+}
+
+/// A short line without an end above a paragraph is its name, also when nothing marks it.
+fn is_above_a_text(paragraph: Node, words: &str) -> bool {
+    const MOST_WORDS: usize = 8;
+    /// About a line and a half.
+    const TEXT: usize = 100;
+    let count = words.split_whitespace().count();
+    let is_short = (1..=MOST_WORDS).contains(&count) && is_like_a_name(words);
+    let begins = words.trim_start().chars().next();
+    let is_name = is_short
+        && begins.is_some_and(|c| c.is_alphabetic() && !c.is_lowercase())
+        && !words.trim_end().ends_with(['?', '!', ':'])
+        && !words.contains('=');
+    let next = || paragraph.next_sibling_element().filter(|n| named(n, "p"));
+    let long = |next: Node| -> usize {
+        let text = next.descendants().filter(|n| named(n, "t"));
+        text.filter_map(|t| t.text())
+            .map(|t| t.chars().count())
+            .sum()
+    };
+    let is_in_text = paragraph.parent().is_some_and(|p| named(&p, "body"));
+    is_name && is_in_text && next().is_some_and(|n| long(n) >= TEXT)
+}
+
+/// Many people make a heading by hand: a short line of its own, all of it in bold, underlined or in
+/// larger letters than `usual`.
+fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
     if !is_like_a_name(words) || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
         return false;
     }
@@ -669,12 +714,21 @@ fn is_name_in_bold(paragraph: Node, words: &str) -> bool {
         let bold = child(run, "rPr").and_then(|r| child(r, "b"));
         bold.is_some_and(|b| !matches!(value(b, "val"), Some("0" | "false" | "off")))
     };
+    let is_underlined = |run: Node| {
+        let line = child(run, "rPr").and_then(|r| child(r, "u"));
+        line.is_some_and(|u| value(u, "val") != Some("none"))
+    };
+    // A point and a half larger.
+    let is_large = |run: Node| size(run).is_some_and(|size| size >= usual + 3);
     let said = paragraph.descendants().filter(|n| named(n, "t"));
     let said = said.filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()));
     let runs: Vec<Option<Node>> = said.map(|t| t.parent()).collect();
-    let all_bold = |run: &Option<Node>| run.is_some_and(|run| named(&run, "r") && is_bold(run));
-    // A picture has no text of its own.
-    !runs.is_empty() && runs.iter().all(all_bold)
+    let all = |is_it: &dyn Fn(Node) -> bool| {
+        let is_it = |run: &Option<Node>| run.is_some_and(|run| named(&run, "r") && is_it(run));
+        // A picture has no text of its own.
+        !runs.is_empty() && runs.iter().all(is_it)
+    };
+    all(&is_bold) || all(&is_underlined) || all(&is_large)
 }
 
 /// The heading level set on a style or paragraph itself. 9 is ordinary text.
@@ -689,6 +743,8 @@ fn outline(node: Node) -> Option<usize> {
 
 #[derive(Default)]
 struct Writer {
+    /// The size of most letters (`usual_size`).
+    usual: usize,
     styles: HashMap<String, Style>,
     numbers: Numbers,
     /// The pictures and pen strokes that are on a sheet behind the text, counted from 0.
@@ -843,9 +899,12 @@ impl Writer {
             Some(Style::Heading(_)) => {}
             style => {
                 let listed = style.is_some() || is_listed || number.is_some() || level > 0;
-                if !listed && is_name_in_bold(node, words) {
+                if !listed && is_name_by_hand(node, words, self.usual) {
                     *out += &format!("\n**{}**\n", words.trim());
                     return;
+                }
+                if !listed && is_above_a_text(node, words) {
+                    out.push('\n');
                 }
                 if listed && !words.trim().is_empty() {
                     let sign = number.as_deref().unwrap_or("-");
@@ -1255,6 +1314,33 @@ pub mod tests {
                 "**Causes of  the war**\nTaxes and bread.\n\n**Who led it?**\nRobespierre did.\n\
               This whole sentence matters.\n\n1914\nThe end\n\n| Year |\n| --- |"
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn headings_that_are_made_by_hand_stand_apart() -> Result<()> {
+        let run = |style: &str, words: &str| {
+            format!("<w:p><w:r><w:rPr>{style}</w:rPr><w:t>{words}</w:t></w:r></w:p>")
+        };
+        let text = "The state was deep in debt after the war, and bread had become so expensive \
+            that many people could not pay for it.";
+        let small = r#"<w:sz w:val="22"/>"#;
+        let body = [
+            run(r#"<w:sz w:val="28"/>"#, "Causes"),
+            run(small, text),
+            run(r#"<w:u w:val="single"/>"#, "Estates General"),
+            run(small, text),
+            run(r#"<w:u w:val="none"/>"#, "The Terror"),
+            run(small, text),
+            run(r#"<w:sz w:val="24"/>"#, "Short"),
+            run(small, "Nothing."),
+        ];
+        assert_eq!(
+            read("Hand.docx", &[word(&body.concat())])?,
+            [format!(
+                "**Causes**\n{text}\n\n**Estates General**\n{text}\n\nThe Terror\n{text}\nShort\nNothing."
+            )]
         );
         Ok(())
     }
