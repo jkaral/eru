@@ -665,7 +665,10 @@ fn names(input: &LessonInput) -> Result<(String, String)> {
 pub fn find_courses(courses: &mut Vec<Course>, wanted: &str) {
     let lower = wanted.trim().to_lowercase();
     let contains = |c: &Course| c.course.to_lowercase().contains(&lower);
-    if courses.iter().any(|c| names::fits(&c.course, wanted)) {
+    // "Biology" is that course, also when there is a "Microbiology" or a "Cell Biology".
+    if courses.iter().any(|c| same(&c.course, wanted)) {
+        courses.retain(|c| same(&c.course, wanted));
+    } else if courses.iter().any(|c| names::fits(&c.course, wanted)) {
         courses.retain(|c| names::fits(&c.course, wanted));
     } else if courses.iter().any(contains) {
         courses.retain(|c| contains(c));
@@ -849,6 +852,9 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     }
     // "Biology/Cells" for "Bio/Cells"
     let all: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
+    if let Some(notebook) = names::in_path(all.iter().map(String::as_str), name) {
+        return Ok(notebook.to_string());
+    }
     let fits = all.iter().filter(|n| names::fits_short(n, name));
     if let Some(notebook) = only_one(name.trim(), fits.map(String::as_str).collect())? {
         return Ok(notebook);
@@ -972,6 +978,56 @@ mod tests {
         );
         let few = find_notebook(&db, "week 1").unwrap();
         assert_eq!(few, "Physics/Week 1");
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_is_found_by_where_its_file_is() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for name in [
+            "Bio/Plants",
+            "Plants",
+            "Économie/Les marchés",
+            "Bio/Cells.pptx",
+        ] {
+            add(&db, name, 1, "words")?;
+        }
+        for (path, notebook) in [
+            ("/home/ada/notes/Bio/Plants.md", "Bio/Plants"),
+            (r"C:\Users\ada\notes\Bio\Plants.pdf", "Bio/Plants"),
+            (r"G:\My Drive\notes\Plants.pdf", "Plants"),
+            ("~/notes/Bio/Cells.pptx", "Bio/Cells.pptx"),
+            (
+                "file:///home/ada/%C3%89conomie/Les%20march%C3%A9s.md",
+                "Économie/Les marchés",
+            ),
+            (
+                "obsidian://open?vault=notes&file=Bio%2FPlants",
+                "Bio/Plants",
+            ),
+        ] {
+            assert_eq!(find_notebook(&db, path)?, notebook, "{path}");
+        }
+        // Another file, or only a part of a name.
+        for path in ["/home/ada/notes/Bio/Roots.md", "/home/ada/Houseplants.md"] {
+            assert!(find_notebook(&db, path).is_err(), "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_course_with_exactly_that_name_is_the_one() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for name in ["Cell Biology/A", "Biology/B", "Biology 2/C"] {
+            add(&db, name, 1, "words")?;
+        }
+        let found = |wanted: &str| -> Result<Vec<String>> {
+            let mut all = courses(&db, day())?;
+            find_courses(&mut all, wanted);
+            Ok(all.into_iter().map(|c| c.course).collect())
+        };
+        assert_eq!(found("biology")?, ["Biology"]);
+        assert_eq!(found("bio")?.len(), 3);
         Ok(())
     }
 
