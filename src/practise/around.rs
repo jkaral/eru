@@ -257,8 +257,15 @@ const ENDS: [&str; 67] = [
     "תודה על ההקשבה",
 ];
 const LONGEST_END: usize = 60;
-/// Only in a typed note.
-const HOMEWORK: [&str; 17] = [
+/// What is due. Long ones have answers in them.
+const HOMEWORK: [&str; 24] = [
+    "written assignments",
+    "preparation for next class",
+    "prepare for next class",
+    "for next class",
+    "for next week",
+    "for next time",
+    "homework assignment",
     "homework",
     "hw",
     "assignment",
@@ -397,7 +404,11 @@ pub fn is_beside(name: &str, text: &str) -> bool {
     let long = letters(text, char::is_alphanumeric);
     let is_own = is_titled(name, &["outline", "gliederung"]);
     long <= LONGEST && !is_own && (is_titled(name, &PLANS) || is_titled(name, &OTHERS))
-        || long <= LONGEST_HOMEWORK && !text.contains('=') && is_titled(name, &HOMEWORK)
+        || is_homework(name, text, long)
+}
+
+fn is_homework(name: &str, text: &str, long: usize) -> bool {
+    long <= LONGEST_HOMEWORK && !text.contains('=') && is_titled(name, &HOMEWORK)
 }
 
 /// The same for one of several slides on a page of a PDF.
@@ -592,6 +603,7 @@ pub fn is_around(text: &str, is_first: bool) -> bool {
     let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     is_plan(text)
         || long <= LONGEST && is_titled(text, &OTHERS)
+        || is_homework(text, text, long)
         || is_end()
         || is_licence(text, long)
         || long <= LONGEST && is_reference(text)
@@ -766,6 +778,8 @@ mod tests {
             "Assessment\nThis course has a lot of writing. Grades are based on\nDaily reading quizzes (15%)\nRecitation (20%)",
             "6.003: Homework\nWeekly assignments, due on Wednesday\nHelp: office hours",
             "Mid-term Examination #1\nWednesday, 7:30pm\nNo recitations on the day of the exam.\nHomework 4 will not be graded.\nClosed book",
+            "Homework for Fri 23\n• Study: 14.1, 14.2\n• Read: 14.4",
+            "Preparation for Next Class\n• Talk to your grandparents about their work",
             "Class website + more\nLog on soon\nNo laptops in class",
             "RECITATIONS\nnot mandatory\ntwo flavors",
             "Quotes of the day\n\"One finds limits by pushing them.\"",
@@ -776,6 +790,7 @@ mod tests {
         for slide in [
             "Testing effect\nStudents who take quizzes remember more of their textbook than those who read it again before the exam",
             "class Student(Course):\n  grade = 5\n  homework = []\n  exams = []\n  quiz = None\n  final = 3",
+            "Assignment\nx = 5 gives x a value",
             "Quotes in a novel\nWho speaks?",
             "Recitation of poems\nHomer's were sung",
             "Deadlines and planning fallacy\nPeople think their work takes less time than it does",
