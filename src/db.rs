@@ -2155,11 +2155,26 @@ impl Db {
     }
 }
 
+/// "%% ask about this %%" is hidden in Obsidian, but it says what the student wanted to come back to.
+fn without_comment_signs(text: &str) -> String {
+    let is_comment = |line: &str| {
+        let words = line.trim();
+        let count = line.matches("%%").count();
+        count > 0 && (count.is_multiple_of(2) || words.starts_with("%%") || words.ends_with("%%"))
+    };
+    let bare = |(line, code): (&str, bool)| match !code && is_comment(line) {
+        true => line.replace("%%", ""),
+        false => line.to_string(),
+    };
+    practise::parts::marked_up(text).map(bare).collect()
+}
+
 /// What a weak page is about, in a line or two: from the line the user marked, if there is one.
 /// Lines to write on, page numbers and rules say nothing, so they are left out.
 fn gist(text: &str) -> String {
     let says_something = |l: &&str| practise::letters(l, char::is_alphabetic) >= 3;
-    let lines: Vec<&str> = without_properties(text)
+    let text = without_comment_signs(without_properties(text));
+    let lines: Vec<&str> = text
         .lines()
         .map(|l| l.trim_matches(|c: char| c.is_whitespace() || "._-".contains(c)))
         .filter(says_something)
@@ -2794,6 +2809,13 @@ mod tests {
         let note = "# Cells\n## Osmosis\nWater moves.\n> But why??\n## Mitosis";
         assert_eq!(gist(note), "Osmosis: But why??\n## Mitosis");
         assert_eq!(gist("# 细胞\n为什么??"), "细胞: 为什么??");
+        // Obsidian hides these, but the signs say nothing.
+        let hidden = "# Pumps\n%%\nnot sure about this\n%%";
+        assert_eq!(gist(hidden), "Pumps: not sure about this");
+        assert_eq!(
+            gist("# Pumps\n%% ask the teacher %%\n"),
+            "Pumps: ask the teacher"
+        );
         let table = "# Cells\n| Ribosome | what?? |\n| Nucleus | DNA |";
         assert_eq!(gist(table), "Cells: Ribosome | what?? |\n| Nucleus | DNA |");
         assert_eq!(gist("# Cells\n## Osmosis??\nWater"), "## Osmosis??\nWater");
