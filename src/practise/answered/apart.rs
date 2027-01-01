@@ -582,6 +582,23 @@ mod tests {
     }
 
     #[test]
+    fn a_key_can_be_in_another_language() {
+        for name in ["Lösungen", "Corrigé", "Soluciones:", "**Antworten**"] {
+            let name = if name.starts_with('*') {
+                name.to_string()
+            } else {
+                format!("## {name}")
+            };
+            let note = format!(
+                "# Quiz\n1. What is ATP? (3 P.)\n2. Where is DNA? (2 P.)\n\n{name}\n1. Energy.\n2. In the nucleus.\n"
+            );
+            let mut out = vec![];
+            crate::practise::answered::take(&note, &mut out);
+            assert_eq!(out.len(), 2, "{note}");
+        }
+    }
+
+    #[test]
     fn an_exam_in_sections_has_one_key() {
         let exam = "## Section A\n1. Which one makes ATP? (1 mark)\nA. Nucleus\nB. Mitochondrion\n\n\
                     2. Plants breathe.\n\n## Section B\n3. Explain osmosis. (4 marks)\n____________________\n\n";
