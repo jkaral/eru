@@ -72,6 +72,22 @@ const ENDS: [&str; 13] = [
     "preguntas",
 ];
 const LONGEST_END: usize = 60;
+/// Only in a typed note.
+const HOMEWORK: [&str; 12] = [
+    "homework",
+    "hw",
+    "assignment",
+    "assignments",
+    "to read",
+    "before next class",
+    "hausaufgaben",
+    "devoirs",
+    "deberes",
+    "tarea",
+    "compiti",
+    "huiswerk",
+];
+const LONGEST_HOMEWORK: usize = 150;
 /// What stands with a title: "Learning objectives (cont.)", "Reading for next week".
 const BEHIND: [&str; 7] = ["for", "cont", "continued", "today", "this", "next", "very"];
 /// Who teaches it, where and when.
@@ -99,6 +115,15 @@ const COURSE: [&str; 18] = [
 /// Does it only name what other slides explain?
 pub fn is_plan(text: &str) -> bool {
     is_titled(text, &PLANS) && letters(text, char::is_alphanumeric) <= LONGEST
+}
+
+/// The same for a part of a typed note: what a lecture is going to teach, homework, what comes next
+/// time. An outline can be the student's own work, and homework that is long has answers in it.
+pub fn is_beside(name: &str, text: &str) -> bool {
+    let long = letters(text, char::is_alphanumeric);
+    let is_own = is_titled(name, &["outline", "gliederung"]);
+    long <= LONGEST && !is_own && (is_titled(name, &PLANS) || is_titled(name, &OTHERS))
+        || long <= LONGEST_HOMEWORK && !text.contains('=') && is_titled(name, &HOMEWORK)
 }
 
 /// Is this one of them?
@@ -144,6 +169,30 @@ fn is_title<'a>(lines: impl Iterator<Item = &'a str>, long: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_of_a_note_around_the_subject_are_known_by_their_name() {
+        for (name, text) in [
+            ("Learning objectives", "- Explain containment"),
+            ("Next time", "Berlin blockade"),
+            ("Homework", "Read chapter 6"),
+            ("HW for Monday", "p. 12"),
+            ("Homework:", "Problems 3 to 7"),
+        ] {
+            assert!(is_beside(name, text), "{name}");
+        }
+        let long = "The area under a curve is a limit of sums. ".repeat(5);
+        for (name, text) in [
+            ("Homework", "x = 2"),
+            ("Homework", long.as_str()),
+            ("Outline", "Causes, then effects"),
+            ("Homework 3: Integrals", "By parts"),
+            ("Objective functions", "Something to minimize"),
+            ("", ""),
+        ] {
+            assert!(!is_beside(name, text), "{name}");
+        }
+    }
 
     #[test]
     fn slides_around_a_lecture_are_known_by_their_title() {
