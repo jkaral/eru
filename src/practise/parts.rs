@@ -2,6 +2,7 @@
 //! remember about this?" is only a fair question about a part of it. The headings say where the
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
+pub mod cases;
 mod names;
 mod report;
 mod statements;
@@ -148,7 +149,7 @@ fn sections(body: &str) -> Vec<Section> {
     let has_statements = statements.iter().flatten().count() > 1;
     let report = report::labels(&all);
     let is_report = report.iter().any(Option::is_some);
-    let has_others = is_report || has_statements;
+    let has_others = is_report || has_statements || !cases::names(&all).is_empty();
     let names = if has_others {
         vec![]
     } else {
@@ -229,6 +230,13 @@ fn with_other_titles<'a>(
     all: &[(&'a str, bool)],
 ) {
     if all.len() != lines.len() {
+        return;
+    }
+    let cases = cases::names(all);
+    if !cases.is_empty() {
+        for (at, name) in cases {
+            lines[at].1 = Some((OTHER, name));
+        }
         return;
     }
     for title in [in_bold, in_capitals] {
