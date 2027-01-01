@@ -147,6 +147,10 @@ fn is_titled(text: &str, names: &[&str]) -> bool {
     names.iter().any(|name| {
         let after = title.strip_prefix(name);
         let after = after.filter(|a| !a.starts_with(char::is_alphanumeric));
+        // "Next time: Language"
+        if name.starts_with("next ") && after.is_some_and(|a| a.starts_with(':')) {
+            return true;
+        }
         after.is_some_and(|after| {
             let mut words = after.split(|c: char| !c.is_alphabetic());
             let next = words.find(|w| !w.is_empty());
@@ -206,6 +210,7 @@ mod tests {
             "Thank you for your attention!\n\nAny questions?\nanna@university.edu",
             "Questions?",
             "Lernziele\n\nMitose",
+            "Next time: Language\n\nRead chapter 8",
         ] {
             assert!(is_around(text, false), "{text}");
         }

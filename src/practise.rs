@@ -189,6 +189,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         let mut own = vec![];
         if has_cards(&p) {
             (own, p.text) = written::cards(&p.text);
+        } else if p.in_pdf && p.image_path.is_none() {
+            let rest = answered::exercise::in_pdf(&p.text, &mut own);
+            if !own.is_empty() {
+                p.text = rest;
+            }
         }
         // Handwriting has its picture, and that shows the whole page.
         let mut parts = if p.image_path.is_some() {
@@ -196,7 +201,14 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         } else {
             parts::parts(&p.text, file.filter(|_| is_note(&p)))
         };
-        if parts.is_empty() && (own.is_empty() || says_more(&p.text)) {
+        // In a PDF, nothing marks the title as one.
+        let title = if p.in_pdf {
+            heading(&p.text)
+        } else {
+            String::new()
+        };
+        let left = || p.text.replacen(&title, "", 1);
+        if parts.is_empty() && (own.is_empty() || says_more(&left())) {
             let first = own_heading(&p, &printed);
             let filled = is_note(&p).then(|| parts::only_filled(&p.text, &first));
             let file = file.filter(|_| is_note(&p) && parts::begins_with_text(&p.text, &first));
@@ -1367,6 +1379,31 @@ mod tests {
             fingerprint: "",
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_worksheet_in_a_pdf_is_asked_question_by_question() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let text = "Worksheet 3: Stoichiometry\n\nName: ____ Date: ____\n1. What is a mole?\n\
+                    Answer: 6.02 × 10²³ of something\n2. Define limiting reagent.\n\
+                    Answer: the one that runs out first\n";
+        let page = PageInput {
+            notebook: "Worksheet",
+            source_path: "/n/Worksheet.pdf",
+            page: 1,
+            text,
+            image_path: None,
+            flagged: false,
+            handwritten: false,
+            fingerprint: "",
+        };
+        db.upsert_page(&page, Utc::now())?;
+        let asked: Vec<String> = round(&db, "Worksheet")?
+            .into_iter()
+            .map(|c| c.heading)
+            .collect();
+        assert_eq!(asked, ["What is a mole?", "Define limiting reagent."]);
         Ok(())
     }
 
