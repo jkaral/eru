@@ -9,6 +9,7 @@ use super::boxes;
 use super::fractions::{self, Bar, Fraction, Sign};
 use super::headings;
 use super::limits;
+use super::rtl;
 use super::tables::{self, Post};
 use crate::office;
 
@@ -976,7 +977,17 @@ impl OutputDev for Text {
                     }
                     // "a." of a list inside another one begins behind the end of a short point.
                     let is_below = (size * 0.95..size * 2.5).contains(&-up);
-                    if gap < 0.0 && far > size * 0.5 || is_below && !self.out.ends_with('\n') {
+                    // The number of a slide on the right can be printed before the course on the left.
+                    let is_left = gap < -size * 5.0
+                        && letters
+                            .starts_with(|c: char| c.is_alphanumeric() && !rtl::from_right(c))
+                        && !self
+                            .out
+                            .ends_with(|c: char| c == '\n' || rtl::from_right(c));
+                    if gap < 0.0 && far > size * 0.5
+                        || is_left
+                        || is_below && !self.out.ends_with('\n')
+                    {
                         self.out.push('\n');
                         self.steps.push((far, empty));
                     }
@@ -1145,6 +1156,14 @@ mod tests {
             x += 5.0;
         }
         text.finish().trim().to_string()
+    }
+
+    #[test]
+    fn what_is_printed_further_left_is_no_part_of_the_word() {
+        let page = [(0., 50., "Title"), (200., 0., "3"), (0., 0., "BIO 101")];
+        assert_eq!(turned(0., &page), "Title\n3\nBIO 101");
+        let word = [(0., 0., "3"), (2., 0., "4")];
+        assert_eq!(turned(0., &word), "34");
     }
 
     #[test]
