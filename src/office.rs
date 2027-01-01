@@ -774,6 +774,51 @@ fn with_name_in_front(words: &str, bold: &str) -> Option<String> {
         .then(|| format!("**{name}{sign}**{text}"))
 }
 
+/// Whoever presses Shift and Enter, as many notes from Google Docs do, has many lines in one paragraph. Their
+/// names and the words they begin with stay in bold, as if each were a paragraph of its own.
+fn with_bold_lines(paragraph: Node, words: &str) -> Option<String> {
+    let lines: Vec<&str> = words.trim_end().split('\n').collect();
+    // What each line says, and how much of its front is in bold.
+    let mut said = vec![(String::new(), String::new())];
+    for n in paragraph.descendants() {
+        let line = said.last_mut().expect("there is always one");
+        if named(&n, "br") || named(&n, "cr") {
+            said.push(Default::default());
+        } else if let Some(text) = n.text().filter(|_| named(&n, "t")) {
+            let bold = n.parent().is_some_and(|r| named(&r, "r") && is_bold(r));
+            if line.0 == line.1 && (bold || text.trim().is_empty()) {
+                line.1 += text;
+            }
+            line.0 += text;
+        }
+    }
+    if lines.len() < 2 || said.len() < lines.len() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut found = false;
+    for (i, line) in lines.iter().enumerate() {
+        let (all, bold) = &said[i];
+        let is_name = |i: usize| said[i].0.trim() == said[i].1.trim();
+        let is_same = !bold.trim().is_empty() && all.trim() == line.trim();
+        let has_text = lines.get(i + 1).is_some_and(|l| !l.trim().is_empty()) && !is_name(i + 1);
+        if is_same && is_name(i) && has_text && is_like_a_name(line) {
+            if !out.is_empty() && !out.ends_with("\n\n") {
+                out.push('\n');
+            }
+            out += &format!("**{}**", line.trim());
+            found = true;
+        } else if let Some(line) = with_name_in_front(line, bold).filter(|_| is_same) {
+            out += &line;
+            found = true;
+        } else {
+            out += line;
+        }
+        out.push('\n');
+    }
+    found.then_some(out)
+}
+
 /// Many people make a heading by hand: a short line of its own, all of it in bold, underlined or in
 /// larger letters than `usual`.
 fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
@@ -1085,10 +1130,18 @@ impl Writer {
                     *out += &format!("\n**{}**\n", words.trim());
                     return;
                 }
-                if !listed
-                    && node.parent().is_some_and(|p| named(&p, "body"))
-                    && let Some(words) = with_name_in_front(words, &bold_in_front(node))
+                let is_in_text = !listed && node.parent().is_some_and(|p| named(&p, "body"));
+                if is_in_text
+                    && !goes_on
+                    && let Some(words) = with_bold_lines(node, words)
                 {
+                    if words.starts_with("**") && !out.is_empty() {
+                        out.push('\n');
+                    }
+                    *out += &words;
+                    return;
+                }
+                if is_in_text && let Some(words) = with_name_in_front(words, &bold_in_front(node)) {
                     *out += &words;
                     out.push('\n');
                     return;
@@ -1622,6 +1675,37 @@ pub mod tests {
             [
                 "**Causes of  the war**\nTaxes and bread.\n\n**Who led it?**\nRobespierre did.\n\
               This whole sentence matters.\n\n1914\nThe end\n\n| Year |\n| --- |"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn lines_of_one_paragraph_keep_their_names_in_bold() -> Result<()> {
+        let bold = |words: &str| format!("<w:r><w:rPr><w:b/></w:rPr><w:t>{words}</w:t></w:r>");
+        let plain = |words: &str| format!("<w:r><w:t>{words}</w:t></w:r>");
+        let next = "<w:r><w:br/></w:r>";
+        let text = |lines: &[String]| format!("<w:p>{}</w:p>", lines.join(next));
+        let body = text(&[
+            bold("Ionic bonds"),
+            plain("A metal gives electrons."),
+            bold("Covalent ") + &bold("bonds"),
+            plain("They share electrons."),
+            plain(""),
+            bold("Metallic bonds"),
+            plain("Electrons move freely."),
+        ]) + &text(&[
+            bold("Salt:") + &plain(" made of ions."),
+            bold("Water") + &plain(" is covalent."),
+            bold("These lines"),
+            bold("are all in bold."),
+        ]);
+        assert_eq!(
+            read("Soft.docx", &[word(&body)])?,
+            [
+                "**Ionic bonds**\nA metal gives electrons.\n\n**Covalent bonds**\nThey share electrons.\n\n\
+                 **Metallic bonds**\nElectrons move freely.\n\n**Salt:** made of ions.\nWater is covalent.\n\
+                 These lines\nare all in bold."
             ]
         );
         Ok(())
