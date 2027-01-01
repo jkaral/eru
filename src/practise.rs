@@ -396,6 +396,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 && let Some(last) = &above
             {
                 first.clone_from(last);
+            } else if p.in_pdf && above.is_none() && midway::is_numbered(&first) {
+                above = Some(first.clone());
             }
             let filled = is_note(&p).then(|| parts::only_filled(&p.text, &first));
             let file = file.filter(|_| is_note(&p) && parts::begins_with_text(&p.text, &first));
@@ -1782,8 +1784,26 @@ fn tag(text: &str) -> Option<&str> {
 }
 
 /// A name no longer than a heading can be.
+/// Where the question at the start of a line ends, with "Why or why not?" behind it.
+fn end_of_question(line: &str) -> Option<usize> {
+    let mut end = None;
+    for (at, sign) in line.char_indices().take(wrapped::LONGEST_QUESTION) {
+        if ASKS.contains(&sign) {
+            let between = &line[end.unwrap_or(0)..at];
+            if end.is_some() && between.contains(". ") {
+                break;
+            }
+            end = Some(at + sign.len_utf8());
+        }
+    }
+    end
+}
+
 fn cut(line: &str) -> String {
     let mut short: String = line.chars().take(LONGEST_HEADING).collect();
+    if let Some(end) = end_of_question(line).filter(|end| *end > short.len()) {
+        return line[..end].to_string();
+    }
     if short.len() < line.len() {
         // Not in the middle of a word.
         if let Some(end) = short.rfind(' ') {
@@ -3249,6 +3269,12 @@ mod tests {
             assert_eq!(heading(line), says, "{line}");
         }
         let long = heading(&"mitosis ".repeat(20));
+        let question = format!(
+            "Why is {}here? Or not? Because. Is it",
+            "mitosis ".repeat(12)
+        );
+        let asked = format!("Why is {}here? Or not?", "mitosis ".repeat(12));
+        assert_eq!(heading(&question), asked);
         assert!(long.ends_with("mitosis…") && long.chars().count() <= LONGEST_HEADING + 1);
     }
 }
