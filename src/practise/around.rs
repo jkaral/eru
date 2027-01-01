@@ -137,6 +137,15 @@ pub fn is_beside(name: &str, text: &str) -> bool {
         || long <= LONGEST_HOMEWORK && !text.contains('=') && is_titled(name, &HOMEWORK)
 }
 
+/// The same for one of several slides on a page of a PDF.
+pub fn is_slide_beside(name: &str, text: &str, is_first: bool) -> bool {
+    let long = letters(text, char::is_alphanumeric);
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    is_beside(name, text)
+        || long <= LONGEST_END && is_titled(name, &ENDS)
+        || is_first && is_title(lines, long)
+}
+
 /// A slide without the lines that say where its pictures come from: "© 2020 Pearson Education, Inc.",
 /// "Source: https://…". A source without an address can be what the slide is about.
 pub fn without_sources(slide: &str) -> String {
