@@ -153,13 +153,13 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
     // A question on a slide, and its answer on the next one.
     let mut quiz: HashMap<i64, (String, String)> = HashMap::new();
+    let typed = |p: &PageText| {
+        (p.in_pdf || has_slides(notebook))
+            && p.image_path.is_none()
+            && !questions.contains_key(&p.page)
+    };
     for two in pages.windows(2) {
         let (one, next) = (&two[0], &two[1]);
-        let typed = |p: &PageText| {
-            (p.in_pdf || has_slides(notebook))
-                && p.image_path.is_none()
-                && !questions.contains_key(&p.page)
-        };
         let is_pair = one.page + 1 == next.page && !quiz.contains_key(&(one.page - 1));
         if is_pair
             && typed(one)
@@ -170,6 +170,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     pages.retain(|p| !quiz.contains_key(&(p.page - 1)));
+    for p in pages.iter().filter(|p| typed(p)) {
+        if let Some(found) = answered::slides::on_one(&p.text) {
+            quiz.entry(p.page).or_insert(found);
+        }
+    }
     // A document from Word is a note like any other, but slides aren't.
     let is_note = |p: &PageText| is_note(p) && !has_slides(notebook);
     let has_cards = |p: &PageText| is_note(p) && !written::cards(&p.text).0.is_empty();
@@ -198,7 +203,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     if pages.iter().any(is_worth) {
         pages.retain(is_worth);
     }
-    let steps = built_up(&pages);
+    let steps = built_up(&pages, has_slides(notebook));
     pages.retain(|p| !steps.contains(&p.page) || questions.contains_key(&p.page));
     let printed = on_every_page(&pages);
     // The parts of each page. Most have one: the whole page.
@@ -233,7 +238,16 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         } else if p.in_pdf {
             let parts = midway::parts(&without_header(&p, &printed), &mut above);
             let whole = || parts::parts(&p.text, None);
-            if parts.is_empty() { whole() } else { parts }
+            let mut parts = if parts.is_empty() { whole() } else { parts };
+            // The sources at the end of an article.
+            let is_text = |part: &Part| {
+                let name = part.name.rsplit(": ").next().unwrap_or("");
+                part.marked || !is_index(&format!("{name}\n{}", part.text))
+            };
+            if parts.iter().any(is_text) {
+                parts.retain(is_text);
+            }
+            parts
         } else {
             parts::parts(&p.text, file.filter(|_| is_note(&p)))
         };
@@ -549,10 +563,11 @@ fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, [String; 2])> {
         .map(move |l| (l, [without_number(l), l.trim().to_lowercase()]))
 }
 
-/// Slides that come line by line are a page for every step in the PDF. These are the pages that the
-/// next one has everything of.
-fn built_up(pages: &[PageText]) -> HashSet<i64> {
-    let typed = |p: &PageText| p.in_pdf && p.image_path.is_none() && !is_flagged(&p.text);
+/// Slides that come line by line are a page for every step in the PDF, and some teachers copy a slide and
+/// add a line. These are the pages that the next one has everything of.
+fn built_up(pages: &[PageText], are_slides: bool) -> HashSet<i64> {
+    let typed =
+        |p: &PageText| (p.in_pdf || are_slides) && p.image_path.is_none() && !is_flagged(&p.text);
     let lines = |p: &PageText| -> Vec<String> {
         let lines = p.text.lines().map(|l| l.trim().to_string());
         lines.filter(|l| !l.is_empty()).collect()
