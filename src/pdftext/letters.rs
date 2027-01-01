@@ -31,6 +31,9 @@ pub fn repair(doc: &mut Document) {
             None => None,
         };
         let new = new.or_else(|| joined(doc, font)).or(single);
+        let named = |list: &[u8]| by_name(list, &joined_names(doc, font));
+        let better = new.as_deref().or(list.as_deref()).and_then(named);
+        let new = better.or(new);
         lists.extend(new.map(|new| (*id, new)));
     }
     for (id, list) in lists {
@@ -102,6 +105,61 @@ fn joined(doc: &Document, font: &Dictionary) -> Option<Vec<u8>> {
     }
     out += "endbfchar\n";
     Some(out.into_bytes())
+}
+
+/// The codes of a font that are called "ff", "fi", "fl", "ffi" and "ffl", with their letters.
+fn joined_names(doc: &Document, font: &Dictionary) -> Vec<(i64, &'static str)> {
+    let has = |from: &Dictionary, key: &[u8]| -> Option<Object> {
+        Some(doc.dereference(from.get(key).ok()?).ok()?.1.clone())
+    };
+    let names = has(font, b"Encoding")
+        .and_then(|names| has(names.as_dict().ok()?, b"Differences"))
+        .and_then(|names| names.as_array().ok().cloned())
+        .unwrap_or_default();
+    let mut code = 0;
+    let mut out = vec![];
+    for name in names {
+        if let Ok(first) = name.as_i64() {
+            code = first;
+            continue;
+        }
+        let letters = match name.as_name().unwrap_or_default() {
+            b"ff" => Some("00660066"),
+            b"fi" => Some("00660069"),
+            b"fl" => Some("0066006c"),
+            b"ffi" => Some("006600660069"),
+            b"ffl" => Some("00660066006c"),
+            _ => None,
+        };
+        out.extend(letters.map(|letters| (code, letters)));
+        code += 1;
+    }
+    out
+}
+
+/// The list with the letters of these codes. Some programs write "f" there, or a sign that can't be
+/// seen: "eect" in place of "effect", and "frst". `None` when the list has all of them right.
+fn by_name(list: &[u8], names: &[(i64, &str)]) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(list).to_lowercase();
+    let text: String = text.split_whitespace().collect();
+    let wrong: Vec<_> = names
+        .iter()
+        .filter(|(code, letters)| {
+            (0..256).contains(code) && !text.contains(&format!("<{code:02x}><{letters}>"))
+        })
+        .collect();
+    if wrong.is_empty() {
+        return None;
+    }
+    let mut more = format!("\n{} beginbfchar\n", wrong.len());
+    for (code, letters) in wrong {
+        let _ = writeln!(more, "<{code:02x}> <{letters}>");
+    }
+    more += "endbfchar\n";
+    let end = b"endcmap";
+    let at = list.windows(end.len()).rposition(|w| w == end);
+    let (before, after) = list.split_at(at.unwrap_or(list.len()));
+    Some([before, more.as_bytes(), after].concat())
 }
 
 /// "ABCDEF+SymbolMT" with one byte for each sign.
@@ -330,6 +388,30 @@ mod tests {
             known(b"begincmap 1 beginbfrange <28> <29> [<0041> <0042>] endbfrange"),
             None
         );
+    }
+
+    #[test]
+    fn the_name_of_a_sign_says_more_than_a_wrong_list() {
+        let names: Vec<Object> = vec![
+            11.into(),
+            Object::Name("ff".into()),
+            Object::Name("fi".into()),
+            33.into(),
+            Object::Name("exclam".into()),
+            Object::Name("fl".into()),
+        ];
+        let encoding = Dictionary::from_iter([("Differences", Object::Array(names))]);
+        let font = Dictionary::from_iter([("Encoding", Object::Dictionary(encoding))]);
+        let named = joined_names(&Document::with_version("1.5"), &font);
+        assert_eq!(
+            named,
+            [(11, "00660066"), (12, "00660069"), (34, "0066006c")]
+        );
+        let list = b"1 beginbfchar\n<0C> <0066>\nendbfchar\nendcmap\nend";
+        let wanted = "1 beginbfchar\n<0C> <0066>\nendbfchar\n\n2 beginbfchar\n<0b> <00660066>\n<0c> <00660069>\nendbfchar\nendcmap\nend";
+        assert_eq!(by_name(list, &named[..2]), Some(wanted.into()));
+        assert_eq!(by_name(wanted.as_bytes(), &named[..2]), None);
+        assert_eq!(by_name(list, &[]), None);
     }
 
     #[test]
