@@ -169,6 +169,9 @@ fn letters_of(line: &str) -> usize {
         let long = letters(task, char::is_alphanumeric);
         return if long > LONG_TASK { long } else { 0 };
     }
+    if is_form(line) {
+        return 0;
+    }
     if line.len() <= LONG_DETAIL
         && line
             .split_once(':')
@@ -177,6 +180,16 @@ fn letters_of(line: &str) -> usize {
         return 0;
     }
     letters(&without_links(line), char::is_alphanumeric)
+}
+
+/// "Name: ______   Period: ___", the top of a worksheet.
+fn is_form(line: &str) -> bool {
+    let mut names = line
+        .split("__")
+        .map(|name| name.trim_matches(['_', ' ', '*', '\n', '\r', '\t']));
+    line.contains("__")
+        && !line.contains("**")
+        && names.all(|name| name.is_empty() || name.ends_with(':'))
 }
 
 fn without_links(line: &str) -> String {
@@ -213,6 +226,13 @@ fn without_links(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_form_to_fill_in_says_nothing() {
+        assert_eq!(letters_in("Name: ______   Period: ___\n"), 0);
+        assert!(letters_in("The ____ makes: ATP") > 0);
+        assert!(letters_in("__Mitosis:__ makes two cells") > 0);
+    }
 
     #[test]
     fn what_is_there_to_be_learned_is_worth_a_question() {

@@ -30,8 +30,16 @@ fn numbered<'a>(lines: &[(&'a str, bool)]) -> Vec<Found<'a>> {
             continue;
         };
         let above = at.checked_sub(1).map_or("", |at| lines[at].0);
-        let is_first =
-            number.len() > 1 || is_empty(above) || out.last().is_some_and(|l| l.0 + 1 == at);
+        // In a document from Word there is no empty line between the parts.
+        let is_short = name.split_whitespace().count() <= MOST_WORDS + 1;
+        let is_after_text = is_short
+            && above.trim_end().ends_with('.')
+            && before.len() == 1
+            && number == [before[0] + 1];
+        let is_first = number.len() > 1
+            || is_empty(above)
+            || is_after_text
+            || out.last().is_some_and(|l| l.0 + 1 == at);
         let below = lines[at + 1..].iter().find(|l| !l.0.trim().is_empty());
         let has_text = below.is_some_and(|(l, code)| *code || title(l).is_none());
         // A point of a list has no small letter at its start either, but nothing below it.
@@ -145,6 +153,8 @@ mod tests {
             "1 2.2 Transport",
         ];
         assert_eq!(found(note), wanted);
+        let note = "# Enzymes\n1. Aim\nSee what heat does.\n2. Results\nFastest at 37 °C.\n3. End\nIt breaks.\n";
+        assert_eq!(found(note), ["0 1. Aim", "0 2. Results", "0 3. End"]);
     }
 
     #[test]
@@ -166,6 +176,7 @@ mod tests {
             "é",
             "1. Olfactory\n2. Optic\n3. Oculomotor\n",
             "1. Mix the salt\n   with water\n2. heat it\n   slowly\n",
+            "1. Cut the potato into six cylinders\nUse a knife.\n2. Weigh all of them one by one\nNote it.\n",
             "3 kg of Salt\nwas added to it\n\n5 l of Water\nwent in after that\n",
             "2. Second\nThe text of it.\n\n1. First\nThe text of it.\n",
             "- Causes\n\t- Banks\n- Nobody knew what to do about it\n",
