@@ -85,6 +85,26 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     rest
 }
 
+/// Slides and typed PDFs: only "Q: …" with "A: …" below it, because there a question alone is often
+/// a title. Returns what is left.
+pub fn only_lettered(text: &str, out: &mut Vec<Written>) -> String {
+    let lines: Vec<(&str, bool)> = marked_up(text).collect();
+    let mut rest = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < lines.len() {
+        if !lines[at].1
+            && let Some((front, back, long)) = lettered(&lines[at..])
+            && add(out, &front, &back, false)
+        {
+            at += long;
+            continue;
+        }
+        rest += lines[at].0;
+        at += 1;
+    }
+    rest
+}
+
 /// A question that is all in bold, without its stars: it is shown as a heading already.
 fn bare(front: &str) -> &str {
     let inside = front.strip_prefix("**").and_then(|f| f.strip_suffix("**"));
@@ -99,7 +119,7 @@ fn behind<'a>(line: &'a str, names: &[&str]) -> Option<&'a str> {
     let front = &line[..line.len() - start.len()];
     if !front
         .chars()
-        .all(|c| c.is_whitespace() || "-*+_>".contains(c))
+        .all(|c| c.is_whitespace() || "-*+_>•◦▪●○–".contains(c))
     {
         return None;
     }

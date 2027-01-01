@@ -195,9 +195,12 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         } else if p.in_pdf && p.image_path.is_none() {
             let rest = answered::exercise::in_pdf(&p.text, &mut own);
             let rest = answered::paragraphs::in_pdf(&rest, &mut own);
+            let rest = answered::only_lettered(&rest, &mut own);
             if !own.is_empty() {
                 p.text = rest;
             }
+        } else if is_slide(&p) {
+            p.text = answered::only_lettered(&p.text, &mut own);
         }
         // Handwriting has its picture, and that shows the whole page.
         let mut parts = if p.image_path.is_some() {
@@ -1391,6 +1394,43 @@ mod tests {
             fingerprint: "",
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
+        Ok(())
+    }
+
+    #[test]
+    fn questions_with_answers_on_a_slide_are_asked_one_by_one() -> Result<()> {
+        let text = "# Check your understanding\n\nQ: What does a competitive inhibitor do to Vmax?\n\
+                    A: Nothing\nQ: Where does a cofactor bind?\nA: To the enzyme\n";
+        let drawn = "Check your understanding\n\n• Q: What does a competitive inhibitor do to\nVmax?\n\
+                     • A: Nothing\n• Q: Where does a cofactor bind?\n• A: To the enzyme\n";
+        for (notebook, text) in [("Enzymes.pptx", text), ("Enzymes", drawn)] {
+            let db = Db::open_in_memory()?;
+            let source = match notebook {
+                "Enzymes" => "/n/Enzymes.pdf",
+                _ => "/n/Enzymes.pptx",
+            };
+            let page = PageInput {
+                notebook,
+                source_path: source,
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now())?;
+            let asked: Vec<(String, String)> = round(&db, notebook)?
+                .into_iter()
+                .map(|c| (c.heading, c.question.map(|q| q.answer).unwrap_or_default()))
+                .collect();
+            let pair = |q: &str, a: &str| (q.to_string(), a.to_string());
+            let wanted = [
+                pair("What does a competitive inhibitor do to Vmax?", "Nothing"),
+                pair("Where does a cofactor bind?", "To the enzyme"),
+            ];
+            assert_eq!(asked, wanted, "{notebook}");
+        }
         Ok(())
     }
 
