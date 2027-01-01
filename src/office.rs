@@ -5,6 +5,7 @@
 
 mod arrows;
 mod charts;
+mod diagrams;
 mod mathml;
 mod numbers;
 mod open;
@@ -223,24 +224,6 @@ impl Parts {
             })
             .collect())
     }
-
-    /// The words in the diagrams (SmartArt) of a part. They are kept outside of it.
-    fn diagrams(&mut self, links: &HashMap<String, Link>) -> Result<Vec<String>> {
-        let mut names: Vec<&str> = links
-            .values()
-            .filter(|l| l.kind == "diagramData" && self.has(&l.to))
-            .map(|l| l.to.as_str())
-            .collect();
-        names.sort();
-        let mut out = vec![];
-        for name in names {
-            let xml = self.read(name)?;
-            let words = Writer::default().text_of(Document::parse(&xml)?.root_element());
-            let lines = words.lines().map(str::trim).filter(|l| !l.is_empty());
-            out.extend(lines.map(|l| format!("- {}", l.trim_start_matches("- "))));
-        }
-        Ok(out)
-    }
 }
 
 /// "../notesSlides/notesSlide1.xml", seen from "ppt/slides".
@@ -296,6 +279,7 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let links = file.links(main)?;
     let (mut sheets, places) = pictures::in_document(file, &doc, &links);
     let notes = doc.descendants().filter_map(note).collect();
+    let drawn = diagrams::all(file, &links)?;
     let writer = Writer {
         usual: usual_size(&doc),
         styles,
@@ -303,6 +287,7 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
         places,
         notes,
         charts: charts::all(file, &links),
+        diagrams: drawn.iter().cloned().collect(),
     };
     let mut text = writer.text_of(doc.root_element());
     text += &footnotes(file, &writer.notes)?;
@@ -310,8 +295,8 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     if !said.is_empty() {
         text += &format!("\n\n{}", said.join("\n"));
     }
-    for line in file.diagrams(&links)? {
-        text += &format!("\n{line}");
+    for (_, words) in drawn.iter().filter(|d| !diagrams::is_placed(&doc, &d.0)) {
+        text += &format!("\n{words}");
     }
     let tops: Vec<&str> = links
         .values()
@@ -521,8 +506,10 @@ fn slide(
     let (titles, rest): (Vec<_>, Vec<_>) = shapes(&doc)
         .into_iter()
         .partition(|s| matches!(placeholder(*s), Some("title" | "ctrTitle")));
+    let drawn = diagrams::all(file, &links)?;
     let writer = Writer {
         charts: charts::all(file, &links),
+        diagrams: drawn.iter().cloned().collect(),
         ..Default::default()
     };
     let mut parts = vec![];
@@ -540,7 +527,9 @@ fn slide(
     }
     parts.extend(order::read(boxes));
     parts.push(arrows::between(&doc, |shape| writer.text_of(shape)));
-    parts.push(file.diagrams(&links)?.join("\n"));
+    let others = drawn.iter().filter(|d| !diagrams::is_placed(&doc, &d.0));
+    let others: Vec<&str> = others.map(|d| &*d.1).collect();
+    parts.push(others.join("\n"));
 
     if let Some(notes) = links.values().find(|l| l.kind == "notesSlide") {
         let xml = file.read(&notes.to)?;
@@ -808,6 +797,13 @@ fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
     all(&is_bold) || all(&is_underlined) || all(&is_large)
 }
 
+/// Was the break behind this paragraph deleted, or moved away, while changes were tracked? Then it goes on
+/// with the next one, or is gone when it has no words left.
+fn ends_without_break(paragraph: Node) -> bool {
+    let mark = child(paragraph, "pPr").and_then(|p| child(p, "rPr"));
+    mark.is_some_and(|m| child(m, "del").is_some() || child(m, "moveFrom").is_some())
+}
+
 /// The heading level set on a style or paragraph itself. 9 is ordinary text.
 fn outline(node: Node) -> Option<usize> {
     let level = value(child(child(node, "pPr")?, "outlineLvl")?, "val")?;
@@ -830,6 +826,8 @@ struct Writer {
     notes: Vec<(&'static str, String)>,
     /// What the charts say, by the id of the link to each.
     charts: HashMap<String, String>,
+    /// What the diagrams say, in the same way.
+    diagrams: HashMap<String, String>,
 }
 
 /// The footnote or endnote that a sign in the text stands for.
@@ -991,6 +989,14 @@ impl Writer {
                 let said = value(node, "id").and_then(|id| self.charts.get(id));
                 out.push_str(said.map_or("[Chart]", String::as_str));
             }
+            "relIds" => {
+                if let Some(said) = diagrams::here(node).and_then(|id| self.diagrams.get(id)) {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(said);
+                }
+            }
             // The same thing twice, for new and for old versions of Office.
             "AlternateContent" => {
                 if let Some(first) = child(node, "Choice").or_else(|| child(node, "Fallback")) {
@@ -1014,6 +1020,11 @@ impl Writer {
     }
 
     fn paragraph(&self, node: Node, words: &str, out: &mut String) {
+        let goes_on = ends_without_break(node);
+        // It doesn't count in a numbered list either.
+        if goes_on && words.trim().is_empty() {
+            return;
+        }
         let about = child(node, "pPr");
         let style = about
             .and_then(|p| child(p, "pStyle"))
@@ -1044,7 +1055,13 @@ impl Writer {
         if out.ends_with(BEGUN) {
             out.pop();
             *out += words.trim_start();
-            out.push('\n');
+            out.push(if goes_on { JOINED } else { '\n' });
+            return;
+        }
+        if out.ends_with(JOINED) {
+            out.pop();
+            *out += words;
+            out.push(if goes_on { JOINED } else { '\n' });
             return;
         }
         // A text box stands inside a paragraph and has paragraphs of its own.
@@ -1086,7 +1103,7 @@ impl Writer {
             }
         }
         out.push_str(words);
-        out.push('\n');
+        out.push(if goes_on { JOINED } else { '\n' });
     }
 
     fn table(&self, node: Node, depth: usize, out: &mut String) {
@@ -1150,7 +1167,10 @@ impl Writer {
 fn squeezed(out: &str) -> String {
     let out = tabs::tables(out);
     let mut text = String::new();
-    for line in out.lines().map(|l| l.trim_end().trim_end_matches(BEGUN)) {
+    for line in out
+        .lines()
+        .map(|l| l.trim_end().trim_end_matches([BEGUN, JOINED]))
+    {
         if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
             text += line;
             text.push('\n');
@@ -1173,6 +1193,8 @@ fn drawn_table(mut rows: Vec<Vec<String>>, out: &mut String) {
 
 /// Behind a large first letter, until the rest of its word comes.
 const BEGUN: char = '\u{1e}';
+/// Behind a paragraph whose break was deleted: the next one goes on right there.
+const JOINED: char = '\u{17}';
 
 /// In front of each row of a table inside another one, until it is in its cell.
 const INNER: char = '\u{1f}';
@@ -1704,6 +1726,25 @@ pub mod tests {
             assert_eq!(pages, [format!("In 1962 a war was near.{wanted}")]);
             assert_eq!(without_top(&pages[0]), "In 1962 a war was near.");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_whose_end_was_deleted_goes_on_with_the_next() -> Result<()> {
+        let mark = |kind: &str| format!("<w:pPr><w:rPr><w:{kind}/></w:rPr></w:pPr>");
+        let gone = "<w:del><w:r><w:delText>Gone.</w:delText></w:r></w:del>";
+        let words = |w: &str| format!("<w:r><w:t>{w}</w:t></w:r>");
+        let body = [
+            format!("<w:p>{}{}</w:p>", mark("del"), words("The king")),
+            format!("<w:p>{}{gone}</w:p>", mark("del")),
+            format!("<w:p>{}</w:p>", words(" fled.")),
+            format!("<w:p>{}{gone}</w:p>", mark("del")),
+            format!("<w:p>{}{}</w:p>", mark("ins"), words("He came back.")),
+            format!("<w:p>{}{}</w:p>", mark("del"), words("The end.")),
+        ]
+        .concat();
+        let pages = read("King.docx", &[word(&body)])?;
+        assert_eq!(pages, ["The king fled.\nHe came back.\nThe end."]);
         Ok(())
     }
 

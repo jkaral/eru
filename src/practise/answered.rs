@@ -34,7 +34,10 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     let in_case = |at: usize| {
         let next = lines[at + 1..].iter().find(|l| !l.0.trim().is_empty());
         let next = next.filter(|l| answer(l.0).is_none());
-        question(lines[at].0).is_none()
+        // "Frage: Hat A gestohlen?" too, when what happened stands above it.
+        let above = lines[..at].iter().rfind(|l| !l.0.trim().is_empty());
+        let is_below_facts = above.is_some_and(|l| label(l.0).is_some() && answer(l.0).is_none());
+        (question(lines[at].0).is_none() || is_below_facts)
             && label(lines[at].0).is_some()
             && next.is_some_and(|l| label(l.0).is_some())
     };
@@ -362,7 +365,7 @@ fn toggle(lines: &[(&str, bool)]) -> Option<Found> {
 
 /// "What is Km?" and "Define Km", as in an exam. "State of matter" asks nothing.
 fn asks(title: &str) -> bool {
-    const ORDERS: [&str; 19] = [
+    const ORDERS: [&str; 38] = [
         "define",
         "explain",
         "describe",
@@ -382,6 +385,25 @@ fn asks(title: &str) -> bool {
         "définir",
         "expliquer",
         "explica",
+        "nennen",
+        "erklären",
+        "beschreiben",
+        "definieren",
+        "vergleichen",
+        "vergleiche",
+        "berechnen",
+        "berechne",
+        "begründen",
+        "begründe",
+        "définissez",
+        "expliquez",
+        "décrire",
+        "décrivez",
+        "calculer",
+        "calculez",
+        "calcula",
+        "calcule",
+        "calculate",
     ];
     let title = shown_line(title);
     let mut words = title.split_whitespace();
@@ -403,6 +425,23 @@ fn is_answer_name(title: &str) -> bool {
         "show solution",
         "click for answer",
         "reveal",
+        "lösung",
+        "lösungen",
+        "antworten",
+        "musterlösung",
+        "musterlösungen",
+        "lösungsschlüssel",
+        "corrigé",
+        "corrigés",
+        "réponses",
+        "solución",
+        "soluciones",
+        "respuestas",
+        "soluzioni",
+        "risposte",
+        "respostas",
+        "oplossingen",
+        "antwoorden",
     ]
     .contains(&title)
 }
@@ -474,6 +513,20 @@ mod tests {
         // What the signs in an equation stand for.
         let signs = "P: pressure\nV: volume\nR: gas constant\nF: force\nA: area";
         assert!(pairs(signs).is_empty(), "{:?}", pairs(signs));
+    }
+
+    #[test]
+    fn the_question_of_a_case_stays_with_what_happened() {
+        let case = |name: &str, theft: &str| {
+            format!(
+                "**{name}**\n**Sachverhalt:** {theft}\n**Frage:** Hat A gestohlen?\n**Lösung:** Ja.\n"
+            )
+        };
+        let note = case("Fall 1", "A nimmt einen Apfel.") + &case("Fall 2", "A leiht ein Rad.");
+        assert!(pairs(&note).is_empty(), "{:?}", pairs(&note));
+        both(
+            "Thema: Zellen\nFrage: What is ATP?\nAntwort: Energy.\nFrage: Where is DNA?\nAntwort: In the nucleus.",
+        );
     }
 
     #[test]
