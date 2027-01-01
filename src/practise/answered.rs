@@ -6,6 +6,7 @@
 
 mod apart;
 pub mod exercise;
+pub mod paragraphs;
 mod same_line;
 mod verdicts;
 
@@ -21,6 +22,7 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     let body = apart::at_the_end(body, out);
     let lines: Vec<(&str, bool)> = marked_up(&body).collect();
     let mut below = apart::below(&lines);
+    let mut apart = paragraphs::all(&lines, false);
     let mut beside = same_line::all(&lines);
     beside.extend(verdicts::all(&lines));
     let mut rest = String::with_capacity(body.len());
@@ -65,7 +67,8 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
             .or_else(|| listed(from))
             .or_else(|| apart::bold(from))
             .or_else(|| below.remove(&at))
-            .or_else(|| beside.remove(&at));
+            .or_else(|| beside.remove(&at))
+            .or_else(|| apart.remove(&at));
         if let Some((front, back, long)) = found
             && add(out, bare(question(&front).unwrap_or(&front)), &back, false)
         {

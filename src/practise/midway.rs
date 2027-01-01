@@ -127,7 +127,7 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
     out
 }
 
-fn is_title(line: &str) -> bool {
+pub fn is_title(line: &str) -> bool {
     let name = line.trim_start_matches(|c: char| c.is_ascii_digit() || ". )".contains(c));
     let first = name.split_whitespace().next().unwrap_or("").to_lowercase();
     // Chinese and Arabic have no capitals.
