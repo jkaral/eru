@@ -8,6 +8,7 @@ mod abroad;
 mod answered;
 mod apps;
 pub mod around;
+mod contents;
 mod general;
 mod handout;
 mod kinds;
@@ -187,6 +188,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     {
         for p in &mut pages {
             p.text = spoken::said(&p.text);
+        }
+    }
+    for p in pages.iter_mut().filter(|p| p.in_pdf && typed(p)) {
+        if let Some(left) = contents::without_contents(&p.text) {
+            p.text = left;
         }
     }
     // The slides of each page of a handout.
