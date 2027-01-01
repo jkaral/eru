@@ -26,12 +26,18 @@ const EXERCISES: [&str; 18] = [
     "opgave",
     "voorbeeld",
 ];
-const SOLUTIONS: [&str; 16] = [
+const SOLUTIONS: [&str; 22] = [
     "solution",
     "solutions",
     "answer",
     "answers",
     "worked solution",
+    "model answer",
+    "sample answer",
+    "suggested answer",
+    "mark scheme",
+    "marking scheme",
+    "musterlösung",
     "lösung",
     "antwort",
     "réponse",

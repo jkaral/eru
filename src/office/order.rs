@@ -21,9 +21,15 @@ pub fn read(boxes: Vec<(Option<Frame>, String)>) -> Vec<String> {
     };
     let mut letters = texts.iter().flat_map(|t| t.chars());
     let is_from_right = letters.find(|c| c.is_alphabetic()).is_some_and(from_right);
-    let order = sorted((0..frames.len()).collect(), &frames, is_from_right);
+    let is_picture: Vec<bool> = texts.iter().map(|t| is_picture(t)).collect();
+    let all = (0..frames.len()).collect();
+    let order = sorted(all, &frames, &is_picture, is_from_right);
     let mut take = |i: usize| std::mem::take(&mut texts[i]);
     order.into_iter().map(&mut take).collect()
+}
+
+fn is_picture(text: &str) -> bool {
+    text.starts_with("[Picture") && text.ends_with(']') && !text.contains('\n')
 }
 
 /// A box on its side is as wide as it was high.
@@ -42,7 +48,12 @@ fn upright(f: Frame) -> Frame {
 
 /// Cuts the slide where nothing stands, into rows or columns, and those again. Boxes that lie on
 /// each other stay in the order of the file.
-fn sorted(boxes: Vec<usize>, frames: &[Frame], is_from_right: bool) -> Vec<usize> {
+fn sorted(
+    boxes: Vec<usize>,
+    frames: &[Frame],
+    is_picture: &[bool],
+    is_from_right: bool,
+) -> Vec<usize> {
     if boxes.len() < 2 {
         return boxes;
     }
@@ -68,10 +79,20 @@ fn sorted(boxes: Vec<usize>, frames: &[Frame], is_from_right: bool) -> Vec<usize
         }
         rows = joined;
     }
+    // Pictures side by side, each with its own words.
+    let is_of_picture = |column: &Vec<usize>| {
+        let pictures = column.iter().filter(|i| is_picture[**i]).count();
+        pictures == 1 && column.len() > 1
+    };
+    if columns.len() > 1 && columns.iter().all(is_of_picture) {
+        rows = vec![];
+    }
     let bands = bands(&rows, frames);
     let inside = |parts: Vec<Vec<usize>>| -> Option<Vec<usize>> {
         let all = parts.len() > 1;
-        let parts = parts.into_iter().map(|p| sorted(p, frames, is_from_right));
+        let parts = parts
+            .into_iter()
+            .map(|p| sorted(p, frames, is_picture, is_from_right));
         all.then(|| parts.flatten().collect())
     };
     // Six cards can be read either way. Whoever made them did it in an order that made sense.
@@ -206,6 +227,17 @@ mod tests {
         let texts = texts.map(|(x, y, text)| (at(x, y, 400.0, 60.0), text));
         let pairs = cards.into_iter().zip(texts).flat_map(|(a, b)| [a, b]);
         check(&pairs.collect::<Vec<_>>(), "a b c d e f g h");
+        // Made row by row, but each picture has its own words.
+        let row = |y, names: [&'static str; 2]| {
+            let places = [at(0.0, y, 400.0, 40.0), at(500.0, y, 400.0, 40.0)];
+            places.into_iter().zip(names)
+        };
+        let all = row(100.0, ["[Picture]", "[Picture: B]"]);
+        let all = all
+            .chain(row(200.0, ["a", "b"]))
+            .chain(row(250.0, ["1", "2"]));
+        let all: Vec<_> = all.collect();
+        check(&all, "[Picture] a 1 [Picture: B] b 2");
         // Arabic starts on the right.
         check(&[(left, "ب"), (right, "ا")], "ا ب");
         // Nobody knows where one of them is.

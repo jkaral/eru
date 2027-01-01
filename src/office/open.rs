@@ -227,11 +227,25 @@ impl Writer {
         }
         let said = paragraph.descendants().filter(|n| n.is_text());
         let mut said = said.filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()));
-        said.all(|text| {
-            let around = text.ancestors().filter(|n| n.is_element());
-            let mut around = around.take_while(|n| Some(*n) != paragraph.parent());
-            around.find_map(|n| self.weight(n)).unwrap_or(false)
-        })
+        said.all(|text| self.is_bold(text, paragraph))
+    }
+
+    fn is_bold(&self, text: Node, paragraph: Node) -> bool {
+        let around = text.ancestors().filter(|n| n.is_element());
+        let mut around = around.take_while(|n| Some(*n) != paragraph.parent());
+        around.find_map(|n| self.weight(n)).unwrap_or(false)
+    }
+
+    /// The words of a paragraph, with the name it begins with in bold.
+    fn with_name(&self, paragraph: Node, words: &str) -> Option<String> {
+        let is_alone = |p: Node| named(&p, "text") || named(&p, "section");
+        paragraph.parent().filter(|p| is_alone(*p))?;
+        let said = paragraph.descendants().filter(|n| n.is_text());
+        let bold = said.take_while(|t| {
+            t.text().is_none_or(|t| t.trim().is_empty()) || self.is_bold(*t, paragraph)
+        });
+        let bold: String = bold.filter_map(|t| t.text()).collect();
+        super::with_name_in_front(words, &bold)
     }
 
     /// Whether the style of this node says that text is bold or that it isn't.
@@ -376,6 +390,11 @@ impl Writer {
             *out += &format!("\n{} {number}{}\n", "#".repeat(level), one_line(words));
         } else if sign.is_none() && self.is_name_in_bold(node, words) {
             *out += &format!("\n**{words}**\n");
+        } else if sign.is_none()
+            && let Some(words) = self.with_name(node, words)
+        {
+            *out += &words;
+            out.push('\n');
         } else {
             if let Some(sign) = sign {
                 *out += &format!("{}{sign} ", "  ".repeat(place.level));
@@ -763,18 +782,19 @@ mod tests {
           <text:p><text:span text:style-name="B2">The </text:span><text:span text:style-name="B">Terror</text:span></text:p>
           <text:p text:style-name="B">Robespierre <text:span text:style-name="N">did</text:span></text:p>
           <text:p text:style-name="B">All of this matters.</text:p>
+          <text:p><text:span text:style-name="B">Terror.</text:span> A year of fear.</text:p>
           <text:p text:style-name="B"><draw:frame><draw:image/></draw:frame></text:p>
           <text:list text:style-name="L"><text:list-item><text:p text:style-name="B">A point</text:p></text:list-item></text:list>
           <table:table><table:table-row><table:table-cell><text:p text:style-name="B">Year</text:p></table:table-cell></table:table-row></table:table>
         </office:text>"#;
         let read = read("Notes.odt", styles, body, &[])?.remove(0);
-        let start = "**Causes**\nBread was dear.\n\n**The Terror**\nRobespierre did\nAll of this matters.\n";
+        let start = "**Causes**\nBread was dear.\n\n**The Terror**\nRobespierre did\nAll of this matters.\n**Terror.** A year of fear.\n";
         assert!(read.starts_with(start), "{read}");
         assert!(
             read.contains("- A point") && read.contains("| Year |"),
             "{read}"
         );
-        assert_eq!(read.matches("**").count(), 4, "{read}");
+        assert_eq!(read.matches("**").count(), 6, "{read}");
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 //! Questions on slides whose answer is on the next one: a slide called "Answer", or the same choices again
 //! with the right one marked.
 
+use super::answer;
 use super::apart::choice;
 
 const NAMES: [&str; 12] = [
@@ -54,8 +55,42 @@ pub fn question(slide: &str, next: &str) -> Option<(String, String)> {
     is_answer.then(|| (front, back.join("\n")))
 }
 
+/// A question with its answer on the same slide: "Answer: B" below it, or "False: …" below "True or false?"
+/// and a sentence.
+pub fn on_one(slide: &str) -> Option<(String, String)> {
+    let all = lines(slide);
+    if all.iter().flat_map(|l| l.split_whitespace()).count() > LONGEST {
+        return None;
+    }
+    let title = all.first()?.to_lowercase();
+    let has_verdict = title.starts_with("true or false") && all.len() > 2;
+    let is_answer = |line: &str| {
+        let word = line.split(|c: char| !c.is_alphabetic()).next();
+        let is_verdict =
+            word.is_some_and(|w| ["true", "false"].contains(&w.to_lowercase().as_str()));
+        // "A: HCl" is the first choice.
+        let is_word = word.is_some_and(|w| w.chars().count() > 1);
+        has_verdict && is_verdict || is_word && answer(line).is_some_and(|a| !a.is_empty())
+    };
+    let first = if has_verdict { 2 } else { 1 };
+    let at = first + all.get(first..)?.iter().position(|l| is_answer(l))?;
+    let (front, back) = all.split_at(at);
+    let asks = front.iter().any(|l| l.ends_with(['?', '？']))
+        || front.iter().filter(|l| choice(l).is_some()).count() > 1;
+    // A few questions on one slide.
+    let is_one = back[1..].iter().all(|l| !is_answer(l) && !l.ends_with('?'));
+    (asks && is_one).then(|| {
+        let start = answer(back[0]).filter(|_| !has_verdict).unwrap_or(back[0]);
+        let more = back[1..].iter().copied();
+        let back: Vec<&str> = std::iter::once(start).chain(more).collect();
+        (front.join("\n"), back.join("\n"))
+    })
+}
+
 fn lines(slide: &str) -> Vec<&str> {
-    let lines = slide.lines().map(|l| l.trim_start_matches('#').trim());
+    let lines = slide
+        .lines()
+        .map(|l| l.trim_start_matches(['#', '•', ' ']).trim());
     let lines = lines.take_while(|l| *l != NOTES);
     lines.filter(|l| !l.is_empty()).collect()
 }
@@ -63,6 +98,34 @@ fn lines(slide: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slide_can_have_its_own_answer() {
+        for (slide, front, back) in [
+            (
+                "# True or false?\n\nSputnik was American.\n\nFalse: it was Soviet.",
+                "True or false?\nSputnik was American.",
+                "False: it was Soviet.",
+            ),
+            (
+                "Which one is a base?\n\n• A. HCl\n• B. NaOH\n\nAnswer: B",
+                "Which one is a base?\nA. HCl\nB. NaOH",
+                "B",
+            ),
+        ] {
+            assert_eq!(on_one(slide), Some((front.into(), back.into())));
+        }
+        for slide in [
+            "",
+            "# Which one is a base?\n\nA. HCl\nB. NaOH",
+            "# Two of them\n\nWhat is 1 + 1?\nAnswer: 2\nWhat is 1 + 2?\nAnswer: 3",
+            "# True or false?\n\nTrue",
+            "# True love\n\nIt is real\nFalse friends are not",
+            "# Answers\n\nAnswer: B",
+        ] {
+            assert_eq!(on_one(slide), None, "{slide}");
+        }
+    }
 
     #[test]
     fn the_next_slide_has_the_answer() {
