@@ -26,15 +26,37 @@ use lopdf::Document;
 
 use crate::ingest::unless_it_panics;
 use crate::office;
+use crate::pdfscan;
 pub use fractions::has_steps;
 pub use rtl::from_right;
 
 /// The text of every page of a PDF. A page that can't be read has none.
 pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
+    let doc = opened(pdf)?;
+    let all: Vec<u32> = doc.get_pages().into_keys().collect();
+    read(doc, all)
+}
+
+/// Only the hidden text of these pages (the first page is 0): what the note app made of handwriting.
+pub fn hidden(pdf: &[u8], pages: &[usize]) -> Result<Vec<String>> {
+    let mut doc = opened(pdf)?;
+    let all = doc.get_pages();
+    let numbers: Vec<u32> = pages.iter().map(|&p| p as u32 + 1).collect();
+    for page in numbers.iter().filter_map(|n| all.get(n)) {
+        pdfscan::hidden::keep(&mut doc, *page)?;
+    }
+    read(doc, numbers)
+}
+
+fn opened(pdf: &[u8]) -> Result<Document> {
     let mut doc = Document::load_mem(pdf)?;
     if doc.is_encrypted() {
         doc.decrypt("")?;
     }
+    Ok(doc)
+}
+
+fn read(mut doc: Document, numbers: Vec<u32>) -> Result<Vec<String>> {
     letters::repair(&mut doc);
     names::repair(&mut doc);
     widths::repair(&mut doc);
@@ -47,7 +69,6 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
             Ok(rtl::in_reading_order(&doc, n, text)?)
         })
     };
-    let numbers: Vec<u32> = doc.get_pages().into_keys().collect();
     let texts: Vec<Result<String>> = numbers.into_iter().map(read).collect();
     if !texts.iter().any(Result::is_ok) {
         bail!("none of its pages have text that can be read");

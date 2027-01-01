@@ -5,6 +5,7 @@
 //! sent to eru's own handwriting reader, keeping the hidden text as a fallback.
 
 pub mod added;
+pub mod hidden;
 
 use added::Added;
 use lopdf::{Document, Object, ObjectId, content::Content};
@@ -31,6 +32,11 @@ impl TextAmounts {
     /// Is most of the text here what a note app made of the handwriting?
     pub fn is_rough(&self) -> bool {
         self.invisible > self.visible
+    }
+
+    /// Is there a lot of typed text, and some of the other kind too?
+    pub fn is_mixed(&self) -> bool {
+        self.invisible >= 20 && !self.is_rough()
     }
 }
 
@@ -177,6 +183,10 @@ mod tests {
 
     /// A one-page PDF that draws this, with a form called `F` it can use.
     fn scan_drawing(page: &str, form: &str) -> TextAmounts {
+        scan(&drawing(page, form))[0].0
+    }
+
+    fn drawing(page: &str, form: &str) -> Vec<u8> {
         let mut doc = Document::with_version("1.5");
         let form = doc.add_object(Stream::new(
             dictionary! { "Type" => "XObject", "Subtype" => "Form" },
@@ -198,7 +208,20 @@ mod tests {
         doc.trailer.set("Root", root);
         let mut bytes = vec![];
         doc.save_to(&mut bytes).unwrap();
-        scan(&bytes)[0].0
+        bytes
+    }
+
+    #[test]
+    fn only_what_is_hidden_is_kept() {
+        let page = "q BT 3 Tr (one) Tj ET Q BT (typed) Tj ET 3 Tr /F Do (two) Tj";
+        let bytes = drawing(page, "(three) Tj 0 Tr (typed) Tj");
+        let mut doc = Document::load_mem(&bytes).unwrap();
+        let page = doc.get_pages()[&1];
+        hidden::keep(&mut doc, page).unwrap();
+        let mut kept = vec![];
+        doc.save_to(&mut kept).unwrap();
+        let amounts = scan(&kept)[0].0;
+        assert_eq!((amounts.visible, amounts.invisible), (0, 11));
     }
 
     #[test]
