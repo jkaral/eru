@@ -13,57 +13,62 @@ use super::layout::Text;
 const NEAR: usize = 10;
 
 #[derive(Clone)]
-struct Printed {
-    at: Transform,
-    width: f64,
-    size: f64,
-    letters: String,
+pub(super) struct Printed {
+    pub(super) at: Transform,
+    pub(super) width: f64,
+    pub(super) size: f64,
+    pub(super) letters: String,
     /// How many signs were printed before it, without spaces.
-    number: usize,
+    pub(super) number: usize,
     /// Whether the PDF put it there itself.
-    moved: bool,
+    pub(super) moved: bool,
 }
 
 impl Printed {
     /// How large it is on the page.
-    fn tall(&self) -> f64 {
+    pub(super) fn tall(&self) -> f64 {
         self.size
             * (self.at.m11 * self.at.m22 - self.at.m12 * self.at.m21)
                 .abs()
                 .sqrt()
     }
 
-    fn from(&self) -> f64 {
+    pub(super) fn from(&self) -> f64 {
         self.at.m31
     }
 
-    fn to(&self) -> f64 {
+    pub(super) fn to(&self) -> f64 {
         self.from() + self.width * self.tall()
     }
 
-    fn y(&self) -> f64 {
+    pub(super) fn y(&self) -> f64 {
         self.at.m32
     }
 
-    fn is_blank(&self) -> bool {
+    pub(super) fn is_blank(&self) -> bool {
         self.letters.trim().is_empty()
     }
 
-    fn is_upright(&self) -> bool {
+    pub(super) fn is_upright(&self) -> bool {
         self.at.m11 > 0.0 && self.at.m12.abs() < self.at.m11 * 0.01 && self.tall() > 0.0
     }
 
     /// Is it one that hangs down from its place, as large signs of formulas do?
-    fn is_large(&self) -> bool {
+    pub(super) fn is_large(&self) -> bool {
         let is = |c| "∑∏∐∫∬∮⋃⋂√()[]{}|⟨⟩".contains(c) || crate::office::piece(c).is_some();
         let mut signs = self.letters.chars();
         signs.next().is_some_and(is) && signs.next().is_none()
     }
 
+    /// How far it is from another one on the line. Less than nothing if one is above the other.
+    pub(super) fn gap(&self, other: &Self) -> f64 {
+        (self.from() - other.to()).max(other.from() - self.to())
+    }
+
     /// Does this one stand next to a large sign?
-    fn is_beside(&self, large: &Self) -> bool {
+    pub(super) fn is_beside(&self, large: &Self) -> bool {
         let size = large.tall();
-        let gap = (self.from() - large.to()).max(large.from() - self.to());
+        let gap = self.gap(large);
         let down = large.y() - self.y();
         gap < size * 1.5 && (-size * 0.5..size * 3.0).contains(&down)
     }
@@ -167,7 +172,13 @@ fn strike(signs: &mut Vec<Printed>) {
     }
 }
 
-fn in_order(mut signs: Vec<Printed>) -> Vec<Printed> {
+fn in_order(signs: Vec<Printed>) -> Vec<Printed> {
+    // Once more behind it, for the letters that were put back by then.
+    let signs = back_in_place(super::formulas::in_order(signs));
+    super::formulas::in_order(signs)
+}
+
+fn back_in_place(mut signs: Vec<Printed>) -> Vec<Printed> {
     strike(&mut signs);
     let mut homes: Vec<Option<Home>> = vec![None; signs.len()];
     let lines = lines(&signs);
@@ -228,7 +239,7 @@ fn in_order(mut signs: Vec<Printed>) -> Vec<Printed> {
 }
 
 /// The signs that stand on one line and are equally large, from left to right.
-fn lines(signs: &[Printed]) -> Vec<Vec<usize>> {
+pub(super) fn lines(signs: &[Printed]) -> Vec<Vec<usize>> {
     let is_one = |i: &usize| !signs[*i].is_blank() && signs[*i].is_upright();
     let mut all: Vec<usize> = (0..signs.len()).filter(is_one).collect();
     all.sort_by(|a, b| signs[*b].y().total_cmp(&signs[*a].y()));
@@ -606,6 +617,62 @@ mod tests {
         let text = page.finish().unwrap();
         let lines = text.lines().filter(|l| !l.is_empty());
         lines.collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn a_formula_of_word_is_read_from_left_to_right() {
+        // Word prints such a formula font by font, and the small signs first.
+        let text = read(&[
+            (50., 740., 12., "The energy of the capacitor is"),
+            (103., 707., 7., "2"),
+            (60., 700., 12., "="),
+            (50., 700., 12., "U"),
+            (91., 700., 12., "CV"),
+            (110., 700., 12., "="),
+            (122., 700., 12., "8"),
+            (76., 707., 12., "1"),
+            (76., 693., 12., "2"),
+        ]);
+        assert!(text.ends_with("U = 1\n2 CV^2 = 8"), "{text}");
+    }
+
+    #[test]
+    fn brackets_go_around_their_part() {
+        let text = read(&[
+            (50., 740., 14., "We need to solve"),
+            (52., 699., 15., "("),
+            (86.5, 699., 15., ")"),
+            (95.5, 699., 15., "("),
+            (132.5, 699., 15., ")"),
+            (161., 706., 7., "6"),
+            (106., 700., 12., "2"),
+            (126., 700., 12., "x"),
+            (60., 700., 12., "1"),
+            (80., 700., 12., "x"),
+            (154., 700., 12., "9"),
+            (70., 700., 12., "−"),
+            (116., 700., 12., "−"),
+            (143., 700., 12., "="),
+        ]);
+        let text = text.replace(' ', "");
+        assert!(text.ends_with("(1−x)(2−x)=9^6"), "{text}");
+    }
+
+    #[test]
+    fn limits_and_lines_stay_where_they_are() {
+        let text = read(&[
+            (50., 740., 10., "Here is the first line"),
+            (50., 728., 10., "and here is the second one."),
+            (110., 700., 10., "u."),
+            (50., 700., 10., "sup"),
+            (52., 693., 7., "x>1"),
+            (75., 700., 10., "f ="),
+        ]);
+        assert!(
+            text.contains("first line\nand here is the second one."),
+            "{text}"
+        );
+        assert!(text.contains("f = u."), "{text}");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
 mod boxes;
+mod formulas;
 mod fractions;
 mod headings;
 mod layout;
