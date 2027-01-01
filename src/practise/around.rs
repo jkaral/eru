@@ -249,12 +249,15 @@ const LONGEST_HOMEWORK: usize = 150;
 /// What stands with a title: "Learning objectives (cont.)", "Reading for next week".
 const BEHIND: [&str; 7] = ["for", "cont", "continued", "today", "this", "next", "very"];
 /// Who teaches it, where and when.
-const COURSE: [&str; 39] = [
+const COURSE: [&str; 42] = [
     "prof",
     "professor",
     "dr",
     "instructor",
+    "instructors",
     "lecturer",
+    "lecturers",
+    "institute",
     "university",
     "college",
     "department",
@@ -311,7 +314,63 @@ pub fn is_slide_beside(name: &str, text: &str, is_first: bool) -> bool {
     let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     is_beside(name, text)
         || long <= LONGEST_END && is_titled(name, &ENDS)
+        || is_staff(text, long)
+        || is_drawing(&format!("{name}\n{text}"))
         || is_first && is_title(lines, long)
+}
+
+/// Who teaches the course, as on the first page of a handout.
+fn is_staff(text: &str, long: usize) -> bool {
+    let mut lines = text.lines().map(str::to_lowercase);
+    let names = [
+        "instructor:",
+        "instructors:",
+        "lecturer:",
+        "lecturers:",
+        "dozent:",
+    ];
+    long <= 200 && lines.any(|l| names.iter().any(|n| l.trim_start().starts_with(n)))
+}
+
+/// The last page of an open course: who may use it, and how to cite it.
+fn is_licence(text: &str, long: usize) -> bool {
+    let small = text.to_lowercase();
+    let words = [
+        "for information about citing these materials",
+        "licensed under a creative commons",
+        "under a creative commons attribution",
+    ];
+    long <= LONGEST && words.iter().any(|w| small.contains(w))
+}
+
+/// The letters of a drawing of molecules. Without its lines, nobody knows what "CH2OH / H / OH / O" is.
+fn is_drawing(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let drawn = lines
+        .iter()
+        .filter(|l| l.split_whitespace().all(is_group))
+        .count();
+    drawn >= 4 && drawn * 5 >= lines.len() * 3
+}
+
+/// "CH2OH", "NH3", "O", and "(CH)2": a few atoms and how many of them.
+fn is_group(word: &str) -> bool {
+    const ATOMS: [&str; 14] = [
+        "Cl", "Br", "Na", "Mg", "Ca", "H", "C", "N", "O", "P", "S", "F", "I", "R",
+    ];
+    let mut rest = word;
+    let mut atoms = 0;
+    while let Some(first) = rest.chars().next() {
+        if let Some(behind) = ATOMS.iter().find_map(|a| rest.strip_prefix(a)) {
+            atoms += 1;
+            rest = behind;
+        } else if first.is_ascii_digit() || "()[]_^+-−–".contains(first) {
+            rest = &rest[first.len_utf8()..];
+        } else {
+            return false;
+        }
+    }
+    atoms > 0 || word.chars().all(|c| !c.is_alphanumeric())
 }
 
 /// "Any questions?" and "Thank you".
@@ -374,6 +433,8 @@ pub fn is_around(text: &str, is_first: bool) -> bool {
     is_plan(text)
         || long <= LONGEST && is_titled(text, &OTHERS)
         || is_end()
+        || is_licence(text, long)
+        || is_drawing(text)
         || is_first && is_title(lines.skip(1), long)
 }
 
@@ -422,6 +483,23 @@ fn is_title<'a>(lines: impl Iterator<Item = &'a str>, long: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_licence_and_a_drawing_are_nothing_to_learn() {
+        let licence = "MIT OpenCourseWare\n5.111 Principles of Chemical Science\nFor information about citing these materials or our Terms of Use, visit: https://ocw.mit.edu/terms.";
+        assert!(is_around(licence, false));
+        assert!(is_around("CH2OH\nO\nH OH\nOH\nH\nGlucose", false));
+        let reactions = "Na + Cl2 → NaCl\nH2 + O2 → H2O\nCO2\nC + O2 → CO2\nH2O";
+        assert!(!is_around(reactions, false));
+        assert!(!is_around("CO2\nIt is in the air\nPlants need it", false));
+        let staff = "Instructors: Ann Smith and Bo Jones\nLecture 1: Introduction";
+        assert!(is_slide_beside("The Institute", staff, false));
+        assert!(!is_slide_beside(
+            "Instructors",
+            "They wrote the first books",
+            false
+        ));
+    }
 
     #[test]
     fn parts_of_a_note_around_the_subject_are_known_by_their_name() {
