@@ -10,7 +10,7 @@ use crate::practise::written::{indent, point};
 type Found<'a> = (usize, usize, &'a str);
 
 pub fn titles<'a>(lines: &[(&'a str, bool)]) -> Vec<Found<'a>> {
-    [numbered, outline, alone]
+    [numbered, in_roman, outline, alone]
         .iter()
         .map(|find| find(lines))
         .find(|found| found.len() >= 2)
@@ -70,6 +70,39 @@ fn number(line: &str) -> Option<(Vec<u32>, &str)> {
     let name = line.trim_end();
     let words = line[front.len()..].trim();
     is_title(words).then_some((parts, name))
+}
+
+/// "I. Causes of the war" with "A. Slavery" and more below it, and then "II. The war", as in the outline of a
+/// chapter.
+fn in_roman<'a>(lines: &[(&'a str, bool)]) -> Vec<Found<'a>> {
+    const NUMBERS: [&str; 15] = [
+        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV",
+        "XV",
+    ];
+    let mut out: Vec<Found> = vec![];
+    for (at, (line, code)) in lines.iter().enumerate() {
+        let front = line.split_once([' ', '\t']).filter(|_| !code);
+        let Some((number, words)) =
+            front.and_then(|(n, w)| Some((n.strip_suffix(['.', ')'])?, w.trim())))
+        else {
+            continue;
+        };
+        if !NUMBERS.contains(&number) {
+            continue;
+        }
+        // "A. …", "B. …" up to "I. …" counts in letters, and has no "I" in front.
+        if NUMBERS.get(out.len()) != Some(&number) || !is_title(words) {
+            return vec![];
+        }
+        out.push((at, 0, line.trim_end()));
+    }
+    let below = |at: usize| lines[at + 1..].iter().find(|l| !l.0.trim().is_empty());
+    let is_filled =
+        |found: &&Found| below(found.0).is_some_and(|l| out.iter().all(|o| lines[o.0] != *l));
+    if out.iter().filter(is_filled).count() < 2 {
+        return vec![];
+    }
+    out
 }
 
 /// "- New Deal" with points of its own below it, when all points at the left have some.
@@ -155,6 +188,19 @@ mod tests {
         assert_eq!(found(note), wanted);
         let note = "# Enzymes\n1. Aim\nSee what heat does.\n2. Results\nFastest at 37 °C.\n3. End\nIt breaks.\n";
         assert_eq!(found(note), ["0 1. Aim", "0 2. Results", "0 3. End"]);
+    }
+
+    #[test]
+    fn the_roman_numbers_of_an_outline_are_titles() {
+        let note = "Chapter 4\nI. Causes of the war\n\tA. Slavery\n\t\t1. Kansas\nII. The war\n\tA. Fort Sumter\n";
+        assert_eq!(found(note), ["0 I. Causes of the war", "0 II. The war"]);
+        for note in [
+            "I. Causes\nII. The war\nIII. After it\n",
+            "I. It began in 1861.\n\tA. Slavery\nII. It ended in 1865.\n\tA. Gettysburg\n",
+            "H. Helium\nA gas.\nI. Iodine\nA solid.\nK. Krypton\nA gas.\n",
+        ] {
+            assert!(found(note).is_empty(), "{note}: {:?}", found(note));
+        }
     }
 
     #[test]
