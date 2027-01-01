@@ -741,7 +741,7 @@ impl Eru {
     ) -> Result<CallToolResult, ErrorData> {
         let db = self.open(&ctx, "get_lessons", a.course.as_deref().unwrap_or(""))?;
         let status = a.status.map(|s| s.trim().to_lowercase());
-        let status = status.filter(|s| !s.is_empty());
+        let status = status.filter(|s| !matches!(s.as_str(), "" | "all" | "any"));
         if let Some(s) = &status
             && !lessons::STATUSES.contains(&s.as_str())
         {
