@@ -10,8 +10,11 @@ aim aims purpose objective objectives hypothesis equipment apparatus materials m
 observations result results findings data analysis data_analysis calculations discussion evaluation
 sources_of_error conclusion conclusions
 ziel hypothese material materialien durchfuhrung beobachtung beobachtungen ergebnis ergebnisse auswertung fazit
+fehlerquellen fehlerbetrachtung fehleranalyse deutung schlussfolgerung versuchsaufbau vermutung
 but objectif materiel methode protocole resultat resultats interpretation
+hypothese_de_depart sources_d_erreur protocole_experimental mode_operatoire
 objetivo hipotesis materiales metodo procedimiento observaciones resultados discusion conclusiones
+fuentes_de_error
 ";
 const FEWEST: usize = 3;
 /// No label is longer.
@@ -84,6 +87,7 @@ mod tests {
                 "Sources of error: my eyes",
                 Some(("Sources of error", "my eyes")),
             ),
+            ("Fehlerquellen: nass", Some(("Fehlerquellen", "nass"))),
             ("The result: nothing", None),
             ("results: nothing", None),
             ("Definition: a salt", None),
