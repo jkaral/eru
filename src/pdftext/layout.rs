@@ -7,6 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::boxes;
 use super::fractions::{self, Bar, Fraction, Sign};
+use super::headings;
 use super::limits;
 use super::tables::{self, Post};
 use crate::office;
@@ -99,6 +100,7 @@ impl Text {
         self.part_boxes();
         self.close_up();
         self.title_first();
+        self.part_headings();
         self.indent();
         self.write_tables();
         self.write_fractions();
@@ -232,6 +234,66 @@ impl Text {
         self.gaps.sort_by_key(|g| g.0);
     }
 
+    /// Put the texts below headings side by side each behind its own heading.
+    fn part_headings(&mut self) {
+        let rows = headings::find(&self.out, &self.signs, &self.bars, &self.posts);
+        if rows.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.out);
+        // Where each piece was, and where it begins now.
+        let mut pieces: Vec<(std::ops::Range<usize>, usize)> = vec![];
+        let mut end = 0;
+        for row in rows {
+            let (Some(first), Some(last)) = (row.first(), row.last()) else {
+                continue;
+            };
+            pieces.push((end..first.heading.start, self.out.len()));
+            self.out += &old[end..first.heading.start];
+            end = last.text.end;
+            for (i, part) in row.into_iter().enumerate() {
+                self.out += if i > 0 { "\n\n" } else { "" };
+                pieces.push((part.heading.clone(), self.out.len()));
+                self.out += &old[part.heading];
+                self.out += if part.is_apart { "\n\n" } else { "\n" };
+                pieces.push((part.text.clone(), self.out.len()));
+                self.out += &old[part.text];
+            }
+            // What comes next is no part of the last text.
+            let rest = old[end..].trim_start_matches(['\n', ' ']);
+            if !rest.is_empty() {
+                self.out += "\n\n";
+                end = old.len() - rest.len();
+            }
+        }
+        pieces.push((end..old.len(), self.out.len()));
+        self.out += &old[end..];
+        pieces.sort_by_key(|p| p.0.start);
+        let moved = |at: usize| {
+            let i = pieces.partition_point(|p| p.0.start <= at);
+            let (was, now) = &pieces[i.checked_sub(1)?];
+            was.contains(&at).then(|| now + at - was.start)
+        };
+        // The gaps between two headings are gone.
+        self.gaps.retain_mut(|gap| match moved(gap.0) {
+            Some(at) => {
+                gap.0 = at;
+                true
+            }
+            None => false,
+        });
+        let signs = self.signs.iter_mut().map(|s| &mut s.at);
+        for at in signs.chain(&mut self.powers) {
+            let ends = moved(at.start).zip(moved(at.end.saturating_sub(1)));
+            if let Some((start, end)) = ends {
+                *at = start..end + 1;
+            }
+        }
+        self.signs.sort_by_key(|s| s.at.start);
+        self.powers.sort_by_key(|p| p.start);
+        self.gaps.sort_by_key(|g| g.0);
+    }
+
     /// Letters were put in or taken out: everything that points at the text moves along.
     fn shift(&mut self, moved: impl Fn(usize) -> usize) {
         for sign in &mut self.signs {
@@ -261,7 +323,8 @@ impl Text {
         }
         let mut wide: Vec<(usize, usize)> = vec![];
         let beside = |a: &Option<Typed>, b: &Option<Typed>| match (a, b) {
-            (Some(a), Some(b)) => (a.width - b.width).abs() < a.width * 0.02,
+            // Further up, the next column begins.
+            (Some(a), Some(b)) => (a.width - b.width).abs() < a.width * 0.02 && b.y <= a.y,
             _ => false,
         };
         for block in lines.chunk_by(beside) {
@@ -680,6 +743,7 @@ struct Typed {
     /// Its first letter, in the text and on the page.
     at: usize,
     x: f64,
+    y: f64,
     width: f64,
     /// Are there words in it, with narrow and wide letters? In most fonts all digits have one width
     /// too, and an address of a website has no words.
@@ -701,6 +765,7 @@ impl Typed {
         line[..begin].iter().all(digit).then(|| Self {
             at: first.at.start,
             x: first.from,
+            y: first.y,
             width,
             is_number: line.iter().all(digit),
             is_sure: text[first.at.start..last.at.end].contains(' ')
@@ -1528,6 +1593,30 @@ mod tests {
             boxes(["Mouth,", "pancreas"], ["Starch", "Sugar"]),
             "Mouth,\npancreas Starch\nSugar"
         );
+    }
+
+    #[test]
+    fn headings_side_by_side_go_to_their_own_texts() {
+        let heads = [(0.0, 60.0, "Ions"), (200.0, 60.0, "Charge")];
+        let first = [(0.0, 42.0, "An atom that"), (0.0, 30.0, "lost some")];
+        let second = [(200.0, 42.0, "Protons minus"), (200.0, 30.0, "electrons")];
+        let all = [heads, first, second].concat();
+        let wanted = "Ions\n\nAn atom that\nlost some\n\nCharge\n\nProtons minus\nelectrons";
+        assert_eq!(turned(0.0, &all), wanted);
+        // What comes below both of them belongs to neither.
+        let below = [(0.0, 5.0, "Then both are behind it")];
+        let page = turned(0.0, &[all.as_slice(), &below].concat());
+        assert!(page.starts_with(wanted) && page.contains("electrons\n\nThen"));
+        // The first row of a table looks the same, but more rows come after it.
+        let next = [(0.0, 10.0, "Metals"), (200.0, 10.0, "Plus")];
+        assert!(turned(0.0, &[all.as_slice(), &next].concat()).starts_with("Ions Charge"));
+        // So do short texts.
+        let short = [heads[0], heads[1], first[0], second[0]];
+        assert!(turned(0.0, &short).starts_with("Ions Charge"));
+        // Two columns that go on, each with its own sentence.
+        let text = [(0.0, 60.0, "and so on."), heads[1]];
+        let page = turned(0.0, &[text, first, second].concat());
+        assert!(page.starts_with("and so on. Charge"));
     }
 
     #[test]
