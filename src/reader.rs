@@ -93,6 +93,9 @@ pub enum Reader {
     None,
 }
 
+const NO_READER: &str =
+    "Not installed yet: handwritten pages are found only by the rough text of your note app.";
+
 impl Reader {
     /// Pick the reader to use from the config, checking what is actually available.
     pub fn detect(cfg: &ReaderConfig, data_dir: &std::path::Path) -> Reader {
@@ -131,6 +134,14 @@ impl Reader {
         }
     }
 
+    /// For Settings, where the button to download the reader is right below.
+    pub fn describe_in_settings(&self) -> String {
+        match self {
+            Reader::None => NO_READER.into(),
+            _ => self.describe(),
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             Reader::Builtin { data_dir } => format!(
@@ -147,10 +158,10 @@ impl Reader {
                 OLLAMA_MODELS[0]
             ),
             Reader::Ollama { model, url } => format!("Ollama, model {model} at {url}"),
-            Reader::None => "Not installed yet: handwritten pages are found only by the rough text of your note app. \
-                 Download the handwriting reader (about 1 GB) from eru's Settings, \
+            Reader::None => format!(
+                "{NO_READER} Download the handwriting reader (about 1 GB) from eru's Settings, \
                  or run `eru reader download`."
-                .into(),
+            ),
         }
     }
 

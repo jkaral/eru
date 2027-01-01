@@ -225,6 +225,9 @@ async function pastedFolder(browser) {
   await page.locator('#welcome [data-pick="1"]').waitFor({ timeout: SOON }).catch(() => problem('pasted folder: its courses are not offered'));
   for (let step = 1; step < 4; step++) await next.click();
   await page.locator('#dash .big', { hasText: '2 pages' }).waitFor({ timeout: SOON }).catch(() => problem('pasted folder: the questions do not end on the dashboard'));
+  await page.setViewportSize({ width: 390, height: 800 });
+  const ends = await page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('#dash .cloth h2')); return [r.getBoundingClientRect().right, document.querySelector('#allBooks').getBoundingClientRect().left]; });
+  if (ends[0] > ends[1]) problem(`pasted folder at 390: “Notebooks” goes ${Math.round(ends[0] - ends[1])} pixels under the button next to it`);
 }
 
 async function everyScreen(browser) {
