@@ -256,6 +256,17 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let steps = built_up(&pages, has_slides(notebook));
     pages.retain(|p| !steps.contains(&p.page) || questions.contains_key(&p.page));
     let printed = on_every_page(&pages);
+    // A page of a PDF with nothing but those lines on it had a picture.
+    let has_own = |p: &PageText| {
+        !p.in_pdf
+            || p.image_path.is_some()
+            || is_flagged(&p.text)
+            || questions.contains_key(&p.page)
+            || letters(&without_header(p, &printed), char::is_alphabetic) >= 3
+    };
+    if pages.iter().any(has_own) {
+        pages.retain(has_own);
+    }
     // The parts of each page. Most have one: the whole page.
     let mut split: Vec<(PageText, Vec<Part>, Vec<Written>)> = vec![];
     // Several pages aren't one note.
@@ -2312,6 +2323,14 @@ mod tests {
             ])?,
             ["Osmosis", "Osmosis"]
         );
+        // The second slide had a picture, and its text says nothing.
+        let pictures = [
+            "Cells\nAll living things have them\nBIO 110, lecture 4",
+            "BIO 110, lecture 4",
+            "Pores\nWater goes through the pores\nBIO 110, lecture 4",
+            "Pumps\nThey need ATP for it\nBIO 110, lecture 4",
+        ];
+        assert_eq!(headings(&pictures)?, ["Cells", "Pores", "Pumps"]);
         // The name of a chapter with the number of the page, next to other chapters.
         let chapters = [
             "The life of a cell 1\nWalls\nPlants have walls around their cells",
