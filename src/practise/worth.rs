@@ -160,6 +160,22 @@ fn task(line: &str) -> Option<&str> {
     boxes.iter().find_map(|b| point.strip_prefix(b))
 }
 
+/// The top of an exam, without "Name: ____", "Answer all questions" and "Section A: Multiple choice".
+pub fn without_forms(exam: &str) -> String {
+    const LONGEST: usize = 8;
+    let is_section = |line: &str| {
+        let small = line.trim().to_lowercase();
+        let is_it = ["section ", "part ", "teil "]
+            .iter()
+            .any(|n| small.starts_with(n));
+        is_it && small.split_whitespace().count() <= LONGEST && !small.ends_with('.')
+    };
+    let lines = exam.split_inclusive('\n');
+    lines
+        .filter(|l| !is_form(l) && !is_instruction(l) && !is_section(l))
+        .collect()
+}
+
 /// How many letters of a line are its own: not of a heading, a short task or a link.
 fn letters_of(line: &str) -> usize {
     if heading_of(line).is_some() {

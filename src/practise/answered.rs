@@ -5,6 +5,7 @@
 //! to them, unless "Answer: b" stands below them.
 
 mod apart;
+pub use apart::on_pages;
 pub mod exam;
 pub mod exercise;
 pub mod paragraphs;
