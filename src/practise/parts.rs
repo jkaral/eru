@@ -2,7 +2,9 @@
 //! remember about this?" is only a fair question about a part of it. The headings say where the
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
-use super::{cut, heading, letters};
+mod unmarked;
+
+use super::{cut, heading, letters, written};
 use crate::ingest::is_flagged_in;
 use crate::typed::{has_flashcards, without_properties};
 
@@ -191,7 +193,10 @@ fn sections(body: &str) -> Vec<Section> {
 }
 
 /// Without headings, people write the names of parts in bold or in capitals, on lines of their own.
-fn with_other_titles<'a>(lines: &mut [(&'a str, Option<(usize, &'a str)>)], all: &[(&str, bool)]) {
+fn with_other_titles<'a>(
+    lines: &mut [(&'a str, Option<(usize, &'a str)>)],
+    all: &[(&'a str, bool)],
+) {
     if all.len() != lines.len() {
         return;
     }
@@ -212,6 +217,12 @@ fn with_other_titles<'a>(lines: &mut [(&'a str, Option<(usize, &'a str)>)], all:
                 lines[at].1 = Some((OTHER, name));
             }
             return;
+        }
+    }
+    for (at, deep, name) in unmarked::titles(all) {
+        // The one heading of the note stays above them.
+        if lines[at].1.is_none() {
+            lines[at].1 = Some((OTHER + deep, name));
         }
     }
 }
@@ -319,7 +330,12 @@ fn tidy(text: &str) -> String {
         .take_while(|l| l.trim().is_empty())
         .map(str::len)
         .sum();
-    text[start..].trim_end().to_string()
+    let text = &text[start..];
+    // The points below another one stood further to the right.
+    if text.starts_with([' ', '\t']) && written::point(text).is_some() {
+        return written::tidy(&text.split_inclusive('\n').collect::<Vec<_>>());
+    }
+    text.trim_end().to_string()
 }
 
 #[cfg(test)]
@@ -412,6 +428,16 @@ mod tests {
         ] {
             assert!(parts(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn an_outline_is_asked_point_by_point() {
+        let found = parts(
+            "- Causes\n\t- Bank failures\n\t\t- in 1930\n\t- Tariffs\n- New Deal\n\t- Social Security\n",
+        );
+        let found: Vec<_> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
+        let causes = "- Bank failures\n\t- in 1930\n- Tariffs";
+        assert_eq!(found, [("Causes", causes), ("New Deal", "Social Security")]);
     }
 
     #[test]
