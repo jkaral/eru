@@ -5,6 +5,7 @@
 
 mod arrows;
 mod charts;
+mod diagrams;
 mod mathml;
 mod numbers;
 mod open;
@@ -223,24 +224,6 @@ impl Parts {
             })
             .collect())
     }
-
-    /// The words in the diagrams (SmartArt) of a part. They are kept outside of it.
-    fn diagrams(&mut self, links: &HashMap<String, Link>) -> Result<Vec<String>> {
-        let mut names: Vec<&str> = links
-            .values()
-            .filter(|l| l.kind == "diagramData" && self.has(&l.to))
-            .map(|l| l.to.as_str())
-            .collect();
-        names.sort();
-        let mut out = vec![];
-        for name in names {
-            let xml = self.read(name)?;
-            let words = Writer::default().text_of(Document::parse(&xml)?.root_element());
-            let lines = words.lines().map(str::trim).filter(|l| !l.is_empty());
-            out.extend(lines.map(|l| format!("- {}", l.trim_start_matches("- "))));
-        }
-        Ok(out)
-    }
 }
 
 /// "../notesSlides/notesSlide1.xml", seen from "ppt/slides".
@@ -296,6 +279,7 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let links = file.links(main)?;
     let (mut sheets, places) = pictures::in_document(file, &doc, &links);
     let notes = doc.descendants().filter_map(note).collect();
+    let drawn = diagrams::all(file, &links)?;
     let writer = Writer {
         usual: usual_size(&doc),
         styles,
@@ -303,6 +287,7 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
         places,
         notes,
         charts: charts::all(file, &links),
+        diagrams: drawn.iter().cloned().collect(),
     };
     let mut text = writer.text_of(doc.root_element());
     text += &footnotes(file, &writer.notes)?;
@@ -310,8 +295,8 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     if !said.is_empty() {
         text += &format!("\n\n{}", said.join("\n"));
     }
-    for line in file.diagrams(&links)? {
-        text += &format!("\n{line}");
+    for (_, words) in drawn.iter().filter(|d| !diagrams::is_placed(&doc, &d.0)) {
+        text += &format!("\n{words}");
     }
     let mut texts = vec![text];
     texts.resize(sheets.len() + 1, String::new());
@@ -479,8 +464,10 @@ fn slide(
     let (titles, rest): (Vec<_>, Vec<_>) = shapes(&doc)
         .into_iter()
         .partition(|s| matches!(placeholder(*s), Some("title" | "ctrTitle")));
+    let drawn = diagrams::all(file, &links)?;
     let writer = Writer {
         charts: charts::all(file, &links),
+        diagrams: drawn.iter().cloned().collect(),
         ..Default::default()
     };
     let mut parts = vec![];
@@ -498,7 +485,9 @@ fn slide(
     }
     parts.extend(order::read(boxes));
     parts.push(arrows::between(&doc, |shape| writer.text_of(shape)));
-    parts.push(file.diagrams(&links)?.join("\n"));
+    let others = drawn.iter().filter(|d| !diagrams::is_placed(&doc, &d.0));
+    let others: Vec<&str> = others.map(|d| &*d.1).collect();
+    parts.push(others.join("\n"));
 
     if let Some(notes) = links.values().find(|l| l.kind == "notesSlide") {
         let xml = file.read(&notes.to)?;
@@ -788,6 +777,8 @@ struct Writer {
     notes: Vec<(&'static str, String)>,
     /// What the charts say, by the id of the link to each.
     charts: HashMap<String, String>,
+    /// What the diagrams say, in the same way.
+    diagrams: HashMap<String, String>,
 }
 
 /// The footnote or endnote that a sign in the text stands for.
@@ -948,6 +939,14 @@ impl Writer {
             "chart" => {
                 let said = value(node, "id").and_then(|id| self.charts.get(id));
                 out.push_str(said.map_or("[Chart]", String::as_str));
+            }
+            "relIds" => {
+                if let Some(said) = diagrams::here(node).and_then(|id| self.diagrams.get(id)) {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(said);
+                }
             }
             // The same thing twice, for new and for old versions of Office.
             "AlternateContent" => {
