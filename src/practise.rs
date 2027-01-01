@@ -390,6 +390,13 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             {
                 first = heading(next);
             }
+            if p.in_pdf
+                && p.image_path.is_none()
+                && midway::says_little(&first)
+                && let Some(last) = &above
+            {
+                first.clone_from(last);
+            }
             let filled = is_note(&p).then(|| parts::only_filled(&p.text, &first));
             let file = file.filter(|_| is_note(&p) && parts::begins_with_text(&p.text, &first));
             let name = filled.flatten().or(file.map(str::to_string));
@@ -1190,7 +1197,8 @@ fn is_index(text: &str) -> bool {
     let dotted = lines.iter().filter(leads_on).count();
     let dated = rest.iter().filter(has_year).count();
     CONTENTS.contains(&title.as_str())
-        || (SOURCES.contains(&title.as_str()) && dated * 3 >= rest.len().max(1))
+        || (SOURCES.contains(&title.as_str())
+            && (dated * 3 >= rest.len().max(1) || dated >= 4 && dated * 6 >= rest.len()))
         || (dotted >= 4 && dotted * 2 > lines.len())
         || (chapters.len() >= 5 && chapters.len() * 2 > lines.len() && chapters.is_sorted())
 }
@@ -2506,6 +2514,42 @@ mod tests {
             save(&db, "Maths", card.page, &card.topic, Answer::Knew)?;
         }
         assert_eq!(asked(&db)?[..2], [2, 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_formula_at_the_top_is_asked_by_the_title_before() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (page, text) in [
+            (
+                1,
+                "Diffusion\n\nSalt spreads out in water until there is as much of it in every corner of the glass.",
+            ),
+            (
+                2,
+                "∂c/∂t = D ∂2c\n\nc is how much salt there is\n\nD is how fast it goes",
+            ),
+            (
+                3,
+                "Figure 5. Salt in a glass\n\nafter one hour\n\nafter two hours",
+            ),
+        ] {
+            let page = PageInput {
+                notebook: "Physics",
+                source_path: "/n/Physics.pdf",
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now() - Duration::days(9))?;
+        }
+        let cards = round(&db, "Physics")?;
+        let asked: Vec<&str> = cards.iter().map(|c| c.heading.as_str()).collect();
+        assert_eq!(asked, ["Diffusion"; 3]);
+        assert!(cards[1].text.contains("how fast it goes"));
         Ok(())
     }
 
