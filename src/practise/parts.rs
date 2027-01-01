@@ -2,6 +2,7 @@
 //! remember about this?" is only a fair question about a part of it. The headings say where the
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
+mod report;
 mod statements;
 mod unmarked;
 
@@ -144,6 +145,8 @@ fn sections(body: &str) -> Vec<Section> {
         })
         .collect();
     let has_statements = statements.iter().flatten().count() > 1;
+    let report = report::labels(&all);
+    let is_report = report.iter().any(Option::is_some);
     let mut skip = false;
     for (i, (line, code)) in all.iter().enumerate() {
         if std::mem::take(&mut skip) {
@@ -155,7 +158,8 @@ fn sections(body: &str) -> Vec<Section> {
         // The line below the words is part of the heading.
         skip = under.is_some();
         let title = if *code { None } else { title(line) };
-        if let Some((name, at)) = statements[i].filter(|_| has_statements) {
+        let statement = statements[i].filter(|_| has_statements);
+        if let Some((name, at)) = statement.or(report[i]) {
             lines.push((&line[..at], Some((OTHER, name))));
             lines.push((&line[at..], None));
             continue;
@@ -205,6 +209,9 @@ fn sections(body: &str) -> Vec<Section> {
             marked: is_flagged_in(words, false),
             text: String::new(),
         });
+    }
+    if is_report && report::is_head(&out[0].text) {
+        out[0].text.clear();
     }
     out
 }
@@ -537,5 +544,24 @@ mod tests {
         assert!(
             parts("# Analysis\n\n**Theorem (Bolzano).** It converges to one point.\n").is_empty()
         );
+    }
+
+    #[test]
+    fn a_lab_report_is_asked_label_by_label() {
+        let note = "# Lab 3: Titration\n\n**Aim:** find how strong an acid is.\n\n**Method:**\n1. Rinse it.\n\n\
+            **Results:** 24.3 mL were needed.\n\n## Sources of error\nThe end is hard to see.\n";
+        let found = parts(note);
+        let found: Vec<(&str, &str)> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
+        let wanted = [
+            ("Aim", "find how strong an acid is."),
+            ("Method", "1. Rinse it."),
+            ("Results", "24.3 mL were needed."),
+            ("Sources of error", "The end is hard to see."),
+        ];
+        assert_eq!(found, wanted);
+        // Who wrote it and when is nothing to remember.
+        let note = "Lab 4: Osmosis\nName: Anna Smith\nDate: 3 March\n\nAim: see it happen.\n\
+            Procedure: weigh it twice.\nResults: it fell by 8%.\n";
+        assert_eq!(names(note), ["Aim", "Procedure", "Results"]);
     }
 }

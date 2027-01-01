@@ -6,30 +6,30 @@ use crate::lessons::only_letters;
 /// In small letters and without accents, in English, German, French, Spanish, Portuguese, Italian
 /// and Dutch.
 const GENERAL: &str = "
-abstract aim aims advantages analysis answer answers application applications background basics
+abstract aim aims advantages analysis answer answers apparatus application applications background basics
 calculation calculations causes characteristics comparison conclusion conclusions consequences
 data data_analysis definition definitions derivation description diagram disadvantages discussion
-effects equation equations equipment evaluation example examples exceptions explanation facts features
+effects equation equations equipment evaluation example examples exceptions explanation facts features findings
 figure formula formulas formulae function functions goal goals history hypothesis important
 interpretation intro introduction key_concepts key_facts key_ideas key_points key_takeaways key_terms
 lab_report limitations main_idea main_ideas main_points materials meaning method methods
 methodology notation note notes objective objectives observations outcome outcomes overview practice
 problem problems procedure process proof properties purpose question questions recap remark remarks
-result results review rules significance solution solutions stages steps strategy structure summary
+result results review rules significance sources_of_error solution solutions stages steps strategy structure summary
 symptoms table takeaways terms theorem theory treatment types uses variables vocabulary worked_example
 worked_examples
 
 anwendung anwendungen aufbau aufgabe beispiel beispiele beweis definitionen durchfuhrung
 eigenschaften einfuhrung einleitung ergebnis ergebnisse erklarung fazit folgen formel formeln
 geschichte losung merkmale nachteile satz theorie uberblick ursachen vorteile wichtig ziel ziele
-zusammenfassung auswertung beobachtung
+zusammenfassung auswertung beobachtung beobachtungen hypothese material materialien
 
 avantages but causes conclusion consequences demonstration exemple exemples explication formule formules
-histoire inconvenients methode objectif objectifs preuve proprietes regles remarque remarques resultat
+histoire inconvenients materiel protocole methode objectif objectifs preuve proprietes regles remarque remarques resultat
 resultats resume theoreme
 
 caracteristicas causas conclusion conclusiones consecuencias definicion definiciones demostracion
-ejemplo ejemplos formula historia introduccion metodo objetivo objetivos procedimiento propiedades
+ejemplo ejemplos formula hipotesis historia introduccion materiales metodo objetivo objetivos procedimiento propiedades
 resultado resultados resumen teorema teoria tipos ventajas desventajas
 
 conclusao consequencias definicao definicoes demonstracao exemplo exemplos introducao propriedades
