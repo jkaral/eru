@@ -3,6 +3,7 @@
 //! agree, the word is right. If they don't, the note app's word is the better guess: on three
 //! real pages of prose it was right for 13 of 22 words, and one right word became wrong.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 const MARK: &str = "[?]";
@@ -75,6 +76,19 @@ pub fn with_typed(read: &str, own: &str, hidden: &str) -> String {
     let mut text = vec![read.trim_end()];
     text.extend(missing);
     text.join("\n")
+}
+
+/// The words that only the note app read on a page. Each of them once.
+pub fn only_in(rough: &str, text: &str) -> String {
+    let words = |t: &str| -> Vec<String> {
+        t.split(|c: char| !c.is_alphabetic())
+            .filter(|w| w.chars().count() > 3)
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let mut known: HashSet<String> = words(text).into_iter().collect();
+    let new = words(rough).into_iter().filter(|w| known.insert(w.clone()));
+    new.collect::<Vec<_>>().join(" ")
 }
 
 /// Are these two readings of the same handwriting? Then they share many pairs of letters.

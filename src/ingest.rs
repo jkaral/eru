@@ -600,6 +600,11 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
     let garbled = garbled(&raw);
     for ((page, raw), hash) in (1..).zip(raw).zip(pictures) {
         let mut text = raw.text;
+        let mut by_app = if raw.rough {
+            text.clone()
+        } else {
+            raw.hidden.clone()
+        };
         let settled = if hash.is_empty() {
             None
         } else {
@@ -607,6 +612,7 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
         };
         if let Some(read) = settled {
             text = settle(&text, read);
+            by_app.clear();
         } else if let Some(img) = raw.image.as_ref().filter(|_| raw.needs_reading) {
             // A better reader may have read this same picture before, and be off right now.
             let better = match reader {
@@ -690,6 +696,7 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
         if db.store_page(&input, at, same_file)? {
             changed += 1;
         }
+        db.put_behind(&source, page, &second::only_in(&by_app, &text))?;
     }
     if !damaged {
         db.trim_pages(&source, count)?;
@@ -1409,6 +1416,8 @@ fn read_page(
         &in_file(&file.path, text),
     );
     db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
+    let by_app = if page.rough { &page.own } else { &page.hidden };
+    db.put_behind(&source, page.page, &second::only_in(by_app, &text))?;
     Ok(took)
 }
 
@@ -2408,12 +2417,34 @@ mod tests {
             assert_eq!(texts[..2], ["a good reading", "a good reading"]);
             let on_slide = texts[2].strip_prefix("a good reading\n").unwrap();
             assert!(on_slide.starts_with(typed) && on_slide.contains(hidden));
+            // What only the note app read can still be found.
+            let found = |words: &str| db.search(words, None, 9).unwrap();
+            assert_eq!(found("puffins egg")[0].page, 2);
+            assert_eq!(found("reading").len(), 3);
         };
         check();
         // The same when the file is looked at again.
         set_age(&dir.path().join("a.pdf"), 5)?;
         Job::new(&cfg, &db, &reader, &read).all()?;
         check();
+        // An AI app or the student knows better than a note app.
+        let hash: String = db.conn_for_tests().query_row(
+            "SELECT substr(hash, 7, 12) FROM pages WHERE page = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        let picture = db.picture("a", 1, &hash)?.unwrap();
+        db.put_behind(&picture.source_path, 1, "heron")?;
+        assert_eq!(db.search("heron", None, 9)?.len(), 1);
+        db.store_ai_reading("app", "a", 1, &picture, "a good reading", false)?;
+        assert!(db.search("heron", None, 9)?.is_empty());
+        let (image, hash): (String, String) = db.conn_for_tests().query_row(
+            "SELECT image_path, hash FROM pages WHERE page = 2",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        db.correct(&image, &hash, "a better reading", false)?;
+        assert!(db.search("puffins", None, 9)?.is_empty());
         Ok(())
     }
 

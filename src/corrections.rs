@@ -113,7 +113,7 @@ impl Db {
             params![picture],
         )?;
         tx.execute(
-            "UPDATE pages SET text = ?1, flagged = ?2 WHERE hash = ?3",
+            "UPDATE pages SET text = ?1, flagged = ?2, behind = '' WHERE hash = ?3",
             params![text, flagged, picture],
         )?;
         tx.commit()?;
@@ -148,7 +148,7 @@ impl Db {
             params![picture],
         )?;
         tx.execute(
-            "UPDATE pages SET text = ?1, flagged = ?2 WHERE hash = ?3",
+            "UPDATE pages SET text = ?1, flagged = ?2, behind = '' WHERE hash = ?3",
             params![before, flagged(&before), picture],
         )?;
         tx.execute("DELETE FROM corrections WHERE hash = ?1", params![picture])?;

@@ -13,7 +13,7 @@ use crate::typed::without_properties;
 use crate::{history, office, pdftext, practise, typed};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use unicode_normalization::char::is_combining_mark;
 
@@ -349,6 +349,7 @@ CREATE TABLE IF NOT EXISTS pages (
     image_path   TEXT,
     flagged      INTEGER NOT NULL DEFAULT 0,
     handwritten  INTEGER NOT NULL DEFAULT 0,
+    behind       TEXT NOT NULL DEFAULT '',
     revisions    INTEGER NOT NULL DEFAULT 1,
     first_seen   TEXT NOT NULL,
     last_changed TEXT NOT NULL,
@@ -424,18 +425,24 @@ CREATE TRIGGER IF NOT EXISTS pages_meaning AFTER UPDATE OF text ON pages
 WHEN old.text != new.text BEGIN
     DELETE FROM meanings WHERE page_id = old.id;
 END;
+"#;
+
+/// What a search looks through: the text of the pages, and behind it the words that only the note
+/// app read in the handwriting. Nobody sees those, but more than half of the words eru misreads
+/// are right there.
+const SEARCHED: &str = r#"
 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
-    text, content='pages', content_rowid='id', tokenize='porter unicode61'
+    text, behind, content='pages', content_rowid='id', tokenize='porter unicode61'
 );
 CREATE TRIGGER IF NOT EXISTS pages_ai AFTER INSERT ON pages BEGIN
-    INSERT INTO pages_fts(rowid, text) VALUES (new.id, new.text);
+    INSERT INTO pages_fts(rowid, text, behind) VALUES (new.id, new.text, new.behind);
 END;
 CREATE TRIGGER IF NOT EXISTS pages_ad AFTER DELETE ON pages BEGIN
-    INSERT INTO pages_fts(pages_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    INSERT INTO pages_fts(pages_fts, rowid, text, behind) VALUES ('delete', old.id, old.text, old.behind);
 END;
-CREATE TRIGGER IF NOT EXISTS pages_au AFTER UPDATE OF text ON pages BEGIN
-    INSERT INTO pages_fts(pages_fts, rowid, text) VALUES ('delete', old.id, old.text);
-    INSERT INTO pages_fts(rowid, text) VALUES (new.id, new.text);
+CREATE TRIGGER IF NOT EXISTS pages_au AFTER UPDATE OF text, behind ON pages BEGIN
+    INSERT INTO pages_fts(pages_fts, rowid, text, behind) VALUES ('delete', old.id, old.text, old.behind);
+    INSERT INTO pages_fts(rowid, text, behind) VALUES (new.id, new.text, new.behind);
 END;
 "#;
 
@@ -583,9 +590,32 @@ impl Db {
         &self.conn
     }
 
+    /// Until 0.9, only the text of the pages was searched.
+    fn prepare_search(conn: &Connection) -> Result<()> {
+        let is_old =
+            "SELECT NOT EXISTS (SELECT 1 FROM pragma_table_info('pages') WHERE name = 'behind')";
+        let is_old = || conn.query_row(is_old, [], |r| r.get::<_, bool>(0));
+        if !is_old()? {
+            return Ok(conn.execute_batch(SEARCHED)?);
+        }
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        // Another eru process may have done it in the meantime.
+        if is_old()? {
+            tx.execute_batch(&format!(
+                "DROP TRIGGER IF EXISTS pages_ai; DROP TRIGGER IF EXISTS pages_ad;
+                 DROP TRIGGER IF EXISTS pages_au; DROP TABLE IF EXISTS pages_fts;
+                 ALTER TABLE pages ADD COLUMN behind TEXT NOT NULL DEFAULT '';
+                 {SEARCHED}
+                 INSERT INTO pages_fts(pages_fts) VALUES ('rebuild');"
+            ))?;
+        }
+        Ok(tx.commit()?)
+    }
+
     /// Create what's missing, and bring databases from older versions up to date.
     fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        Self::prepare_search(&conn)?;
         conn.execute_batch(history::SCHEMA)?;
         conn.execute_batch(corrections::SCHEMA)?;
         conn.execute_batch(practise::SCHEMA)?;
@@ -923,9 +953,18 @@ impl Db {
         flagged: bool,
     ) -> Result<()> {
         self.conn.execute(
-            "UPDATE pages SET text = ?1, flagged = ?2
+            "UPDATE pages SET text = ?1, flagged = ?2, behind = ''
              WHERE source_path = ?3 AND page = ?4 AND hash = ?5",
             params![text, flagged, source_path, page, picture_hash(fingerprint)],
+        )?;
+        Ok(())
+    }
+
+    /// Words that only a search looks through, see `SEARCHED`.
+    pub fn put_behind(&self, source_path: &str, page: i64, words: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE pages SET behind = ?1 WHERE source_path = ?2 AND page = ?3 AND behind != ?1",
+            params![words, source_path, page],
         )?;
         Ok(())
     }
@@ -1157,7 +1196,7 @@ impl Db {
         )?;
         tx.execute(
             &format!(
-                "UPDATE pages SET text = '' WHERE {} AND NOT {CORRECTED}",
+                "UPDATE pages SET text = '', behind = '' WHERE {} AND NOT {CORRECTED}",
                 Self::AI_READ
             ),
             params![BY_AI],
@@ -1348,7 +1387,7 @@ impl Db {
             None => None,
         };
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT p.id, p.notebook, bm25(pages_fts), {OWN}
+            "SELECT p.id, p.notebook, bm25(pages_fts, 1.0, 0.5), {OWN}
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND (?2 IS NULL OR p.notebook = ?2)",
         ))?;
@@ -1434,7 +1473,7 @@ impl Db {
     /// How well each page fits these words. The best scores are the lowest.
     fn scores(&self, fts_query: &str) -> Result<HashMap<i64, f64>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT rowid, bm25(pages_fts) FROM pages_fts WHERE pages_fts MATCH ?1",
+            "SELECT rowid, bm25(pages_fts, 1.0, 0.5) FROM pages_fts WHERE pages_fts MATCH ?1",
         )?;
         let rows = stmt.query_map([fts_query], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -2782,10 +2821,24 @@ mod tests {
         let path = dir.path().join("eru.db");
         Connection::open(&path)?.execute_batch(
             "CREATE TABLE files (source_path TEXT PRIMARY KEY, size INTEGER NOT NULL,
-             modified INTEGER NOT NULL); INSERT INTO files VALUES ('/n/alg.pdf', 1, 2);",
+             modified INTEGER NOT NULL); INSERT INTO files VALUES ('/n/alg.pdf', 1, 2);
+             CREATE TABLE pages (id INTEGER PRIMARY KEY, notebook TEXT NOT NULL, source_path TEXT NOT NULL,
+             page INTEGER NOT NULL, text TEXT NOT NULL, hash TEXT NOT NULL, image_path TEXT,
+             flagged INTEGER NOT NULL DEFAULT 0, handwritten INTEGER NOT NULL DEFAULT 0,
+             revisions INTEGER NOT NULL DEFAULT 1, first_seen TEXT NOT NULL, last_changed TEXT NOT NULL,
+             UNIQUE (source_path, page));
+             CREATE VIRTUAL TABLE pages_fts USING fts5(text, content='pages', content_rowid='id',
+             tokenize='porter unicode61');
+             CREATE TRIGGER pages_ai AFTER INSERT ON pages BEGIN
+             INSERT INTO pages_fts(rowid, text) VALUES (new.id, new.text); END;
+             INSERT INTO pages (notebook, source_path, page, text, hash, first_seen, last_changed)
+             VALUES ('alg', '/n/alg.pdf', 1, 'Every matrix has a rank', 'h', '', '');",
         )?;
         let db = Db::open(&path)?;
         assert!(db.file_unchanged("/n/alg.pdf", 1, 2)?);
+        assert_eq!(db.search("matrix", None, 5)?.len(), 1);
+        db.put_behind("/n/alg.pdf", 1, "kernel")?;
+        assert_eq!(db.search("kernel", None, 5)?.len(), 1);
         db.mark_file("/n/alg.pdf", 1, 3, "builtin")?;
         Db::open(&path)?;
         Ok(())
