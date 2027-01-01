@@ -196,7 +196,7 @@
   .line { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; } .line .field { flex: 1; min-width: 200px; }
   .field { height: 48px; border: 1px solid #93a0dd; padding: 0 20px; background: #fff; width: 100%; }
   .bar { height: 8px; background: var(--soft); overflow: hidden; margin-top: 14px; } .bar i { display: block; height: 100%; background: var(--blue); transition: width .4s; }
-  .err { color: var(--red); margin-top: 8px; font-size: 14px; } .path { word-break: break-all; } #oops:not(:empty) { margin: 0 0 16px; padding: 12px 16px; background: #fff; position: relative; }
+  .err { color: var(--red); margin-top: 8px; font-size: 14px; } .path { overflow-wrap: anywhere; } #oops:not(:empty) { margin: 0 0 16px; padding: 12px 16px; background: #fff; position: relative; }
 
   dialog { border: 0; padding: 28px; width: min(680px, 94vw); max-height: 90vh; background: var(--panel); color: inherit; box-shadow: 12px 12px 0 var(--shade); }
   dialog::backdrop { background: #061584b3; }
@@ -1225,6 +1225,7 @@ function drawWelcome(turned) {
   const body = [
     () => `<div class="rows">${state.detected.map((f) => folderRow(f.label, f.path, f.added)).join('')}${state.folders.filter((p) => !state.detected.some((x) => x.path === p)).map((p) => folderRow('Folder', p, true)).join('')}</div>
       ${state.looked ? (state.detected.length || state.folders.length ? '' : BACKUP) : `<p class="muted">${loading}Looking for your notes…</p>`}
+      ${state.problems.map((p) => `<p class="muted path" style="margin-top:14px"><b>${esc(p.title)}</b><br>${esc(p.text)}</p>`).join('')}
       <div class="line"><input class="field" name="path" value="${esc(w.path)}" placeholder="Or paste a folder path" aria-label="Folder path"><button type="button" class="btn light" id="wpath">Add folder</button></div>
       <label style="display:block;margin-top:26px">What should eru call you?<input class="field" name="name" maxlength="40" value="${esc(w.name)}" placeholder="Your first name, if you like" autocomplete="given-name" style="margin-top:8px;max-width:320px;display:block"></label>`,
     () => `${idx.running ? `<p class="muted" style="margin-bottom:12px">${loading}${idx.usable ? 'Reading your handwriting. Your notes are ready to use in the meantime.' : 'Reading your notes. More areas may show up.'}</p>` : ''}<div>${w.areas.map((a, i) => `<div class="choose"><label><input type="checkbox" data-pick="${i}" ${a.on ? 'checked' : ''}><span class="cut">${esc(a.name)}</span></label>${a.on ? `<div class="seg" role="group" aria-label="How much ${esc(a.name)} matters">${Object.entries(WEIGHT).map(([k, n]) => `<button type="button" data-weight="${i}.${k}" class="${a.emphasis === k ? 'on' : ''}" aria-pressed="${a.emphasis === k}">${n}</button>`).join('')}</div>${w.only ? `<label class="exam">Exam date, if you have one <input type="date" class="field" data-exam="${i}" value="${esc(a.exam)}" min="${isoDay()}"></label>` : ''}` : ''}</div>`).join('')}</div>
@@ -1272,7 +1273,7 @@ function drawWelcome(turned) {
   f.querySelector('h1').onkeydown = (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); f.requestSubmit(); } };
   flow();
   if (turned) { $('#welcome').scrollTop = 0; f.querySelector('h1').focus(); }
-  if (busy() || hunting()) watch();
+  if (busy() || hunting() || w.at === 0) watch();
 }
 // While eru is still looking or reading, show what it finds, unless the user is typing.
 let watching;
@@ -1283,11 +1284,11 @@ function watch() {
     await load().catch(() => {});
     const a = document.activeElement;
     if ($('#welcome').hidden) return;
-    if (!stale) { if (busy() || hunting()) watch(); return; }
+    if (!stale) { if (busy() || hunting() || wiz.at === 0) watch(); return; }
     if (a?.closest('#welcome') && a.matches('.field') && a.value) return watch();
     const at = a?.closest('#welcome') && (a.id ? '#' + a.id : a.name ? `#welcome [name=${a.name}]` : a.matches('[data-pick]') ? `[data-pick="${a.dataset.pick}"]` : '');
     stale = false; wiz.keep(); drawWelcome(); if (at) $(at)?.focus();
-  }, busy() ? 1200 : 5000);
+  }, busy() ? 1200 : wiz.at === 0 ? 2000 : 5000);
 }
 
 // If eru can't start (say, a mistake in its settings file), say why instead of staying blank.
