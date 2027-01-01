@@ -313,11 +313,53 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     for line in file.diagrams(&links)? {
         text += &format!("\n{line}");
     }
+    let tops: Vec<&str> = links
+        .values()
+        .filter(|l| l.kind == "header" && file.has(&l.to))
+        .map(|l| &*l.to)
+        .collect();
+    let mut said = vec![];
+    for name in tops {
+        let xml = file.read(name)?;
+        said.push(Writer::default().text_of(Document::parse(&xml)?.root_element()));
+    }
+    text += &on_top(&text, said);
     let mut texts = vec![text];
     texts.resize(sheets.len() + 1, String::new());
     // The text itself has nothing drawn.
     sheets.insert(0, Sheet::empty());
     Ok((texts, sheets))
+}
+
+const ON_TOP: &str = "At the top of each page: ";
+
+/// What stands at the top of every page, on a line behind the text: often the course and the subject, which
+/// nothing else says. `said` has what each kind of page has there.
+fn on_top(text: &str, said: Vec<String>) -> String {
+    const LONGEST: usize = 200;
+    let mut lines: Vec<String> = said.iter().map(|s| one_line(s)).collect();
+    lines.sort();
+    lines.dedup();
+    lines.retain(|line| {
+        // "Meyer 3" and "Page 1 of 9"
+        let words = line.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|w| w.chars().count() > 2 && !w.contains(char::is_numeric));
+        let words = words.filter(|w| !["page", "seite", "pagina"].contains(&&*w.to_lowercase()));
+        words.count() > 1 && line.chars().count() <= LONGEST && !text.contains(&**line)
+    });
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!("\n\n{ON_TOP}{}", lines.join("; ")),
+    }
+}
+
+/// The text of a document without that line. It says what the notes are about, and nobody has to know it.
+pub fn without_top(text: &str) -> &str {
+    let last = text.trim_end().rsplit_once('\n');
+    match last {
+        Some((before, line)) if line.starts_with(ON_TOP) => before.trim_end(),
+        _ => text,
+    }
 }
 
 /// The footnotes and endnotes, behind the text.
@@ -1629,6 +1671,39 @@ pub mod tests {
         let slide = r#"<x xmlns:a="a"><a:p><a:r><a:rPr strike="sngStrike"/><a:t>Old</a:t></a:r><a:r><a:rPr strike="noStrike"/><a:t> new</a:t></a:r></a:p></x>"#;
         let doc = Document::parse(slide)?;
         assert_eq!(Writer::default().text_of(doc.root_element()), "~~Old~~ new");
+        Ok(())
+    }
+
+    #[test]
+    fn what_stands_on_top_of_every_page_is_read_once() -> Result<()> {
+        let body = "<w:p><w:r><w:t>In 1962 a war was near.</w:t></w:r></w:p>";
+        for (top, wanted) in [
+            (
+                "HIST 204: The Cold War",
+                "\n\nAt the top of each page: HIST 204: The Cold War",
+            ),
+            ("Meyer 3", ""),
+            ("Page 1 of 9", ""),
+            ("a war was near", ""),
+        ] {
+            let header =
+                format!(r#"<w:hdr xmlns:w="w"><w:p><w:r><w:t>{top}</w:t></w:r></w:p></w:hdr>"#);
+            let list = links(&[
+                ("rId1", "header", "header1.xml"),
+                ("rId2", "header", "header2.xml"),
+            ]);
+            let pages = read(
+                "Cuba.docx",
+                &[
+                    word(body),
+                    ("word/_rels/document.xml.rels", list),
+                    ("word/header1.xml", header.clone()),
+                    ("word/header2.xml", header),
+                ],
+            )?;
+            assert_eq!(pages, [format!("In 1962 a war was near.{wanted}")]);
+            assert_eq!(without_top(&pages[0]), "In 1962 a war was near.");
+        }
         Ok(())
     }
 
