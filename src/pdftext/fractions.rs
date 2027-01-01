@@ -161,8 +161,11 @@ fn fraction(text: &str, signs: &[Sign], left: &[Bar], bar: Bar) -> Option<Sign> 
             !(side.at.contains(&s.at.start)) && (s.y - side.y).abs() < size * 0.1 && beside
         })
     };
-    // The line below a word is closer to it.
-    let is_apart = above.y - bar.y > above.size * 0.18;
+    // The line below a word is closer to it. Browsers print small fractions just as close, but there what
+    // is below hangs right from the bar, and the next line of a text doesn't.
+    let over = above.y - bar.y;
+    let hangs = bar.y - below.y < below.size * 0.88;
+    let is_apart = over > above.size * 0.18 || over > above.size * 0.1 && hangs;
     if !(is_apart
         && fits
         && in_middle(&above)
@@ -377,6 +380,11 @@ mod tests {
         assert_eq!(f("a+b", "c+d", 15.), ["(a+b)/(c+d)"]);
         assert_eq!(f("xy", "2a", 10.), ["xy/(2a)"]);
         assert_eq!(f("12", "15", 10.), ["12/15"]);
+        // A small one of a browser, where the bar is right below the "1".
+        let small = [(0., 101.2, 10., "1"), (0., 92., 10., "2")];
+        assert_eq!(page(&small, &[(0., 5., 100.)]), ["1/2"]);
+        let underlined = [(0., 101.2, 10., "1"), (0., 90., 10., "2")];
+        assert!(page(&underlined, &[(0., 5., 100.)]).is_empty());
         // The bar is too long, or it's the line below a word.
         assert!(f("dy", "dx", 30.).is_empty());
         let under = page(
