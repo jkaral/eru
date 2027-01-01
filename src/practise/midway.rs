@@ -96,6 +96,17 @@ fn below_picture(text: &str) -> &str {
     rest.map_or(first, |(_, rest)| rest.trim_start())
 }
 
+/// "Figure 5. Salt and water" and "∂G/∂n = 0" can be at the top of a page, but aren't what it is about.
+pub fn says_little(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let first = words.first().map_or(String::new(), |w| w.to_lowercase());
+    let has_digit = |w: &&str| w.starts_with(|c: char| c.is_ascii_digit());
+    let is_caption = BESIDE.contains(&first.as_str()) && words.get(1).is_some_and(has_digit);
+    let is_word = |w: &&str| w.chars().count() >= 4 && w.chars().all(char::is_alphabetic);
+    let has_sign = line.contains(['=', '≠', '≈', '∼', '≤', '≥', '∂', '∫', '∑', '→']);
+    is_caption || has_sign && !words.iter().any(is_word)
+}
+
 /// Long lines without points: a text that is read, and no slide.
 fn is_prose(text: &str) -> bool {
     let paragraph = text.lines().take_while(|l| !l.trim().is_empty());
@@ -294,13 +305,62 @@ pub fn is_title(line: &str) -> bool {
         && name.split_whitespace().count() <= MOST_WORDS
         && name.chars().count() <= 90
         && !name.ends_with(['.', ',', '،', ';', '؛', ':', '?', '؟', '!', '。'])
-        && !name.contains(['=', '→', '|', '…', '@', '©'])
+        && !name.contains(['=', '→', '|', '…', '@', '©', '≠', '≈', '∼', '≤', '≥', '∂', '∫', '∑'])
+        && !has_number(name)
+        && !is_sentence(name)
         && letters(name, char::is_alphabetic) >= 3
         && !BESIDE.contains(&first.as_str())
         // Who teaches it stands above the title.
         && !["professor", "prof.", "cite"].contains(&first.as_str())
         // "TOTAL 600", below the points of an exam.
         && !(first == "total" && name.ends_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The piece of a sentence above a formula: "Now consider the force on", "The energy of this state is".
+/// Two words can be a title: "So what", "Consider Phlebas".
+fn is_sentence(line: &str) -> bool {
+    const BEGINS: [&str; 20] = [
+        "we",
+        "so",
+        "now",
+        "consider",
+        "let’s",
+        "let's",
+        "let",
+        "then",
+        "thus",
+        "therefore",
+        "hence",
+        "note",
+        "suppose",
+        "recall",
+        "since",
+        "assume",
+        "similarly",
+        "however",
+        "if",
+        "where",
+    ];
+    const ENDS: [&str; 20] = [
+        "is", "are", "was", "be", "by", "to", "of", "the", "a", "an", "that", "which", "have",
+        "has", "also", "as", "and", "can", "with", "written",
+    ];
+    let small = line.to_lowercase();
+    let words: Vec<&str> = small.split_whitespace().collect();
+    let has = |word: Option<&&str>, list: &[&str]| {
+        word.is_some_and(|w| list.contains(&w.trim_end_matches([',', ':'])))
+    };
+    // "VITAMIN A", and "Part A".
+    let is_name = line.ends_with(char::is_uppercase);
+    words.len() >= 4 && (has(words.first(), &BEGINS) || !is_name && has(words.last(), &ENDS))
+}
+
+/// A formula of a text has its number behind it: "p = mv , (1.13)".
+fn has_number(line: &str) -> bool {
+    let number = line.rsplit_once('(').map(|(_, n)| n.trim_end());
+    let number = number.and_then(|n| n.strip_suffix(')')?.split_once(['.', '-']));
+    let is_it = |n: &str| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
+    number.is_some_and(|(chapter, count)| is_it(chapter) && is_it(count))
 }
 
 #[cfg(test)]
@@ -340,6 +400,17 @@ mod tests {
         assert!(names(slide, &mut above).is_empty());
         assert!(!is_title("TOTAL 600"));
         assert!(is_title("Total energy"));
+        assert!(says_little("Figure 5. Salt and water"));
+        assert!(says_little("∂G/∂n = 0"));
+        assert!(!says_little("Figure of speech"));
+        assert!(!says_little("Energy E = mc2"));
+        assert!(!is_title("The energy of this state is"));
+        assert!(!is_title("Now consider the force on one side"));
+        assert!(is_title("Now and then"));
+        assert!(is_title("What to do with Vitamin A"));
+        assert!(!is_title("Ψ(x, t) ≠ Ψ(y, t)"));
+        assert!(!is_title("Ψ goes to Φ , (1.13)"));
+        assert!(is_title("The First World War (1914-1918)"));
         assert!(!is_title("Professor Ann B. Lee"));
     }
 
