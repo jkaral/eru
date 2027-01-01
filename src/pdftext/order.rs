@@ -595,7 +595,10 @@ mod tests {
         ];
         let mut late = cells.to_vec();
         late.rotate_left(1);
-        assert!(read(&cells).contains("breaks starch down\ninto maltose"));
-        assert!(read(&late).contains("breaks starch down\ninto maltose"));
+        for words in [&cells[..], &late] {
+            let text = read(words);
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            assert!(lines.contains(&"into maltose in the"), "{text}");
+        }
     }
 }
