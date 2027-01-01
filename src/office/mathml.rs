@@ -2,7 +2,7 @@
 
 use roxmltree::Node;
 
-use super::{DEEPEST, named, value};
+use super::{DEEPEST, FUNCTIONS, in_cells, named, value};
 use crate::detect::onenote::plain_letter;
 
 pub fn text(math: Node) -> String {
@@ -78,7 +78,7 @@ fn write(node: Node, depth: usize) -> String {
             let rows = parts.iter().map(|row| {
                 let cells = row.children().filter(|c| named(c, "mtd"));
                 let cells = cells.map(|c| write(c, depth + 1).trim().to_string());
-                cells.collect::<Vec<_>>().join(", ")
+                in_cells(&cells.collect::<Vec<_>>())
             });
             rows.collect::<Vec<_>>().join("; ")
         }
@@ -92,11 +92,18 @@ fn in_row(parts: &[Node], depth: usize) -> String {
     let mut after_name = false;
     for node in parts {
         let text = write(*node, depth + 1);
-        if after_name && text.starts_with(|c: char| c.is_alphanumeric() || c == '√') {
+        // The sign for "of" that nobody sees.
+        if text.is_empty() {
+            continue;
+        }
+        let is_function = FUNCTIONS.contains(&text.split(['_', '^']).next().unwrap_or(""));
+        if after_name && text.starts_with(|c: char| c.is_alphanumeric() || c == '√')
+            || is_function && out.ends_with(char::is_alphanumeric)
+        {
             out.push(' ');
         }
         let is_name = |t: &str| t.chars().count() > 1 && t.chars().all(char::is_alphabetic);
-        after_name = is_name(&text) && named(node, "mi")
+        after_name = is_name(&text) && (named(node, "mi") || FUNCTIONS.contains(&text.as_str()))
             || is_name(text.split(['_', '^']).next().unwrap_or("")) && text.contains(['_', '^']);
         out += &text;
     }

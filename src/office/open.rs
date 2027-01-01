@@ -230,8 +230,11 @@ impl Writer {
             return false;
         }
         let said = paragraph.descendants().filter(|n| n.is_text());
-        let mut said = said.filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()));
-        said.all(|text| self.is_bold(text, paragraph))
+        let mut said = said
+            .filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()))
+            .peekable();
+        // A formula on a line of its own has no text.
+        said.peek().is_some() && said.all(|text| self.is_bold(text, paragraph))
     }
 
     fn is_bold(&self, text: Node, paragraph: Node) -> bool {
@@ -876,6 +879,7 @@ mod tests {
                 "<mi>sin</mi><mi>x</mi><mo>+</mo><mn>2</mn><mo>\u{2062}</mo><mi>a</mi>",
                 "sin x+2a",
             ),
+            ("<mi>x</mi><mo>ln</mo><mo>\u{2061}</mo><mi>x</mi>", "x ln x"),
             (
                 "<mroot><mn>8</mn><mn>3</mn></mroot><mo>=</mo><msqrt><mn>4</mn></msqrt>",
                 "root 3 of (8)=√(4)",
