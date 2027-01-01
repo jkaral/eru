@@ -170,6 +170,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     pages.retain(|p| !quiz.contains_key(&(p.page - 1)));
+    for p in &mut pages {
+        if (p.in_pdf || has_slides(notebook)) && !questions.contains_key(&p.page) {
+            p.text = around::without_sources(&p.text);
+        }
+    }
     // A document from Word is a note like any other, but slides aren't.
     let is_note = |p: &PageText| is_note(p) && !has_slides(notebook);
     let has_cards = |p: &PageText| is_note(p) && !written::cards(&p.text).0.is_empty();
