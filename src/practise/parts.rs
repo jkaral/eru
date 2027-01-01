@@ -2,6 +2,7 @@
 //! remember about this?" is only a fair question about a part of it. The headings say where the
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
+mod captions;
 pub mod cases;
 mod names;
 mod report;
@@ -174,7 +175,16 @@ fn sections(body: &str) -> Vec<Section> {
         }
         lines.push((line, under.map(|level| (level, *line)).or(title)));
     }
-    if lines.iter().filter(|(_, title)| title.is_some()).count() < 2 {
+    let captions = match all.len() == lines.len() {
+        true => captions::captions(&all),
+        false => vec![],
+    };
+    for caption in &captions {
+        // The picture belongs to what stands below its name.
+        lines[caption.picture..=caption.at].rotate_right(1);
+        lines[caption.picture].1 = Some((OTHER, caption.name));
+    }
+    if captions.is_empty() && lines.iter().filter(|(_, title)| title.is_some()).count() < 2 {
         with_other_titles(&mut lines, &all);
     }
     // One heading above all others is the name of the note. It says nothing about a part.
