@@ -482,6 +482,20 @@ fn readable(text: &str) -> bool {
     length(text) > BARE && words * 2 >= length(text)
 }
 
+/// Typed pages with handwriting that can't be found by what the note app made of it. Hidden text that
+/// is on several pages isn't handwriting, but something like the address of the file.
+fn garbled(pages: &[RawPage]) -> HashSet<i64> {
+    let hidden = |p: &RawPage| one_line(&p.hidden);
+    let mut times: HashMap<String, usize> = HashMap::new();
+    for page in pages {
+        *times.entry(hidden(page)).or_default() += 1;
+    }
+    let is_garbled =
+        |p: &RawPage| length(&p.hidden) > BARE && !readable(&p.hidden) && times[&hidden(p)] == 1;
+    let all = (1..).zip(pages).filter(|(_, p)| is_garbled(p));
+    all.map(|(page, _)| page).collect()
+}
+
 fn length(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
@@ -583,6 +597,7 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
     }
     let mut changed = 0;
     let mut pages = VecDeque::new();
+    let garbled = garbled(&raw);
     for ((page, raw), hash) in (1..).zip(raw).zip(pictures) {
         let mut text = raw.text;
         let settled = if hash.is_empty() {
@@ -641,7 +656,10 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
                 text = before.map_or_else(|| own.clone(), |t| with_comments(&t, &own));
                 if !done {
                     // The rest waits until someone opens the page (`Job::opened`).
-                    let unspelled = raw.unspelled || !readable(&own) || office::matters(&own);
+                    let unspelled = raw.unspelled
+                        || !readable(&own)
+                        || garbled.contains(&page)
+                        || office::matters(&own);
                     if !reader.is_slow() || unspelled {
                         pages.push_back(ToRead {
                             page,
@@ -2396,6 +2414,42 @@ mod tests {
         set_age(&dir.path().join("a.pdf"), 5)?;
         Job::new(&cfg, &db, &reader, &read).all()?;
         check();
+        Ok(())
+    }
+
+    #[test]
+    fn garbled_handwriting_on_typed_slides_is_read_without_being_opened() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        let typed = |hidden: &str| {
+            let line =
+                |y: usize| format!("1 0 0 1 2 {y} Tm (Typed on this slide, not by hand) Tj ");
+            let lines: String = (1..9).map(|n| line(n * 10)).collect();
+            format!(
+                "BT /F 2 Tf {lines}ET BT 3 Tr /F 2 Tf 5 95 Td ({hidden}) Tj ET 5 w 10 10 m 90 50 l S"
+            )
+        };
+        let garbled = "M0s7 b1rd5 l34v3 7h3 15l4nd 1n w1n73r";
+        let address = "id:10.99/4b-77x_2c.1/88-ff/0a0b0c";
+        let pages = [
+            garbled,
+            "Puffins dig a hole for a single egg",
+            address,
+            address,
+        ];
+        write_pages(
+            &dir.path().join("a.pdf"),
+            pages.iter().map(|p| typed(p)).collect(),
+        )?;
+        let read = |_: &[u8]| Ok("a good reading".to_string());
+        Job::new(&cfg, &db, &reader, &read).all()?;
+        let is_read: Vec<bool> = texts(&db, "a")
+            .iter()
+            .map(|t| t.contains("a good reading"))
+            .collect();
+        assert_eq!(is_read, [true, false, false, false]);
         Ok(())
     }
 
