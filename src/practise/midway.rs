@@ -286,6 +286,7 @@ fn is_right_above(title: &str, below: &[&str]) -> bool {
     // "7.012: Biology" is the name of a course.
     let first = next.split_whitespace().next().unwrap_or("");
     let is_code = first.starts_with(|c: char| c.is_ascii_digit()) && first.contains('.');
+    let is_quote = next.starts_with(['“', '„', '«']) && next.split_whitespace().count() > 3;
     let is_text = next.starts_with(begins)
         && !is_code
         && next.split_whitespace().count() > 3
@@ -299,7 +300,7 @@ fn is_right_above(title: &str, below: &[&str]) -> bool {
         && below
             .iter()
             .all(|l| l.starts_with(|c: char| c.is_ascii_digit()));
-    title.chars().count() <= SHORT && (is_point(next) || is_text || is_list)
+    title.chars().count() <= SHORT && (is_point(next) || is_text || is_list || is_quote)
 }
 
 /// "Alliances:" above a list or a text, without its colon.
@@ -431,7 +432,7 @@ mod tests {
         let page = "Cells at work\n\nLight reactions\n• happen in the thylakoid\n• make ATP\nCalvin cycle\n\
             • happens in the stroma\n• makes sugar\n\nMethod\n60 students slept or stayed awake.\n\n\
             Quotes\n“Sleep protects new memories” (p. 52)";
-        let page = format!("{page}.\n\nSteps\n1. Prophase: threads\n2. Metaphase: a line");
+        let page = format!("{page}\n\nSteps\n1. Prophase: threads\n2. Metaphase: a line");
         assert_eq!(
             names(&page, &mut None),
             [
