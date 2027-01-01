@@ -104,13 +104,27 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     rest
 }
 
-/// Slides and typed PDFs: only "Q: …" with "A: …" below it and tables with a question in every row, because
+/// Slides and typed PDFs: only "Q: …" with "A: …" below it, statements that are true or false, and tables
+/// with a question in every row, because
 /// there a question alone is often a title. Returns what is left.
 pub fn only_lettered(text: &str, out: &mut Vec<Written>) -> String {
     let lines: Vec<(&str, bool)> = marked_up(text).collect();
+    let mut verdicts = verdicts::all(&lines);
+    // A long sentence goes on below, and its end alone says nothing.
+    verdicts.retain(|at, _| {
+        let begins = lines[*at].0.trim_start();
+        let begins = begins.starts_with(|c: char| c.is_ascii_digit() || "-•*".contains(c));
+        begins || *at == 0 || lines[*at - 1].0.trim().is_empty()
+    });
     let mut rest = String::with_capacity(text.len());
     let mut at = 0;
     while at < lines.len() {
+        if let Some((front, back, long)) = verdicts.remove(&at)
+            && add(out, &front, &back, false)
+        {
+            at += long;
+            continue;
+        }
         // In an exam, points stand next to the numbers of its questions.
         let in_words = |card: &(String, String)| card.1.contains(char::is_alphabetic);
         if !lines[at].1
@@ -527,6 +541,16 @@ mod tests {
         both(
             "Thema: Zellen\nFrage: What is ATP?\nAntwort: Energy.\nFrage: Where is DNA?\nAntwort: In the nucleus.",
         );
+    }
+
+    #[test]
+    fn a_page_can_say_what_is_true_and_what_is_false() {
+        let page = "True or false\n1. The Earth is round. (true)\n\n2. The Sun is cold. (false)\n\n\
+                    Water can be found in all of the cells\nof a plant and it is blue. F\n";
+        let mut out = vec![];
+        let rest = only_lettered(page, &mut out);
+        assert_eq!(out.len(), 2);
+        assert!(rest.contains("it is blue. F"), "{rest}");
     }
 
     #[test]
