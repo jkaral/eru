@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use super::parts::Part;
-use super::{LABELS, PLACES, general, heading, letters, only_words_of};
+use super::{LABELS, PLACES, below_title, general, heading, letters, only_words_of};
 use crate::ingest::is_flagged;
 
 /// Longer lines are sentences.
@@ -65,6 +65,29 @@ pub fn parts(page: &str, above: &mut Option<String>) -> Vec<Part> {
     out.into_iter().map(part).collect()
 }
 
+/// The parts of one slide of a handout. Most have one, with the title of the slide.
+pub fn slide(text: &str) -> Vec<Part> {
+    let parts = parts(text, &mut None);
+    if !parts.is_empty() {
+        return parts;
+    }
+    let name = heading(text);
+    let below = below_title(text, &name).trim().to_string();
+    // "70%", "of the body is water": without one line there is nothing left to ask.
+    let is_short = below == text.trim() && lines_of(&below) <= 2;
+    let says = !name.is_empty() && !is_short && letters(&below, char::is_alphanumeric) >= EMPTY;
+    let part = says.then(|| Part {
+        name,
+        marked: is_flagged(text),
+        text: below,
+    });
+    part.into_iter().collect()
+}
+
+fn lines_of(text: &str) -> usize {
+    text.lines().filter(|l| !l.trim().is_empty()).count()
+}
+
 fn begins_small(text: &str) -> bool {
     text.starts_with(char::is_lowercase)
 }
@@ -97,6 +120,8 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
     // The title of the page, with others right below it.
     let mut over = None;
     let mut with_colon = vec![];
+    // "Cardiac" above "Only in the heart, never tires".
+    let mut short = vec![];
     for (at, line) in lines.iter().enumerate() {
         let is_near = !is_empty(at + 1);
         // Without space between the paragraphs, the one above ends with its sentence.
@@ -141,6 +166,10 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
         let name = heading(name.unwrap_or(line));
         if !has_text {
             over = over.or(Some(name));
+            let is_short = words.split_whitespace().count() <= 3;
+            if is_short && next.split_whitespace().count() > 3 {
+                short.push(at);
+            }
             continue;
         }
         // "Advantages" alone could be about anything.
@@ -148,6 +177,11 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
             Some(over) if general::is_general(&name) => (at, format!("{over}: {name}")),
             _ => (at, name),
         });
+    }
+    // Next to others that have more text, it is one of them.
+    if out.len() > 1 {
+        out.extend(short.into_iter().map(|at| (at, heading(lines[at]))));
+        out.sort_by_key(|(at, _)| *at);
     }
     // One line with a colon belongs to the text above it.
     if with_colon.len() < 2 {
@@ -256,6 +290,29 @@ mod tests {
         assert_eq!(names(page, &mut None), wanted);
         let page = "Causes of the war\n\nMilitarism:\n\n- arms race\n- generals\n\nAlliances:\n- two blocks\n- a chain";
         assert_eq!(names(page, &mut None), ["Militarism", "Alliances"]);
+    }
+
+    #[test]
+    fn a_slide_of_a_handout_keeps_its_title() {
+        let all = |text: &str| -> Vec<(String, String)> {
+            let parts = slide(text).into_iter();
+            parts.map(|p| (p.name, p.text)).collect()
+        };
+        let steps = "1. Sodium flows in\n2. Potassium flows out";
+        let wanted = ("How a nerve cell fires".to_string(), steps.to_string());
+        assert_eq!(all(&format!("How a nerve cell fires\n\n{steps}")), [wanted]);
+        assert!(all("Part 2: The heart").is_empty());
+        assert!(all("70%\n\nof the body is water").is_empty());
+        let two = all("Which vessel?\n\nArteries\n\n• Thick walls\n\nVeins\n\n• Have valves");
+        let names: Vec<_> = two.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(names, ["Arteries", "Veins"]);
+    }
+
+    #[test]
+    fn a_title_above_a_few_words_is_one_next_to_others() {
+        let page = "Three kinds of muscle\n\nSkeletal\n\nMoves the bones, and we control\nit\n\nCardiac\n\n\
+                    Only in the heart, never tires\n\nSmooth\n\nIn the walls of organs, works by\nitself";
+        assert_eq!(names(page, &mut None), ["Skeletal", "Cardiac", "Smooth"]);
     }
 
     #[test]

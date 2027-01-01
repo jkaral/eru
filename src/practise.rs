@@ -176,6 +176,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     pages.retain(|p| !quiz.contains_key(&(p.page - 1)));
+    // The slides of each page of a handout.
+    let mut on_handout: HashMap<i64, Vec<String>> = HashMap::new();
     for p in &mut pages {
         if (p.in_pdf || has_slides(notebook)) && !questions.contains_key(&p.page) {
             p.text = around::without_sources(&p.text);
@@ -194,6 +196,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                     slides.retain(|_| about.next() == Some(true));
                 }
                 p.text = slides.join("\n\n");
+                on_handout.insert(p.page, slides);
             }
         }
     }
@@ -283,7 +286,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         let mut parts = if p.image_path.is_some() {
             vec![]
         } else if p.in_pdf {
-            let parts = midway::parts(&bare(&p, &printed), &mut above);
+            let slides = on_handout.get(&p.page).filter(|_| own.is_empty());
+            let parts = match slides {
+                Some(slides) => slides.iter().flat_map(|s| midway::slide(s)).collect(),
+                None => midway::parts(&bare(&p, &printed), &mut above),
+            };
             let whole = || parts::parts(&p.text, None);
             let mut parts = if parts.is_empty() { whole() } else { parts };
             // The sources at the end of an article.
