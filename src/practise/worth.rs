@@ -11,7 +11,7 @@ const LEAST: usize = 8;
 /// A task longer than this says something about the subject.
 const LONG_TASK: usize = 60;
 /// Parts of any note that are about the course or the day, in small letters.
-const NAMES: [&str; 32] = [
+const NAMES: [&str; 37] = [
     "to do",
     "todo",
     "to-do",
@@ -44,6 +44,11 @@ const NAMES: [&str; 32] = [
     "links",
     "related notes",
     "see also",
+    "rubric",
+    "citation",
+    "full citation",
+    "mla citation",
+    "apa citation",
 ];
 /// What stands in front of a line about the note itself: "Lecturer: Smith", "**Date:** 7 December".
 const DETAILS: [&str; 15] = [
