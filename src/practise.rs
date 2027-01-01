@@ -631,7 +631,7 @@ const FEWEST_WORDS: usize = 3;
 fn top_lines<'a>(
     p: &'a PageText,
     known: &HashSet<String>,
-) -> impl Iterator<Item = (&'a str, [String; 2])> {
+) -> impl Iterator<Item = (&'a str, Vec<String>)> {
     let mut left = HEADER;
     let mut lines = vec![];
     for line in p.text.lines() {
@@ -653,22 +653,22 @@ fn top_lines<'a>(
 }
 
 /// The same for the last lines, with where they are. Slides have the course and their number there.
-fn last_lines(p: &PageText) -> impl Iterator<Item = (usize, [String; 2])> {
+fn last_lines(p: &PageText) -> impl Iterator<Item = (usize, Vec<String>)> {
     let lines: Vec<&str> = p.text.lines().collect();
     let lines = lines.into_iter().enumerate().rev();
     let lines = lines.filter(|(_, l)| !l.trim().is_empty()).take(HEADER);
     lines.map(|(at, line)| (at, or_number(line, p.page)))
 }
 
-fn or_number(line: &str, page: i64) -> [String; 2] {
+fn or_number(line: &str, page: i64) -> Vec<String> {
     match line.trim().parse::<i64>() {
         // A number alone is the one of the page, or nothing that stands on others too.
-        Ok(n) => [format!("#{}", n - page), String::new()],
+        Ok(n) => vec![format!("#{}", n - page)],
         Err(_) => ways(line, page),
     }
 }
 
-fn ways(line: &str, page: i64) -> [String; 2] {
+fn ways(line: &str, page: i64) -> Vec<String> {
     let without_number = move |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
         let last = words.len().saturating_sub(1);
@@ -686,7 +686,40 @@ fn ways(line: &str, page: i64) -> [String; 2] {
             });
         words.collect::<Vec<_>>().join(" ").to_lowercase()
     };
-    [without_number(line), line.trim().to_lowercase()]
+    let mut ways = vec![without_number(line), line.trim().to_lowercase()];
+    ways.extend(counted(line, page));
+    ways
+}
+
+/// Stands for the number of a page that is anywhere in a line.
+const COUNTED: char = '\u{1}';
+/// Lines with more numbers than this are no headers.
+const MOST_NUMBERS: usize = 4;
+
+/// "4 Modes 53" has the number of the chapter and of the page, and "page 285 — #291" has two of the
+/// page. Nobody knows which is which, so these are all the ways to take them.
+fn counted(line: &str, page: i64) -> Vec<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let number = |word: &str| word.trim_start_matches('#').parse::<i64>().ok();
+    let numbers: Vec<usize> = (0..words.len())
+        .filter(|i| number(words[*i]).is_some())
+        .collect();
+    let has_name = words.iter().any(|w| w.chars().all(char::is_alphabetic));
+    if !has_name || numbers.len() > MOST_NUMBERS {
+        return vec![];
+    }
+    let taken = (1..1_usize << numbers.len()).map(|these| {
+        let word = |(i, w): (usize, &&str)| {
+            let at = numbers.iter().position(|n| *n == i);
+            match number(w).filter(|_| at.is_some_and(|at| these >> at & 1 == 1)) {
+                Some(n) => format!("{COUNTED}{}", n - page),
+                None => w.to_lowercase(),
+            }
+        };
+        let words: Vec<String> = words.iter().enumerate().map(word).collect();
+        words.join(" ")
+    });
+    taken.collect()
 }
 
 /// "17-#0" for "17-3", and "#0/40" for "3/40", on page 3.
@@ -744,7 +777,49 @@ fn same_line(one: &str, next: &str) -> bool {
 struct Printed {
     above: HashSet<String>,
     below: HashSet<String>,
+    /// How far the numbers in a book are from ours. It begins at 51, or somewhere else in the middle.
+    from: Option<i64>,
 }
+
+/// Is this a header that isn't the same on many pages? "54 4.1 Growth of the series" is only on two.
+/// Of others, a part is missing: "MIT - 16.20" without "Fall 2002" on one of the pages.
+fn is_header(line: &str, page: i64, printed: &Printed) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let number = |word: Option<&&str>| word.and_then(|w| w.parse::<i64>().ok());
+    let has_number = printed.from.is_some_and(|from| {
+        let is_it = |word| number(word) == Some(page + from);
+        words.len() > 1 && (is_it(words.first()) || is_it(words.last()))
+    });
+    let start = format!("{} ", words.join(" ").to_lowercase());
+    has_number
+        || words.len() >= FEWEST_WORDS && printed.above.iter().any(|all| all.starts_with(&start))
+}
+
+/// Is the first number that isn't ours the same way from it on most pages?
+fn numbers_from(pages: &[PageText]) -> Option<i64> {
+    let mut times: HashMap<i64, usize> = HashMap::new();
+    for p in pages {
+        let Some((line, _)) = top_lines(p, &HashSet::new()).next() else {
+            continue;
+        };
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let of = |word: Option<&&str>| word.and_then(|w| w.parse::<i64>().ok());
+        let from: HashSet<i64> = [of(words.first()), of(words.last())]
+            .into_iter()
+            .flatten()
+            .map(|n| n - p.page)
+            .collect();
+        for far in from.into_iter().filter(|far| *far >= FAR) {
+            *times.entry(far).or_default() += 1;
+        }
+    }
+    let least = (FEWEST_PAGES + 1).max(pages.len() * 2 / 3);
+    let most = times.into_iter().max_by_key(|(_, times)| *times);
+    most.filter(|(_, times)| *times >= least)
+        .map(|(far, _)| far)
+}
+/// Less far, "1 Cells" and "2 Plants" can be the titles of slides.
+const FAR: i64 = 10;
 
 fn lines_above(p: &PageText, known: &HashSet<String>) -> HashSet<String> {
     top_lines(p, known).flat_map(|(_, line)| line).collect()
@@ -759,6 +834,7 @@ fn on_every_page(pages: &[PageText]) -> Printed {
     Printed {
         above,
         below: on_most(pages, below),
+        from: numbers_from(pages),
     }
 }
 
@@ -793,8 +869,12 @@ fn on_most(pages: &[PageText], lines: impl Fn(&PageText) -> HashSet<String>) -> 
 /// A page without the lines at its top and its bottom that are on every other page too.
 fn without_header(p: &PageText, printed: &Printed) -> String {
     let header: Vec<&str> = top_lines(p, &printed.above)
-        .filter(|(_, ways)| ways.iter().any(|line| printed.above.contains(line)))
-        .map(|(line, _)| line)
+        .enumerate()
+        .filter(|(i, (line, ways))| {
+            ways.iter().any(|line| printed.above.contains(line))
+                || *i == 0 && is_header(line, p.page, printed)
+        })
+        .map(|(_, (line, _))| line)
         .collect();
     let footer: Vec<usize> = last_lines(p)
         .filter(|(_, ways)| ways.iter().any(|line| printed.below.contains(line)))
@@ -806,7 +886,17 @@ fn without_header(p: &PageText, printed: &Printed) -> String {
     let lines = lines
         .skip_while(|(_, l)| is_sign(l))
         .filter(|(_, l)| l.trim() != "\u{fffd}");
-    let own = lines.filter(|(at, l)| !header.contains(l) && !footer.contains(at));
+    // Some PDFs print the line at the bottom before the rest of the page.
+    let is_footer = |line: &str| {
+        let ways = ways(line, p.page);
+        let counts = |way: &&String| way.contains([COUNTED, '#']) && way.contains(' ');
+        ways.iter()
+            .filter(counts)
+            .any(|way| printed.below.contains(way))
+    };
+    let own = lines.filter(|(at, l)| {
+        !header.contains(l) && !footer.contains(at) && !(p.in_pdf && is_footer(l))
+    });
     own.map(|(_, l)| l).collect::<Vec<_>>().join("\n")
 }
 
@@ -2379,6 +2469,30 @@ mod tests {
             "Biology - Lecture 17-3\nPumps\nThey need ATP for it",
         ];
         assert_eq!(headings(&in_two)?, ["Walls", "Pores", "Pumps"]);
+        // The numbers of a book and of its file in one line, and on one page the line is cut.
+        let twice = [
+            "cells.tex — page 51 — #57\nWalls\nPlants have walls around their cells",
+            "cells.tex — page 52 — #58\nPores\nWater goes through the pores",
+            "cells.tex — page 53 — #59\nPumps\nThey need ATP for it",
+            "cells.tex — page\nOsmosis\nWater moves to the salt",
+        ];
+        let four = ["Walls", "Pores", "Pumps", "Osmosis"];
+        assert_eq!(headings(&twice)?, four);
+        // A chapter that begins at page 52, with names of its parts that are on one page only.
+        let chapter = [
+            "4 Cells 52\nWalls\nPlants have walls around their cells",
+            "53 4.1 Holes\nPores\nWater goes through the pores",
+            "4 Cells 54\nPumps\nThey need ATP for it",
+            "55 4.2 Salt\nOsmosis\nWater moves to the salt",
+        ];
+        assert_eq!(headings(&chapter)?, four);
+        // These numbers are the ones of what the slides are about.
+        let numbered = [
+            "1 Walls\nPlants have walls around their cells",
+            "2 Pores\nWater goes through the pores",
+            "3 Pumps\nThey need ATP for it",
+        ];
+        assert_eq!(headings(&numbered)?, ["1 Walls", "2 Pores", "3 Pumps"]);
         let of_all = [
             "1/3 Biology\nWalls\nPlants have walls around their cells",
             "2/3 Biology\nPores\nWater goes through the pores",
