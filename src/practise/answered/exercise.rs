@@ -1,8 +1,9 @@
 //! Exercises with their solution: "## Problem 1" with "### Solution" below it, and "**Example 2.** …"
-//! with "**Solution.** …". The problem is the question, however short its solution is.
+//! with "**Solution.** …". The problem is the question, however short its solution is. On a worksheet
+//! it can have only a number: "3. Define osmosis." with "Answer: …" below it.
 
 use super::super::shown_line;
-use super::super::written::tidy;
+use super::super::written::{Written, add, tidy};
 use super::{Found, is_heading};
 
 const EXERCISES: [&str; 18] = [
@@ -48,6 +49,8 @@ const HINTS: [&str; 7] = [
 ];
 /// A longer problem is something to read in the note itself.
 const LONGEST: usize = 500;
+/// In a PDF, more than this is several things.
+const LONGEST_SOLUTION: usize = 1_500;
 /// What a solution goes on with after an empty line.
 const GOES_ON: [&str; 9] = [
     "so ",
@@ -69,8 +72,51 @@ struct Label<'a> {
     title: String,
 }
 
-pub fn exercise(lines: &[(&str, bool)]) -> Option<Found> {
-    let start = label(*lines.first()?, &EXERCISES)?;
+/// Every exercise in a typed PDF, and the page without them. There everything up to the next one
+/// belongs to a solution, because a PDF doesn't say where its parts end.
+pub fn in_pdf(page: &str, out: &mut Vec<Written>) -> String {
+    let lines: Vec<(&str, bool)> = page.split_inclusive('\n').map(|l| (l, false)).collect();
+    let mut rest = String::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let found = exercise(&lines[at..], true);
+        let found = found.filter(|(_, back, _)| back.chars().count() <= LONGEST_SOLUTION);
+        if let Some((front, back, long)) = found
+            && add(out, &front, &back, false)
+        {
+            at += long;
+            continue;
+        }
+        rest += lines[at].0;
+        at += 1;
+    }
+    rest
+}
+
+/// The number of a point, and its words.
+fn numbered((line, code): (&str, bool)) -> Option<(usize, &str)> {
+    let line = line.trim_start_matches(['*', '_', ' ']);
+    let (number, words) = line.split_once(['.', ')'])?;
+    let words = words.trim_start_matches(['*', '_']);
+    (!code && words.starts_with([' ', '\t'])).then_some((number.parse().ok()?, words.trim()))
+}
+
+/// `to_next`: does everything up to the next exercise belong to the solution?
+pub fn exercise(lines: &[(&str, bool)], to_next: bool) -> Option<Found> {
+    let first = *lines.first()?;
+    let number = numbered(first);
+    let start = label(first, &EXERCISES).or_else(|| {
+        Some(Label {
+            after: number?.1,
+            level: None,
+            title: String::new(),
+        })
+    })?;
+    let is_start = |line: (&str, bool)| {
+        let next = numbered(line).map(|(n, _)| n);
+        let is_next = number.is_some_and(|(n, _)| next == n.checked_add(1));
+        is_next || label(line, &EXERCISES).is_some()
+    };
     let mut front = vec![start.after];
     let mut hint: Vec<&str> = vec![];
     let mut in_hint = false;
@@ -81,7 +127,7 @@ pub fn exercise(lines: &[(&str, bool)]) -> Option<Found> {
             break solution;
         }
         // Code and pictures can't be shown in a question.
-        if label(line, &EXERCISES).is_some() || !in_hint && (line.1 || line.0.contains("![")) {
+        if is_start(line) || !in_hint && (line.1 || line.0.contains("![")) {
             return None;
         }
         at += 1;
@@ -96,6 +142,10 @@ pub fn exercise(lines: &[(&str, bool)]) -> Option<Found> {
             front.push(line.0);
         }
     };
+    // "## Answers" below a list belongs to all of it.
+    if number.is_some() && solution.level.is_some() {
+        return None;
+    }
     at += 1;
     let front = tidy(&front);
     let front = match (start.title.as_str(), front.as_str()) {
@@ -113,13 +163,13 @@ pub fn exercise(lines: &[(&str, bool)]) -> Option<Found> {
     while let Some(&(line, code)) = lines.get(at) {
         let is_next = || {
             is_heading(line) && level_of(line) <= solution.level.unwrap_or(usize::MAX)
-                || label((line, code), &EXERCISES).is_some()
+                || is_start((line, code))
         };
         if !code && (is_next() || is_rule(line)) {
             break;
         }
         // A solution under a heading goes on until the next one.
-        if solution.level.is_none() && has_text && line.trim().is_empty() {
+        if !to_next && solution.level.is_none() && has_text && line.trim().is_empty() {
             let below = lines[at..].iter().position(|l| !l.0.trim().is_empty());
             let next = below.map(|below| lines[at + below]);
             if !next.is_some_and(|(line, code)| code || goes_on(line)) {
@@ -259,7 +309,7 @@ mod tests {
 
     fn found(note: &str) -> Option<(String, String)> {
         let lines: Vec<(&str, bool)> = marked_up(note).collect();
-        exercise(&lines).map(|(front, back, _)| (front, back))
+        exercise(&lines, false).map(|(front, back, _)| (front, back))
     }
 
     #[test]
@@ -299,6 +349,38 @@ mod tests {
         let under =
             "## Problem 1\nFind x.\n### Solution\nAdd 1.\n\nDone.\n#### Check\nYes.\n## Next";
         assert_eq!(found(under).unwrap().1, "Add 1.\n\nDone.\n#### Check\nYes.");
+    }
+
+    #[test]
+    fn a_worksheet_numbers_its_questions() {
+        for note in [
+            "3. Find x.\nAnswer: x = 2\n\n4. Find y.\n",
+            "3) Find x.\n\n**Solution:** x = 2\n",
+            "3. Find x.\n   Answer: x = 2\n4. Find y.\n   Answer: y = 1\n",
+        ] {
+            assert_eq!(
+                found(note),
+                Some(("Find x.".into(), "x = 2".into())),
+                "{note}"
+            );
+        }
+        for note in [
+            "3. Find x.\n4. Find y.\nAnswer: y = 1\n",
+            "3. Find x.\nAnswer: ________\n",
+            "3.5 litres\nAnswer: no\n",
+        ] {
+            assert_eq!(found(note), None, "{note}");
+        }
+    }
+
+    #[test]
+    fn a_solution_in_a_pdf_goes_on_to_the_next_problem() {
+        let page = "Problem set 2\n\nProblem 1\n\nFind x.\n\nSolution\n\nAdd 1.\n\nThe rest is easy.\n\nProblem 2\n\nFind y.\n";
+        let mut out = vec![];
+        let rest = in_pdf(page, &mut out);
+        let out: Vec<_> = out.iter().map(|c| (&*c.front, &*c.back)).collect();
+        assert_eq!(out, [("Find x.", "Add 1.\n\nThe rest is easy.")]);
+        assert_eq!(rest, "Problem set 2\n\n\nProblem 2\n\nFind y.\n");
     }
 
     #[test]
