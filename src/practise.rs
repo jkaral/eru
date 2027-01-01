@@ -1181,6 +1181,10 @@ fn heading(text: &str) -> String {
     let text = shown::named_signs(&text);
     let says = |raw: &str| {
         let raw = explained(raw).unwrap_or(raw);
+        // The rest of a cell in a table would run into its first line.
+        let first = raw.split_once("<br>").filter(|_| raw.starts_with('|'));
+        let first = first.map(|(first, _)| format!("{first} |"));
+        let raw = first.as_deref().unwrap_or(raw);
         let line = shown_line(&raw.replace("&=", "="));
         // A title can be "pH".
         let least = if raw.starts_with('#') { 2 } else { 3 };
@@ -2890,6 +2894,10 @@ mod tests {
             (
                 "<table><tr><th>Acid</th><th>Where</th></tr></table>",
                 "Acid · Where",
+            ),
+            (
+                "| causes? | **The wall**<br>built in 1961 |\n| --- | --- |",
+                "causes? · The wall",
             ),
             ("|abs| + |more|", "|abs| + |more|"),
             ("![A cell](cell.png)\nThe cell", "The cell"),

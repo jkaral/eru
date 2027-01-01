@@ -4,6 +4,8 @@
 //! Reading time grows with the size of the image and the length of the answer, so both matter
 //! more than any other setting.
 
+pub mod tagged;
+
 use std::ops::Range;
 
 use anyhow::{Result, bail};
