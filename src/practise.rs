@@ -224,7 +224,12 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 let prompts = prompts::prompts(db, notebook, &parts)?;
                 parts.retain(|part| !prompts.contains(&part.name));
             }
-            let has_text = |part: &Part| part.marked || !general::is_only_questions(&part.text);
+            // Unless the note has nothing else, homework and learning goals aren't asked either.
+            let has_text = |part: &Part| {
+                let last = part.name.rsplit(": ").next().unwrap_or("");
+                let is_beside = || around::is_beside(last, &part.text);
+                part.marked || !(general::is_only_questions(&part.text) || is_beside())
+            };
             if parts.iter().any(has_text) {
                 parts.retain(has_text);
             }
