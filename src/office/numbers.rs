@@ -19,6 +19,8 @@ struct Level {
     start: usize,
     /// Such as "%1.%2)", with the number of the first and of the second level.
     text: String,
+    /// How far in it stands.
+    left: Option<i32>,
 }
 
 /// A list as a paragraph names it. Several can count on together.
@@ -35,7 +37,11 @@ pub struct Numbers {
     levels: HashMap<(String, usize), Level>,
     /// The list and level that paragraphs with a style are in.
     styles: HashMap<String, (String, usize)>,
+    /// How far in paragraphs with a style stand.
+    lefts: HashMap<String, i32>,
     counted: RefCell<Counted>,
+    /// How far in the lines around this one stand, and their levels.
+    around: RefCell<Vec<(i32, usize)>>,
 }
 
 #[derive(Default)]
@@ -72,6 +78,7 @@ impl Numbers {
                         format: said("numFmt").unwrap_or("decimal").into(),
                         start: number(said("start")).unwrap_or(1),
                         text: said("lvlText").unwrap_or_default().into(),
+                        left: child(level, "pPr").and_then(left),
                     };
                     self.levels.insert((id.into(), at), level);
                 }
@@ -100,7 +107,11 @@ impl Numbers {
             let Some(id) = value(style, "styleId") else {
                 continue;
             };
-            if let Some((list, level)) = child(style, "pPr").and_then(|p| place(p, None)) {
+            let about = child(style, "pPr");
+            if let Some(left) = about.and_then(left) {
+                self.lefts.insert(id.into(), left);
+            }
+            if let Some((list, level)) = about.and_then(|p| place(p, None)) {
                 self.styles.insert(id.into(), (list.into(), level));
             } else if let Some(parent) = child(style, "basedOn").and_then(|n| value(n, "val")) {
                 based_on.push((id, parent));
@@ -111,6 +122,9 @@ impl Numbers {
             for (id, parent) in &based_on {
                 if let Some(place) = self.styles.get(*parent).cloned() {
                     self.styles.insert((*id).into(), place);
+                    if let Some(left) = self.lefts.get(*parent).copied() {
+                        self.lefts.entry((*id).into()).or_insert(left);
+                    }
                 }
             }
         }
@@ -121,7 +135,41 @@ impl Numbers {
     pub fn next(&self, about: Node) -> Option<(usize, Option<String>)> {
         let style = child(about, "pStyle").and_then(|s| self.styles.get(value(s, "val")?));
         let (id, at) = place(about, style)?;
-        Some((at, self.count(id, at)))
+        Some((self.depth(about, id, at), self.count(id, at)))
+    }
+
+    /// Something else comes between two lists.
+    pub fn end_list(&self) {
+        self.around.borrow_mut().clear();
+    }
+
+    /// The level of a line as someone sees it. Every line of Word's own styles, such as "List Bullet 2",
+    /// says that it is on the first level, and only stands further in.
+    fn depth(&self, about: Node, id: &str, at: usize) -> usize {
+        /// A tenth of an inch or so, in twentieths of a point.
+        const FAR: i32 = 140;
+        let own = child(about, "numPr").is_some_and(|n| child(n, "numId").is_some());
+        let of_style = || {
+            let style = child(about, "pStyle").and_then(|s| value(s, "val"))?;
+            self.lefts.get(style).copied().filter(|_| !own)
+        };
+        let of_level = || {
+            let list = self.lists.get(id)?;
+            self.levels.get(&(list.counts_in.clone(), at))?.left
+        };
+        let Some(left) = left(about).or_else(of_style).or_else(of_level) else {
+            return at;
+        };
+        let mut around = self.around.borrow_mut();
+        while around.pop_if(|l| l.0 > left + FAR).is_some() {}
+        let depth = match around.last() {
+            _ if at > 0 => at,
+            Some((before, depth)) if left > before + FAR => (depth + 1).min(LEVELS - 1),
+            Some((_, depth)) => *depth,
+            None => 0,
+        };
+        around.push((left, depth));
+        depth
     }
 
     fn count(&self, id: &str, at: usize) -> Option<String> {
@@ -149,6 +197,12 @@ impl Numbers {
         }
         Some(text.trim().to_string()).filter(|t| !t.is_empty())
     }
+}
+
+/// How far in the settings of a paragraph (`pPr`) put it.
+fn left(about: Node) -> Option<i32> {
+    let set = child(about, "ind")?;
+    value(set, "left").or(value(set, "start"))?.parse().ok()
 }
 
 /// The list and the level in these settings (`pPr`), or else those of the style. The list "0"
@@ -296,6 +350,40 @@ mod tests {
         let out = "<w:pStyle w:val='Mine'/><w:numPr><w:numId w:val='0'/></w:numPr>";
         assert_eq!(next(out), None);
         assert_eq!(next(""), None);
+    }
+
+    #[test]
+    fn a_line_that_stands_further_in_is_part_of_the_one_above() {
+        let lists = r#"<w:numbering xmlns:w="w">
+            <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:pPr><w:ind w:left="360"/></w:pPr></w:lvl>
+              <w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/><w:pPr><w:ind w:left="1440"/></w:pPr></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#;
+        let styles = r#"<w:styles xmlns:w="w">
+            <w:style w:styleId="Bullet"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+            <w:style w:styleId="Bullet2"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:left="643"/></w:pPr></w:style>
+            <w:style w:styleId="Mine"><w:basedOn w:val="Bullet2"/></w:style></w:styles>"#;
+        let numbers = Numbers::new(Some(lists), Some(styles)).unwrap();
+        let level = |settings: &str| {
+            let xml = format!("<w:pPr xmlns:w='w'>{settings}</w:pPr>");
+            let doc = Document::parse(&xml).unwrap();
+            numbers.next(doc.root_element()).unwrap().0
+        };
+        let first = "<w:pStyle w:val='Bullet'/>";
+        let second = "<w:pStyle w:val='Bullet2'/>";
+        assert_eq!(level(first), 0);
+        assert_eq!(level(second), 1);
+        assert_eq!(level("<w:pStyle w:val='Mine'/>"), 1);
+        // Further in by hand, and a level of Word's own.
+        let by_hand = "<w:pStyle w:val='Bullet'/><w:ind w:left='1000'/>";
+        assert_eq!(level(by_hand), 2);
+        assert_eq!(level(first), 0);
+        let own = "<w:numPr><w:ilvl w:val='1'/><w:numId w:val='1'/></w:numPr>";
+        assert_eq!(level(own), 1);
+        assert_eq!(level(first), 0);
+        // A list that stands further in as a whole.
+        numbers.end_list();
+        assert_eq!(level(second), 0);
+        assert_eq!(level(second), 0);
     }
 
     #[test]
