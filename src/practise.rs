@@ -772,8 +772,35 @@ fn bare(p: &PageText, printed: &Printed) -> String {
     } else {
         text
     };
+    // PowerPoint prints the date on every handout.
+    let own = match own.rsplit_once("\n\n") {
+        Some((before, last)) if is_print_date(last) => before.trim_end(),
+        _ => own,
+    };
     let own = if own.is_empty() { &p.text } else { own };
     own.to_string()
+}
+
+/// "1/1/2027", "January 1, 2027" and "01.01.27, 3:45 PM" are the day something was printed.
+fn is_print_date(line: &str) -> bool {
+    let small = line.trim().to_lowercase();
+    let day = small.trim_end_matches([' ', 'a', 'p', 'm']);
+    let in_numbers = |word: &str| {
+        let word = word.trim_end_matches(',');
+        let parts: Vec<&str> = word.split(['/', '.', '-']).collect();
+        let is_part =
+            |p: &&str| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+        parts.len() == 3 && parts.iter().all(is_part)
+    };
+    let mut words = day.split_whitespace();
+    let has_year = words.clone().any(|w| {
+        let w = w.trim_end_matches(',');
+        w.len() == 4 && w.starts_with("20") && w.bytes().all(|b| b.is_ascii_digit())
+    });
+    let has_month = day.contains(char::is_alphabetic) && has_year;
+    (words.next().is_some_and(in_numbers) || has_month)
+        && day.chars().count() <= 40
+        && only_words_of(day, &[LABELS])
 }
 
 /// The first line of a page that isn't on every other page too.
@@ -1610,6 +1637,31 @@ mod tests {
         };
         db.upsert_page(&page, Utc::now() - Duration::days(days_ago))?;
         Ok(())
+    }
+
+    #[test]
+    fn the_day_a_page_was_printed_is_known() {
+        for day in [
+            "1/1/2027",
+            "January 1, 2027",
+            "Friday, January 1, 2027",
+            "01.01.27, 3:45 PM",
+            "2027-01-01",
+        ] {
+            assert!(is_print_date(day), "{day}");
+        }
+        for line in [
+            "",
+            "1/2",
+            "January",
+            "10 - 5 - 3",
+            "1789",
+            "1.1.27 The war ends",
+            "March 2",
+            "1/2 + 1/3",
+        ] {
+            assert!(!is_print_date(line), "{line}");
+        }
     }
 
     #[test]
