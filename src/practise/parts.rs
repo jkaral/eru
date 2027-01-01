@@ -2,6 +2,7 @@
 //! remember about this?" is only a fair question about a part of it. The headings say where the
 //! parts are. Where there are none, a long text is cut between its paragraphs.
 
+mod statements;
 mod unmarked;
 
 use super::{cut, heading, letters, written};
@@ -135,6 +136,14 @@ struct Section {
 fn sections(body: &str) -> Vec<Section> {
     let all: Vec<(&str, bool)> = marked_up(body).collect();
     let mut lines: Vec<(&str, Option<(usize, &str)>)> = vec![];
+    let statements: Vec<Option<(&str, usize)>> = (0..all.len())
+        .map(|i| {
+            let above = i.checked_sub(1).map_or("", |i| all[i].0);
+            let (line, code) = all[i];
+            statements::statement(line, above).filter(|_| !code)
+        })
+        .collect();
+    let has_statements = statements.iter().flatten().count() > 1;
     let mut skip = false;
     for (i, (line, code)) in all.iter().enumerate() {
         if std::mem::take(&mut skip) {
@@ -146,6 +155,11 @@ fn sections(body: &str) -> Vec<Section> {
         // The line below the words is part of the heading.
         skip = under.is_some();
         let title = if *code { None } else { title(line) };
+        if let Some((name, at)) = statements[i].filter(|_| has_statements) {
+            lines.push((&line[..at], Some((OTHER, name))));
+            lines.push((&line[at..], None));
+            continue;
+        }
         lines.push((line, under.map(|level| (level, *line)).or(title)));
     }
     if lines.iter().filter(|(_, title)| title.is_some()).count() < 2 {
@@ -503,5 +517,25 @@ mod tests {
         let note =
             "---\nstatus: \"#review\"\n---\n# pH\nthe first part of it\n# C4\nthe second part";
         assert!(parts(note).iter().all(|p| p.marked) && parts(note).len() == 2);
+    }
+
+    #[test]
+    fn theorems_and_definitions_are_parts() {
+        let note = "# Analysis\n\nAbout sequences.\n\n**Theorem 2.1 (Bolzano).** It converges.\n\n\
+            *Proof.* Halve it.\n\n**Lemma 2.2.** It is bounded.\n\n\
+            **Definition 2.3.** A sequence is *Cauchy* if it gets close.\n";
+        let found = parts(note);
+        let found: Vec<(&str, &str)> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
+        let proof = "It converges.\n\n*Proof.* Halve it.\n\n**Lemma 2.2.** It is bounded.";
+        let wanted = [
+            ("Analysis", "About sequences."),
+            ("Theorem 2.1 (Bolzano)", proof),
+            ("Cauchy", "A sequence is *Cauchy* if it gets close."),
+        ];
+        assert_eq!(found, wanted);
+        // One alone can be a paragraph like any other.
+        assert!(
+            parts("# Analysis\n\n**Theorem (Bolzano).** It converges to one point.\n").is_empty()
+        );
     }
 }
