@@ -628,6 +628,17 @@ impl Text {
         }
     }
 
+    /// Is this the first letter of a heading next to a note in the margin, or next to a box on the right?
+    /// Both are printed before the heading, and stand in smaller letters.
+    fn is_heading_beside(&self, gap: f64, letters: &str, size: f64) -> bool {
+        let last = self.out.trim_end().lines().next_back().unwrap_or("");
+        let in_words = |words: &str| words.chars().filter(|c| c.is_alphabetic()).count() > 2;
+        letters.starts_with(char::is_uppercase)
+            && size - self.line.1 > size * 0.2
+            && in_words(last)
+            && (gap > size || gap < -size)
+    }
+
     /// Is the last letter the large first one of a paragraph, and is this the next one of its word?
     /// "A" and "I" can be words themselves.
     fn is_large_first(&self, letters: &str, up: f64, size: f64) -> bool {
@@ -950,7 +961,12 @@ impl OutputDev for Text {
                         self.out.push('\n');
                     }
                     let up = before - down;
-                    if gap >= 0.0 && self.is_new_part((gap, up), letters, size) {
+                    let is_heading = far > size * 0.5 && self.is_heading_beside(gap, letters, size);
+                    if is_heading {
+                        // On the left, the new line comes below.
+                        let lines = if gap > 0.0 { "\n\n" } else { "\n" };
+                        self.out += &lines[usize::from(empty.is_some())..];
+                    } else if gap >= 0.0 && self.is_new_part((gap, up), letters, size) {
                         self.out += if empty.is_some() { "\n" } else { "\n\n" };
                     } else if gap > size && up > size * 0.5 && self.is_next_box(letters) {
                         if empty.is_none() {
@@ -1538,6 +1554,35 @@ mod tests {
                 "{degrees}"
             );
         }
+    }
+
+    #[test]
+    fn a_heading_next_to_a_note_in_the_margin_starts_a_new_part() {
+        let print = |words: &[(f64, f64, f64, &str)]| {
+            let mut text = Text::new();
+            for &(x, y, size, word) in words {
+                text.begin_word().unwrap();
+                for (i, letter) in word.chars().enumerate() {
+                    let x = x + size * 0.5 * i as f64;
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x, y);
+                    text.output_character(&at, 0.5, 0.0, size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let note = [(0.0, 100.0, 9.0, "Key term")];
+        let then = |x: f64, y: f64, word| print(&[&note[..], &[(x, y, 18.0, word)]].concat());
+        assert_eq!(then(150.0, 86.0, "Circulation"), "Key term\n\nCirculation");
+        // A large word on the same line belongs to it.
+        assert_eq!(then(40.0, 100.0, "DNA"), "Key term DNA");
+        // The box on the right is printed first.
+        let boxed = [
+            (200.0, 110.0, 9.0, "Remember"),
+            (200.0, 98.0, 9.0, "one way."),
+            (0.0, 108.0, 18.0, "Vessels"),
+        ];
+        assert_eq!(print(&boxed), "Remember\none way.\n\nVessels");
     }
 
     #[test]
