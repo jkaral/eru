@@ -101,6 +101,7 @@ impl Text {
         self.part_boxes();
         self.close_up();
         self.title_first();
+        self.join_titles();
         self.part_headings();
         self.indent();
         self.write_tables();
@@ -174,20 +175,7 @@ impl Text {
     /// PowerPoint prints the boxes of a slide in the order in which they were made, and the title can be
     /// the last one. It is the line with the largest letters, above everything that came before it.
     fn title_first(&mut self) {
-        // Where each line is in the text, how high on the page, and its size.
-        let mut lines: Vec<(std::ops::Range<usize>, f64, f64)> = vec![];
-        let (mut start, mut signs) = (0, self.signs.as_slice());
-        for line in self.out.split_inclusive('\n') {
-            let end = start + line.len();
-            let (here, rest) = signs.split_at(signs.partition_point(|s| s.at.start < end));
-            signs = rest;
-            let is_text = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
-            if let Some(first) = here.first().filter(|_| is_text) {
-                let size = here.iter().map(|s| s.size).fold(f64::INFINITY, f64::min);
-                lines.push((start..end, first.y, size));
-            }
-            start = end;
-        }
+        let lines = self.sized_lines();
         let mut sizes: Vec<f64> = lines.iter().map(|l| l.2).collect();
         sizes.sort_by(f64::total_cmp);
         let (Some(&usual), Some(&largest)) = (sizes.get(sizes.len() / 2), sizes.last()) else {
@@ -233,6 +221,71 @@ impl Text {
         self.signs.sort_by_key(|s| s.at.start);
         self.powers.sort_by_key(|p| p.start);
         self.gaps.sort_by_key(|g| g.0);
+    }
+
+    /// Where each line with words is in the text, how high on the page, and its size.
+    fn sized_lines(&self) -> Vec<(std::ops::Range<usize>, f64, f64)> {
+        let mut lines = vec![];
+        let (mut start, mut signs) = (0, self.signs.as_slice());
+        for line in self.out.split_inclusive('\n') {
+            let end = start + line.len();
+            let (here, rest) = signs.split_at(signs.partition_point(|s| s.at.start < end));
+            signs = rest;
+            let is_text = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+            if let Some(first) = here.first().filter(|_| is_text) {
+                let size = here.iter().map(|s| s.size).fold(f64::INFINITY, f64::min);
+                lines.push((start..end, first.y, size));
+            }
+            start = end;
+        }
+        lines
+    }
+
+    /// A title that is too long for one line goes on below it: "The lungs of a bird and", "how they work".
+    /// It is one line of the text, or its first half would be all there is to ask and to find.
+    fn join_titles(&mut self) {
+        const MOST_LINES: usize = 3;
+        const MOST_WORDS: usize = 30;
+        const LARGER: f64 = 1.15;
+        let lines = self.sized_lines();
+        let mut sizes: Vec<f64> = lines.iter().map(|l| l.2).collect();
+        sizes.sort_by(f64::total_cmp);
+        let Some(&usual) = sizes.get(sizes.len().saturating_sub(1) / 2) else {
+            return;
+        };
+        let goes_on = |one: &(std::ops::Range<usize>, f64, f64), next: &(_, f64, f64)| {
+            let down = one.1 - next.1;
+            (one.2 - next.2).abs() < one.2 * 0.03 && (one.2 * 0.8..one.2 * 1.7).contains(&down)
+        };
+        let (mut breaks, mut i) = (vec![], 0);
+        while i < lines.len() {
+            let more = lines[i..].windows(2);
+            let more = more.take_while(|l| l[0].0.end == l[1].0.start && goes_on(&l[0], &l[1]));
+            let end = i + 1 + more.count();
+            let title = &lines[i..end];
+            let size = title[0].2;
+            let is_above = lines.get(end).is_some_and(|l| l.2 * LARGER < size);
+            let words = self.out[title[0].0.start..title[title.len() - 1].0.end].split_whitespace();
+            if (2..=MOST_LINES).contains(&title.len())
+                && is_above
+                && (i == 0 || size > usual * LARGER)
+                && words.count() <= MOST_WORDS
+            {
+                let halves = title.windows(2);
+                let cut =
+                    halves.filter(|l| is_cut(&self.out[l[0].0.clone()], &self.out[l[1].0.clone()]));
+                breaks.extend(cut.map(|l| l[1].0.start - 1));
+            }
+            i = end;
+        }
+        for at in breaks.into_iter().rev() {
+            if self.out[..at].ends_with(' ') {
+                self.out.remove(at);
+                self.shift(|a| if a > at { a - 1 } else { a });
+            } else {
+                self.out.replace_range(at..at + 1, " ");
+            }
+        }
     }
 
     /// Put the texts below headings side by side each behind its own heading.
@@ -1124,6 +1177,25 @@ impl OutputDev for Text {
     }
 }
 
+/// Is this a title that goes on in the next line? "Cell biology" and "Lecture 5" are two.
+fn is_cut(line: &str, next: &str) -> bool {
+    const IN_THE_MIDDLE: [&str; 24] = [
+        "a", "an", "and", "at", "by", "for", "from", "in", "into", "is", "its", "of", "on", "or",
+        "the", "their", "to", "vs", "vs.", "with", "&", "der", "und", "de",
+    ];
+    let last = line.split_whitespace().next_back().unwrap_or("");
+    // "Hepatitis A" is whole.
+    let is_open =
+        last != "A" && IN_THE_MIDDLE.contains(&&*last.to_lowercase()) || last.ends_with(',');
+    let goes_on = next.trim_start().starts_with(char::is_lowercase);
+    // What a hyphen cuts is put together later.
+    !last.ends_with(['.', '!', '?', ':', ';', '-', '\u{ad}', '\u{2010}'])
+        && (goes_on || is_open)
+        && !next.contains('@')
+        && !next.contains("://")
+        && !next.starts_with("www.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1787,6 +1859,54 @@ mod tests {
             (100.0, 10.0, "live"),
         ];
         assert!(page(&other).starts_with("People"));
+    }
+
+    #[test]
+    fn a_title_of_two_lines_is_one() {
+        let page = |lines: &[(f64, f64, &str)]| {
+            let mut text = Text::new();
+            for (y, size, words) in lines {
+                text.begin_word().unwrap();
+                for (i, letter) in words.chars().enumerate() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, size * 0.5 * i as f64, *y);
+                    text.output_character(&at, 0.5, 0.0, *size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let slide = |one, two| {
+            page(&[
+                (200.0, 20.0, one),
+                (176.0, 20.0, two),
+                (130.0, 10.0, "Air goes one way"),
+            ])
+        };
+        for (one, two) in [
+            ("The lungs of a bird and", "how they work"),
+            ("The Structure of the", "Cell Membrane"),
+            ("WHAT IS IN THE", "CELL"),
+        ] {
+            let wanted = format!("{one} {two}\n\nAir goes one way");
+            assert_eq!(slide(one, two), wanted);
+        }
+        for (one, two) in [
+            ("Cell biology", "Lecture 5"),
+            ("Hepatitis A", "Symptoms"),
+            ("What is life?", "a first look"),
+        ] {
+            assert!(
+                slide(one, two).starts_with(&format!("{one}\n{two}")),
+                "{one}"
+            );
+        }
+        // Letters as large as those below it are a text.
+        let text = [
+            (200.0, 10.0, "The fog comes and"),
+            (188.0, 10.0, "sits looking"),
+            (176.0, 10.0, "over the harbor"),
+        ];
+        assert!(page(&text).starts_with("The fog comes and\nsits"));
     }
 
     #[test]
