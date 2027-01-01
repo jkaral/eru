@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use super::parts::Part;
-use super::{LABELS, PLACES, below_title, general, heading, letters, only_words_of};
+use super::{LABELS, PLACES, around, below_title, general, heading, letters, only_words_of};
 use crate::ingest::is_flagged;
 
 /// Longer lines are sentences.
@@ -131,8 +131,19 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
             at > 0 && (at == 1 || is_empty(at - 2)) && is_title(lines[at - 1].trim());
         let is_first = at == 0 || is_empty(at - 1) || is_near && (is_after_text || is_below_title);
         let words = line.trim();
+        // The title of a slide, above its points.
+        let is_question = || {
+            let next = lines[at + 1..].iter().find(|l| !l.trim().is_empty());
+            let is_long = words.split_whitespace().count() > 2 || around::is_end(words);
+            is_long && next.is_some_and(|l| is_point(l))
+        };
+        let question = words.strip_suffix('?').filter(|_| is_question());
         let name = of_points(words);
-        if is_empty(at) || !is_first || !is_title(name.unwrap_or(words)) || is_in_contents(words) {
+        if is_empty(at)
+            || !is_first
+            || !is_title(name.or(question).unwrap_or(words))
+            || is_in_contents(words)
+        {
             continue;
         }
         // "Material: a balance and water" in a lab report says it all itself.
@@ -313,6 +324,21 @@ mod tests {
         let page = "Three kinds of muscle\n\nSkeletal\n\nMoves the bones, and we control\nit\n\nCardiac\n\n\
                     Only in the heart, never tires\n\nSmooth\n\nIn the walls of organs, works by\nitself";
         assert_eq!(names(page, &mut None), ["Skeletal", "Cardiac", "Smooth"]);
+    }
+
+    #[test]
+    fn a_slide_can_have_a_question_as_its_title() {
+        let page = "Le Chatelier\n\n• More pressure: fewer molecules\n\nWhat does a catalyst do to K?\n\n• Nothing: both get faster\n\n\
+                    Questions?\n\n• Office hours: Tuesday";
+        let wanted = [
+            "Le Chatelier",
+            "What does a catalyst do to K?",
+            "Questions?",
+        ];
+        assert_eq!(names(page, &mut None), wanted);
+        // One of a few words belongs to the points above it.
+        let page = "Le Chatelier\n\n• More pressure\n\nWhy?\n\n• Fewer molecules";
+        assert_eq!(names(page, &mut None), [""; 0]);
     }
 
     #[test]

@@ -54,10 +54,11 @@ pub fn slides(page: &str) -> Option<Vec<String>> {
         }
     }
     let slides = slides.iter().map(|s| s.trim().to_string());
-    // Below the last one only the number of the page is left.
+    // Below the last one only the number of the page and the date it was printed are left.
+    let is_printed = |line: &str| lone(line).is_some() || super::is_print_date(line);
     Some(
         slides
-            .filter(|s| !s.is_empty() && lone(s).is_none())
+            .filter(|s| s.lines().any(|l| !l.is_empty() && !is_printed(l)))
             .collect(),
     )
 }
@@ -90,11 +91,13 @@ fn number(line: &str) -> Option<Number<'_>> {
         });
     }
     if let Some((is, all)) = line.split_once('/') {
-        let is = lone(is).filter(|_| lone(all).is_some());
-        return is.map(|is| Number {
-            words: vec![all],
-            is,
-        });
+        // "1/1/2027 BIO 101 3" has a date, and its number behind it.
+        if let Some(is) = lone(is).filter(|_| lone(all).is_some()) {
+            return Some(Number {
+                words: vec![all],
+                is,
+            });
+        }
     }
     let at_end = words.last().and_then(|w| lone(w));
     let is = match at_end {
@@ -124,6 +127,7 @@ mod tests {
             ("3/24", "4/24"),
             ("3 / 24", "4 / 24"),
             ("BIO 101 Fall 2026 3", "BIO 101 Fall 2026 4"),
+            ("1/1/2027 BIO 101 3", "1/1/2027 BIO 101 4"),
             ("9 Dr. Smith, Cell biology", "10 Dr. Smith, Cell biology"),
         ] {
             let page = format!(
@@ -131,6 +135,8 @@ mod tests {
             );
             assert_eq!(slides(&page).unwrap(), wanted, "{page}");
         }
+        let printed = "A\n\nOne\n1\n\nB\n\nTwo\n2\n\n1/1/2027\n\n1\n";
+        assert_eq!(slides(printed).unwrap(), ["A\n\nOne", "B\n\nTwo"]);
         let each = "A\n\nOne\nBIO 101\n1\n\nB\n\nTwo\nBIO 101\n2\n\nC\n\nThree\nBIO 101\n3\n1";
         assert_eq!(
             slides(each).unwrap(),
