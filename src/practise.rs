@@ -622,10 +622,30 @@ const FEWEST_WORDS: usize = 3;
 
 /// The lines at the top of a page, with the number of the page as how far it is from ours: a book
 /// can begin at 235. And as it is: "Biology, Fall 2026" has the same number on every page.
-fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, [String; 2])> {
-    // Large signs of formulas can be in front of everything else.
-    let lines = p.text.lines().filter(|l| l.contains(char::is_alphanumeric));
-    lines.take(HEADER).map(|l| (l, or_number(l, p.page)))
+///
+/// The lines that are `known` to be on every page don't count, so that a longer header is found too.
+fn top_lines<'a>(
+    p: &'a PageText,
+    known: &HashSet<String>,
+) -> impl Iterator<Item = (&'a str, [String; 2])> {
+    let mut left = HEADER;
+    let mut lines = vec![];
+    for line in p.text.lines() {
+        let long = line.chars().filter(|c| c.is_alphanumeric()).count();
+        // Large signs of formulas can be in front of everything else.
+        if long == 0 || long < 3 && line.trim().parse::<i64>().is_err() {
+            continue;
+        }
+        let ways = or_number(line, p.page);
+        if !ways.iter().any(|way| known.contains(way)) {
+            left -= 1;
+        }
+        lines.push((line, ways));
+        if left == 0 {
+            break;
+        }
+    }
+    lines.into_iter()
 }
 
 /// The same for the last lines, with where they are. Slides have the course and their number there.
@@ -656,11 +676,27 @@ fn ways(line: &str, page: i64) -> [String; 2] {
             .map(|(i, w)| match w.parse::<i64>() {
                 Ok(n) if n == page => "#0".to_string(),
                 Ok(n) if !is_ours && last > 0 && (i == 0 || i == last) => format!("#{}", n - page),
+                // "17-3" is page 3 of lecture 17, and "3/40" one of 40.
+                _ if !is_ours && (i == 0 || i == last) => in_two(w, page),
                 _ => w.to_string(),
             });
         words.collect::<Vec<_>>().join(" ").to_lowercase()
     };
     [without_number(line), line.trim().to_lowercase()]
+}
+
+/// "17-#0" for "17-3", and "#0/40" for "3/40", on page 3.
+fn in_two(word: &str, page: i64) -> String {
+    let (one, sign, two) = match (word.split_once('/'), word.split_once('-')) {
+        (Some((one, two)), _) => (one, '/', two),
+        (_, Some((one, two))) => (one, '-', two),
+        _ => return word.to_string(),
+    };
+    match (one.parse::<i64>(), two.parse::<i64>()) {
+        (Ok(n), Ok(all)) if sign == '/' && n == page && all >= n => format!("#0/{two}"),
+        (Ok(_), Ok(n)) if sign == '-' && n == page => format!("{one}-#0"),
+        _ => word.to_string(),
+    }
 }
 
 /// Slides that come line by line are a page for every step in the PDF, and some teachers copy a slide and
@@ -706,11 +742,18 @@ struct Printed {
     below: HashSet<String>,
 }
 
+fn lines_above(p: &PageText, known: &HashSet<String>) -> HashSet<String> {
+    top_lines(p, known).flat_map(|(_, line)| line).collect()
+}
+
 fn on_every_page(pages: &[PageText]) -> Printed {
-    let above = |p: &PageText| top_lines(p).flat_map(|(_, line)| line).collect();
+    let first = on_most(pages, |p| lines_above(p, &HashSet::new()));
+    // Some headers are longer than that.
+    let mut above = on_most(pages, |p| lines_above(p, &first));
+    above.extend(first);
     let below = |p: &PageText| last_lines(p).flat_map(|(_, line)| line).collect();
     Printed {
-        above: on_most(pages, above),
+        above,
         below: on_most(pages, below),
     }
 }
@@ -745,7 +788,7 @@ fn on_most(pages: &[PageText], lines: impl Fn(&PageText) -> HashSet<String>) -> 
 
 /// A page without the lines at its top and its bottom that are on every other page too.
 fn without_header(p: &PageText, printed: &Printed) -> String {
-    let header: Vec<&str> = top_lines(p)
+    let header: Vec<&str> = top_lines(p, &printed.above)
         .filter(|(_, ways)| ways.iter().any(|line| printed.above.contains(line)))
         .map(|(line, _)| line)
         .collect();
@@ -2315,6 +2358,25 @@ mod tests {
             "Biology, Fall 2026\nPumps\nThey need ATP for it",
         ];
         assert_eq!(headings(&dated)?, ["Walls", "Pores", "Pumps"]);
+        // A header that is long, below a title or with the number of the lecture at its page.
+        let cited = [
+            "Walls\nCite as: A. Smith, Biology\nDownloaded from a website\nBiology Fall 2026 Lecture 9\nPlants have walls",
+            "r\nCite as: A. Smith, Biology\nDownloaded from a website\nBiology Fall 2026 Lecture 9\nPores\nWater goes through",
+            "Cite as: A. Smith, Biology\nDownloaded from a website\nBiology Fall 2026 Lecture 9\nPumps\nThey need ATP for it",
+        ];
+        assert_eq!(headings(&cited)?, ["Walls", "Pores", "Pumps"]);
+        let in_two = [
+            "Biology - Lecture 17-1\nWalls\nPlants have walls around their cells",
+            "Biology - Lecture 17-2\nPores\nWater goes through the pores",
+            "Biology - Lecture 17-3\nPumps\nThey need ATP for it",
+        ];
+        assert_eq!(headings(&in_two)?, ["Walls", "Pores", "Pumps"]);
+        let of_all = [
+            "1/3 Biology\nWalls\nPlants have walls around their cells",
+            "2/3 Biology\nPores\nWater goes through the pores",
+            "3/3 Biology\nPumps\nThey need ATP for it",
+        ];
+        assert_eq!(headings(&of_all)?, ["Walls", "Pores", "Pumps"]);
         // A title that goes on over two pages, and pages with nothing else on them.
         assert_eq!(
             headings(&[
