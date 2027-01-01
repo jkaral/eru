@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use super::super::midway::is_title;
 use super::super::shown_line;
 use super::super::written::{Written, add, tidy};
-use super::{Found, answer, has_choices, is_heading, lettered, question};
+use super::{Found, answer, asks, has_choices, is_heading, lettered, question};
 
 const LONGEST_QUESTION: usize = 240;
 /// A longer text is about more than the question.
@@ -36,7 +36,15 @@ pub fn in_pdf(page: &str, out: &mut Vec<Written>) -> String {
 /// Where each question begins, with its answer. One question alone can be one that a text asks its
 /// reader, and a list of questions at the end of a chapter has no answers.
 pub fn all(lines: &[(&str, bool)], in_pdf: bool) -> HashMap<usize, Found> {
-    let blocks = blocks(lines);
+    let mut blocks = blocks(lines);
+    // The title of a sheet stands right above its first question.
+    for (from, to) in blocks.iter_mut().filter(|_| in_pdf) {
+        let has_number = |line: &str| without_number(line).len() < line.len();
+        let (first, next) = (lines[*from].0, lines.get(*from + 1).map_or("", |l| l.0));
+        if *from + 1 < *to && is_title(first.trim()) && !has_number(first) && has_number(next) {
+            *from += 1;
+        }
+    }
     let text = |(from, to): (usize, usize)| -> Vec<&str> {
         lines[from..to].iter().map(|l| l.0.trim_end()).collect()
     };
@@ -49,9 +57,12 @@ pub fn all(lines: &[(&str, bool)], in_pdf: bool) -> HashMap<usize, Found> {
             }
             let words = text(*block);
             let long = (1..=words.len()).find(|n| words[n - 1].ends_with(['?', '？']));
+            // "3. Name the parts of a neuron."
+            let long = long.or_else(|| is_order(&words.join(" ")).then_some(words.len()));
             let is_it = |long: &usize| {
                 let is_all = *long == words.len();
-                (is_all || in_pdf) && is_question(&words[..*long].join(" "))
+                let words = words[..*long].join(" ");
+                (is_all || in_pdf) && (is_question(&words) || is_order(&words))
             };
             long.filter(is_it).unwrap_or(0)
         })
@@ -121,6 +132,13 @@ fn without_number(line: &str) -> &str {
     rest.filter(|_| digits.len() < line.len()).unwrap_or(line)
 }
 
+/// What a numbered question of an exam or a review sheet says to do.
+fn is_order(text: &str) -> bool {
+    let bare = without_number(text);
+    let is_short = bare.chars().count() <= LONGEST_QUESTION;
+    bare.len() < text.len() && is_short && bare.ends_with('.') && !bare.contains(". ") && asks(bare)
+}
+
 fn is_question(text: &str) -> bool {
     let bare = without_number(text);
     let plain = shown_line(bare);
@@ -146,6 +164,19 @@ mod tests {
         let rest = in_pdf(page, &mut out);
         let cards = out.into_iter().map(|w| (w.front, w.back)).collect();
         (cards, rest.trim().to_string())
+    }
+
+    #[test]
+    fn a_review_sheet_can_say_what_to_do() {
+        let page = "Review\n1. Name the parts of a neuron.\n\nDendrites, soma, axon.\n\n2. What is GABA?\n\nIt calms.\n";
+        for (page, in_pdf) in [(page, true), (&page[7..], false)] {
+            let lines: Vec<(&str, bool)> = page.split_inclusive('\n').map(|l| (l, false)).collect();
+            let found = all(&lines, in_pdf);
+            assert_eq!(found.len(), 2, "{found:?}");
+        }
+        let without = "1. Name two acids.\n\n2. Define a base.\n\n3. List two salts.\n";
+        let lines: Vec<(&str, bool)> = without.split_inclusive('\n').map(|l| (l, false)).collect();
+        assert!(all(&lines, true).is_empty());
     }
 
     #[test]

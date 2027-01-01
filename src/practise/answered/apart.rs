@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use super::super::parts::marked_up;
 use super::super::shown_line;
 use super::super::written::{Written, add, tidy};
-use super::{Found, answer, exam, has_choices, is_answer_name, is_heading};
+use super::{Found, answer, asks, exam, has_choices, is_answer_name, is_heading};
 
 /// A longer text below a question in bold is about more than the question.
 const LONGEST: usize = 800;
@@ -96,7 +96,13 @@ fn lone_question((line, code): (&str, bool)) -> Option<&str> {
     };
     let is_text = front.starts_with(|c: char| c.is_alphanumeric() || "*_\"“¿".contains(c));
     let is_long = front.chars().count() > LONGEST_LINE;
-    (!code && is_text && !is_long && is_question(front)).then_some(front.trim())
+    // "2. Name the parts of a neuron." is one on a review sheet.
+    let is_order = || {
+        let words = front.trim_end();
+        digits.len() < line.len() && words.ends_with('.') && !words.contains(". ") && asks(words)
+    };
+    let is_asked = is_question(front) || is_order();
+    (!code && is_text && !is_long && is_asked).then_some(front.trim())
 }
 
 /// What is in "**…**" when that's the whole line.
@@ -595,6 +601,23 @@ mod tests {
             let mut out = vec![];
             crate::practise::answered::take(&note, &mut out);
             assert_eq!(out.len(), 2, "{note}");
+        }
+    }
+
+    #[test]
+    fn a_review_sheet_can_say_what_to_do() {
+        let note = "# Review\n1. Name the parts of a neuron.\nDendrites, soma, axon.\n2. Where is serotonin made?\nIn the gut.\n3. Define GABA.\nIt calms neurons down.\n";
+        let mut out = vec![];
+        crate::practise::answered::take(note, &mut out);
+        assert_eq!(out.len(), 3);
+        for note in [
+            "1. Name the parts of a neuron.\n2. Define GABA.\n3. List two acids.\n",
+            "1. Peel the onion.\nUse a knife.\n2. Stain it.\nWith iodine.\n",
+            "Name the file after you.\nIt is due soon.\n\nList all sources.\nAt the end.\n",
+        ] {
+            let mut out = vec![];
+            crate::practise::answered::take(note, &mut out);
+            assert!(out.is_empty(), "{note}");
         }
     }
 
