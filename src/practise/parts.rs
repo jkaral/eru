@@ -370,26 +370,6 @@ mod tests {
     }
 
     #[test]
-    fn theorems_and_definitions_are_parts() {
-        let note = "# Analysis\n\nAbout sequences.\n\n**Theorem 2.1 (Bolzano).** It converges.\n\n\
-            *Proof.* Halve it.\n\n**Lemma 2.2.** It is bounded.\n\n\
-            **Definition 2.3.** A sequence is *Cauchy* if it gets close.\n";
-        let found = parts(note);
-        let found: Vec<(&str, &str)> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
-        let proof = "It converges.\n\n*Proof.* Halve it.\n\n**Lemma 2.2.** It is bounded.";
-        let wanted = [
-            ("Analysis", "About sequences."),
-            ("Theorem 2.1 (Bolzano)", proof),
-            ("Cauchy", "A sequence is *Cauchy* if it gets close."),
-        ];
-        assert_eq!(found, wanted);
-        // One alone can be a paragraph like any other.
-        assert!(
-            parts("# Analysis\n\n**Theorem (Bolzano).** It converges to one point.\n").is_empty()
-        );
-    }
-
-    #[test]
     fn a_note_has_the_parts_its_headings_say() {
         let note = "---\ntags: [bio]\n---\n# Cells\nThe smallest thing that lives, says the book.\n\
                     ## Krebs cycle\n### Steps\n1. Citrate forms from acetyl-CoA\n### Yield ??\n2 ATP\n\
@@ -518,5 +498,25 @@ mod tests {
         let note =
             "---\nstatus: \"#review\"\n---\n# pH\nthe first part of it\n# C4\nthe second part";
         assert!(parts(note).iter().all(|p| p.marked) && parts(note).len() == 2);
+    }
+
+    #[test]
+    fn theorems_and_definitions_are_parts() {
+        let note = "# Analysis\n\nAbout sequences.\n\n**Theorem 2.1 (Bolzano).** It converges.\n\n\
+            *Proof.* Halve it.\n\n**Lemma 2.2.** It is bounded.\n\n\
+            **Definition 2.3.** A sequence is *Cauchy* if it gets close.\n";
+        let found = parts(note);
+        let found: Vec<(&str, &str)> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
+        let proof = "It converges.\n\n*Proof.* Halve it.\n\n**Lemma 2.2.** It is bounded.";
+        let wanted = [
+            ("Analysis", "About sequences."),
+            ("Theorem 2.1 (Bolzano)", proof),
+            ("Cauchy", "A sequence is *Cauchy* if it gets close."),
+        ];
+        assert_eq!(found, wanted);
+        // One alone can be a paragraph like any other.
+        assert!(
+            parts("# Analysis\n\n**Theorem (Bolzano).** It converges to one point.\n").is_empty()
+        );
     }
 }
