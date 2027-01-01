@@ -316,7 +316,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                 Some(slides) => slides.iter().flat_map(|s| midway::slide(s)).collect(),
                 None => midway::parts(&bare(&p, &printed), &mut above),
             };
-            let whole = || parts::parts(&p.text, None);
+            let whole = || parts::parts(&bare(&p, &printed), None);
             let mut parts = if parts.is_empty() { whole() } else { parts };
             // The sources at the end of an article.
             let is_text = |part: &Part| {
@@ -873,7 +873,10 @@ fn on_most(pages: &[PageText], lines: impl Fn(&PageText) -> HashSet<String>) -> 
             let is_numbered = line.starts_with('#') || line.contains(" #");
             let words = line.split(' ').count();
             let is_name = is_numbered && (words > FEWEST_WORDS || words == 1);
+            // Its number moves with the page, so it is no title that comes twice.
+            let is_counted = line.contains(COUNTED) && words >= 5 && *times > FEWEST_PAGES;
             *times >= least
+                || is_counted
                 || is_name && (*times > FEWEST_PAGES || words > 1 && *times == 2 && count == 2)
         };
         all.extend(times.into_iter().filter(is_printed).map(|t| t.0));
