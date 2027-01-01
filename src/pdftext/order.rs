@@ -80,7 +80,13 @@ pub struct Page {
 
 impl Page {
     pub fn finish(mut self) -> Result<String, OutputError> {
-        for sign in in_order(self.signs) {
+        // Slides are often printed on a page that is turned.
+        let way = way(&self.signs);
+        for sign in &mut self.signs {
+            sign.at = turned(&sign.at, way);
+        }
+        for mut sign in in_order(self.signs) {
+            sign.at = turned(&sign.at, (way.0, -way.1));
             if sign.moved {
                 self.text.begin_word()?;
             }
@@ -89,6 +95,30 @@ impl Page {
         }
         Ok(self.text.finish())
     }
+}
+
+/// Where nearly all lines of a page go: (1, 0) to the right, (0, 1) up.
+fn way(signs: &[Printed]) -> (f64, f64) {
+    let is = |sign: &Printed, (x, y): (f64, f64)| {
+        let at = &sign.at;
+        at.m11 * x + at.m12 * y > 0.0
+            && (at.m11 * y - at.m12 * x).abs() < (at.m11 * x + at.m12 * y) * 0.01
+    };
+    let turns = [(0.0, 1.0), (0.0, -1.0), (-1.0, 0.0)];
+    let many =
+        |way: &(f64, f64)| signs.iter().filter(|s| is(s, *way)).count() * 5 > signs.len() * 4;
+    turns.into_iter().find(many).unwrap_or((1.0, 0.0))
+}
+
+/// The same place on the page after turning it, so that lines that go this way go to the right.
+fn turned(at: &Transform, (x, y): (f64, f64)) -> Transform {
+    let turn = |a: f64, b: f64| (a * x + b * y, b * x - a * y);
+    let (one, two, place) = (
+        turn(at.m11, at.m12),
+        turn(at.m21, at.m22),
+        turn(at.m31, at.m32),
+    );
+    Transform::row_major(one.0, one.1, two.0, two.1, place.0, place.1)
 }
 
 /// Where a sign goes: behind the one with this number, and then from left to right.
@@ -596,6 +626,32 @@ mod tests {
         assert!(text.contains("The sum = ∑ ak is known."), "{text}");
         assert!(text.contains("The total = ∑ bk is not."), "{text}");
         assert!(text.starts_with("The first lemma"), "{text}");
+    }
+
+    #[test]
+    fn a_page_that_is_turned_is_read_the_same() {
+        let words = [
+            (50., 720., "The first line of this page."),
+            (95., 700., "0"),
+            (55., 700., "("),
+            (65., 700., ")"),
+            (85., 700., ">"),
+            (50., 700., "f"),
+            (60., 700., "u"),
+        ];
+        let read = |way: (f64, f64)| {
+            let mut page = Page::default();
+            for (x, y, letters) in &words {
+                for (i, c) in letters.chars().enumerate() {
+                    let at = Transform::row_major(1., 0., 0., 1., x + i as f64 * 5., *y);
+                    page.output_character(&turned(&at, way), 0.5, 0., 10., &c.to_string())
+                        .unwrap();
+                }
+            }
+            page.finish().unwrap()
+        };
+        assert_eq!(read((0., 1.)).trim(), read((1., 0.)).trim());
+        assert!(read((0., -1.)).contains("f(u)"), "{}", read((0., -1.)));
     }
 
     #[test]
