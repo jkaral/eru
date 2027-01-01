@@ -705,7 +705,7 @@ fn is_code(word: &str) -> bool {
 }
 
 /// "Hill School of Health" above a course. "Division of labour" can be a title too.
-fn is_part_of_school(line: &str) -> bool {
+pub fn is_part_of_school(line: &str) -> bool {
     let small = line.to_lowercase();
     let mut words = small.split(|c: char| !c.is_alphanumeric());
     line.split_whitespace().count() <= 10

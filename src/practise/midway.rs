@@ -17,6 +17,8 @@ const EMPTY: usize = 8;
 const LONG: usize = 900;
 /// The lines of a page from a book or of a teacher's notes are longer than the ones of a slide.
 const WIDE: usize = 75;
+/// A longer point can go on in the next line.
+const SHORT_POINT: usize = 45;
 /// What stands above or below a picture.
 const BESIDE: [&str; 10] = [
     "figure",
@@ -182,7 +184,18 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
         // The title of the page can stand right above the first of its parts.
         let is_below_title =
             at > 0 && (at == 1 || is_empty(at - 2)) && is_title(lines[at - 1].trim());
-        let is_first = at == 0 || is_empty(at - 1) || is_near && (is_after_text || is_below_title);
+        // "Calvin cycle" between the points of the part above and its own.
+        let is_after_points = || {
+            let above = lines[at - 1].trim();
+            is_point(above)
+                && above.chars().count() <= SHORT_POINT
+                && is_point(lines[at + 1])
+                && line.split_whitespace().count() <= 5
+                && !is_point(line)
+                && line.contains(char::is_lowercase)
+        };
+        let is_after = is_after_text || is_below_title || at > 0 && is_near && is_after_points();
+        let is_first = at == 0 || is_empty(at - 1) || is_near && is_after;
         let words = line.trim();
         // The title of a slide, above its points.
         let is_question = || {
@@ -194,8 +207,9 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
         let name = of_points(words);
         if is_empty(at)
             || !is_first
-            || !is_title(name.or(question).unwrap_or(words))
+            || !(is_title(name.or(question).unwrap_or(words)) || at == 0 && is_numbered(words))
             || is_in_contents(words)
+            || is_definition(words)
         {
             continue;
         }
@@ -268,7 +282,8 @@ fn is_right_above(title: &str, below: &[&str]) -> bool {
         .collect();
     let next = below.first().copied().unwrap_or_default();
     // A poem and an address have lines that are all as short.
-    let is_text = next.chars().next().is_some_and(char::is_uppercase)
+    let begins = |c: char| c.is_uppercase() || c.is_ascii_digit() || "“\"„«".contains(c);
+    let is_text = next.starts_with(begins)
         && next.split_whitespace().count() > 3
         && !title.contains(": ")
         && below
@@ -276,6 +291,7 @@ fn is_right_above(title: &str, below: &[&str]) -> bool {
             .any(|l| l.ends_with(['.', '!', '?']) || l.chars().count() > SHORT);
     // "1789: the Bastille falls", and then other years.
     let is_list = below.len() > 1
+        && !title.starts_with(|c: char| c.is_ascii_digit())
         && below
             .iter()
             .all(|l| l.starts_with(|c: char| c.is_ascii_digit()));
@@ -325,6 +341,14 @@ pub fn is_title(line: &str) -> bool {
         && !["professor", "prof.", "cite"].contains(&first.as_str())
         // "TOTAL 600", below the points of an exam.
         && !(first == "total" && name.ends_with(|c: char| c.is_ascii_digit()))
+}
+
+/// "Julia: works in the office and rebels", "Diffusion - movement of particles from high to low".
+fn is_definition(line: &str) -> bool {
+    [": ", " - ", " – "].iter().any(|sign| {
+        let said = line.split_once(sign).map_or("", |(_, said)| said.trim());
+        said.starts_with(char::is_lowercase) && said.split_whitespace().count() >= 4
+    })
 }
 
 /// The piece of a sentence above a formula: "Now consider the force on", "The energy of this state is".
@@ -396,6 +420,27 @@ mod tests {
             next_paragraph("and so it goes on.\n\nWater is wet here"),
             None
         );
+    }
+
+    #[test]
+    fn the_parts_of_a_document_from_word_are_known() {
+        let page = "Cells at work\n\nLight reactions\n• happen in the thylakoid\n• make ATP\nCalvin cycle\n\
+            • happens in the stroma\n• makes sugar\n\nMethod\n60 students slept or stayed awake.\n\n\
+            Quotes\n“Sleep protects new memories” (p. 52)";
+        let page = format!("{page}.\n\nSteps\n1. Prophase: threads\n2. Metaphase: a line");
+        assert_eq!(
+            names(&page, &mut None),
+            [
+                "Light reactions",
+                "Calvin cycle",
+                "Cells at work: Method",
+                "Cells at work: Quotes",
+                "Cells at work: Steps"
+            ]
+        );
+        assert!(is_definition("Julia: works in the office and rebels"));
+        assert!(is_definition("Diffusion - movement of water to the salt"));
+        assert!(!is_definition("Sleep: what it does"));
     }
 
     #[test]

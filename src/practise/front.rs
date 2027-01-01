@@ -63,7 +63,24 @@ pub fn without_writer(text: &str) -> String {
     let all: Vec<&str> = std::iter::once(title).chain(rest).collect();
     let gone = front(&all);
     let count = all[..gone].iter().filter(|l| !l.trim().is_empty()).count();
-    if count < 3 || !is_names(title) {
+    let is_teacher = |l: &&str| {
+        let first = l.split_whitespace().next().unwrap_or("");
+        [
+            "Professor",
+            "Prof.",
+            "Dr.",
+            "Dr",
+            "Mr.",
+            "Mr",
+            "Ms.",
+            "Ms",
+            "Mrs.",
+            "Mrs",
+        ]
+        .contains(&first)
+    };
+    let has_teacher = all[..gone].iter().any(is_teacher);
+    if count < 3 || count == 3 && !has_teacher || !is_person(title) {
         return text.to_string();
     }
     let below = &all[gone..];
@@ -77,6 +94,27 @@ pub fn without_writer(text: &str) -> String {
     let has_more = below[at + 1..].iter().any(|l| !l.trim().is_empty());
     let mark = if is_title && has_more { "# " } else { "" };
     format!("{mark}{line}\n{}", below[at + 1..].join("\n"))
+}
+
+/// The same for the first page of an essay that was saved as a PDF, where nothing marks the title.
+pub fn of_pdf(page: &str) -> String {
+    // The first page of a lecture has its own rules.
+    let mut top = page.lines().filter(|l| !l.trim().is_empty()).take(MOST);
+    let is_lecture =
+        |l: &str| around::is_part_of_school(l) || around::names_course(l) && !l.starts_with("Prof");
+    if top.any(|l| is_lecture(l.trim())) {
+        return page.to_string();
+    }
+    let as_note = without_writer(page);
+    if as_note != page {
+        return as_note.trim_start_matches("# ").to_string();
+    }
+    let (title, rest) = page.trim_start().split_once('\n').unwrap_or_default();
+    let lines: Vec<&str> = rest.lines().collect();
+    match front(&lines) {
+        0 => page.to_string(),
+        gone => format!("{title}\n\n{}", lines[gone..].join("\n").trim_start()),
+    }
 }
 
 /// How many lines at the start are about who wrote it and when.
@@ -132,6 +170,15 @@ fn is_day(line: &str) -> bool {
     }
 }
 
+/// "Ann Lee" and "Ann B. Lee", but not "The First World War".
+fn is_person(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let is_article = [
+        "The", "A", "An", "Der", "Die", "Das", "La", "Le", "Les", "El", "Los",
+    ];
+    (2..=4).contains(&words.len()) && is_names(line) && !is_article.contains(&words[0])
+}
+
 /// "Ann Lee", "Ann Lee, History 101": all of it names and numbers.
 fn is_names(line: &str) -> bool {
     let words: Vec<&str> = line.split_whitespace().collect();
@@ -175,6 +222,21 @@ mod tests {
         ] {
             assert_eq!(without_writer(text), text);
         }
+    }
+
+    #[test]
+    fn a_pdf_of_an_essay_loses_the_writer_too() {
+        let body = "The French Revolution\n\nIn 1789 bread cost more than ever.";
+        let (title, text) = body.split_once("\n\n").unwrap();
+        for page in [
+            format!("Ann Lee\n\nProfessor Hill\n\nHistory 101\n\n12 March 2026\n\n{body}"),
+            format!("{title}\nAnn Lee\n12 March 2026\n\n{text}"),
+            format!("{title}\n\nBy Ann Lee\n\nWord count: 900\n\nMarch 2026\n\n{text}"),
+        ] {
+            let left = of_pdf(&page);
+            assert_eq!(left.replace("\n\n", "\n"), body.replace("\n\n", "\n"));
+        }
+        assert_eq!(of_pdf(body), body);
     }
 
     #[test]
