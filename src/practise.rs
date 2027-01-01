@@ -333,6 +333,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         } else {
             p.text.as_str()
         };
+        let bare = (p.in_pdf && p.image_path.is_none()).then(|| bare(&p, &printed));
+        let text = bare.as_deref().unwrap_or(text);
         if whole {
             // The question whose turn it is.
             asked.sort_by_key(|q| {
@@ -495,8 +497,8 @@ const HEADER: usize = 3;
 const FEWEST_PAGES: usize = 3;
 
 /// The lines at the top of a page, with the number of the page as how far it is from ours: a book
-/// can begin at 235.
-fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, String)> {
+/// can begin at 235. And as it is: "Biology, Fall 2026" has the same number on every page.
+fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, [String; 2])> {
     let page = p.page;
     let without_number = move |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -514,7 +516,9 @@ fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, String)> {
         words.collect::<Vec<_>>().join(" ").to_lowercase()
     };
     let lines = p.text.lines().filter(|l| !l.trim().is_empty());
-    lines.take(HEADER).map(move |l| (l, without_number(l)))
+    lines
+        .take(HEADER)
+        .map(move |l| (l, [without_number(l), l.trim().to_lowercase()]))
 }
 
 /// Slides that come line by line are a page for every step in the PDF. These are the pages that the
@@ -562,7 +566,7 @@ fn on_every_page(pages: &[PageText]) -> HashSet<String> {
         let mut times: HashMap<String, usize> = HashMap::new();
         let side = || pages.iter().filter(|p| is_side(p.page));
         for p in side() {
-            let lines: HashSet<String> = top_lines(p).map(|(_, line)| line).collect();
+            let lines: HashSet<String> = top_lines(p).flat_map(|(_, line)| line).collect();
             for line in lines {
                 *times.entry(line).or_default() += 1;
             }
@@ -576,11 +580,31 @@ fn on_every_page(pages: &[PageText]) -> HashSet<String> {
 /// A page without the lines at its top that are on every other page too.
 fn without_header(p: &PageText, printed: &HashSet<String>) -> String {
     let header: Vec<&str> = top_lines(p)
-        .filter(|(_, line)| printed.contains(line))
+        .filter(|(_, ways)| ways.iter().any(|line| printed.contains(line)))
         .map(|(line, _)| line)
         .collect();
     let own = p.text.lines().filter(|l| !header.contains(l));
     own.collect::<Vec<_>>().join("\n")
+}
+
+/// A page of a PDF without the lines at its top that are on every page, and without its number.
+fn bare(p: &PageText, printed: &HashSet<String>) -> String {
+    let text = without_header(p, printed);
+    let text = text.trim();
+    let (before, last) = text.rsplit_once('\n').unwrap_or(("", text));
+    let words = last.split(|c: char| c.is_whitespace() || "/–—-|.".contains(c));
+    let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+    let is_word = |w: &str| ["page", "of"].contains(&w.to_lowercase().as_str());
+    let is_number = words.len() <= 4
+        && words.iter().any(|w| w.parse() == Ok(p.page))
+        && words
+            .iter()
+            .all(|w| is_word(w) || w.bytes().all(|b| b.is_ascii_digit()))
+        // "2" can also be the end of a sum: then it stands right below the rest.
+        && (before.ends_with('\n') || words.iter().any(|w| is_word(w)));
+    let own = if is_number { before.trim_end() } else { text };
+    let own = if own.is_empty() { &p.text } else { own };
+    own.to_string()
 }
 
 /// The first line of a page that isn't on every other page too.
@@ -1986,6 +2010,13 @@ mod tests {
         ];
         let found = headings(&book)?;
         assert_eq!(found, ["Walls", "Pores", "Pumps", "Osmosis", "Salt"]);
+        // The number at its end isn't the one of the page.
+        let dated = [
+            "Biology, Fall 2026\nWalls\nPlants have walls around their cells",
+            "Biology, Fall 2026\nPores\nWater goes through the pores",
+            "Biology, Fall 2026\nPumps\nThey need ATP for it",
+        ];
+        assert_eq!(headings(&dated)?, ["Walls", "Pores", "Pumps"]);
         // A title that goes on over two pages, and pages with nothing else on them.
         assert_eq!(
             headings(&[

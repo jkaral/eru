@@ -441,7 +441,12 @@ fn styled(words: &str) -> String {
             continue;
         }
         let stands_on = before.ends_with(|c: char| c.is_alphanumeric() || ")]".contains(c));
+        // The number of a source stands behind the end of a sentence.
+        let digits = from[1..].bytes().take_while(u8::is_ascii_digit).count();
+        let is_source =
+            before.ends_with(['.', ',', ';', '"', '”', '’']) && (1..=3).contains(&digits);
         let long = power(&from[1..]).filter(|_| stands_on && from.starts_with('^'));
+        let long = long.or((is_source && from.starts_with('^')).then_some(digits));
         if let Some(long) = long {
             out += &format!("<sup>{}</sup>", escape(&from[1..=long]));
             rest = &from[1 + long..];
@@ -793,6 +798,12 @@ mod tests {
             table("| Bayes | $P(A|B)$ |")
         );
         assert!(table("| $5 | $10 |").contains("<td>$5</td><td>$10</td>"));
+    }
+
+    #[test]
+    fn the_number_of_a_source_stands_above_the_line() {
+        assert_eq!(styled("So it is.^12 Then"), "So it is.<sup>12</sup> Then");
+        assert_eq!(styled("a.^1234 b.^c"), "a.^1234 b.^c");
     }
 
     #[test]
