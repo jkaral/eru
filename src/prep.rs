@@ -358,11 +358,33 @@ pub fn trim_filler(text: &str) -> &str {
     loop {
         let last = text.lines().last().unwrap_or("");
         let rest = last.trim().trim_start_matches("[Diagram");
-        if text.is_empty() || !last.contains('[') || rest.chars().any(|c| c.is_alphanumeric()) {
+        let filler = last.contains('[') && !rest.chars().any(|c| c.is_alphanumeric());
+        if text.is_empty() || !(filler || is_remark(last)) {
             return text;
         }
         text = text[..text.len() - last.len()].trim_end();
     }
+}
+
+/// "Note: The handwritten annotations have been transcribed as accurately as possible, preserving
+/// the original document." The model says this about its own work. It isn't on the page.
+fn is_remark(line: &str) -> bool {
+    // Notes have lines that begin with "Note:" too, so one of these alone isn't enough.
+    const ABOUT_READING: [&str; 8] = [
+        "handwritten",
+        "handwriting",
+        "transcribed",
+        "as accurately as possible",
+        "the original document",
+        "the original image",
+        "latex",
+        "placeholders",
+    ];
+    let line = line.replace("[?]", "").to_lowercase();
+    let line = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+    line.starts_with("note")
+        && line[4..].starts_with([':', '*'])
+        && ABOUT_READING.iter().filter(|w| line.contains(**w)).count() > 1
 }
 
 /// Put "[?]" after the words the model wasn't sure of, so nobody takes a guess for the notes.
@@ -625,5 +647,22 @@ mod tests {
         assert_eq!(trim_filler(real), real);
         assert_eq!(trim_filler("int f() {\n}"), "int f() {\n}");
         assert_eq!(trim_filler("[?]"), "");
+        // What it said about its own work below a real page of chemistry.
+        for remark in [
+            "Note: The handwritten annotations and calculations[?] have[?] been transcribed as accurately as possible, preserving the structure and content of the original document.",
+            "Note: The images referenced are placeholders for the actual diagrams shown in the original image.",
+            "**Note:** The handwritten annotations are preserved. The mathematical expressions are rendered using LaTeX notation as requested.",
+        ] {
+            assert_eq!(trim_filler(&format!("= 6.2\n\n{remark}\n")), "= 6.2");
+        }
+        // The student's own.
+        for note in [
+            "Note: the original document was lost in 1812",
+            "Note: mRNA is transcribed in the nucleus, as in the image",
+            "Notes: handwritten, LaTeX",
+            "The handwritten letters were transcribed by monks",
+        ] {
+            assert_eq!(trim_filler(note), note);
+        }
     }
 }
