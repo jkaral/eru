@@ -168,6 +168,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             }
         }
     }
+    // The first slide isn't asked, but says what the others are about.
+    let opening = pages
+        .first()
+        .filter(|p| p.page == 1 && has_slides(notebook));
+    let opening = opening.map(|p| heading(&p.text));
     // A question on a slide, and its answer on the next one.
     let mut quiz: HashMap<i64, (String, String)> = HashMap::new();
     let typed = |p: &PageText| {
@@ -567,10 +572,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
                     let told = title.filter(tells).or(of_file.filter(tells));
                     told.or(last).or(title).or(of_file)
                 }
-                false => last.or(of_file),
+                false => last.or(opening.as_deref().filter(says)).or(of_file),
             };
             let subject = subject.filter(|_| general::is_general(&part.name));
-            let subject = subject.map(|s| s.trim_end_matches(':').to_string());
+            let subject = subject.map(|s| without_continued(s.trim_end_matches(':')).to_string());
             if p.image_path.is_none() && says(&part.name.as_str()) {
                 before_it = Some(part.name.clone());
             }
@@ -1784,6 +1789,14 @@ fn tag(text: &str) -> Option<&str> {
 }
 
 /// A name no longer than a heading can be.
+/// "Transport" for "Transport (cont.)", which several slides can be called.
+fn without_continued(title: &str) -> &str {
+    let (before, last) = title.rsplit_once('(').unwrap_or((title, ""));
+    let last = last.trim_end_matches([')', '.', ' ']).to_lowercase();
+    let is_it = ["cont", "cont'd", "cont’d", "contd", "continued"].contains(&last.as_str());
+    if is_it { before.trim_end() } else { title }
+}
+
 /// Where the question at the start of a line ends, with "Why or why not?" behind it.
 fn end_of_question(line: &str) -> Option<usize> {
     let mut end = None;
@@ -2538,6 +2551,34 @@ mod tests {
     }
 
     #[test]
+    fn the_first_slide_says_what_the_others_are_about() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (page, text) in [
+            (1, "# Chest pain\n\nDr. Ann Lee\nHill University"),
+            (2, "# Management\n\nAspirin, and oxygen if it is needed"),
+            (3, "# Warm Up\n\nWhat would you ask the patient first?"),
+            (4, "# Discussion\n\nWhat went well?\nWhat did not go well?"),
+        ] {
+            let page = PageInput {
+                notebook: "talk7.pptx",
+                source_path: "/n/talk7.pptx",
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now() - Duration::days(9))?;
+        }
+        let cards = round(&db, "talk7.pptx")?;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].heading, "Management");
+        assert_eq!(cards[0].subject.as_deref(), Some("Chest pain"));
+        Ok(())
+    }
+
+    #[test]
     fn a_formula_at_the_top_is_asked_by_the_title_before() -> Result<()> {
         let db = Db::open_in_memory()?;
         for (page, text) in [
@@ -3275,6 +3316,8 @@ mod tests {
         );
         let asked = format!("Why is {}here? Or not?", "mitosis ".repeat(12));
         assert_eq!(heading(&question), asked);
+        assert_eq!(without_continued("Transport (cont.)"), "Transport");
+        assert_eq!(without_continued("Salt (NaCl)"), "Salt (NaCl)");
         assert!(long.ends_with("mitosis…") && long.chars().count() <= LONGEST_HEADING + 1);
     }
 }

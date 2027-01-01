@@ -30,7 +30,8 @@ strengths_and_weaknesses pros cons pros_and_cons pros_cons advantages_and_disadv
 key_people key_figures key_dates key_events key_questions timeline dates people
 signs signs_and_symptoms signs_symptoms diagnosis risk_factors complications prevention pathophysiology epidemiology
 etiology aetiology prognosis management indications contraindications side_effects adverse_effects dosage mechanism
-mechanism_of_action clinical_features clinical_presentation presentation investigations
+mechanism_of_action clinical_features differential_diagnosis vitals patient take_home_points take_home_messages take_home_message
+origins clinical_presentation presentation investigations
 issue issues holding rule reasoning ruling dissent procedural_history case_facts legal_issue
 
 figuren charaktere hauptfiguren themen thema zitate inhalt personen handlung ort_und_zeit erzahler sprache symptome

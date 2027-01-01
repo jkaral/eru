@@ -85,7 +85,7 @@ const PLANS: [&str; 76] = [
     "סדר יום",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 99] = [
+const OTHERS: [&str; 110] = [
     "at a glance",
     "at-a-glance",
     "key dates",
@@ -163,6 +163,17 @@ const OTHERS: [&str; 99] = [
     "próxima clase",
     "poll everywhere",
     "exit ticket",
+    "exit tickets",
+    "warm up",
+    "warm-up",
+    "bell ringer",
+    "bellringer",
+    "do now",
+    "think pair share",
+    "think-pair-share",
+    "icebreaker",
+    "disclosures",
+    "conflicts of interest",
     "turn and talk",
     "mededelingen",
     "huiswerk",
@@ -423,6 +434,23 @@ pub fn is_slide_beside(name: &str, text: &str, is_first: bool) -> bool {
         || is_first && is_title(lines, long)
 }
 
+/// "Discussion", and below it only questions for the class. Nothing on the slide answers them.
+fn is_talk(text: &str) -> bool {
+    const TALKS: [&str; 7] = [
+        "discussion",
+        "discuss",
+        "class discussion",
+        "group discussion",
+        "discussion question",
+        "discussion questions",
+        "let's discuss",
+    ];
+    let (title, below) = text.trim().split_once('\n').unwrap_or_default();
+    let title = title.trim_start_matches('#').trim().replace('’', "'");
+    let title = title.trim_end_matches([':', '!']).to_lowercase();
+    TALKS.contains(&title.as_str()) && super::general::is_only_questions(below)
+}
+
 /// Who teaches the course, as on the first page of a handout.
 fn is_staff(text: &str, long: usize) -> bool {
     let mut lines = text.lines().map(str::to_lowercase);
@@ -626,6 +654,7 @@ pub fn is_around(text: &str, is_first: bool) -> bool {
     is_plan(text)
         || long <= LONGEST && is_titled(text, &OTHERS)
         || is_homework(text, text, long)
+        || is_talk(text)
         || is_end()
         || is_licence(text, long)
         || long <= LONGEST && is_reference(text)
@@ -1010,6 +1039,14 @@ mod tests {
 
     #[test]
     fn slides_around_a_lecture_are_known_by_their_title() {
+        let talk = "Discussion\nWho won the war?\nWas it ever hot?";
+        assert!(is_around(talk, false));
+        assert!(!is_around(&format!("{talk}\nNobody won"), false));
+        assert!(is_around(
+            "Warm Up\nWhat happens to a raisin in water?",
+            false
+        ));
+        assert!(!is_around("Warm air rises\nIt is light", false));
         for text in [
             "# Agenda\n\nRecap\nThe cell cycle",
             "Learning Objectives (cont.)\n\n• Explain mitosis",
