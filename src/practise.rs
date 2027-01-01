@@ -2464,9 +2464,7 @@ mod tests {
     #[test]
     fn slides_with_one_title_are_not_a_whole_round() -> Result<()> {
         let db = Db::open_in_memory()?;
-        let titles = [
-            "Cells", "Cells", "Cells", "Walls", "Cells", "Water", "Light",
-        ];
+        let titles = ["Cells", "Cells", "Cells", "Walls", "Water", "Light", "Soil"];
         for (at, title) in titles.iter().enumerate() {
             let says = [
                 "Salt goes in",
@@ -2492,12 +2490,12 @@ mod tests {
             let cards = round(db, "Maths")?;
             Ok(cards.iter().map(|c| c.page).collect())
         };
-        assert_eq!(asked(&db)?, [1, 2, 4, 6, 7]);
+        assert_eq!(asked(&db)?, [1, 4, 5, 6, 7]);
         // And the others get their turn.
         for card in round(&db, "Maths")? {
             save(&db, "Maths", card.page, &card.topic, Answer::Knew)?;
         }
-        assert_eq!(asked(&db)?[..2], [3, 5]);
+        assert_eq!(asked(&db)?[..2], [2, 3]);
         Ok(())
     }
 
