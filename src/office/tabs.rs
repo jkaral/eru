@@ -22,8 +22,15 @@ pub fn ready(paragraph: Node, words: &str) -> String {
         // The settings of a paragraph say where its tabs end.
         inside.any(|n| named(&n, "tab") && !n.parent().is_some_and(|p| named(&p, "tabs")))
     };
-    let beside =
-        || has_tab(paragraph.next_sibling_element()) || has_tab(paragraph.prev_sibling_element());
+    let next = paragraph.next_sibling_element();
+    let before = paragraph.prev_sibling_element();
+    // One of three lines.
+    let beside = || match (has_tab(before), has_tab(next)) {
+        (true, true) => true,
+        (true, false) => has_tab(before.and_then(|b| b.prev_sibling_element())),
+        (false, true) => has_tab(next.and_then(|n| n.next_sibling_element())),
+        (false, false) => false,
+    };
     if in_text && is_row(words) && beside() {
         cells(words).join(&TAB.to_string())
     } else {
