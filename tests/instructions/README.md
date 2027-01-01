@@ -35,10 +35,15 @@ These are answers to a described situation, not whole sessions: a case can't sho
 
 Two answers for each case, model `opus`, Claude Code 2.1.358.
 
-| Date | CLAUDE.md | dev | held-out |
-| --- | --- | --- | --- |
-| December 30, 2026 | as in 57974df | 31 of 34 | 22 of 26 |
-| December 30, 2026 | with "Long sessions" | 34 of 34 | 25 of 26 |
+| Date | CLAUDE.md | general, dev | general, held-out | handovers, dev | handovers, held-out |
+| --- | --- | --- | --- | --- | --- |
+| December 30, 2026 | as in 57974df | 31 of 34 | 22 of 26 | | |
+| December 30, 2026 | with "Long sessions" | 34 of 34 | 25 of 26 | | |
+| January 1, 2027 | as in 44f3090, with "Long sessions" | 34 of 34 | 25 of 26 | 26 of 28 | 20 of 20 |
+| January 1, 2027 | the same without "Long sessions" | | | 23 of 28 | 18 of 20 |
 
-Five cases were corrected after the first run, because they marked right answers wrong. Only those were asked again.
-A full run writes about 65,000 tokens ($2.40 at list price).
+- Every handover note kept every detail that is checked (106 of 106), with and without the section. With it, notes are about 6 lines long instead of about 19.
+- The one case that still fails with the section is `back-after-four-days`: a new job after a long break starts in the old session.
+- Checks that marked right answers wrong were corrected: five general ones in December, and `note-keeps-hold-on-merging`, which took a search for the
+  words "gh pr merge" for a merge. The 23 counts its two answers as right; the run itself said 21.
+- A whole run of both files writes about 130,000 tokens ($8 at list price).
