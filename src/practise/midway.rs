@@ -96,9 +96,28 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
     let mut out = vec![];
     // The title of the page, with others right below it.
     let mut over = None;
+    let mut with_colon = vec![];
     for (at, line) in lines.iter().enumerate() {
-        let alone = !is_empty(at) && (at == 0 || is_empty(at - 1)) && is_empty(at + 1);
-        if !alone || !is_title(line.trim()) {
+        let is_near = !is_empty(at + 1);
+        // Without space between the paragraphs, the one above ends with its sentence.
+        let is_after_text = at > 0 && lines[at - 1].trim_end().ends_with('.');
+        // The title of the page can stand right above the first of its parts.
+        let is_below_title =
+            at > 0 && (at == 1 || is_empty(at - 2)) && is_title(lines[at - 1].trim());
+        let is_first = at == 0 || is_empty(at - 1) || is_near && (is_after_text || is_below_title);
+        let words = line.trim();
+        let name = of_points(words);
+        if is_empty(at) || !is_first || !is_title(name.unwrap_or(words)) || is_in_contents(words) {
+            continue;
+        }
+        // "Material: a balance and water" in a lab report says it all itself.
+        let label = words
+            .split_once(':')
+            .filter(|(_, text)| !text.trim().is_empty());
+        if label.is_some_and(|(label, _)| general::is_general(label)) {
+            continue;
+        }
+        if is_near && !is_right_above(words, &lines[at + 1..]) {
             continue;
         }
         let below = (at + 1..lines.len()).skip_while(|i| is_empty(*i));
@@ -109,8 +128,17 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
         let Some(next) = below.first() else {
             continue;
         };
-        let has_text = below.len() > 1 || next.split_whitespace().count() > 6 || is_point(next);
-        let name = heading(line);
+        let is_sentence = next.ends_with('.') && next.split_whitespace().count() > 3;
+        let is_over = is_title(next.trim()) && is_right_above(next.trim(), &below[1..]);
+        let has_text = is_near
+            || is_sentence
+            || below.len() > 1 && !is_over
+            || next.split_whitespace().count() > 6
+            || is_point(next);
+        if name.is_some() {
+            with_colon.push(at);
+        }
+        let name = heading(name.unwrap_or(line));
         if !has_text {
             over = over.or(Some(name));
             continue;
@@ -121,10 +149,54 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
             _ => (at, name),
         });
     }
+    // One line with a colon belongs to the text above it.
+    if with_colon.len() < 2 {
+        out.retain(|(at, _)| !with_colon.contains(at));
+    }
     // "Chapter 3" at the top of a page.
     let says = |name: &str| !name.is_empty() && !only_words_of(name, &[LABELS, PLACES]);
     out.retain(|(_, name): &(usize, String)| says(name));
     out
+}
+
+/// In a PDF made from Word, a title stands right above its text: "Causes", and "Bread was dear in 1789." on the
+/// next line. The first line of a paragraph looks the same when it is short.
+fn is_right_above(title: &str, below: &[&str]) -> bool {
+    const SHORT: usize = 60;
+    let below: Vec<&str> = below
+        .iter()
+        .take_while(|l| !l.trim().is_empty())
+        .map(|l| l.trim())
+        .collect();
+    let next = below.first().copied().unwrap_or_default();
+    // A poem and an address have lines that are all as short.
+    let is_text = next.chars().next().is_some_and(char::is_uppercase)
+        && next.split_whitespace().count() > 3
+        && !title.contains(": ")
+        && below
+            .iter()
+            .any(|l| l.ends_with(['.', '!', '?']) || l.chars().count() > SHORT);
+    // "1789: the Bastille falls", and then other years.
+    let is_list = below.len() > 1
+        && below
+            .iter()
+            .all(|l| l.starts_with(|c: char| c.is_ascii_digit()));
+    title.chars().count() <= SHORT && (is_point(next) || is_text || is_list)
+}
+
+/// "Alliances:" above a list or a text, without its colon.
+fn of_points(line: &str) -> Option<&str> {
+    let name = line.strip_suffix(':')?;
+    (name.split_whitespace().count() <= 3 && !general::is_general(name)).then_some(name)
+}
+
+/// "2 Methods 14"
+fn is_in_contents(line: &str) -> bool {
+    let is_number = |w: Option<&str>| {
+        w.is_some_and(|w| w.chars().all(|c| c.is_ascii_digit() || c == '.') && w != ".")
+    };
+    let mut words = line.split_whitespace();
+    is_number(words.next()) && is_number(words.next_back())
 }
 
 pub fn is_title(line: &str) -> bool {
@@ -177,8 +249,23 @@ mod tests {
     }
 
     #[test]
+    fn a_title_can_stand_right_above_its_text() {
+        let page = "Cells\n\nStructure\nA membrane keeps the inside apart.\n\nOrganelles\n• Mitochondria\n• Ribosomes\n\n\
+                    Summary of it\nEvery cell has a membrane.";
+        let wanted = ["Cells: Structure", "Organelles", "Summary of it"];
+        assert_eq!(names(page, &mut None), wanted);
+        let page = "Causes of the war\n\nMilitarism:\n\n- arms race\n- generals\n\nAlliances:\n- two blocks\n- a chain";
+        assert_eq!(names(page, &mut None), ["Militarism", "Alliances"]);
+    }
+
+    #[test]
     fn a_slide_and_a_poem_stay_whole() {
         for page in [
+            "The fog comes\nOn little cat feet\n\nIt sits looking\nOver harbor and city\n\nAnd then it goes",
+            "Meiosis\nFour cells\nHalf the chromosomes\n\nBoth begin with a copy of the DNA.",
+            "Report\n\nMaterial: a balance\nMethod: we weigh it three times.\n\nResults: 99 g\nConclusion: it is as heavy as we thought.",
+            "Contents\n1 Start 1\n\n2 Middle 2\n\n3 End 9",
+            "Water moves.\n\nFor example:\n• salt\n• sugar\n\nAnd that is all of it, more or less, for now.",
             "Osmosis\n\n• Water moves\n• Salt stays",
             "Roses\n\nViolets\n\nSugar\n\nYou",
             "Figure 2 A cell\n\nWater moves to the side with more salt in it.",
