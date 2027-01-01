@@ -15,6 +15,8 @@ const MOST_WORDS: usize = 10;
 const EMPTY: usize = 8;
 /// A page with more text than this is read, not looked at. Its first line can't stand for it.
 const LONG: usize = 900;
+/// The lines of a page from a book or of a teacher's notes are longer than the ones of a slide.
+const WIDE: usize = 75;
 /// What stands above or below a picture.
 const BESIDE: [&str; 10] = [
     "figure",
@@ -43,7 +45,8 @@ pub fn parts(page: &str, above: &mut Option<String>) -> Vec<Part> {
     }
     let mut out = vec![];
     let long = letters(page, char::is_alphabetic);
-    if is_midway(&rest) && (long >= LONG || begins_small(&rest)) {
+    let goes_on = before.is_some() && is_prose(below_picture(&rest));
+    if is_midway(&rest) && (long >= LONG || begins_small(&rest)) || goes_on {
         // At the start of a file nobody knows what it belongs to.
         let Some(name) = before.or_else(|| Some(titles.first()?.1.clone())) else {
             return vec![];
@@ -82,6 +85,27 @@ pub fn slide(text: &str) -> Vec<Part> {
         text: below,
     });
     part.into_iter().collect()
+}
+
+/// A page of a text can begin with a picture. What it belongs to stands on the page before.
+fn below_picture(text: &str) -> &str {
+    let first = text.trim_start();
+    let word = first.split_whitespace().next().unwrap_or("").to_lowercase();
+    let is_picture = BESIDE.contains(&word.as_str());
+    let rest = first.split_once("\n\n").filter(|_| is_picture);
+    rest.map_or(first, |(_, rest)| rest.trim_start())
+}
+
+/// Long lines without points: a text that is read, and no slide.
+fn is_prose(text: &str) -> bool {
+    let paragraph = text.lines().take_while(|l| !l.trim().is_empty());
+    let lines: Vec<&str> = paragraph.collect();
+    let (Some(first), true) = (lines.first(), lines.len() >= 2) else {
+        return false;
+    };
+    first.starts_with(char::is_alphabetic)
+        && first.trim_end().chars().count() >= WIDE
+        && !lines.iter().any(|l| is_point(l))
 }
 
 fn lines_of(text: &str) -> usize {
@@ -273,6 +297,10 @@ pub fn is_title(line: &str) -> bool {
         && !name.contains(['=', '→', '|', '…', '@', '©'])
         && letters(name, char::is_alphabetic) >= 3
         && !BESIDE.contains(&first.as_str())
+        // Who teaches it stands above the title.
+        && !["professor", "prof.", "cite"].contains(&first.as_str())
+        // "TOTAL 600", below the points of an exam.
+        && !(first == "total" && name.ends_with(|c: char| c.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -297,6 +325,22 @@ mod tests {
             next_paragraph("and so it goes on.\n\nWater is wet here"),
             None
         );
+    }
+
+    #[test]
+    fn a_page_of_a_text_goes_on_with_the_title_before() {
+        let wide = "We can show how the water moves as a function of the salt on the other side,\nand it moves faster when there is more.";
+        let mut above = Some("3.2 Diffusion".to_string());
+        assert_eq!(names(wide, &mut above), ["3.2 Diffusion"]);
+        let drawn = format!("Figure 3: The water on both sides\n\n{wide}");
+        assert_eq!(names(&drawn, &mut above), ["3.2 Diffusion"]);
+        // Nobody knows what came before, or it is a slide.
+        assert!(names(wide, &mut None).is_empty());
+        let slide = "Water moves to the salt\nand faster when there is more";
+        assert!(names(slide, &mut above).is_empty());
+        assert!(!is_title("TOTAL 600"));
+        assert!(is_title("Total energy"));
+        assert!(!is_title("Professor Ann B. Lee"));
     }
 
     #[test]
