@@ -1,0 +1,207 @@
+//! Which letters the signs of a font stand for. A PDF says so in a list next to the font, and two kinds of
+//! those come out wrong: older programs put words into the list that `pdf_extract` can't read, so it
+//! leaves out all of it, and some say that the Greek letters of the font "Symbol" are Latin ones. Either
+//! way "ΔG" reads "DG". So this writes those lists again before it reads the page.
+
+use std::fmt::Write;
+
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
+
+use crate::office::in_formula;
+
+pub fn repair(doc: &mut Document) {
+    let mut lists: Vec<(ObjectId, Vec<u8>)> = vec![];
+    for (id, object) in &doc.objects {
+        let Ok(font) = object.as_dict() else { continue };
+        if !font
+            .get(b"Type")
+            .and_then(Object::as_name)
+            .is_ok_and(|t| t == b"Font")
+        {
+            continue;
+        }
+        let list = font.get(b"ToUnicode").ok().and_then(|list| said(doc, list));
+        let new = match &list {
+            Some(list) if is_symbol(font) && says_latin(list) => Some(in_greek()),
+            // Without names next to the font there is nothing better for the signs it doesn't know.
+            Some(list) if font.has(b"Encoding") => readable(list).and_then(|list| known(&list)),
+            Some(list) => readable(list),
+            None => None,
+        };
+        lists.extend(new.map(|new| (*id, new)));
+    }
+    for (id, list) in lists {
+        let list = doc.add_object(Stream::new(Dictionary::new(), list));
+        if let Ok(font) = doc.get_object_mut(id).and_then(Object::as_dict_mut) {
+            font.set("ToUnicode", list);
+        }
+    }
+}
+
+fn said(doc: &Document, list: &Object) -> Option<Vec<u8>> {
+    let stream = doc.dereference(list).ok()?.1.as_stream().ok()?;
+    // Without a filter it is there as it is.
+    Some(
+        stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone()),
+    )
+}
+
+/// "ABCDEF+SymbolMT" with one byte for each sign.
+fn is_symbol(font: &Dictionary) -> bool {
+    let name = |key: &[u8]| font.get(key).and_then(Object::as_name).unwrap_or_default();
+    let base = String::from_utf8_lossy(name(b"BaseFont")).into_owned();
+    let base = base.rsplit(['+', '/']).next().unwrap_or_default();
+    let base = base.split([',', '-']).next().unwrap_or_default();
+    matches!(base, "Symbol" | "SymbolMT") && matches!(name(b"Subtype"), b"Type1" | b"TrueType")
+}
+
+/// Does the list say that a letter is itself? "<61> <62> <0061>" has a and b.
+fn says_latin(list: &[u8]) -> bool {
+    let list = String::from_utf8_lossy(list).to_lowercase();
+    let in_hex = |word: &str| u32::from_str_radix(word, 16).ok();
+    list.lines().flat_map(|l| l.split('\r')).any(|line| {
+        let codes: Vec<u32> = line
+            .split(['<', '>', ' '])
+            .filter(|w| !w.is_empty())
+            .filter_map(in_hex)
+            .collect();
+        let is_letter = |code: u32| char::from_u32(code).is_some_and(|c| c.is_ascii_alphabetic());
+        match codes[..] {
+            [from, to] => from == to && is_letter(from),
+            [from, _, to] => from == to && is_letter(from),
+            _ => false,
+        }
+    })
+}
+
+fn in_greek() -> Vec<u8> {
+    let sign = |code| {
+        // The pieces of high brackets keep their place in the font, and `layout.rs` joins them.
+        let own = char::from_u32(0xf000 + code)?;
+        Some((code, in_formula(own).unwrap_or(own)))
+    };
+    let signs: Vec<(u32, char)> = (0x20..=0xfe).filter_map(sign).collect();
+    let mut list = "1 begincodespacerange\n<00> <ff>\nendcodespacerange\n".to_string();
+    // No part may have more.
+    for some in signs.chunks(100) {
+        let _ = writeln!(list, "{} beginbfchar", some.len());
+        for (code, sign) in some {
+            let _ = writeln!(list, "<{code:02x}> <{:04x}>", *sign as u32);
+        }
+        list += "endbfchar\n";
+    }
+    list.into_bytes()
+}
+
+/// The list without "/Registry (Symbol+0) def" between "<<" and ">>". `None` when nothing has to change.
+fn readable(list: &[u8]) -> Option<Vec<u8>> {
+    let find = |what: &[u8], from: usize| {
+        let rest = list.get(from..)?;
+        rest.windows(what.len())
+            .position(|w| w == what)
+            .map(|at| from + at)
+    };
+    let from = find(b"/CIDSystemInfo", 0)?;
+    let to = find(b">>", from)?;
+    // The words that say what it is called come before the letters.
+    let is_before = find(b"begincodespacerange", 0).is_none_or(|at| to < at);
+    let has_def = find(b" def", from).is_some_and(|at| at < to);
+    (is_before && has_def).then(|| [&list[..from], b"/CIDSystemInfo 0", &list[to + 2..]].concat())
+}
+
+/// The list without the signs it says it doesn't know, which it has as "\u{fffd}". The names next to
+/// the font are better for those. `None` when it knows no sign at all, or is written in another way.
+fn known(list: &[u8]) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(list).to_lowercase();
+    let mut out = text.split("begincmap").next()?.to_string() + "begincmap\n";
+    let (mut rest, mut is_empty) = (text.as_str(), true);
+    while let Some(at) = rest.find("beginbf") {
+        let (kind, parts) = if rest[at..].starts_with("beginbfchar") {
+            ("char", 2)
+        } else {
+            ("range", 3)
+        };
+        let part = &rest[at + "beginbf".len() + kind.len()..];
+        let end = part.find("endbf")?;
+        let signs: Vec<&str> = part[..end]
+            .split(['<', '>'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !signs
+            .iter()
+            .all(|s| s.chars().all(|c| c.is_ascii_hexdigit()))
+            || !signs.len().is_multiple_of(parts)
+        {
+            return None;
+        }
+        let good: Vec<&[&str]> = signs
+            .chunks(parts)
+            .filter(|s| s[parts - 1] != "fffd")
+            .collect();
+        if !good.is_empty() {
+            let _ = writeln!(out, "{} beginbf{kind}", good.len());
+            for signs in good {
+                let (sign, codes) = signs.split_last()?;
+                // A tab or the end of a line, which stands at the end of a line anyway.
+                let sign = if matches!(*sign, "0009" | "000a" | "000d") {
+                    "0020"
+                } else {
+                    sign
+                };
+                let _ = writeln!(out, "<{}> <{sign}>", codes.join("> <"));
+            }
+            let _ = writeln!(out, "endbf{kind}");
+            is_empty = false;
+        }
+        rest = &part[end..];
+    }
+    (!is_empty).then(|| out.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_with_words_inside_can_be_read() {
+        let list =
+            b"begincmap\r/CIDSystemInfo <<\r/Registry (S+0) def\r>> def\r1 begincodespacerange";
+        let wanted = b"begincmap\r/CIDSystemInfo 0 def\r1 begincodespacerange".to_vec();
+        assert_eq!(readable(list), Some(wanted));
+        let good =
+            b"/CIDSystemInfo << /Registry (Adobe) /Supplement 0 >> def\n1 begincodespacerange";
+        assert_eq!(readable(good), None);
+        assert_eq!(readable(b"1 begincodespacerange <00> <ff>"), None);
+    }
+
+    #[test]
+    fn signs_it_does_not_know_are_left_out() {
+        let list = b"begincmap 3 beginbfrange\r<01> <01> <FFFD>\r<41> <5A> <0041>\r<80> <80> <fffd>\rendbfrange\r2 beginbfchar <d5> <2019> <0d> <000D> endbfchar";
+        let wanted = "begincmap\n1 beginbfrange\n<41> <5a> <0041>\nendbfrange\n2 beginbfchar\n<d5> <2019>\n<0d> <0020>\nendbfchar\n";
+        assert_eq!(known(list), Some(wanted.into()));
+        assert_eq!(
+            known(b"begincmap 1 beginbfchar <28> <fffd> endbfchar"),
+            None
+        );
+        assert_eq!(
+            known(b"begincmap 1 beginbfrange <28> <29> [<0041> <0042>] endbfrange"),
+            None
+        );
+    }
+
+    #[test]
+    fn greek_letters_are_no_latin_ones() {
+        assert!(says_latin(b"1 beginbfrange\n<61> <62> <0061>\nendbfrange"));
+        assert!(says_latin(b"1 beginbfchar\r<44> <0044>\rendbfchar"));
+        assert!(!says_latin(
+            b"1 beginbfchar\n<44> <0394>\n<28> <0028>\nendbfchar"
+        ));
+        let greek = String::from_utf8(in_greek()).unwrap();
+        for sign in ["<44> <0394>", "<61> <03b1>", "<ae> <2192>"] {
+            assert!(greek.contains(sign), "{sign}");
+        }
+    }
+}

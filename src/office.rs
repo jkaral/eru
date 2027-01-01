@@ -4,6 +4,7 @@
 //! LibreOffice's files are different inside (`open.rs`), and come out the same way.
 
 mod arrows;
+mod cells;
 mod charts;
 mod diagrams;
 mod looks;
@@ -754,7 +755,15 @@ fn with_name_in_front(words: &str, bold: &str) -> Option<String> {
     let words = words.trim();
     let name = bold.trim();
     let rest = words.strip_prefix(name)?;
+    // "**Theorem 2** (Ratio test). If ..." as LaTeX writes it.
+    let called = || {
+        let (inside, after) = rest.strip_prefix(" (")?.split_once(')')?;
+        let is_numbered = name.ends_with(|c: char| c.is_ascii_digit());
+        let is_short = inside.chars().count() <= 60 && after.starts_with(['.', ':']);
+        (is_numbered && is_short).then_some(inside.len() + 4)
+    };
     let (sign, text) = match rest.chars().next()? {
+        ' ' if let Some(end) = called() => rest.split_at(end),
         _ if name.ends_with(['.', ':', '?', '–', '—']) => ("", rest),
         c @ ('.' | ':' | '?') => rest.split_at(c.len_utf8()),
         _ if [" – ", " — ", " - "].iter().any(|s| rest.starts_with(s)) => ("", rest),
@@ -815,7 +824,13 @@ fn with_bold_lines(paragraph: Node, words: &str, looks: &Looks) -> Option<String
 /// Many people make a heading by hand: a short line of its own, all of it in bold, underlined or in
 /// larger letters than `usual`.
 fn is_name_by_hand(paragraph: Node, words: &str, usual: usize, looks: &Looks) -> bool {
-    if !is_like_a_name(words) || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
+    // In a cell, only what it begins with.
+    let is_first = || {
+        let before = paragraph.prev_siblings().skip(1);
+        is_in_cell(paragraph) && !{ before }.any(|n| named(&n, "p"))
+    };
+    let is_in_text = paragraph.parent().is_some_and(|p| named(&p, "body"));
+    if !is_like_a_name(words) || !(is_in_text || is_first()) {
         return false;
     }
     let is_underlined = |run: Node| {
@@ -1114,14 +1129,24 @@ impl Writer {
                 self.numbers.end_list();
                 let number = number.map_or_else(String::new, |n| format!("{n} "));
                 let sign = "#".repeat(n.min(6));
-                *out += &format!("\n{sign} {number}{}\n", one_line(words));
+                let head = if is_in_cell(node) {
+                    cells::HEAD_SIGN
+                } else {
+                    ""
+                };
+                *out += &format!("\n{head}{sign} {number}{}\n", one_line(words));
                 return;
             }
             Some(Style::Heading(_)) => {}
             style => {
                 let listed = style.is_some() || is_listed || number.is_some() || level > 0;
                 if !listed && is_name_by_hand(node, words, self.usual, &self.looks) {
-                    *out += &format!("\n**{}**\n", words.trim());
+                    let head = if is_in_cell(node) {
+                        cells::HEAD_SIGN
+                    } else {
+                        ""
+                    };
+                    *out += &format!("\n{head}**{}**\n", words.trim());
                     return;
                 }
                 let is_in_text = !listed && node.parent().is_some_and(|p| named(&p, "body"));
@@ -1175,12 +1200,16 @@ impl Writer {
         let is_inner = is_inner.is_some_and(|cell| all.len() > 1 && !is_frame(cell));
         let mut rows: Vec<Vec<String>> = vec![];
         let mut above: Vec<String> = vec![];
+        // The same with the lines of each cell.
+        let mut lines: Vec<Vec<String>> = vec![];
         for row in unwrapped(node, "tr") {
             let mut cells = vec![];
+            let mut in_lines = vec![];
             let mut blank = true;
             for cell in unwrapped(row, "tc") {
                 let mut words = String::new();
                 self.write(cell, depth + 1, &mut words);
+                in_lines.push(words.clone());
                 let words = in_cell(&words).replace('|', "\\|");
                 blank &= words.is_empty();
                 // The table shows the name of a group once, but every row needs it.
@@ -1195,8 +1224,10 @@ impl Writer {
                 let wide = wide.and_then(|w| value(w, "val")?.parse().ok());
                 let more = wide.unwrap_or(1usize).clamp(1, WIDEST) - 1;
                 cells.extend(std::iter::repeat_n(String::new(), more));
+                in_lines.resize(cells.len(), String::new());
             }
             if !blank {
+                lines.push(in_lines);
                 rows.push(cells.clone());
             }
             above = cells;
@@ -1207,6 +1238,10 @@ impl Writer {
                 row.retain(|words| !words.is_empty());
                 *out += &format!("{INNER}{}\n", row.join(", ").replace("\\|", "|"));
             }
+            return;
+        }
+        if let Some(apart) = cells::apart(&lines).or_else(|| cells::parts(&lines)) {
+            *out += &apart;
             return;
         }
         drawn_table(rows, out);
@@ -1220,6 +1255,8 @@ fn squeezed(out: &str) -> String {
     for line in out
         .lines()
         .map(|l| l.trim_end().trim_end_matches([BEGUN, JOINED]))
+        .map(|l| l.trim_start_matches(cells::HEAD))
+        .filter(|l| !is_to_write_on(l))
     {
         if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
             text += line;
@@ -1258,10 +1295,24 @@ fn is_frame(cell: Node) -> bool {
     })
 }
 
+/// In Word. On a slide, the cells have text boxes.
+fn is_in_cell(paragraph: Node) -> bool {
+    paragraph.parent().is_some_and(|p| named(&p, "tc"))
+}
+
+/// "________________": a line for what someone writes on paper.
+fn is_to_write_on(line: &str) -> bool {
+    line.len() >= 10 && line.bytes().all(|b| b == b'_' || b == b' ')
+}
+
 /// The words of a cell on one line. The points of a list and the rows of an inner table stay apart.
 fn in_cell(words: &str) -> String {
     let mut out = String::new();
-    for line in words.lines().map(one_line).filter(|l| !l.is_empty()) {
+    for line in words.lines().map(one_line) {
+        if line.is_empty() || is_to_write_on(&line) {
+            continue;
+        }
+        let line = cells::plain(&line);
         let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
         let is_point = line.starts_with([INNER, '•'])
             || line.starts_with("- ")
@@ -1371,10 +1422,22 @@ fn formula(node: Node, depth: usize) -> String {
         return String::new();
     }
     let all = || -> String {
-        node.children()
-            .filter(|c| c.is_element())
-            .map(|c| formula(c, depth + 1))
-            .collect()
+        let mut out = String::new();
+        let mut after_name = false;
+        for part in node.children().filter(|c| c.is_element()) {
+            let text = formula(part, depth + 1);
+            let first = text.split(['_', '^']).next().unwrap_or_default().trim();
+            let is_name = FUNCTIONS.contains(&first);
+            // "x ln x" and "2 sin x", not "xlnx".
+            let apart = is_name && out.ends_with(char::is_alphanumeric)
+                || after_name && text.starts_with(|c: char| c.is_alphanumeric() || c == '√');
+            if apart {
+                out.push(' ');
+            }
+            out += &text;
+            after_name = is_name && !text.ends_with(' ');
+        }
+        out
     };
     let part = |name: &str| child(node, name).map_or(String::new(), |c| formula(c, depth + 1));
     // "2a" needs brackets under a line, "2" doesn't.
@@ -1405,6 +1468,8 @@ fn formula(node: Node, depth: usize) -> String {
             .text()
             .unwrap_or_default()
             .chars()
+            // LaTeX leaves this one where there is no limit.
+            .filter(|c| *c != '\u{200b}')
             .map(plain_letter)
             .collect(),
         // Without a line, one above the other: how many ways there are to choose k of n.
@@ -1464,14 +1529,15 @@ fn formula(node: Node, depth: usize) -> String {
                     if cells.is_empty() {
                         formula(row, depth + 1)
                     } else {
-                        cells.join(", ")
+                        in_cells(&cells)
                     }
                 })
                 .collect();
             let rows = rows.join("; ");
             // A "&" in lines says where they stand under each other.
             if named(&node, "eqArr") {
-                rows.replace('&', "")
+                // Behind a "#" is the number of the equation.
+                rows.replace('&', "").replace('#', " ")
             } else {
                 rows
             }
@@ -1479,6 +1545,31 @@ fn formula(node: Node, depth: usize) -> String {
         name if name.ends_with("Pr") => String::new(),
         _ => all(),
     }
+}
+
+/// Names of functions, which have a space around them.
+const FUNCTIONS: [&str; 31] = [
+    "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth", "arcsin", "arccos",
+    "arctan", "log", "ln", "lg", "exp", "det", "dim", "ker", "lim", "max", "min", "sup", "inf",
+    "arg", "gcd", "mod", "tr", "rank", "span",
+];
+
+/// The cells of a row of a matrix. Equations below each other are written as one too, so that their
+/// "=" stand under each other: "x" and "= 2" are "x = 2".
+fn in_cells(cells: &[String]) -> String {
+    let mut out = String::new();
+    for (i, cell) in cells.iter().enumerate() {
+        let goes_on = cell.trim_start().starts_with([
+            '=', '<', '>', '≤', '≥', '≈', '≡', '≅', '∼', '≠', '→', '⇒', '⇔', '∝', '∈', '⊂', '⊆',
+        ]);
+        // "+ 3" below the right side of the line above.
+        let is_rest = i == 1 && out.trim().is_empty() && cell.starts_with(['+', '−', '-']);
+        if i > 0 {
+            out += if goes_on || is_rest { " " } else { ", " };
+        }
+        out += cell;
+    }
+    out.trim().to_string()
 }
 
 #[cfg(test)]
@@ -1770,6 +1861,27 @@ pub mod tests {
     }
 
     #[test]
+    fn a_table_of_boxes_reads_like_any_text() -> Result<()> {
+        let cell = |bold: &str, text: &str| {
+            let p = |look: &str, words: &str| {
+                format!("<w:p><w:r><w:rPr>{look}</w:rPr><w:t>{words}</w:t></w:r></w:p>")
+            };
+            format!("<w:tc>{}{}</w:tc>", p("<w:b/>", bold), p("", text))
+        };
+        let body = format!(
+            "<w:tbl><w:tr>{}{}</w:tr></w:tbl>",
+            cell("Mitosis", "Two equal cells."),
+            cell("Meiosis", "Four sex cells.")
+        );
+        let wanted = "**Mitosis**\nTwo equal cells.\n\n**Meiosis**\nFour sex cells.";
+        assert_eq!(read("Boxes.docx", &[word(&body)])?, [wanted]);
+        let lines = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Slide 1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>______________</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let wanted = "| Slide 1 |  |\n| --- | --- |";
+        assert_eq!(read("Lines.docx", &[word(lines)])?, [wanted]);
+        Ok(())
+    }
+
+    #[test]
     fn a_paragraph_that_begins_with_its_name_keeps_it_in_bold() -> Result<()> {
         let line = |bold: &str, plain: &str| {
             format!(
@@ -1782,6 +1894,8 @@ pub mod tests {
             + &line("What is it?", " A store.")
             + &line("Three", " words matter here.")
             + &line("1.", " Aim")
+            + &line("Theorem 2", " (Ratio test). It converges.")
+            + &line("Table 3", " (see below) has all of them.")
             + &line(
                 "This is a whole sentence that goes on for longer than any name would.",
                 " So.",
@@ -1789,6 +1903,8 @@ pub mod tests {
         let wanted = "**Encoding.** Turning what we see into memory.\n**Storage:** keeping it.\n\
                       **Retrieval** – getting it back.\n**What is it?** A store.\n\
                       Three words matter here.\n1. Aim\n\
+                      **Theorem 2 (Ratio test).** It converges.\n\
+                      Table 3 (see below) has all of them.\n\
                       This is a whole sentence that goes on for longer than any name would. So.";
         assert_eq!(read("Names.docx", &[word(&body)])?, [wanted]);
         Ok(())
@@ -2286,6 +2402,20 @@ pub mod tests {
             (
                 format!("<m:eqArr>{}{}</m:eqArr>", e("x&amp;=2"), e("y&amp;=3")),
                 "x=2; y=3",
+            ),
+            (format!("<m:eqArr>{}</m:eqArr>", e("E=mc#(1)")), "E=mc (1)"),
+            // As LaTeX does it.
+            (
+                format!(
+                    "<m:m><m:mr>{}{}</m:mr><m:mr>{}{}</m:mr></m:m>",
+                    e("x"), e("=2y+1"), e(""), e("+3")
+                ),
+                "x =2y+1; +3",
+            ),
+            (format!("<m:m><m:mr>{}{}</m:mr></m:m>", e("1"), e("−2")), "1, −2"),
+            (
+                "<m:r><m:t>2x</m:t></m:r><m:r><m:t>ln</m:t></m:r><m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>\u{200b}</m:t></m:r><m:r><m:t>dx</m:t></m:r>".into(),
+                "2x ln x+dx",
             ),
         ] {
             let body = format!("<w:p><m:oMath>{formula}</m:oMath></w:p>");
