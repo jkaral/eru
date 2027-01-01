@@ -8,6 +8,7 @@ mod abroad;
 mod answered;
 mod apps;
 pub mod around;
+mod front;
 mod general;
 mod handout;
 mod kinds;
@@ -161,6 +162,9 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     if office::is_office(Path::new(notebook)) {
         for p in &mut pages {
             p.text = office::without_top(&p.text).to_string();
+            if !has_slides(notebook) && !questions.contains_key(&p.page) {
+                p.text = front::without_writer(&p.text);
+            }
         }
     }
     // A question on a slide, and its answer on the next one.

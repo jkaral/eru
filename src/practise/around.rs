@@ -663,7 +663,7 @@ fn is_part_of_school(line: &str) -> bool {
 
 /// "10.37 Reaction Engineering, Spring 2007", "Massachusetts Institute of Technology", "Fall 2017",
 /// "Prof. Ann Lee".
-fn names_course(line: &str) -> bool {
+pub fn names_course(line: &str) -> bool {
     const SEASONS: [&str; 6] = ["fall", "spring", "summer", "winter", "wise", "sose"];
     let small = line.to_lowercase();
     let words: Vec<&str> = small
