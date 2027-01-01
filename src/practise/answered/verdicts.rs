@@ -8,22 +8,63 @@ use super::super::written::point;
 use super::{Found, is_heading};
 
 const LONGEST: usize = 300;
+/// What is right and what is wrong, and how a student is asked which.
+const WORDS: [(&str, &str, &str); 7] = [
+    ("True", "False", "True or false?"),
+    ("Richtig", "Falsch", "Richtig oder falsch?"),
+    ("Wahr", "Falsch", "Wahr oder falsch?"),
+    ("Vrai", "Faux", "Vrai ou faux ?"),
+    ("Verdadero", "Falso", "¿Verdadero o falso?"),
+    ("Verdadeiro", "Falso", "Verdadeiro ou falso?"),
+    ("Vero", "Falso", "Vero o falso?"),
+];
 
 /// Every such line, and where it is. One alone can be a sentence that ends that way.
 pub fn all(lines: &[(&str, bool)]) -> HashMap<usize, Found> {
     let found = lines.iter().enumerate().filter(|(_, (_, code))| !code);
-    let found = found.filter_map(|(at, (line, _))| {
-        let (says, verdict) = verdict(line)?;
-        Some((at, (format!("True or false? {says}"), verdict, 1)))
+    let found = found.filter_map(|(at, (line, _))| Some((at, verdict(line)?)));
+    let found: Vec<(usize, Verdict)> = found.collect();
+    // "Falso" alone can be Spanish or Italian, and "F" anything: the other word of the note says which.
+    let has = |right: &str| {
+        found.iter().any(|(_, v)| {
+            v.word == right.to_lowercase()
+                || v.word.len() == 1 && right.starts_with(&v.word.to_uppercase())
+        })
+    };
+    let words = WORDS.iter().find(|w| has(w.0));
+    let words = words.or_else(|| WORDS.iter().find(|w| has(w.1)));
+    let cards = found.iter().filter_map(|(at, v)| {
+        let (right, wrong, asks) = words?;
+        let is = |name: &str| {
+            let name = name.to_lowercase();
+            v.word == name || v.word.len() == 1 && name.starts_with(&v.word)
+        };
+        let says = [right, wrong].into_iter().find(|name| is(name))?;
+        Some((
+            *at,
+            (format!("{asks} {}", v.says), format!("{says}{}", v.why), 1),
+        ))
     });
-    let mut out: HashMap<usize, Found> = found.collect();
+    let mut out: HashMap<usize, Found> = cards.collect();
+    // "Meyer, A. R" and "Lang, B. V" are names.
+    let is_letter = |letter: &str| found.iter().any(|(_, v)| v.word == letter);
+    if (is_letter("v") || is_letter("r")) && !is_letter("f") {
+        out.clear();
+    }
     if out.len() < 2 {
         out.clear();
     }
     out
 }
 
-fn verdict(line: &str) -> Option<(String, String)> {
+struct Verdict {
+    says: String,
+    /// "false" and "f", in small letters.
+    word: String,
+    why: String,
+}
+
+fn verdict(line: &str) -> Option<Verdict> {
     let line = line.trim();
     if is_heading(line) || line.starts_with(['|', '>']) || line.chars().count() > LONGEST {
         return None;
@@ -42,17 +83,21 @@ fn verdict(line: &str) -> Option<(String, String)> {
             Some(bare) => (true, bare.trim_start_matches(['>', ' '])),
             None => (says.ends_with(['.', '!', '"', '”', ':', '?']), after),
         };
-        let (right, why) = right_or_wrong(bare)?;
+        let (word, why) = right_or_wrong(bare)?;
         (sign && shown_line(says).split_whitespace().count() >= 3).then(|| {
             let says = says.trim_end_matches([':', ' ']);
-            (says.to_string(), format!("{right}{why}"))
+            Verdict {
+                says: says.to_string(),
+                word,
+                why,
+            }
         })
     });
     places.next_back()
 }
 
 /// "F)" is false, and "False, because it can be zero" says why.
-fn right_or_wrong(text: &str) -> Option<(&'static str, String)> {
+fn right_or_wrong(text: &str) -> Option<(String, String)> {
     let text = text.trim_start_matches('*');
     let long = text
         .find(|c: char| !c.is_alphabetic())
@@ -61,11 +106,14 @@ fn right_or_wrong(text: &str) -> Option<(&'static str, String)> {
     let after = after
         .trim_start_matches('*')
         .trim_end_matches(['*', ']', ')', ' ']);
-    let right = match word {
-        "T" | "True" | "TRUE" | "true" => "True",
-        "F" | "False" | "FALSE" | "false" => "False",
-        _ => return None,
-    };
+    let lower = word.to_lowercase();
+    let is_word = WORDS
+        .iter()
+        .any(|w| [w.0, w.1].iter().any(|name| name.to_lowercase() == lower));
+    let is_letter = ["T", "F", "V", "R"].contains(&word);
+    if !is_word && !is_letter {
+        return None;
+    }
     let ends = after.is_empty() || after == ".";
     let explains = word.len() > 1 && after.starts_with([',', ':', '.', ';', '(', '-', '–', '—'])
         || word.len() > 1
@@ -73,8 +121,8 @@ fn right_or_wrong(text: &str) -> Option<(&'static str, String)> {
                 .iter()
                 .any(|s| after.starts_with(s));
     match (ends, explains) {
-        (true, _) => Some((right, String::new())),
-        (_, true) => Some((right, after.to_string())),
+        (true, _) => Some((lower, String::new())),
+        (_, true) => Some((lower, after.to_string())),
         _ => None,
     }
 }
@@ -109,6 +157,42 @@ mod tests {
     }
 
     #[test]
+    fn they_are_asked_in_their_own_language() {
+        for (note, asks, right, wrong) in [
+            (
+                "1. Die Erde ist rund. (richtig)\n2. Die Sonne ist kalt. (falsch)\n",
+                "Richtig oder falsch?",
+                "Richtig",
+                "Falsch",
+            ),
+            (
+                "1. La Terre est ronde. V\n2. Le Soleil est froid. F\n",
+                "Vrai ou faux ?",
+                "Vrai",
+                "Faux",
+            ),
+            (
+                "- La Tierra es redonda → verdadero\n- El Sol es frío → falso\n",
+                "¿Verdadero o falso?",
+                "Verdadero",
+                "Falso",
+            ),
+            (
+                "- La Terra è rotonda → vero\n- Il Sole è freddo → falso\n",
+                "Vero o falso?",
+                "Vero",
+                "Falso",
+            ),
+        ] {
+            let found = found(note);
+            assert_eq!(found.len(), 2, "{note}");
+            assert!(found.iter().all(|f| f.0.starts_with(asks)), "{found:?}");
+            assert_eq!((&*found[0].1, &*found[1].1), (right, wrong), "{note}");
+        }
+        assert!(found("- Hij woont in de kamer. Waar\n- Zij ook in die kamer. Waar\n").is_empty());
+    }
+
+    #[test]
     fn other_sentences_stay() {
         for note in [
             "",
@@ -116,6 +200,7 @@ mod tests {
             "1. The mean is robust. F",
             "The statement is true.\nThe other one is false.\n",
             "Patient is 54 y/o. F\n",
+            "Lisa Maria Meyer, A. R\nAnna Lena Lang, B. V\n",
             "- a = True\n- b = False\n",
             "He lives in St. F street\nHe lives in St. T street\n",
             "```\nIt is so. T\nIt is not. F\n```",
