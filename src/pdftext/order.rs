@@ -214,6 +214,25 @@ fn put_together(signs: &[Printed], line: &[usize], homes: &mut [Option<Home>]) {
         {
             most = of(left);
         }
+        // The end of a proof, on the right of its last line.
+        if let [only] = part
+            && matches!(signs[*only].letters.as_str(), "□" | "■" | "◻" | "∎" | "▢")
+            && let Some(left) = n.checked_sub(1).and_then(|n| parts[n].last())
+        {
+            most = of(left);
+        }
+        // A point of a list, in front of its line.
+        if let [only] = part
+            && n == 0
+            && !signs[*only]
+                .letters
+                .contains(|c: char| c.is_alphanumeric() || "=|∥".contains(c))
+            && let Some(right) = parts.get(1).and_then(|p| p.first())
+            && gap(*only, *right) < 3.0
+            && times[of(right)].len() > FEW * 2
+        {
+            most = of(right);
+        }
         let is_column = |time: usize| {
             let first = |t: usize| part.iter().position(|i| of(i) == t).unwrap_or(0);
             let second = first(time).max(first(most));
@@ -537,6 +556,23 @@ mod tests {
         assert!(text.contains("The sum = ∑ ak is known."), "{text}");
         assert!(text.contains("The total = ∑ bk is not."), "{text}");
         assert!(text.starts_with("The first lemma"), "{text}");
+    }
+
+    #[test]
+    fn points_and_the_ends_of_proofs_are_on_their_lines() {
+        let text = read(&[
+            (50., 700., 10., "•"),
+            (50., 685., 10., "•"),
+            (300., 670., 10., "□"),
+            (65., 715., 10., "Two things to know:"),
+            (65., 700., 10., "It is even for all n."),
+            (65., 685., 10., "It is never zero."),
+            (65., 670., 10., "And this is why."),
+        ]);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        assert_eq!(lines[1], "• It is even for all n.");
+        assert_eq!(lines[2], "• It is never zero.");
+        assert_eq!(lines[3], "And this is why. □");
     }
 
     #[test]
