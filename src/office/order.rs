@@ -68,18 +68,48 @@ fn sorted(boxes: Vec<usize>, frames: &[Frame], is_from_right: bool) -> Vec<usize
         }
         rows = joined;
     }
+    let bands = bands(&rows, frames);
     let inside = |parts: Vec<Vec<usize>>| -> Option<Vec<usize>> {
         let all = parts.len() > 1;
         let parts = parts.into_iter().map(|p| sorted(p, frames, is_from_right));
         all.then(|| parts.flatten().collect())
     };
     // Six cards can be read either way. Whoever made them did it in an order that made sense.
-    match (inside(columns), inside(rows)) {
-        (Some(a), Some(b)) if moved(&b) < moved(&a) => b,
-        (Some(a), _) => a,
-        (None, Some(b)) => b,
-        (None, None) => boxes,
+    let ways = [inside(columns), inside(rows), inside(bands)];
+    let ways = ways.into_iter().flatten();
+    ways.min_by_key(|order| moved(order)).unwrap_or(boxes)
+}
+
+/// Rows that stand close together, such as names and what is below them, as one. Further down the same
+/// can come again.
+fn bands(rows: &[Vec<usize>], frames: &[Frame]) -> Vec<Vec<usize>> {
+    const MANY: usize = 24;
+    let top = |row: &[usize]| row.iter().map(|i| frames[*i].y).fold(f32::MAX, f32::min);
+    let bottom = |row: &[usize]| {
+        let ends = row.iter().map(|i| frames[*i].y + frames[*i].height);
+        ends.fold(f32::MIN, f32::max)
+    };
+    let gaps: Vec<f32> = rows
+        .windows(2)
+        .map(|two| (top(&two[1]) - bottom(&two[0])).max(0.0))
+        .collect();
+    let widest = gaps.iter().copied().fold(0.0, f32::max);
+    if rows.iter().map(Vec::len).sum::<usize>() > MANY {
+        return vec![];
     }
+    let mut bands: Vec<Vec<usize>> = vec![];
+    for (i, row) in rows.iter().enumerate() {
+        let is_close = i > 0 && gaps[i - 1] < widest / 2.0;
+        match bands.last_mut().filter(|_| is_close) {
+            Some(band) => band.extend(row),
+            None => bands.push(row.clone()),
+        }
+    }
+    bands.iter_mut().for_each(|band| band.sort());
+    if bands.len() == rows.len() {
+        return vec![];
+    }
+    bands
 }
 
 /// How many pairs of boxes come in another order than in the file.
@@ -159,6 +189,23 @@ mod tests {
             &[(left, "a"), (right, "b"), (below, "c"), (beside, "d")],
             "a b c d",
         );
+        // Cards with a name and a text in boxes of their own.
+        let cards = [
+            (0.0, 100.0, "a"),
+            (500.0, 100.0, "c"),
+            (0.0, 300.0, "e"),
+            (500.0, 300.0, "g"),
+        ];
+        let cards = cards.map(|(x, y, name)| (at(x, y, 400.0, 40.0), name));
+        let texts = [
+            (0.0, 150.0, "b"),
+            (500.0, 150.0, "d"),
+            (0.0, 350.0, "f"),
+            (500.0, 350.0, "h"),
+        ];
+        let texts = texts.map(|(x, y, text)| (at(x, y, 400.0, 60.0), text));
+        let pairs = cards.into_iter().zip(texts).flat_map(|(a, b)| [a, b]);
+        check(&pairs.collect::<Vec<_>>(), "a b c d e f g h");
         // Arabic starts on the right.
         check(&[(left, "ب"), (right, "ا")], "ا ب");
         // Nobody knows where one of them is.
