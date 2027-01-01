@@ -606,12 +606,15 @@ fn says_more(text: &str) -> bool {
 const HEADER: usize = 3;
 /// With fewer pages, a line that is on all of them can be a title that goes on.
 const FEWEST_PAGES: usize = 3;
+/// "Enzymes 1" and "Enzymes 2" are two slides. "AIDS and the immune system 1" is the name of a text.
+const FEWEST_WORDS: usize = 3;
 
 /// The lines at the top of a page, with the number of the page as how far it is from ours: a book
 /// can begin at 235. And as it is: "Biology, Fall 2026" has the same number on every page.
 fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, [String; 2])> {
-    let lines = p.text.lines().filter(|l| !l.trim().is_empty());
-    lines.take(HEADER).map(|l| (l, ways(l, p.page)))
+    // Large signs of formulas can be in front of everything else.
+    let lines = p.text.lines().filter(|l| l.contains(char::is_alphanumeric));
+    lines.take(HEADER).map(|l| (l, or_number(l, p.page)))
 }
 
 /// The same for the last lines, with where they are. Slides have the course and their number there.
@@ -619,11 +622,15 @@ fn last_lines(p: &PageText) -> impl Iterator<Item = (usize, [String; 2])> {
     let lines: Vec<&str> = p.text.lines().collect();
     let lines = lines.into_iter().enumerate().rev();
     let lines = lines.filter(|(_, l)| !l.trim().is_empty()).take(HEADER);
-    lines.map(|(at, line)| match line.trim().parse::<i64>() {
+    lines.map(|(at, line)| (at, or_number(line, p.page)))
+}
+
+fn or_number(line: &str, page: i64) -> [String; 2] {
+    match line.trim().parse::<i64>() {
         // A number alone is the one of the page, or nothing that stands on others too.
-        Ok(n) => (at, [format!("#{}", n - p.page), String::new()]),
-        Err(_) => (at, ways(line, p.page)),
-    })
+        Ok(n) => [format!("#{}", n - page), String::new()],
+        Err(_) => ways(line, page),
+    }
 }
 
 fn ways(line: &str, page: i64) -> [String; 2] {
@@ -710,8 +717,17 @@ fn on_most(pages: &[PageText], lines: impl Fn(&PageText) -> HashSet<String>) -> 
                 *times.entry(line).or_default() += 1;
             }
         }
-        let least = FEWEST_PAGES.max(side().count() * 2 / 3);
-        all.extend(times.into_iter().filter(|t| t.1 >= least).map(|t| t.0));
+        let count = side().count();
+        let least = FEWEST_PAGES.max(count * 2 / 3);
+        let is_printed = |(line, times): &(String, usize)| {
+            // The name of a chapter with the number of the page: it changes with the chapter.
+            let is_numbered = line.starts_with('#') || line.contains(" #");
+            let words = line.split(' ').count();
+            let is_name = is_numbered && (words > FEWEST_WORDS || words == 1);
+            *times >= least
+                || is_name && (*times > FEWEST_PAGES || words > 1 && *times == 2 && count == 2)
+        };
+        all.extend(times.into_iter().filter(is_printed).map(|t| t.0));
     }
     all
 }
@@ -727,6 +743,11 @@ fn without_header(p: &PageText, printed: &Printed) -> String {
         .map(|(at, _)| at)
         .collect();
     let lines = p.text.lines().enumerate();
+    let is_sign = |l: &str| p.in_pdf && !l.contains(char::is_alphanumeric);
+    // Nor what can't be read at all.
+    let lines = lines
+        .skip_while(|(_, l)| is_sign(l))
+        .filter(|(_, l)| l.trim() != "\u{fffd}");
     let own = lines.filter(|(at, l)| !header.contains(l) && !footer.contains(at));
     own.map(|(_, l)| l).collect::<Vec<_>>().join("\n")
 }
@@ -2291,6 +2312,32 @@ mod tests {
             ])?,
             ["Osmosis", "Osmosis"]
         );
+        // The name of a chapter with the number of the page, next to other chapters.
+        let chapters = [
+            "The life of a cell 1\nWalls\nPlants have walls around their cells",
+            "2\nPores\nWater goes through the pores",
+            "The life of a cell 3\nPumps\nThey need ATP for it",
+            "4\nOsmosis\nWater moves to the salt",
+            "The life of a cell 5\nSalt\nIt draws water out of the cell",
+            "6\nSugar\nThe cell makes it from light",
+            "The life of a cell 7\nLight\nIt falls on the leaves of the plant",
+            "8\nLeaves\nMost of them are green and flat",
+            "9\nRoots\nThey hold the plant in the ground",
+            "10\nStems\nThey carry water up to the leaves",
+        ];
+        let found = headings(&chapters)?;
+        assert_eq!(found, ["Walls", "Pores", "Pumps", "Osmosis", "Salt"]);
+        // Two pages that only have their name and number in common, and slides in two parts.
+        let found = headings(&[
+            "Water and the living cell 1\nOsmosis\nIt moves to the salt",
+            "Water and the living cell 2\nPumps\nThey need ATP for it",
+        ])?;
+        assert_eq!(found, ["Osmosis", "Pumps"]);
+        let parts = [
+            "Osmosis 1\nWater moves to the salty side of it",
+            "Osmosis 2\nThe cell swells in fresh water",
+        ];
+        assert_eq!(headings(&parts)?, ["Osmosis 1", "Osmosis 2"]);
         let same = ["The same long line is on every page of it"; 3];
         assert_eq!(headings(&same)?, same);
         Ok(())
