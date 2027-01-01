@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 use crate::config::Config;
+use crate::ingest;
 
 mod copy;
 pub mod joplin;
@@ -234,6 +235,51 @@ fn known_vaults(home: &Path) -> Vec<PathBuf> {
     vaults
 }
 
+/// How many files eru looks at before it stops asking why a folder has no notes.
+const FAR_ENOUGH: usize = 5000;
+
+/// Why no notes come out of a folder that is there: a title and what to do about it. `None` if it
+/// has notes, or is too big to tell quickly.
+pub fn nothing_to_read(folder: &Path) -> Option<(&'static str, &'static str)> {
+    let mut kind = None;
+    let files = walkdir::WalkDir::new(folder)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !ingest::is_hidden(e.path(), folder));
+    for (n, e) in files.enumerate() {
+        if n == FAR_ENOUGH {
+            return None;
+        }
+        // A part that can't be opened may have the notes.
+        let e = e.ok()?;
+        if ingest::is_supported(e.path()) && !e.file_type().is_dir() {
+            return None;
+        }
+        let ending = e.path().extension().unwrap_or_default();
+        if ending.eq_ignore_ascii_case("goodnotes") {
+            kind = Some("Goodnotes");
+        } else if ["note", "ntb"]
+            .iter()
+            .any(|n| ending.eq_ignore_ascii_case(n))
+        {
+            kind = kind.or(Some("Notability"));
+        }
+    }
+    Some(match kind {
+        Some("Goodnotes") => (
+            "This backup isn't in PDF",
+            "These are Goodnotes' own files, and eru can't open those. Choose PDF in Goodnotes' automatic backup settings.",
+        ),
+        Some(_) => (
+            "This backup isn't in PDF",
+            "These are Notability's own files, and eru can't open those. Choose PDF in Notability's Auto-Backup settings.",
+        ),
+        None => (
+            "No notes in this folder yet",
+            "eru found nothing in it that it can read, such as PDF, Word, PowerPoint or Markdown files.",
+        ),
+    })
+}
+
 /// Folders up to `depth` levels below `root` (root included), skipping hidden and system folders.
 fn dirs_under(root: &Path, depth: usize) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
@@ -253,6 +299,26 @@ fn dirs_under(root: &Path, depth: usize) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_why_a_folder_has_no_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let title = || nothing_to_read(dir.path());
+        let add = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        };
+        add("photo.jpg");
+        add(".obsidian/readme.md");
+        assert_eq!(title().unwrap().0, "No notes in this folder yet");
+        add("Bio/Cells.note");
+        assert!(title().unwrap().1.contains("Notability"));
+        add("Bio/Cells.goodnotes");
+        assert!(title().unwrap().1.contains("Goodnotes"));
+        add("Bio/Week 1/Cells.pdf");
+        assert_eq!(title(), None);
+    }
 
     #[test]
     fn finds_backups_and_vaults() {
