@@ -1,6 +1,8 @@
 //! eru: turns your notes into context your AI assistant can look up.
 
 mod added;
+#[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
+mod balance;
 mod canvas;
 mod config;
 mod connect;

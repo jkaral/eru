@@ -19,6 +19,7 @@ use llama_cpp_2::mtmd::{
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
+use crate::balance::{self, Doubt};
 use crate::{idle, llama, prep};
 
 /// A model that can read page pictures.
@@ -271,11 +272,20 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         // Some loops never finish a line.
         let check = piece.contains(&b'\n') || stats.output_tokens.is_multiple_of(32);
         let from = out.len();
+        let chance = chance(ctx.get_logits(), token);
+        let doubts = if chance < 1.0 - balance::WORTH {
+            let others = others(ctx.get_logits(), token, chance)
+                .map(|(t, c)| (vocab.token_to_piece(t, false, None), c));
+            balance::doubts(&piece, from, others)
+        } else {
+            vec![]
+        };
         out.extend(piece);
         written.push(Written {
             token,
             bytes: from..out.len(),
-            chance: chance(ctx.get_logits(), token),
+            chance,
+            doubts,
         });
         batch.clear();
         if stuck.is_some()
@@ -325,7 +335,8 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
         written = stuck.written;
         written.retain(|w| w.bytes.end <= stuck.repeat.start);
     }
-    let unsure: Vec<_> = written
+    let doubts: Vec<_> = written.iter().flat_map(|w| w.doubts.clone()).collect();
+    let mut unsure: Vec<_> = written
         .into_iter()
         .filter(|w| w.chance < UNSURE)
         .map(|w| w.bytes)
@@ -333,7 +344,10 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     stats.writing = started.elapsed();
     // Repairing broken letters would shift the marks, but that hardly ever happens.
     let text = match String::from_utf8(out) {
-        Ok(text) => prep::mark_unsure(&text, &unsure),
+        Ok(mut text) => {
+            unsure.extend(balance::settle(&mut text, &doubts));
+            prep::mark_unsure(&text, &unsure)
+        }
         Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
     };
     Ok((prep::trim_filler(&text).to_string(), stats))
@@ -346,6 +360,8 @@ struct Written {
     /// Where it is in the text.
     bytes: Range<usize>,
     chance: f32,
+    /// What else the model thought it could be, as far as an equation can tell.
+    doubts: Vec<Doubt>,
 }
 
 /// The text when the model started to write the same thing over and over.
@@ -392,6 +408,20 @@ fn best_except(logits: &[f32], closed: LlamaToken) -> LlamaToken {
         .filter(|(token, _)| *token != closed)
         .max_by(|a, b| a.1.total_cmp(b.1))
         .map_or(closed, |(token, _)| token)
+}
+
+/// The other tokens the model thought of, and how likely each was next to `token`.
+fn others(
+    logits: &[f32],
+    token: LlamaToken,
+    chance: f32,
+) -> impl Iterator<Item = (LlamaToken, f32)> {
+    let own = logits.get(token.0 as usize).copied().unwrap_or(f32::MAX);
+    (0..)
+        .map(LlamaToken)
+        .zip(logits)
+        .map(move |(t, l)| (t, (l - own).exp()))
+        .filter(move |(t, c)| *t != token && c * chance >= balance::WORTH)
 }
 
 /// How likely the model found `token`, from 0 to 1.
