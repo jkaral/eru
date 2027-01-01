@@ -9,6 +9,7 @@ mod answered;
 mod apps;
 pub mod around;
 mod general;
+mod handout;
 mod kinds;
 mod midway;
 pub mod parts;
@@ -178,6 +179,22 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     for p in &mut pages {
         if (p.in_pdf || has_slides(notebook)) && !questions.contains_key(&p.page) {
             p.text = around::without_sources(&p.text);
+            if p.in_pdf
+                && p.image_path.is_none()
+                && let Some(mut slides) = handout::slides(&p.text)
+            {
+                let mut is_first = p.page == 1;
+                let mut about = vec![];
+                for slide in &slides {
+                    let is_beside = around::is_around(slide, std::mem::take(&mut is_first));
+                    about.push(is_flagged(slide) || !is_beside);
+                }
+                if about.contains(&true) {
+                    let mut about = about.into_iter();
+                    slides.retain(|_| about.next() == Some(true));
+                }
+                p.text = slides.join("\n\n");
+            }
         }
     }
     for p in pages.iter().filter(|p| typed(p)) {
@@ -266,7 +283,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         let mut parts = if p.image_path.is_some() {
             vec![]
         } else if p.in_pdf {
-            let parts = midway::parts(&without_header(&p, &printed), &mut above);
+            let parts = midway::parts(&bare(&p, &printed), &mut above);
             let whole = || parts::parts(&p.text, None);
             let mut parts = if parts.is_empty() { whole() } else { parts };
             // The sources at the end of an article.
@@ -276,6 +293,19 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             };
             if parts.iter().any(is_text) {
                 parts.retain(is_text);
+            }
+            // Of a handout with several slides on a page, those around the subject.
+            let mut at_top = p.page == first;
+            let about: Vec<bool> = parts
+                .iter()
+                .map(|part| {
+                    let is_first = std::mem::take(&mut at_top);
+                    part.marked || !around::is_slide_beside(&part.name, &part.text, is_first)
+                })
+                .collect();
+            if about.contains(&true) {
+                let mut about = about.into_iter();
+                parts.retain(|_| about.next() == Some(true));
             }
             parts
         } else {
