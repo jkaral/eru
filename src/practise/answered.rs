@@ -8,6 +8,7 @@ mod apart;
 pub mod exercise;
 pub mod paragraphs;
 mod same_line;
+pub mod slides;
 mod verdicts;
 
 use super::parts::marked_up;

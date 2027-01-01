@@ -262,7 +262,7 @@ fn is_next(letter: char, before: usize) -> bool {
 }
 
 /// "b) a dog", "**B.** a dog" or "- (b) a dog", with its letter small.
-fn choice(line: &str) -> Option<(char, &str)> {
+pub fn choice(line: &str) -> Option<(char, &str)> {
     let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*+(".contains(c));
     let mut signs = line.chars();
     let letter = signs.next().filter(char::is_ascii_alphabetic)?;
