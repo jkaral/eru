@@ -32,10 +32,13 @@ pub fn question(slide: &str, next: &str) -> Option<(String, String)> {
         .any(|l| l.trim_end_matches('*').ends_with(['?', '？']));
     let choices = one.iter().filter(|l| choice(l).is_some()).count();
     let words = |lines: &[&str]| lines.iter().flat_map(|l| l.split_whitespace()).count();
+    let front = one.join("\n");
+    if one.len() > 1 && two.len() > 1 && words(&one) <= LONGEST && is_solution_of(answer, title) {
+        return Some((front, two[1..].join("\n")));
+    }
     if !(asks || choices > 1) || words(&one) > LONGEST {
         return None;
     }
-    let front = one.join("\n");
     // "Answer" or "Answer: B"
     let (name, behind) = answer.split_once(':').unwrap_or((answer, ""));
     if NAMES.contains(&name.trim().to_lowercase().as_str()) {
@@ -53,6 +56,25 @@ pub fn question(slide: &str, next: &str) -> Option<(String, String)> {
     let same = two.iter().filter(|l| choice(l).is_some()).count();
     let is_answer = !back.is_empty() && marked <= 1 && same <= choices;
     is_answer.then(|| (front, back.join("\n")))
+}
+
+/// "Example 1: solution", "Example 1 (Answer)" and "Solution to example 1" behind a slide called "Example 1".
+fn is_solution_of(name: &str, title: &str) -> bool {
+    let (name, title) = (name.to_lowercase(), title.to_lowercase());
+    let Some((before, after)) = name.split_once(title.trim_end_matches([':', '.'])) else {
+        return false;
+    };
+    // "Example 1" isn't "Example 12".
+    if after.starts_with(char::is_alphanumeric) {
+        return false;
+    }
+    let sides = [before, after].map(|s| s.trim_matches(|c: char| !c.is_alphabetic()));
+    let [before, after] = sides;
+    let before = [" to", " for", " zu", " de"]
+        .iter()
+        .find_map(|end| before.strip_suffix(end))
+        .unwrap_or(before);
+    before.is_empty() && NAMES.contains(&after) || after.is_empty() && NAMES.contains(&before)
 }
 
 /// A question with its answer on the same slide: "Answer: B" below it, or "False: …" below "True or false?"
@@ -124,6 +146,33 @@ mod tests {
             "# Answers\n\nAnswer: B",
         ] {
             assert_eq!(on_one(slide), None, "{slide}");
+        }
+    }
+
+    #[test]
+    fn the_next_slide_can_be_called_the_solution_of_this_one() {
+        let slide = "# Example 1\n\nFind the speed of the car.";
+        for name in [
+            "Example 1: solution",
+            "Example 1 (Solution)",
+            "Solution to Example 1",
+            "Example 1 – Answer",
+        ] {
+            let found = question(slide, &format!("# {name}\n\nv = 50 km/h"));
+            let wanted = ("Example 1\nFind the speed of the car.", "v = 50 km/h");
+            assert_eq!(found, Some((wanted.0.into(), wanted.1.into())), "{name}");
+        }
+        for name in [
+            "Example 12: solution",
+            "Example 1",
+            "Example 1 (cont.)",
+            "Example 2: solution",
+        ] {
+            assert_eq!(
+                question(slide, &format!("# {name}\n\nv = 50 km/h")),
+                None,
+                "{name}"
+            );
         }
     }
 

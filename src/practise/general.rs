@@ -16,6 +16,8 @@ lab_report limitations main_idea main_ideas main_points materials meaning method
 methodology notation note notes objective objectives observations outcome outcomes overview practice
 problem problems procedure process proof properties purpose question questions recap remark remarks
 result results review rules significance sources_of_error solution solutions stages steps strategy structure summary
+discussion_question discussion_questions clicker_question review_question review_questions practice_question
+practice_questions practice_problem practice_problems learning_check check_your_understanding concept_check case_study
 symptoms table takeaways terms theorem theory treatment types uses variables vocabulary worked_example
 worked_examples
 
