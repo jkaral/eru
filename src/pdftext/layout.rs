@@ -937,7 +937,8 @@ fn is_power(before: &str, letters: &str) -> bool {
     let (Some(last), Some(first)) = (before.chars().last(), letters.chars().next()) else {
         return false;
     };
-    let on = last.is_alphanumeric() || matches!(last, ')' | ']' | '}' | '|');
+    let high = office::piece(last).is_some();
+    let on = last.is_alphanumeric() || high || matches!(last, ')' | ']' | '}' | '|');
     // The number of a source or a footnote stands behind these too.
     let behind = first.is_ascii_digit() && matches!(last, '.' | ',' | ';' | '%' | '"' | '”' | '’');
     let number = first.is_ascii_digit() || matches!(first, '+' | '-' | '−' | '–');
