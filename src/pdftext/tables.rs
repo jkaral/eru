@@ -2,6 +2,8 @@
 //! column "yes" is in, and an empty cell is gone. This writes them the way Word tables are written:
 //! "| Pump | yes | Na⁺ |".
 
+mod open;
+
 use std::ops::Range;
 
 use super::fractions::{Bar, Sign};
@@ -58,6 +60,8 @@ impl Rule {
 struct Grid {
     ys: Vec<Rule>,
     xs: Vec<Rule>,
+    /// How high the lines are that are drawn.
+    drawn: Vec<f64>,
 }
 
 impl Grid {
@@ -78,6 +82,7 @@ impl Grid {
             let mut grid = Grid {
                 ys: vec![],
                 xs: vec![first],
+                drawn: vec![],
             };
             // Two tables below each other share a line, and each one gets its own part.
             loop {
@@ -91,11 +96,39 @@ impl Grid {
             grid.ys = merged(grid.ys);
             grid.xs = merged(grid.xs);
             grid.ys.reverse();
+            grid.drawn = grid.ys.iter().map(|y| y.at).collect();
             if grid.ys.len() > 2 && grid.xs.len() > 2 {
                 out.push(grid);
             }
         }
         out
+    }
+
+    /// Some tables only draw the lines that go up in every other row. Where the words of the other rows
+    /// stand apart at the same place, they are in columns as well.
+    fn add_columns(&mut self, signs: &[Sign]) {
+        for row in self.ys.windows(2) {
+            let (top, foot) = (row[0].at, row[1].at);
+            let here: Vec<&Sign> = signs
+                .iter()
+                .filter(|s| (foot..top).contains(&s.y))
+                .collect();
+            let (left, right) = (self.xs[0].at, self.xs[self.xs.len() - 1].at);
+            let inside = |s: &&&Sign| s.from > left - NEAR && s.to < right + NEAR;
+            for x in &mut self.xs {
+                if x.is_at((top + foot) / 2.) {
+                    continue;
+                }
+                let before = here.iter().filter(inside).filter(|s| s.from < x.at);
+                let behind = here.iter().filter(inside).filter(|s| s.from >= x.at);
+                let ends = before.map(|s| s.to).fold(f64::NEG_INFINITY, f64::max);
+                let size = here.iter().map(|s| s.size).fold(0., f64::max);
+                let starts = behind.map(|s| s.from).fold(f64::INFINITY, f64::min);
+                if ends < x.at && starts - ends > size && starts < right && ends > left {
+                    x.parts.push((foot, top));
+                }
+            }
+        }
     }
 
     /// Where the cell ends that begins in this column.
@@ -159,11 +192,16 @@ fn merged(rules: Vec<Rule>) -> Vec<Rule> {
 /// What has to change in the text so that every table is one, from the first to the last, and which
 /// bars belong to them. The others can be those of fractions.
 pub fn find(text: &str, signs: &[Sign], bars: &mut Vec<Bar>, posts: &[Post]) -> Vec<Edit> {
-    if posts.len() < 3 || posts.len() > MOST_LINES || bars.len() > MOST_LINES {
+    if posts.len() > MOST_LINES || bars.len() > MOST_LINES {
         return vec![];
     }
     let mut tables: Vec<(usize, Vec<Edit>)> = vec![];
-    for grid in Grid::all(bars, posts) {
+    let mut grids = Grid::all(bars, posts);
+    for grid in &mut grids {
+        grid.add_columns(signs);
+    }
+    grids.extend(open::grids(signs, bars, posts));
+    for grid in grids {
         let Some(edits) = table(text, signs, &grid) else {
             continue;
         };
@@ -182,9 +220,9 @@ pub fn find(text: &str, signs: &[Sign], bars: &mut Vec<Bar>, posts: &[Post]) -> 
 }
 
 fn is_part(grid: &Grid, bar: &Bar) -> bool {
-    let on_line = |r: &Rule| (r.at - bar.y).abs() < NEAR;
-    let ends = |at: f64| grid.xs.iter().any(|x| (x.at - at).abs() < NEAR * 2.);
-    grid.ys.iter().any(on_line) && ends(bar.from) && ends(bar.to)
+    let is_on = |y: &f64| (y - bar.y).abs() < NEAR;
+    let (left, right) = (grid.xs[0].at, grid.xs[grid.xs.len() - 1].at);
+    grid.drawn.iter().any(is_on) && bar.from > left - NEAR * 2. && bar.to < right + NEAR * 2.
 }
 
 fn table(text: &str, signs: &[Sign], grid: &Grid) -> Option<Vec<Edit>> {
@@ -210,6 +248,9 @@ fn table(text: &str, signs: &[Sign], grid: &Grid) -> Option<Vec<Edit>> {
     let is_in_order = cells.windows(2).all(|c| c[0].0 < c[1].0);
     // A table to fill in says more with its words alone.
     let is_full = cells.len() * 2 >= rows.len() * columns.len();
+    if has_more_rows(text, &cells) {
+        return None;
+    }
     if !is_in_order || rows.len() < 2 || columns.len() < 2 || !is_full {
         return None;
     }
@@ -247,6 +288,23 @@ fn table(text: &str, signs: &[Sign], grid: &Grid) -> Option<Vec<Edit>> {
     let next = text.len() - text[end..].trim_start().len();
     edits.push((end..next, format!("{}\n\n", ends(before?.1))));
     Some(edits)
+}
+
+/// Are there rows without a line between them? Then a cell would hold a whole column.
+fn has_more_rows(text: &str, cells: &[((usize, usize), &[Sign])]) -> bool {
+    let starts = |cell: &[Sign]| {
+        let first = cell.chunk_by(|a, b| (a.y - b.y).abs() < a.size * 0.5);
+        let is_name = |line: &[Sign]| {
+            let word = text.get(line[0].at.start..).unwrap_or("");
+            word.starts_with(|c: char| c.is_uppercase() || c.is_numeric())
+        };
+        let lines: Vec<&[Sign]> = first.collect();
+        (lines.len(), lines.iter().all(|l| is_name(l)))
+    };
+    cells.chunk_by(|a, b| a.0.0 == b.0.0).any(|row| {
+        let long = row.iter().filter(|c| matches!(starts(c.1), (3.., true)));
+        row.len() > 1 && long.count() == row.len()
+    })
 }
 
 /// Is there nothing between two signs that someone can read?
