@@ -34,14 +34,14 @@ caracteristicas fuentes_de_error causas conclusion conclusiones consecuencias de
 ejemplo ejemplos formula hipotesis historia introduccion materiales metodo objetivo objetivos procedimiento propiedades
 resultado resultados resumen teorema teoria tipos ventajas desventajas
 
-conclusao consequencias definicao definicoes demonstracao exemplo exemplos introducao propriedades
+metodos materiais procedimento hipotese observacoes discussao fontes_de_erro conclusao conclusoes consequencias definicao definicoes demonstracao exemplo exemplos introducao propriedades
 resumo vantagens desvantagens
 
 caratteristiche conclusione conclusioni conseguenze definizione definizioni dimostrazione esempio
-esempi introduzione metodo obiettivo obiettivi proprieta riassunto risultati storia vantaggi svantaggi
+esempi introduzione metodo metodi metodologia procedimento materiali ipotesi osservazioni discussione calcoli analisi_dei_dati fonti_di_errore obiettivo obiettivi proprieta riassunto risultati storia vantaggi svantaggi
 
 betekenis bewijs conclusie definitie definities doel eigenschappen gevolgen inleiding kenmerken
-nadelen oorzaken resultaten samenvatting stelling voorbeeld voorbeelden voordelen
+nadelen oorzaken werkwijze materiaal benodigdheden waarneming waarnemingen discussie onderzoeksvraag foutenbronnen verwerking resultaat resultaten samenvatting stelling voorbeeld voorbeelden voordelen
 ";
 
 /// Is this heading the same in many notes? "Example 2" and "3. Results (continued)" are too.

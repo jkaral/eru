@@ -15,6 +15,10 @@ but objectif materiel methode protocole resultat resultats interpretation
 hypothese_de_depart sources_d_erreur protocole_experimental mode_operatoire
 objetivo hipotesis materiales metodo procedimiento observaciones resultados discusion conclusiones
 fuentes_de_error
+obiettivo obiettivi ipotesi materiali metodi osservazioni risultati calcoli analisi_dei_dati discussione conclusione conclusioni
+fonti_di_errore
+doel onderzoeksvraag werkwijze materiaal benodigdheden waarneming waarnemingen resultaat resultaten verwerking discussie conclusie foutenbronnen
+objetivos hipotese materiais metodos observacoes discussao conclusao conclusoes fontes_de_erro
 ";
 const FEWEST: usize = 3;
 /// No label is longer.

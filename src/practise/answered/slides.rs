@@ -4,7 +4,7 @@
 use super::answer;
 use super::apart::choice;
 
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 16] = [
     "answer",
     "answers",
     "the answer",
@@ -17,6 +17,10 @@ const NAMES: [&str; 12] = [
     "solución",
     "resposta",
     "risposta",
+    "antwoord",
+    "oplossing",
+    "soluzione",
+    "solução",
 ];
 /// A slide with more words explains something, even when its title is a question.
 const LONGEST: usize = 80;
