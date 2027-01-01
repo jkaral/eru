@@ -11,9 +11,9 @@ use roxmltree::{Document, Node, NodeId};
 
 use super::numbers::written;
 use super::{
-    COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, crossed_out, drawn_table,
-    go_on, in_cell, inside, is_name, mathml, named, on_top, one_line, order, picture_of, signs,
-    squeezed, tabs, value,
+    COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, cells, child, crossed_out,
+    drawn_table, go_on, in_cell, inside, is_name, mathml, named, on_top, one_line, order,
+    picture_of, signs, squeezed, tabs, value,
 };
 
 /// Lists have at most ten levels.
@@ -225,7 +225,11 @@ impl Writer {
 
     /// Is this a line of its own with all of it in bold? Many people make a heading that way.
     fn is_name_in_bold(&self, paragraph: Node, words: &str) -> bool {
-        let is_alone = |p: Node| named(&p, "text") || named(&p, "section");
+        // In a cell, only what it begins with.
+        let is_first = !paragraph.prev_siblings().skip(1).any(|n| n.is_element());
+        let is_alone = |p: Node| {
+            named(&p, "text") || named(&p, "section") || is_first && named(&p, "table-cell")
+        };
         if !super::is_like_a_name(words) || !paragraph.parent().is_some_and(is_alone) {
             return false;
         }
@@ -394,9 +398,20 @@ impl Writer {
         } else if let Some(level) = self.heading(node) {
             let number = sign.filter(|s| s != "-");
             let number = number.map_or(String::new(), |n| format!("{n} "));
-            *out += &format!("\n{} {number}{}\n", "#".repeat(level), one_line(words));
+            let head = if is_in_cell(node) {
+                cells::HEAD_SIGN
+            } else {
+                ""
+            };
+            let signs = "#".repeat(level);
+            *out += &format!("\n{head}{signs} {number}{}\n", one_line(words));
         } else if sign.is_none() && self.is_name_in_bold(node, words) {
-            *out += &format!("\n**{words}**\n");
+            let head = if is_in_cell(node) {
+                cells::HEAD_SIGN
+            } else {
+                ""
+            };
+            *out += &format!("\n{head}**{words}**\n");
         } else if sign.is_none()
             && let Some(words) = self.with_name(node, words)
         {
@@ -591,10 +606,13 @@ impl Writer {
             out.push_str("\n\n");
         }
         let mut rows: Vec<Vec<String>> = vec![];
+        // The same with the lines of each cell.
+        let mut lines: Vec<Vec<String>> = vec![];
         // A cell over several rows: how many are left, and what it says.
         let mut above: Vec<(usize, String)> = vec![];
         for row in rows_of(node, 0) {
             let mut cells: Vec<String> = vec![];
+            let mut in_lines: Vec<String> = vec![];
             let mut blank = true;
             for cell in row.children().filter(|c| c.is_element()) {
                 let is_covered = named(&cell, "covered-table-cell");
@@ -604,6 +622,7 @@ impl Writer {
                 let number = |name| value(cell, name).and_then(|n| n.parse::<usize>().ok());
                 let mut words = String::new();
                 self.write_cell(cell, depth + 1, &mut words);
+                in_lines.push(words.clone());
                 let words = in_cell(&words).replace('|', "\\|");
                 blank &= words.is_empty();
                 for _ in 0..number("number-columns-repeated").unwrap_or(1) {
@@ -627,7 +646,14 @@ impl Writer {
             }
             if !blank {
                 rows.push(cells);
+                lines.push(in_lines);
             }
+        }
+        let is_inner = node.ancestors().skip(1).any(is_cell);
+        let apart = || cells::apart(&lines).or_else(|| cells::parts(&lines));
+        if let Some(apart) = Some(()).filter(|()| !is_inner).and_then(|()| apart()) {
+            *out += &apart;
+            return;
         }
         drawn_table(rows, out);
     }
@@ -637,6 +663,14 @@ impl Writer {
             self.write(c, depth, &mut Place::default(), out);
         }
     }
+}
+
+fn is_in_cell(paragraph: Node) -> bool {
+    paragraph.parent().is_some_and(is_cell)
+}
+
+fn is_cell(node: Node) -> bool {
+    named(&node, "table-cell")
 }
 
 /// The rows of a table, also those of its head and in groups, but not of a table in a cell.

@@ -4,6 +4,7 @@
 //! LibreOffice's files are different inside (`open.rs`), and come out the same way.
 
 mod arrows;
+mod cells;
 mod charts;
 mod diagrams;
 mod looks;
@@ -823,7 +824,13 @@ fn with_bold_lines(paragraph: Node, words: &str, looks: &Looks) -> Option<String
 /// Many people make a heading by hand: a short line of its own, all of it in bold, underlined or in
 /// larger letters than `usual`.
 fn is_name_by_hand(paragraph: Node, words: &str, usual: usize, looks: &Looks) -> bool {
-    if !is_like_a_name(words) || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
+    // In a cell, only what it begins with.
+    let is_first = || {
+        let before = paragraph.prev_siblings().skip(1);
+        is_in_cell(paragraph) && !{ before }.any(|n| named(&n, "p"))
+    };
+    let is_in_text = paragraph.parent().is_some_and(|p| named(&p, "body"));
+    if !is_like_a_name(words) || !(is_in_text || is_first()) {
         return false;
     }
     let is_underlined = |run: Node| {
@@ -1122,14 +1129,24 @@ impl Writer {
                 self.numbers.end_list();
                 let number = number.map_or_else(String::new, |n| format!("{n} "));
                 let sign = "#".repeat(n.min(6));
-                *out += &format!("\n{sign} {number}{}\n", one_line(words));
+                let head = if is_in_cell(node) {
+                    cells::HEAD_SIGN
+                } else {
+                    ""
+                };
+                *out += &format!("\n{head}{sign} {number}{}\n", one_line(words));
                 return;
             }
             Some(Style::Heading(_)) => {}
             style => {
                 let listed = style.is_some() || is_listed || number.is_some() || level > 0;
                 if !listed && is_name_by_hand(node, words, self.usual, &self.looks) {
-                    *out += &format!("\n**{}**\n", words.trim());
+                    let head = if is_in_cell(node) {
+                        cells::HEAD_SIGN
+                    } else {
+                        ""
+                    };
+                    *out += &format!("\n{head}**{}**\n", words.trim());
                     return;
                 }
                 let is_in_text = !listed && node.parent().is_some_and(|p| named(&p, "body"));
@@ -1183,12 +1200,16 @@ impl Writer {
         let is_inner = is_inner.is_some_and(|cell| all.len() > 1 && !is_frame(cell));
         let mut rows: Vec<Vec<String>> = vec![];
         let mut above: Vec<String> = vec![];
+        // The same with the lines of each cell.
+        let mut lines: Vec<Vec<String>> = vec![];
         for row in unwrapped(node, "tr") {
             let mut cells = vec![];
+            let mut in_lines = vec![];
             let mut blank = true;
             for cell in unwrapped(row, "tc") {
                 let mut words = String::new();
                 self.write(cell, depth + 1, &mut words);
+                in_lines.push(words.clone());
                 let words = in_cell(&words).replace('|', "\\|");
                 blank &= words.is_empty();
                 // The table shows the name of a group once, but every row needs it.
@@ -1203,8 +1224,10 @@ impl Writer {
                 let wide = wide.and_then(|w| value(w, "val")?.parse().ok());
                 let more = wide.unwrap_or(1usize).clamp(1, WIDEST) - 1;
                 cells.extend(std::iter::repeat_n(String::new(), more));
+                in_lines.resize(cells.len(), String::new());
             }
             if !blank {
+                lines.push(in_lines);
                 rows.push(cells.clone());
             }
             above = cells;
@@ -1215,6 +1238,10 @@ impl Writer {
                 row.retain(|words| !words.is_empty());
                 *out += &format!("{INNER}{}\n", row.join(", ").replace("\\|", "|"));
             }
+            return;
+        }
+        if let Some(apart) = cells::apart(&lines).or_else(|| cells::parts(&lines)) {
+            *out += &apart;
             return;
         }
         drawn_table(rows, out);
@@ -1228,6 +1255,8 @@ fn squeezed(out: &str) -> String {
     for line in out
         .lines()
         .map(|l| l.trim_end().trim_end_matches([BEGUN, JOINED]))
+        .map(|l| l.trim_start_matches(cells::HEAD))
+        .filter(|l| !is_to_write_on(l))
     {
         if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
             text += line;
@@ -1266,10 +1295,24 @@ fn is_frame(cell: Node) -> bool {
     })
 }
 
+/// In Word. On a slide, the cells have text boxes.
+fn is_in_cell(paragraph: Node) -> bool {
+    paragraph.parent().is_some_and(|p| named(&p, "tc"))
+}
+
+/// "________________": a line for what someone writes on paper.
+fn is_to_write_on(line: &str) -> bool {
+    line.len() >= 10 && line.bytes().all(|b| b == b'_' || b == b' ')
+}
+
 /// The words of a cell on one line. The points of a list and the rows of an inner table stay apart.
 fn in_cell(words: &str) -> String {
     let mut out = String::new();
-    for line in words.lines().map(one_line).filter(|l| !l.is_empty()) {
+    for line in words.lines().map(one_line) {
+        if line.is_empty() || is_to_write_on(&line) {
+            continue;
+        }
+        let line = cells::plain(&line);
         let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
         let is_point = line.starts_with([INNER, '•'])
             || line.starts_with("- ")
@@ -1814,6 +1857,27 @@ pub mod tests {
         let wanted =
             "WEEK 3\nLook!\nThe heart has four chambers.\nNot three.\nValves keep it going.";
         assert_eq!(read("Boxes.docx", &[word(&body)])?, [wanted]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_of_boxes_reads_like_any_text() -> Result<()> {
+        let cell = |bold: &str, text: &str| {
+            let p = |look: &str, words: &str| {
+                format!("<w:p><w:r><w:rPr>{look}</w:rPr><w:t>{words}</w:t></w:r></w:p>")
+            };
+            format!("<w:tc>{}{}</w:tc>", p("<w:b/>", bold), p("", text))
+        };
+        let body = format!(
+            "<w:tbl><w:tr>{}{}</w:tr></w:tbl>",
+            cell("Mitosis", "Two equal cells."),
+            cell("Meiosis", "Four sex cells.")
+        );
+        let wanted = "**Mitosis**\nTwo equal cells.\n\n**Meiosis**\nFour sex cells.";
+        assert_eq!(read("Boxes.docx", &[word(&body)])?, [wanted]);
+        let lines = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Slide 1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>______________</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let wanted = "| Slide 1 |  |\n| --- | --- |";
+        assert_eq!(read("Lines.docx", &[word(lines)])?, [wanted]);
         Ok(())
     }
 
