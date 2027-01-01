@@ -67,7 +67,7 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
             .or_else(|| below.remove(&at))
             .or_else(|| beside.remove(&at));
         if let Some((front, back, long)) = found
-            && add(out, question(&front).unwrap_or(&front), &back, false)
+            && add(out, bare(question(&front).unwrap_or(&front)), &back, false)
         {
             at += long;
             above = (at, rest.len());
@@ -80,6 +80,12 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
         }
     }
     rest
+}
+
+/// A question that is all in bold, without its stars: it is shown as a heading already.
+fn bare(front: &str) -> &str {
+    let inside = front.strip_prefix("**").and_then(|f| f.strip_suffix("**"));
+    inside.filter(|f| !f.contains("**")).unwrap_or(front)
 }
 
 type Found = (String, String, usize);
@@ -417,6 +423,11 @@ mod tests {
         // What the signs in an equation stand for.
         let signs = "P: pressure\nV: volume\nR: gas constant\nF: force\nA: area";
         assert!(pairs(signs).is_empty(), "{:?}", pairs(signs));
+    }
+
+    #[test]
+    fn a_question_in_bold_has_no_stars() {
+        both("**What is ATP?** Energy.\n\n**Where is DNA?** In the nucleus.");
     }
 
     #[test]
