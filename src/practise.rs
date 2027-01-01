@@ -745,7 +745,7 @@ const CONTENTS: [&str; 9] = [
     "sumário",
     "inhoudsopgave",
 ];
-const SOURCES: [&str; 16] = [
+const SOURCES: [&str; 22] = [
     "references",
     "bibliography",
     "works cited",
@@ -762,6 +762,12 @@ const SOURCES: [&str; 16] = [
     "fonti",
     "referências",
     "bronnen",
+    "literatur",
+    "literaturhinweise",
+    "literaturempfehlungen",
+    "further reading",
+    "références bibliographiques",
+    "referencias bibliográficas",
 ];
 
 /// Is this page a table of contents, or the sources at the end?

@@ -6,7 +6,7 @@ use super::letters;
 /// Longer slides say more than their title does.
 const LONGEST: usize = 600;
 /// Titles of slides that name what others explain, in small letters.
-const PLANS: [&str; 28] = [
+const PLANS: [&str; 41] = [
     "agenda",
     "outline",
     "lecture outline",
@@ -35,9 +35,22 @@ const PLANS: [&str; 28] = [
     "orden del día",
     "objetivos",
     "objetivos de aprendizaje",
+    "lernziel",
+    "themen heute",
+    "themen der vorlesung",
+    "ablauf",
+    "inhalt der vorlesung",
+    "heute",
+    "objectifs du cours",
+    "objectifs de la séance",
+    "objectifs d'apprentissage",
+    "au programme",
+    "plan de la clase",
+    "objetivos de la clase",
+    "contenidos de la clase",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 27] = [
+const OTHERS: [&str; 46] = [
     "announcements",
     "reminders",
     "admin",
@@ -65,9 +78,28 @@ const OTHERS: [&str; 27] = [
     "upcoming deadlines",
     "ankündigungen",
     "nächste woche",
+    "organisatorisches",
+    "organisation der vorlesung",
+    "hausaufgaben",
+    "termine",
+    "sprechstunde",
+    "nächstes mal",
+    "nächste vorlesung",
+    "nächste sitzung",
+    "annonces",
+    "informations pratiques",
+    "prochaine séance",
+    "prochain cours",
+    "pour la prochaine fois",
+    "avisos",
+    "anuncios",
+    "próxima clase",
+    "poll everywhere",
+    "exit ticket",
+    "turn and talk",
 ];
 /// The last slide. A slide with more on it can have questions to answer.
-const ENDS: [&str; 13] = [
+const ENDS: [&str; 27] = [
     "questions",
     "any questions",
     "questions and answers",
@@ -81,6 +113,20 @@ const ENDS: [&str; 13] = [
     "merci",
     "gracias",
     "preguntas",
+    "vielen dank für ihre aufmerksamkeit",
+    "vielen dank für eure aufmerksamkeit",
+    "danke für ihre aufmerksamkeit",
+    "danke für die aufmerksamkeit",
+    "noch fragen",
+    "gibt es fragen",
+    "merci de votre attention",
+    "merci pour votre attention",
+    "des questions",
+    "avez-vous des questions",
+    "muchas gracias",
+    "gracias por su atención",
+    "gracias por vuestra atención",
+    "alguna pregunta",
 ];
 const LONGEST_END: usize = 60;
 /// Only in a typed note.
@@ -200,7 +246,9 @@ fn is_titled(text: &str, names: &[&str]) -> bool {
     let Some(title) = lines.next() else {
         return false;
     };
-    let title = title.trim_start_matches(['#', ' ']).replace('’', "'");
+    let title = title
+        .trim_start_matches(['#', ' ', '¡', '¿'])
+        .replace('’', "'");
     let title = title.to_lowercase();
     names.iter().any(|name| {
         let after = title.strip_prefix(name);
@@ -303,6 +351,19 @@ mod tests {
         ] {
             assert!(is_around(text, false), "{text}");
         }
+        for text in [
+            "# Organisatorisches\n\nKlausur am 12. Februar",
+            "# Vielen Dank für Ihre Aufmerksamkeit!\n\nFragen?",
+            "# Merci de votre attention\n\nDes questions ?",
+            "# ¡Gracias!\n\n¿Preguntas?",
+            "# Objectifs du cours\n\nDécrire la membrane",
+        ] {
+            assert!(is_around(text, false), "{text}");
+        }
+        assert!(!is_around(
+            "# Termine im Vertrag\n\nFrist und Termin",
+            false
+        ));
         let first = "Lecture 4: Cell Division\n\nBIO 101\nProf. Anna Smith\nJanuary 5, 2027";
         assert!(is_around(first, true));
         assert!(!is_around(first, false));
