@@ -19,7 +19,9 @@ use crate::practise::parts;
 use crate::reader::Reader;
 use crate::typed::pictures;
 use crate::watch::settings_time;
-use crate::{canvas, db, embed, idle, lessons, office, pdfscan, pdftext, render, review, typed};
+use crate::{
+    canvas, db, embed, idle, lessons, office, pdfscan, pdftext, render, review, second, typed,
+};
 use names::Names;
 
 mod doubts;
@@ -501,6 +503,8 @@ fn combine(reader: &Reader, own: &str, rough: bool, read: &str) -> String {
         own.to_string()
     } else if length(own) > 200 && !rough {
         format!("{own}\n{read}")
+    } else if rough && readable(own) {
+        with_comments(&second::opinion(read, own), own)
     } else {
         with_comments(read, own)
     }
@@ -1890,6 +1894,19 @@ mod tests {
     }
 
     #[test]
+    fn hidden_text_is_a_second_opinion() {
+        let own = "Most birds never leave the island.\nComment: why?";
+        let read = "Most birds were[?] leave[?] the island.";
+        let both = combine(&model("a"), own, true, read);
+        assert_eq!(both, "Most birds never[?] leave the island.\nComment: why?");
+        // Typed on the page, it is something else. And loose letters say nothing.
+        let typed = combine(&model("a"), own, false, read);
+        assert!(typed.starts_with(read));
+        let loose = "Most birds n3v3r l e a v e th3 1sland 2Cytomolo = 6moColCosttSO";
+        assert_eq!(combine(&model("a"), loose, true, read), read);
+    }
+
+    #[test]
     fn comments_stay_when_a_page_is_read() {
         let own = "short\nComment: ask ??";
         let read = combine(&model("a"), own, false, "what the page says");
@@ -2306,13 +2323,13 @@ mod tests {
             format!("BT {mode} Tr /F 2 Tf {lines}ET 5 w 10 10 m 90 {height} l S")
         };
         let (odd, typed) = (
-            "Tn3 U55R f4c3d 8O% 0f N4z1 r3s0urc3s",
+            "M0s7 b1rd5 l34v3 7h3 15l4nd 1n w1n73r",
             "Typed on this slide, not by hand",
         );
         let hidden = "nothing much in here";
         let drawings = vec![
             page(3, 50, odd),
-            page(3, 60, "The others refused to open a second front"),
+            page(3, 60, "Puffins dig a hole for a single egg"),
             format!(
                 "{} BT 3 Tr /F 2 Tf 5 95 Td ({hidden}) Tj ET",
                 page(0, 70, typed)
