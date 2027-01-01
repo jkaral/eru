@@ -30,6 +30,16 @@ const DEFINITIONS: [&str; 5] = [
     "definizione",
     "definitie",
 ];
+const CALLED: [&str; 6] = [
+    " is called ",
+    " is said to be ",
+    " are called ",
+    " heißt ",
+    " est dite ",
+    " est dit ",
+];
+/// What a definition explains has no more words.
+const MOST_WORDS: usize = 4;
 /// No name is longer.
 const LONGEST: usize = 60;
 
@@ -68,9 +78,11 @@ pub fn statement<'a>(line: &'a str, above: &str) -> Option<(&'a str, usize)> {
     // A definition has the word it explains in italics or bold.
     let text = after.trim_start_matches(['.', ':', '*', '_', ' ']);
     let at = line.len() - text.len();
-    let word = DEFINITIONS
-        .contains(&kind.as_str())
-        .then(|| marked(text))??;
+    if !DEFINITIONS.contains(&kind.as_str()) {
+        return None;
+    }
+    // A PDF doesn't say what is in italics.
+    let word = marked(text).or_else(|| said(text).filter(|_| has_number && !text.contains('*')))?;
     is_name(word).then_some((word, at))
 }
 
@@ -79,6 +91,39 @@ fn is_name(name: &str) -> bool {
         && name.chars().filter(|c| c.is_alphabetic()).count() > 2
         && !name.contains('$')
         && !name.starts_with("see ")
+}
+
+/// What a definition explains, by how it is written: "A graph is called *connected* if", "A *ring* is a set".
+fn said(text: &str) -> Option<&str> {
+    let first = text.split_once(". ").map_or(text, |(first, _)| first);
+    let called = CALLED.iter().find_map(|c| Some(first.split_once(c)?.1));
+    let is_short = |word: &&str| word.split_whitespace().count() <= MOST_WORDS;
+    if let Some(after) = called {
+        let word = until(
+            after.trim_end(),
+            &[" if ", " iff ", " when ", ",", ";", ":"],
+        );
+        return Some(without_article(word.trim_end_matches('.'))).filter(is_short);
+    }
+    let (word, after) = first.split_once(" is ")?;
+    let word = ["A ", "An ", "The "]
+        .iter()
+        .find_map(|a| word.strip_prefix(a))?;
+    if ["a ", "an ", "the "].iter().any(|a| after.starts_with(a)) {
+        return Some(word).filter(is_short);
+    }
+    let (kind, _) = after.split_once(" if ")?;
+    Some(kind).filter(is_short)
+}
+
+fn until<'a>(text: &'a str, ends: &[&str]) -> &'a str {
+    let at = ends.iter().filter_map(|end| text.find(end)).min();
+    &text[..at.unwrap_or(text.len())]
+}
+
+fn without_article(word: &str) -> &str {
+    let mut articles = ["a ", "an ", "the "].iter();
+    articles.find_map(|a| word.strip_prefix(a)).unwrap_or(word)
 }
 
 /// The first words between stars.
@@ -113,7 +158,25 @@ mod tests {
                 Some(("group", "A **group** is a set")),
             ),
             ("**Satz (Pythagoras)**", Some(("Satz (Pythagoras)", ""))),
+            (
+                "Definition 1.1. A group is a set with an operation.",
+                Some(("group", "A group is a set with an operation.")),
+            ),
+            (
+                "Definition 1.2. A group is called abelian if ab = ba.",
+                Some(("abelian", "A group is called abelian if ab = ba.")),
+            ),
+            (
+                "Definition 2. A sequence is Cauchy if it gets close.",
+                Some(("Cauchy", "A sequence is Cauchy if it gets close.")),
+            ),
+            (
+                "Definition 2. Eine Folge heißt konvergent, wenn",
+                Some(("konvergent", "Eine Folge heißt konvergent, wenn")),
+            ),
             // Nothing says what these are about.
+            ("Definition 4. Let x be a point of it. It is a start.", None),
+            ("Definition 4. The set of all x is open", None),
             ("**Lemma 2.3.** Every sequence is *bounded*.", None),
             ("**Definition.** Let $a * b * c$ be one", None),
             // Words in a sentence.
