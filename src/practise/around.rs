@@ -37,7 +37,7 @@ const PLANS: [&str; 28] = [
     "objetivos de aprendizaje",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 20] = [
+const OTHERS: [&str; 27] = [
     "announcements",
     "reminders",
     "admin",
@@ -56,6 +56,13 @@ const OTHERS: [&str; 20] = [
     "acknowledgements",
     "acknowledgments",
     "image credits",
+    "think, pair, share",
+    "think pair share",
+    "think-pair-share",
+    "housekeeping",
+    "attendance",
+    "due dates",
+    "upcoming deadlines",
     "ankündigungen",
     "nächste woche",
 ];
@@ -290,6 +297,7 @@ mod tests {
             "Announcements:\n\nMidterm on February 12",
             "Thank you for your attention!\n\nAny questions?\nanna@university.edu",
             "Questions?",
+            "# Think-Pair-Share\n\nTalk to your neighbour for two minutes",
             "Lernziele\n\nMitose",
             "Next time: Language\n\nRead chapter 8",
         ] {
