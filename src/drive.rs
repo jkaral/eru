@@ -969,14 +969,15 @@ fn percent(s: &str) -> String {
     out
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = vec![];
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'%' if i + 2 < bytes.len() => {
-                if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                let code = s.get(i + 1..i + 3).unwrap_or_default();
+                if let Ok(b) = u8::from_str_radix(code, 16) {
                     out.push(b);
                     i += 3;
                     continue;

@@ -846,20 +846,20 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
     if add {
         let home = home();
         let as_it_is = Path::new(&arg.path);
-        let path = if as_it_is.is_dir() {
+        let path = if as_it_is.is_absolute() && as_it_is.is_dir() {
             as_it_is.to_path_buf()
         } else {
-            setup::folder_path(&arg.path, &home)
+            // "Documents/School" is meant from the home folder.
+            home.join(setup::folder_path(&arg.path, &home))
         };
-        let path =
-            full_path(&path).map_err(|_| anyhow!("That folder doesn't exist on this computer."))?;
+        if arg.path.trim().is_empty() || !path.is_dir() {
+            return Err(anyhow!(setup::what_is_wrong(&arg.path, &path)));
+        }
+        let path = full_path(&path)?;
         if setup::is_whole_computer(&path, &home) {
             return Err(anyhow!(
                 "That's the whole computer. Choose the folder your notes are in."
             ));
-        }
-        if !path.is_dir() {
-            return Err(anyhow!("That's a file, not a folder."));
         }
         change_config(|cfg| {
             if !cfg.folders.contains(&path) {
