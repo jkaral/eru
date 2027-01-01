@@ -6,7 +6,7 @@ use super::letters;
 /// Longer slides say more than their title does.
 const LONGEST: usize = 600;
 /// Titles of slides that name what others explain, in small letters.
-const PLANS: [&str; 24] = [
+const PLANS: [&str; 28] = [
     "agenda",
     "outline",
     "lecture outline",
@@ -23,6 +23,10 @@ const PLANS: [&str; 24] = [
     "learning goals",
     "learning outcomes",
     "lecture objectives",
+    "you should be able to",
+    "you will be able to",
+    "students will be able to",
+    "success criteria",
     "gliederung",
     "lernziele",
     "plan du cours",
