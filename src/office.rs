@@ -877,6 +877,9 @@ impl Writer {
             .and_then(|p| child(p, "pStyle"))
             .and_then(|s| self.styles.get(value(s, "val")?).copied());
         let numbered = about.and_then(|p| self.numbers.next(p));
+        if numbered.is_none() && !words.trim().is_empty() {
+            self.numbers.end_list();
+        }
         let slide = about.and_then(|p| p.attribute("lvl")?.parse::<usize>().ok());
         let level = numbered.as_ref().map(|n| n.0).or(slide);
         let level = level.unwrap_or(0).min(8);
@@ -891,6 +894,8 @@ impl Writer {
         match outline(node).map(Style::Heading).or(style) {
             Some(Style::Contents) => return,
             Some(Style::Heading(n)) if !words.trim().is_empty() => {
+                // Its number doesn't make the list below it a part of a list.
+                self.numbers.end_list();
                 let number = number.map_or_else(String::new, |n| format!("{n} "));
                 let sign = "#".repeat(n.min(6));
                 *out += &format!("\n{sign} {number}{}\n", one_line(words));
@@ -917,6 +922,7 @@ impl Writer {
     }
 
     fn table(&self, node: Node, depth: usize, out: &mut String) {
+        self.numbers.end_list();
         if !out.is_empty() {
             out.push_str("\n\n");
         }
