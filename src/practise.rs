@@ -194,6 +194,7 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             (own, p.text) = written::cards(&p.text);
         } else if p.in_pdf && p.image_path.is_none() {
             let rest = answered::exercise::in_pdf(&p.text, &mut own);
+            let rest = answered::paragraphs::in_pdf(&rest, &mut own);
             if !own.is_empty() {
                 p.text = rest;
             }
