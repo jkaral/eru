@@ -761,6 +761,22 @@ mod tests {
     }
 
     #[test]
+    fn an_integral_has_its_limits_and_the_fraction_before_it_none() {
+        let text = read(&[
+            (50., 740., 12., "The average of the current is"),
+            (92., 709., 7., "T"),
+            (87.5, 694., 7., "0"),
+            (70., 707.5, 12., "1"),
+            (50., 700., 12., "I"),
+            (98., 700., 12., "x dt"),
+            (70., 691., 12., "T"),
+            (79., 696., 18., "∫"),
+            (60., 700., 12., "="),
+        ]);
+        assert!(text.ends_with("I = 1\nT ∫_0^T x dt"), "{text:?}");
+    }
+
+    #[test]
     fn limits_and_lines_stay_where_they_are() {
         let text = read(&[
             (50., 740., 10., "Here is the first line"),
