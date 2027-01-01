@@ -33,6 +33,8 @@ mod server;
 mod setup;
 mod spelling;
 mod store;
+#[cfg_attr(not(feature = "builtin-reader"), allow(dead_code))]
+mod sums;
 mod typed;
 mod ui;
 mod update;
