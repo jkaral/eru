@@ -766,6 +766,8 @@ function notices() {
   $('#bell .dot').hidden = !list.length;
   $('#pop').innerHTML = list.map(([t, s, v]) => `<button data-go="${v}"><b>${esc(t)}</b><span class="muted small">${esc(s)}</span></button>`).join('') || '<p class="muted">Nothing needs your attention.</p>';
 }
+// Like "Cancel". The questions of the first run have no answers to go back to.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#welcome').hidden && state.plan.onboarded) closeWelcome(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pop').hidden) { $('#bell').click(); $('#bell').focus(); } });
 $('#bell').onclick = () => { const p = $('#pop'); p.hidden = !p.hidden; $('#bell').setAttribute('aria-expanded', String(!p.hidden)); };
 
