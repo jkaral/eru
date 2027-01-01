@@ -192,12 +192,13 @@ fn folders_called(db: &Db, name: &str) -> anyhow::Result<Vec<String>> {
         before.is_some_and(|before| before.is_empty() || before.ends_with('/'))
     };
     let last = |path: &str| path.rsplit('/').next().unwrap_or("").to_string();
-    let tests: [&dyn Fn(&str) -> bool; 5] = [
+    let tests: [&dyn Fn(&str) -> bool; 6] = [
         &|path| ends_with_it(&path.to_lowercase()),
         &|path| ends_with_it(&clean(path)),
         &|path| names::is_same(&last(&clean(path)), &wanted),
         &|path| names::is_code_of(&last(&clean(path)), &wanted),
         &|path| names::has_words(&last(&clean(path)), &wanted),
+        &|path| names::fits_short(&last(&clean(path)), &wanted),
     ];
     for test in tests {
         let found = folders.iter().filter(|path| test(path));
@@ -1109,11 +1110,16 @@ fn overview(db: &Db) -> anyhow::Result<Value> {
     let mut due: Vec<_> = review.due().into_iter().take(15).cloned().collect();
     review::say_about(db, &mut due)?;
     let studied = review.now();
+    let mut areas = review::plan_now(db, &cfg.plan, &courses)?.areas;
+    // An exam that is over says nothing about what to study next.
+    for area in &mut areas {
+        area.exam = area.exam.filter(|date| *date >= today);
+    }
     Ok(json!({
         "today": today,
         "learning_plan": {
             "style": cfg.plan.style,
-            "studying_now": review::plan_now(db, &cfg.plan, &courses)?.areas,
+            "studying_now": areas,
         },
         // When eru saw a change, not how long the user studied.
         "changed_in_last_7_days": recent.iter().take(20).collect::<Vec<_>>(),
