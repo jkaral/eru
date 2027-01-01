@@ -61,6 +61,13 @@ adh/antidiuretic hormone
 gaba/gamma aminobutyric acid
 ssri/selective serotonin reuptake inhibitor
 bp/blood pressure
+gcs/glasgow coma scale
+abg/arterial blood gas
+stemi/st elevation myocardial infarction
+dsm/diagnostic and statistical manual
+gaap/generally accepted accounting principles
+ebitda/earnings before interest taxes depreciation and amortization
+esl/english as a second language
 hr/heart rate
 htn/hypertension
 mi/myocardial infarction/heart attack

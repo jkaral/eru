@@ -8,7 +8,7 @@ use super::{GREEK, is_lowered, is_raised, marks};
 
 /// What people call an equation, and how it can stand on the page: in small letters, without spaces,
 /// brackets and signs for "times". "#" is any number, and behind "~" it can go on.
-const NAMES: [(&str, &[&str]); 57] = [
+const NAMES: &[(&str, &[&str])] = &[
     ("momentum", &["p=mv", "δp=", "p=γmv"]),
     ("impulse", &["j=fδt", "j=δp", "i=fδt", "fδt=mδv"]),
     ("newton s second law", &["f=ma", "fnet=ma", "σf=ma"]),
@@ -84,13 +84,118 @@ const NAMES: [(&str, &[&str]); 57] = [
     ("quadratic time", &["o(n^2)", "θ(n^2)"]),
     ("exponential time", &["o(2^n)", "θ(2^n)"]),
     ("variance", &["σ^2=", "s^2="]),
-    ("standard deviation", &["σ=#", "s=#", "sd=#"]),
+    (
+        "standard deviation",
+        &["σ=#", "s=#", "sd=#", "σ=√~", "s=√~", "sd=√~"],
+    ),
     (
         "sodium potassium pump",
         &["na^+/k^+~", "na+/k+~", "na^+-k^+~"],
     ),
     ("pythagoras", &["a^2+b^2=c^2", "c^2=a^2+b^2"]),
     ("pythagorean theorem", &["a^2+b^2=c^2", "c^2=a^2+b^2"]),
+    ("integration by parts", &["∫udv=uv~", "∫uv'=uv~"]),
+    ("power rule", &["d/dxx^n=~", "=nx^n-1"]),
+    (
+        "product rule",
+        &[
+            "=u'v+uv'",
+            "=uv'+vu'",
+            "=uv'+u'v",
+            "=vu'+uv'",
+            "=f'g+fg'",
+            "=udv/dx+vdu/dx",
+        ],
+    ),
+    (
+        "quotient rule",
+        &[
+            "=u'v-uv'/v^2",
+            "=vu'-uv'/v^2",
+            "=f'g-fg'/g^2",
+            "=vdu/dx-udv/dx/v^2",
+        ],
+    ),
+    ("chain rule", &["dy/dx=dy/dudu/dx", "=f'gxg'x"]),
+    ("derivative of sin", &["d/dxsinx=~", "sin'x=~", "sinx'=~"]),
+    ("derivative of cos", &["d/dxcosx=~", "cos'x=~", "cosx'=~"]),
+    ("derivative of ln", &["d/dxlnx=~", "ln'x=~", "lnx'=~"]),
+    ("euler s formula", &["e^iθ=~", "e^ix=~", "e^iφ=~"]),
+    ("euler s identity", &["e^iπ+1=0", "e^iπ=-1"]),
+    ("slope intercept form", &["y=mx+b", "y=mx+c"]),
+    ("point slope form", &["y-y1=mx-x1"]),
+    ("distance formula", &["d=√~"]),
+    ("law of cosines", &["c^2=a^2+b^2-2ab~", "a^2=b^2+c^2-2bc~"]),
+    ("cosine rule", &["c^2=a^2+b^2-2ab~", "a^2=b^2+c^2-2bc~"]),
+    ("law of sines", &["a/sina=b/sinb"]),
+    ("sine rule", &["a/sina=b/sinb"]),
+    ("area of a circle", &["=πr^2"]),
+    ("circumference", &["=2πr", "=πd"]),
+    ("volume of a sphere", &["=4/3πr^3"]),
+    ("volume of a cylinder", &["=πr^2h"]),
+    ("bayes theorem", &["pa|b=~", "ph|e=~", "ph|d=~"]),
+    ("conditional probability", &["pa|b=~"]),
+    (
+        "confidence interval",
+        &["ci=x±~", "ci=p±~", "x±z~", "x±t~", "x±1.96~"],
+    ),
+    ("chi square", &["χ^2=~"]),
+    ("chi squared", &["χ^2=~"]),
+    (
+        "avogadro s number",
+        &["6.02210^23", "6.0210^23", "6.022e23", "6.02e23", "na=6.0~"],
+    ),
+    (
+        "avogadro constant",
+        &["6.02210^23", "6.0210^23", "6.022e23", "6.02e23", "na=6.0~"],
+    ),
+    (
+        "photosynthesis",
+        &["6co2+6h2o→~", "6co2+6h2o+~", "6co2+12h2o~"],
+    ),
+    ("cellular respiration", &["c6h12o6+6o2→~", "c6h12o6+6o2+~"]),
+    ("aerobic respiration", &["c6h12o6+6o2→~", "c6h12o6+6o2+~"]),
+    ("hardy weinberg", &["p^2+2pq+q^2=1", "p+q=1"]),
+    ("michaelis menten", &["=vmaxs/km+s"]),
+    ("henderson hasselbalch", &["ph=pka+log~"]),
+    ("nernst equation", &["e=e-rt/nf~", "e=e0-~", "e=e0-rt/nf~"]),
+    (
+        "arrhenius equation",
+        &["k=ae^-ea/rt", "k=ae^-~", "k=aexp-~"],
+    ),
+    ("beer lambert law", &["a=εlc", "a=εcl", "a=εbc"]),
+    ("beer s law", &["a=εlc", "a=εcl", "a=εbc"]),
+    ("boyle s law", &["p1v1=p2v2"]),
+    ("charles s law", &["v1/t1=v2/t2"]),
+    ("dilution", &["m1v1=m2v2", "c1v1=c2v2"]),
+    ("mass energy equivalence", &["e=mc^2"]),
+    ("uncertainty principle", &["δxδp≥~", "δpδx≥~"]),
+    ("stefan boltzmann", &["=σat^4", "=σt^4", "=εσat^4"]),
+    (
+        "equations of motion",
+        &["v=u+at", "v=v0+at", "vf=vi+at", "v^2=u^2+2as"],
+    ),
+    (
+        "kinematic equations",
+        &[
+            "v=u+at",
+            "v=v0+at",
+            "vf=vi+at",
+            "v^2=u^2+2as",
+            "v^2=v0^2+2~",
+        ],
+    ),
+    ("cardiac output", &["co=hrsv", "co=svhr"]),
+    ("gdp", &["=c+i+g+~"]),
+    ("marginal cost", &["mc=δtc/δq", "mc=dtc/dq"]),
+    ("marginal revenue", &["mr=δtr/δq", "mr=dtr/dq"]),
+    ("profit maximization", &["mr=mc"]),
+    ("compound interest", &["a=p1+r/n~", "=p1+r^~", "=p1+i^~"]),
+    ("present value", &["pv=fv/1+~"]),
+    (
+        "accounting equation",
+        &["assets=liabilities+~", "a=l+e", "a=l+oe"],
+    ),
     ("slope", &["y=mx+b", "y=mx+c", "m=y2-y1/x2-x1", "m=δy/δx"]),
 ];
 
@@ -117,7 +222,9 @@ pub fn find(text: &str, asked: usize) -> Option<(usize, usize)> {
     text.split_inclusive('\n').find_map(|line| {
         let from = start;
         start += line.len();
-        if !line.contains(['=', ':', '(', '/', '⁺']) {
+        if !line.contains([
+            '=', ':', '(', '/', '⁺', '±', '→', '^', '×', '>', '≥', '∫', '\\',
+        ]) {
             return None;
         }
         let signs = signs(line);
@@ -197,6 +304,10 @@ fn signs(line: &str) -> Vec<Sign> {
                 match (name, greek) {
                     (_, Some((_, letters))) => out.push((letters[0], from, at)),
                     ("pm", _) => out.push(('±', from, at)),
+                    ("sqrt", _) => out.push(('√', from, at)),
+                    ("int", _) => out.push(('∫', from, at)),
+                    ("geq" | "ge", _) => out.push(('≥', from, at)),
+                    ("to" | "rightarrow" | "longrightarrow", _) => out.push(('→', from, at)),
                     // "\," is a space.
                     ("", _) => at += rest.chars().next().map_or(0, char::len_utf8),
                     ("sin" | "cos" | "tan" | "ln" | "log", _) => {
@@ -207,6 +318,12 @@ fn signs(line: &str) -> Vec<Sign> {
             }
             '}' if rest.starts_with('{') => out.push(('/', from, at)),
             '−' | '–' => out.push(('-', from, at)),
+            '’' | '′' => out.push(('\'', from, at)),
+            '⟶' | '⇌' => out.push(('→', from, at)),
+            '-' if rest.starts_with('>') => {
+                at += 1;
+                out.push(('→', from, at));
+            }
             // "ΔH°" and "a · b"
             '{' | '}' | '$' | '_' | '[' | ']' | '·' | '×' | '*' | '⋅' | '°' => {}
             c if c.is_whitespace() => out.push((' ', from, at)),
@@ -277,6 +394,36 @@ mod tests {
                 "n₁ sin θ₁ = n₂ sin θ₂",
             ),
             ("pythagorean theorem", "a² + b² = c²", "a² + b² = c²"),
+            ("standard deviation", "σ = √(Σ(x − μ)²/N)", "σ = √"),
+            (
+                "standard deviation",
+                r"$s = \sqrt{\frac{1}{n-1}}$",
+                r"s = \sqrt",
+            ),
+            ("integration by parts", "∫u dv = uv − ∫v du", "∫u dv = uv"),
+            (
+                "integration by parts",
+                r"$\int u\,dv = uv$",
+                r"\int u\,dv = uv",
+            ),
+            ("product rule", "(uv)′ = u′v + uv′", "= u′v + uv′"),
+            ("avogadros number", "6.022 × 10²³ per mole", "6.022 × 10²³"),
+            (
+                "photosynthesis equation",
+                "6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂",
+                "6CO₂ + 6H₂O →",
+            ),
+            ("photosynthesis", "6CO2 + 6H2O -> sugar", "6CO2 + 6H2O ->"),
+            ("bayes theorem", "P(A|B) = P(B|A)P(A)/P(B)", "P(A|B) ="),
+            ("gdp", "Y = C + I + G + (X − M)", "= C + I + G +"),
+            ("compound interest", "A = P(1 + r/n)^(nt)", "A = P(1 + r/n"),
+            ("area of a circle", "A = πr²", "= πr²"),
+            ("boyles law", "P₁V₁ = P₂V₂", "P₁V₁ = P₂V₂"),
+            (
+                "nernst equation",
+                "E = E° − (RT/nF) ln Q",
+                "E = E° − (RT/nF",
+            ),
         ] {
             assert_eq!(place(query, text), Some(wanted), "{query} in {text}");
         }
@@ -296,6 +443,9 @@ mod tests {
             ("linear time", "(on) time: go on"),
             ("linear time", "O(n²) and O(n log n)"),
             ("a moment", "p = mv"),
+            ("area of a circle", "V = πr²h"),
+            ("avogadros number", "6.02 m"),
+            ("profit maximization", "MR = MCQ"),
             ("momentum", "é = "),
             ("momentum", "\\"),
         ] {
