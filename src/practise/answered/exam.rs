@@ -56,7 +56,8 @@ fn marks(line: &str) -> Option<String> {
 
 /// The same right behind the number of a question: "Aufgabe 2 (4 Punkte): Nennen Sie …" and "Question 3 [5 marks]".
 pub fn without_worth_in_front(rest: &str) -> &str {
-    let inside = rest.trim_start().strip_prefix(['(', '[']);
+    let inside = rest.trim_start_matches(['*', '_', ' ']);
+    let inside = inside.strip_prefix(['(', '[']);
     let Some((worth, after)) = inside.and_then(|i| i.split_once([')', ']'])) else {
         return rest;
     };

@@ -275,9 +275,12 @@ fn label<'a>((line, code): (&'a str, bool), names: &[&str]) -> Option<Label<'a>>
     } else {
         ("", bare)
     };
-    let rest = super::exam::without_worth_in_front(rest);
+    let after_worth = super::exam::without_worth_in_front(rest);
+    let has_worth = after_worth.len() < rest.len();
+    let rest = after_worth;
     let sign = rest.trim_start_matches(['*', '_', ' ']);
-    let has_sign = number.ends_with(['.', ')'])
+    let has_sign = has_worth
+        || number.ends_with(['.', ')'])
         || sign.starts_with([':', '.', ')', '–', '—'])
         || rest.starts_with(" - ");
     let text = sign
