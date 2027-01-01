@@ -22,13 +22,13 @@ worked_examples
 anwendung anwendungen aufbau aufgabe beispiel beispiele beweis definitionen durchfuhrung
 eigenschaften einfuhrung einleitung ergebnis ergebnisse erklarung fazit folgen formel formeln
 geschichte losung merkmale nachteile satz theorie uberblick ursachen vorteile wichtig ziel ziele
-zusammenfassung auswertung beobachtung beobachtungen hypothese material materialien
+zusammenfassung fehlerquellen fehlerbetrachtung fehleranalyse deutung schlussfolgerung versuchsaufbau vermutung auswertung beobachtung beobachtungen hypothese material materialien
 
-avantages but causes conclusion consequences demonstration exemple exemples explication formule formules
+avantages hypothese_de_depart sources_d_erreur protocole_experimental mode_operatoire but causes conclusion consequences demonstration exemple exemples explication formule formules
 histoire inconvenients materiel protocole methode objectif objectifs preuve proprietes regles remarque remarques resultat
 resultats resume theoreme
 
-caracteristicas causas conclusion conclusiones consecuencias definicion definiciones demostracion
+caracteristicas fuentes_de_error causas conclusion conclusiones consecuencias definicion definiciones demostracion
 ejemplo ejemplos formula hipotesis historia introduccion materiales metodo objetivo objetivos procedimiento propiedades
 resultado resultados resumen teorema teoria tipos ventajas desventajas
 
