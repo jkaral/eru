@@ -12,8 +12,8 @@ use roxmltree::{Document, Node, NodeId};
 use super::numbers::written;
 use super::{
     COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, crossed_out, drawn_table,
-    go_on, in_cell, inside, is_name, mathml, named, one_line, order, picture_of, signs, squeezed,
-    tabs, value,
+    go_on, in_cell, inside, is_name, mathml, named, on_top, one_line, order, picture_of, signs,
+    squeezed, tabs, value,
 };
 
 /// Lists have at most ten levels.
@@ -39,7 +39,11 @@ pub fn pages(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let Some(slides) = child(body, "presentation") else {
         let (mut sheets, places) = pictures::in_document(file, body);
         writer.places = places;
-        let mut texts = vec![writer.finish(vec![writer.text_of(body)])];
+        let mut text = writer.finish(vec![writer.text_of(body)]);
+        let tops = named_styles.descendants().filter(|n| named(n, "header"));
+        let tops = tops.filter(|n| n.parent().is_some_and(|p| named(&p, "master-page")));
+        text += &on_top(&text, tops.map(|n| writer.text_of(n)).collect());
+        let mut texts = vec![text];
         texts.resize(sheets.len() + 1, String::new());
         // The text itself has nothing drawn.
         sheets.insert(0, Sheet::empty());

@@ -151,6 +151,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         questions.entry(q.page).or_default().push(q);
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
+    if office::is_office(Path::new(notebook)) {
+        for p in &mut pages {
+            p.text = office::without_top(&p.text).to_string();
+        }
+    }
     // A question on a slide, and its answer on the next one.
     let mut quiz: HashMap<i64, (String, String)> = HashMap::new();
     let typed = |p: &PageText| {
