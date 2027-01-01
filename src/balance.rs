@@ -1,5 +1,5 @@
 //! Chemical equations check themselves: both sides have the same atoms. When the handwriting reader
-//! hesitated between two signs, as between C₃H₆ and C₃H₈ or between SO₂ and 5O₂, and only one of them
+//! hesitated between two signs, as between NH₈ and NH₃ or between SO₂ and 5O₂, and only one of them
 //! makes the equation come out, that one is on the page.
 //!
 //! An equation is never changed where the reader was sure, so what the student got wrong stays
@@ -484,16 +484,16 @@ mod tests {
 
     #[test]
     fn the_other_side_settles_a_doubt() {
-        // As read on a real page of chemistry: 8 and 5 were the second guesses.
-        let doubts = [("H_6 +", 2, '8', 0.05), ("SO_2", 0, '5', 0.19)];
+        // 3 and 5 are the second guesses.
+        let doubts = [("H_8 +", 2, '3', 0.05), ("SO_2", 0, '5', 0.19)];
         for (read, right) in [
             (
-                "2. $C_3H_6 + SO_2 = 3CO_2 + 4H_2O$",
-                "2. $C_3H_8 + 5O_2 = 3CO_2 + 4H_2O$",
+                "2. $4NH_8 + SO_2 = 4NO + 6H_2O$",
+                "2. $4NH_3 + 5O_2 = 4NO + 6H_2O$",
             ),
             (
-                r"1. $1 \, C_3H_6 + SO_2 \rightarrow 3CO_2 + 4H_2O$",
-                r"1. $1 \, C_3H_8 + 5O_2 \rightarrow 3CO_2 + 4H_2O$",
+                r"1. $4 \, NH_8 + SO_2 \rightarrow 4NO + 6H_2O$",
+                r"1. $4 \, NH_3 + 5O_2 \rightarrow 4NO + 6H_2O$",
             ),
         ] {
             assert_eq!(settled(read, &doubts), right);

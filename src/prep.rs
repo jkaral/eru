@@ -647,13 +647,13 @@ mod tests {
         assert_eq!(trim_filler(real), real);
         assert_eq!(trim_filler("int f() {\n}"), "int f() {\n}");
         assert_eq!(trim_filler("[?]"), "");
-        // What it said about its own work below a real page of chemistry.
+        // What it says about its own work.
         for remark in [
             "Note: The handwritten annotations and calculations[?] have[?] been transcribed as accurately as possible, preserving the structure and content of the original document.",
             "Note: The images referenced are placeholders for the actual diagrams shown in the original image.",
             "**Note:** The handwritten annotations are preserved. The mathematical expressions are rendered using LaTeX notation as requested.",
         ] {
-            assert_eq!(trim_filler(&format!("= 6.2\n\n{remark}\n")), "= 6.2");
+            assert_eq!(trim_filler(&format!("= 4.5\n\n{remark}\n")), "= 4.5");
         }
         // The student's own.
         for note in [
