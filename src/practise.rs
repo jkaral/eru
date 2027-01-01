@@ -601,7 +601,23 @@ const FEWEST_PAGES: usize = 3;
 /// The lines at the top of a page, with the number of the page as how far it is from ours: a book
 /// can begin at 235. And as it is: "Biology, Fall 2026" has the same number on every page.
 fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, [String; 2])> {
-    let page = p.page;
+    let lines = p.text.lines().filter(|l| !l.trim().is_empty());
+    lines.take(HEADER).map(|l| (l, ways(l, p.page)))
+}
+
+/// The same for the last lines, with where they are. Slides have the course and their number there.
+fn last_lines(p: &PageText) -> impl Iterator<Item = (usize, [String; 2])> {
+    let lines: Vec<&str> = p.text.lines().collect();
+    let lines = lines.into_iter().enumerate().rev();
+    let lines = lines.filter(|(_, l)| !l.trim().is_empty()).take(HEADER);
+    lines.map(|(at, line)| match line.trim().parse::<i64>() {
+        // A number alone is the one of the page, or nothing that stands on others too.
+        Ok(n) => (at, [format!("#{}", n - p.page), String::new()]),
+        Err(_) => (at, ways(line, p.page)),
+    })
+}
+
+fn ways(line: &str, page: i64) -> [String; 2] {
     let without_number = move |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
         let last = words.len().saturating_sub(1);
@@ -617,10 +633,7 @@ fn top_lines(p: &PageText) -> impl Iterator<Item = (&str, [String; 2])> {
             });
         words.collect::<Vec<_>>().join(" ").to_lowercase()
     };
-    let lines = p.text.lines().filter(|l| !l.trim().is_empty());
-    lines
-        .take(HEADER)
-        .map(move |l| (l, [without_number(l), l.trim().to_lowercase()]))
+    [without_number(line), line.trim().to_lowercase()]
 }
 
 /// Slides that come line by line are a page for every step in the PDF, and some teachers copy a slide and
@@ -660,17 +673,31 @@ fn same_line(one: &str, next: &str) -> bool {
                 .all(follows)
 }
 
-/// What is printed at the top of nearly every page, such as the course and the teacher, or of
-/// nearly every other one: books have their title on the left and the chapter on the right.
-fn on_every_page(pages: &[PageText]) -> HashSet<String> {
+/// What is printed at the top and at the bottom of nearly every page.
+struct Printed {
+    above: HashSet<String>,
+    below: HashSet<String>,
+}
+
+fn on_every_page(pages: &[PageText]) -> Printed {
+    let above = |p: &PageText| top_lines(p).flat_map(|(_, line)| line).collect();
+    let below = |p: &PageText| last_lines(p).flat_map(|(_, line)| line).collect();
+    Printed {
+        above: on_most(pages, above),
+        below: on_most(pages, below),
+    }
+}
+
+/// The lines of nearly every page, such as the course and the teacher, or of nearly every other one:
+/// books have their title on the left and the chapter on the right.
+fn on_most(pages: &[PageText], lines: impl Fn(&PageText) -> HashSet<String>) -> HashSet<String> {
     let mut all = HashSet::new();
     let sides = [|_: i64| true, |page| page % 2 == 0, |page| page % 2 == 1];
     for is_side in sides {
         let mut times: HashMap<String, usize> = HashMap::new();
         let side = || pages.iter().filter(|p| is_side(p.page));
         for p in side() {
-            let lines: HashSet<String> = top_lines(p).flat_map(|(_, line)| line).collect();
-            for line in lines {
+            for line in lines(p).into_iter().filter(|l| !l.is_empty()) {
                 *times.entry(line).or_default() += 1;
             }
         }
@@ -680,14 +707,19 @@ fn on_every_page(pages: &[PageText]) -> HashSet<String> {
     all
 }
 
-/// A page without the lines at its top that are on every other page too.
-fn without_header(p: &PageText, printed: &HashSet<String>) -> String {
+/// A page without the lines at its top and its bottom that are on every other page too.
+fn without_header(p: &PageText, printed: &Printed) -> String {
     let header: Vec<&str> = top_lines(p)
-        .filter(|(_, ways)| ways.iter().any(|line| printed.contains(line)))
+        .filter(|(_, ways)| ways.iter().any(|line| printed.above.contains(line)))
         .map(|(line, _)| line)
         .collect();
-    let own = p.text.lines().filter(|l| !header.contains(l));
-    own.collect::<Vec<_>>().join("\n")
+    let footer: Vec<usize> = last_lines(p)
+        .filter(|(_, ways)| ways.iter().any(|line| printed.below.contains(line)))
+        .map(|(at, _)| at)
+        .collect();
+    let lines = p.text.lines().enumerate();
+    let own = lines.filter(|(at, l)| !header.contains(l) && !footer.contains(at));
+    own.map(|(_, l)| l).collect::<Vec<_>>().join("\n")
 }
 
 /// A note without the headings that have nothing below them.
@@ -718,8 +750,8 @@ fn without_empty_headings(text: &str) -> String {
     kept.join("\n").trim().to_string()
 }
 
-/// A page of a PDF without the lines at its top that are on every page, and without its number.
-fn bare(p: &PageText, printed: &HashSet<String>) -> String {
+/// A page of a PDF without the lines at its top and its bottom that are on every page, and without its number.
+fn bare(p: &PageText, printed: &Printed) -> String {
     let text = without_header(p, printed);
     let text = text.trim();
     let (before, last) = text.rsplit_once('\n').unwrap_or(("", text));
@@ -733,13 +765,19 @@ fn bare(p: &PageText, printed: &HashSet<String>) -> String {
             .all(|w| is_word(w) || w.bytes().all(|b| b.is_ascii_digit()))
         // "2" can also be the end of a sum: then it stands right below the rest.
         && (before.ends_with('\n') || words.iter().any(|w| is_word(w)));
-    let own = if is_number { before.trim_end() } else { text };
+    // The one of this page is gone already when it was on all others.
+    let is_gone = printed.below.iter().any(|line| line.contains('#'));
+    let own = if is_number && !is_gone {
+        before.trim_end()
+    } else {
+        text
+    };
     let own = if own.is_empty() { &p.text } else { own };
     own.to_string()
 }
 
 /// The first line of a page that isn't on every other page too.
-fn own_heading(p: &PageText, printed: &HashSet<String>) -> String {
+fn own_heading(p: &PageText, printed: &Printed) -> String {
     let own = heading(&without_header(p, printed));
     if own.is_empty() {
         heading(&p.text)
@@ -2194,6 +2232,37 @@ mod tests {
         );
         let same = ["The same long line is on every page of it"; 3];
         assert_eq!(headings(&same)?, same);
+        Ok(())
+    }
+
+    #[test]
+    fn what_stands_below_every_slide_is_no_part_of_the_answer() -> Result<()> {
+        let asked = |pages: &[&str]| -> Result<Vec<String>> {
+            let db = Db::open_in_memory()?;
+            for (page, text) in (1..).zip(pages) {
+                let page = PageInput {
+                    notebook: "Bio",
+                    source_path: "/n/Bio.pdf",
+                    page,
+                    text,
+                    image_path: None,
+                    flagged: false,
+                    handwritten: false,
+                    fingerprint: "",
+                };
+                db.upsert_page(&page, Utc::now())?;
+            }
+            Ok(round(&db, "Bio")?.into_iter().map(|c| c.text).collect())
+        };
+        let slides = [
+            "Osmosis\n\n• Water moves to the salt\n\n2\nBIO 101, Dr. Smith",
+            "Diffusion\n\n• Particles spread out\n\n3\nBIO 101, Dr. Smith",
+            "Pumps\n\n• They need ATP for it\n\n4\nBIO 101, Dr. Smith",
+            "Sums\n\n• Two and two are\n\n4\n5\nBIO 101, Dr. Smith",
+        ];
+        for (text, wanted) in asked(&slides)?.iter().zip(["salt", "out", "it", "4"]) {
+            assert!(text.trim_end().ends_with(wanted), "{text}");
+        }
         Ok(())
     }
 
