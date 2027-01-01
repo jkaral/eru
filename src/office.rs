@@ -937,6 +937,24 @@ impl Writer {
         let number = numbered
             .and_then(|(_, number)| number)
             .or_else(|| numbers::on_slide(node));
+        // A large first letter is a paragraph of its own in front of the one it begins.
+        let first = about.and_then(|p| child(p, "framePr"));
+        if first.is_some_and(|f| value(f, "dropCap").is_some_and(|d| d != "none"))
+            && words.trim().chars().count() <= 2
+        {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            *out += words.trim();
+            out.push(BEGUN);
+            return;
+        }
+        if out.ends_with(BEGUN) {
+            out.pop();
+            *out += words.trim_start();
+            out.push('\n');
+            return;
+        }
         // A text box stands inside a paragraph and has paragraphs of its own.
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
@@ -1031,7 +1049,7 @@ impl Writer {
 /// Empty paragraphs are how many people make space. One empty line is enough.
 fn squeezed(out: &str) -> String {
     let mut text = String::new();
-    for line in out.lines().map(str::trim_end) {
+    for line in out.lines().map(|l| l.trim_end().trim_end_matches(BEGUN)) {
         if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
             text += line;
             text.push('\n');
@@ -1051,6 +1069,9 @@ fn drawn_table(mut rows: Vec<Vec<String>>, out: &mut String) {
     }
     out.push('\n');
 }
+
+/// Behind a large first letter, until the rest of its word comes.
+const BEGUN: char = '\u{1e}';
 
 /// In front of each row of a table inside another one, until it is in its cell.
 const INNER: char = '\u{1f}';
@@ -1511,6 +1532,17 @@ pub mod tests {
                 "States\n\n\n| Gas | fast |\n| --- | --- |\n| Solid | slow |"
                     .replace("\n\n\n", "\n\n")
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_first_letter_belongs_to_its_word() -> Result<()> {
+        let body = r#"<w:p><w:pPr><w:framePr w:dropCap="drop" w:lines="3"/></w:pPr><w:r><w:t>P</w:t></w:r></w:p>
+            <w:p><w:r><w:t>lants make sugar.</w:t></w:r></w:p><w:p><w:r><w:t>They need light.</w:t></w:r></w:p>"#;
+        assert_eq!(
+            read("Plants.docx", &[word(body)])?,
+            ["Plants make sugar.\nThey need light."]
         );
         Ok(())
     }

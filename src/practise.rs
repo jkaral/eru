@@ -335,6 +335,9 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         };
         let bare = (p.in_pdf && p.image_path.is_none()).then(|| bare(&p, &printed));
         let text = bare.as_deref().unwrap_or(text);
+        // The questions below some headings are cards of their own now.
+        let left = (has_own && is_note(&p)).then(|| without_empty_headings(text));
+        let text = left.as_deref().unwrap_or(text);
         if whole {
             // The question whose turn it is.
             asked.sort_by_key(|q| {
@@ -585,6 +588,33 @@ fn without_header(p: &PageText, printed: &HashSet<String>) -> String {
         .collect();
     let own = p.text.lines().filter(|l| !header.contains(l));
     own.collect::<Vec<_>>().join("\n")
+}
+
+/// A note without the headings that have nothing below them.
+fn without_empty_headings(text: &str) -> String {
+    let level = |line: &str| {
+        let signs = line.len() - line.trim_start_matches('#').len();
+        ((1..=6).contains(&signs) && line[signs..].starts_with(' ')).then_some(signs)
+    };
+    let mut kept: Vec<&str> = vec![];
+    // How deep the heading is that comes next. The end of the note is like the highest one.
+    let mut next = Some(0);
+    let mut in_code = false;
+    for line in text.lines().rev() {
+        in_code ^= line.trim_start().starts_with("```");
+        if line.trim().is_empty() {
+            kept.push(line);
+            continue;
+        }
+        let own = level(line).filter(|_| !in_code);
+        if own.is_some_and(|own| next.is_some_and(|next| next <= own)) {
+            continue;
+        }
+        next = own;
+        kept.push(line);
+    }
+    kept.reverse();
+    kept.join("\n").trim().to_string()
 }
 
 /// A page of a PDF without the lines at its top that are on every page, and without its number.
@@ -2028,6 +2058,18 @@ mod tests {
         let same = ["The same long line is on every page of it"; 3];
         assert_eq!(headings(&same)?, same);
         Ok(())
+    }
+
+    #[test]
+    fn headings_with_nothing_below_them_are_left_out() {
+        let note =
+            "# Review\n\n# Words\nSolute\n\n## More\n\n## Sums\n### Hard\n2 + 2\n\n# Choice\n";
+        assert_eq!(
+            without_empty_headings(note),
+            "# Words\nSolute\n\n\n## Sums\n### Hard\n2 + 2"
+        );
+        let code = "```\n# only code\n```";
+        assert_eq!(without_empty_headings(code), code);
     }
 
     #[test]

@@ -628,6 +628,21 @@ impl Text {
         }
     }
 
+    /// Is the last letter the large first one of a paragraph, and is this the next one of its word?
+    /// "A" and "I" can be words themselves.
+    fn is_large_first(&self, letters: &str, up: f64, size: f64) -> bool {
+        let last = self.out.trim_end().lines().next_back().unwrap_or("").trim();
+        let mut signs = last.chars();
+        let is_first = signs
+            .next()
+            .is_some_and(|c| c.is_uppercase() && !"AI".contains(c));
+        is_first
+            && signs.next().is_none()
+            && letters.starts_with(char::is_lowercase)
+            && self.line.1 > size * 2.2
+            && up > size * 0.5
+    }
+
     /// Can a box begin here, next to the last one? In a row of a table the last line can also be the rest
     /// of a sentence.
     fn is_next_box(&self, letters: &str) -> bool {
@@ -905,7 +920,8 @@ impl OutputDev for Text {
             let (end, before) = last.map_or((f64::INFINITY, 0.0), |(end, _)| way.see(end));
             let gap = x - end;
             let place = self.next_place(gap, (x, down), size, way);
-            let place = place.filter(|_| letters != "•");
+            let is_begun = gap < size * 1.5 && self.is_large_first(letters, before - down, size);
+            let place = place.filter(|_| letters != "•" && !is_begun);
             if place != Some(self.place) {
                 // "log_2 8" and "log_28" are two things.
                 let below = self.place == Place::Lowered && self.power.is_some();
@@ -923,6 +939,10 @@ impl OutputDev for Text {
             }
             let mut marked = false;
             match (self.place, place) {
+                (_, None) if is_begun => {
+                    self.out.truncate(self.out.trim_end().len());
+                    marked = true;
+                }
                 (_, None) => {
                     let far = (down - before).abs();
                     let empty = (far > size * 1.5).then_some(self.out.len());
@@ -1611,6 +1631,32 @@ mod tests {
                 format!("{one}\n\nCovers surfaces\n\n{other}\n\nSends signals")
             );
         }
+    }
+
+    #[test]
+    fn a_large_first_letter_belongs_to_its_word() {
+        let page = |first: &str, rest: &str| {
+            let mut text = Text::new();
+            for (x, y, size, words) in [
+                (0.0, 100.0, 40.0, first),
+                (22.0, 124.0, 10.0, rest),
+                (22.0, 112.0, 10.0, "out of light"),
+            ] {
+                text.begin_word().unwrap();
+                for (i, letter) in words.chars().enumerate() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, x + size * 0.5 * i as f64, y);
+                    text.output_character(&at, 0.5, 0.0, size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        assert_eq!(
+            page("P", "lants make sugar"),
+            "Plants make sugar\nout of light"
+        );
+        assert!(!page("P", "Water moves").starts_with("PW"));
+        assert!(!page("A", "cell makes sugar").starts_with("Ac"));
     }
 
     #[test]
