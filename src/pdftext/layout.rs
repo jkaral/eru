@@ -804,7 +804,10 @@ impl Text {
         let (line, large) = self.line;
         let up = (way.see(line).1 - down) / large;
         // With both, the second one starts below or above the first.
-        let both = self.place != Place::Line && self.is_over(x, large, way);
+        // Next to a slanted letter, the lower one stands a little further to the left.
+        let slanted = self.place == Place::Raised
+            && (0.0..0.6).contains(&((way.see(self.base).0 - x) / large));
+        let both = self.place != Place::Line && (slanted || self.is_over(x, large, way));
         let next_to = both || (-0.8..0.3).contains(&(gap / large));
         let small = size < large * 0.9;
         if next_to && small && (0.12..0.8).contains(&up) {
