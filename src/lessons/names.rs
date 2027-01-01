@@ -1,6 +1,7 @@
 //! What someone means by the name of a course or a lesson: "bio110" for "BIO 110", "Calculus 2" for
 //! "Calculus II".
 
+use crate::drive::percent_decode;
 use crate::finding::{pieces, plain};
 use crate::spelling;
 
@@ -105,6 +106,31 @@ pub fn has_words(name: &str, wanted: &str) -> bool {
 pub fn is_code_of(course: &str, code: &str) -> bool {
     let (course, code) = (words(course), words(code));
     code.len() > 1 && code.last().is_some_and(|w| is_number(w)) && course.starts_with(&code)
+}
+
+/// The notebook that this file on the computer is, or this link. AI apps that can open files know
+/// where the notes are, and ask for them that way.
+pub fn in_path<'a>(all: impl Iterator<Item = &'a str>, path: &str) -> Option<&'a str> {
+    let path = path.trim();
+    let is_link = path.contains("://");
+    let has_drive = path.as_bytes().get(1) == Some(&b':') && path.contains(['\\', '/']);
+    if !is_link && !has_drive && !path.starts_with(['/', '~', '\\']) {
+        return None;
+    }
+    let path = if is_link {
+        percent_decode(&path.replace('+', "%2B"))
+    } else {
+        path.to_string()
+    };
+    let path = plain(&path.replace('\\', "/"));
+    let bare = path.rsplit_once('.').map_or(&*path, |(bare, _)| bare);
+    let ends = |notebook: &str| {
+        [&*path, bare].iter().any(|path| {
+            let before = path.strip_suffix(notebook);
+            before.is_some_and(|b| b.ends_with(['/', '=']))
+        })
+    };
+    all.filter(|n| ends(&plain(n))).max_by_key(|n| n.len())
 }
 
 /// What a name is without the words people put around it: "the osmosis notes" is "osmosis".
