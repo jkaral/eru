@@ -85,7 +85,34 @@ const PLANS: [&str; 76] = [
     "סדר יום",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 72] = [
+const OTHERS: [&str; 99] = [
+    "at a glance",
+    "at-a-glance",
+    "key dates",
+    "important dates",
+    "course outline",
+    "course overview",
+    "course objectives",
+    "course goals",
+    "course info",
+    "course information",
+    "course policies",
+    "course policy",
+    "course logistics",
+    "course requirements",
+    "course materials",
+    "course grading",
+    "class policies",
+    "class logistics",
+    "grading policy",
+    "late policy",
+    "recitations",
+    "office hours",
+    "quote of the day",
+    "quotes of the day",
+    "quote for today",
+    "quotes for today",
+    "kursinformationen",
     "class website",
     "course website",
     "collaboration policy",
@@ -252,7 +279,16 @@ const HOMEWORK: [&str; 17] = [
 ];
 const LONGEST_HOMEWORK: usize = 150;
 /// What stands with a title: "Learning objectives (cont.)", "Reading for next week".
-const BEHIND: [&str; 7] = ["for", "cont", "continued", "today", "this", "next", "very"];
+const BEHIND: [&str; 8] = [
+    "more",
+    "for",
+    "cont",
+    "continued",
+    "today",
+    "this",
+    "next",
+    "very",
+];
 /// Who teaches it, where and when.
 const COURSE: [&str; 42] = [
     "prof",
@@ -299,6 +335,57 @@ const COURSE: [&str; 42] = [
     "מרצה",
 ];
 
+/// Words for how a course is run, each in the ways it is written.
+const RUNS: [&[&str]; 18] = [
+    &["homework", "homeworks", "hw"],
+    &["problem set", "problem sets", "pset", "psets"],
+    &["grading", "graded", "grade", "grades"],
+    &["syllabus"],
+    &["office hours"],
+    &["ta", "tas"],
+    &["recitation", "recitations"],
+    &["midterm", "midterms", "mid term"],
+    &["exam", "exams", "final", "finals"],
+    &["quiz", "quizzes"],
+    &["deadline", "deadlines"],
+    &["collaboration", "collaborate", "collaborators"],
+    &[
+        "website", "webpage", "web page", "piazza", "canvas", "moodle",
+    ],
+    &["textbook", "textbooks"],
+    &["assignment", "assignments"],
+    &["attendance", "class participation"],
+    &["late days", "extensions", "late work", "late assignment"],
+    &["makeup", "make up exam", "closed book", "open book"],
+];
+/// The same, but what a lecture explains can have these in it as well.
+const RUNS_TOO: [&[&str]; 4] = [
+    &["course"],
+    &["class", "classes"],
+    &["due"],
+    &["lecture", "lectures"],
+];
+
+/// "Grading: 20% quizzes, 40% final, 30% problem sets": how a course is run. Nobody is asked that in
+/// an exam.
+fn is_running(text: &str, long: usize) -> bool {
+    // A program can have a class "Course" with an assignment and a grade.
+    if long > LONGEST || text.contains('=') {
+        return false;
+    }
+    let small = text.to_lowercase();
+    let words = small.split(|c: char| !c.is_alphabetic());
+    let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
+    let words = format!(" {} ", words.join(" "));
+    let said = |names: &[&[&str]]| {
+        let is_said = |ways: &&&[&str]| ways.iter().any(|w| words.contains(&format!(" {w} ")));
+        names.iter().filter(is_said).count()
+    };
+    let most = said(&RUNS);
+    let is_called = is_titled(text, &HOMEWORK) || is_titled(text, &OTHERS);
+    most >= 3 && most + said(&RUNS_TOO) + usize::from(is_called) >= 4
+}
+
 /// Does it only name what other slides explain?
 pub fn is_plan(text: &str) -> bool {
     is_titled(text, &PLANS) && letters(text, char::is_alphanumeric) <= LONGEST
@@ -320,6 +407,7 @@ pub fn is_slide_beside(name: &str, text: &str, is_first: bool) -> bool {
     is_beside(name, text)
         || long <= LONGEST_END && is_titled(name, &ENDS)
         || is_staff(text, long)
+        || is_running(&format!("{name}\n{text}"), long)
         || is_drawing(&format!("{name}\n{text}"))
         || is_first && is_title(lines, long)
 }
@@ -455,6 +543,7 @@ pub fn is_around(text: &str, is_first: bool) -> bool {
         || long <= LONGEST && is_titled(text, &OTHERS)
         || is_end()
         || is_licence(text, long)
+        || is_running(text, long)
         || is_drawing(text)
         || is_first && is_title(lines.skip(1), long)
 }
@@ -468,8 +557,12 @@ fn is_titled(text: &str, names: &[&str]) -> bool {
         .trim_start_matches(['#', ' ', '¡', '¿'])
         .replace('’', "'");
     let title = title.to_lowercase();
+    // "6.003: Homework"
+    let of_course = title.split_once(' ');
+    let of_course = of_course.filter(|(number, _)| is_course_number(number));
+    let title = of_course.map_or(title.as_str(), |(_, title)| title.trim_start());
     // "Agenda / Ordre du jour" is one title in two languages.
-    let (title, other) = title.split_once(['/', '|']).unwrap_or((&title, ""));
+    let (title, other) = title.split_once(['/', '|']).unwrap_or((title, ""));
     let other = other.trim();
     is_one_of(title, names) && (other.is_empty() || !other.contains(char::is_numeric))
 }
@@ -562,6 +655,31 @@ mod tests {
             "They wrote the first books",
             false
         ));
+    }
+
+    #[test]
+    fn how_a_course_is_run_is_nothing_to_learn() {
+        for slide in [
+            "5\nCourse Grading\nWritten Problem Sets 10%\nClass participation 10\nMidterm 1 20\nFinal 40",
+            "Assessment\nThis course has a lot of writing. Grades are based on\nDaily reading quizzes (15%)\nRecitation (20%)",
+            "6.003: Homework\nWeekly assignments, due on Wednesday\nHelp: office hours",
+            "Mid-term Examination #1\nWednesday, 7:30pm\nNo recitations on the day of the exam.\nHomework 4 will not be graded.\nClosed book",
+            "Class website + more\nLog on soon\nNo laptops in class",
+            "RECITATIONS\nnot mandatory\ntwo flavors",
+            "Quotes of the day\n\"One finds limits by pushing them.\"",
+            "6.003 At-A-Glance\nSep 6\nRegistration Day",
+        ] {
+            assert!(is_around(slide, false), "{slide}");
+        }
+        for slide in [
+            "Testing effect\nStudents who take quizzes remember more of their textbook than those who read it again before the exam",
+            "class Student(Course):\n  grade = 5\n  homework = []\n  exams = []\n  quiz = None\n  final = 3",
+            "Quotes in a novel\nWho speaks?",
+            "Recitation of poems\nHomer's were sung",
+            "Deadlines and planning fallacy\nPeople think their work takes less time than it does",
+        ] {
+            assert!(!is_around(slide, false), "{slide}");
+        }
     }
 
     #[test]
