@@ -131,12 +131,60 @@ transcribe transcription
 transform transformation
 transmit transmission
 triangle triangular
-vary variation variance
+vary variation variance variable
 vein venous
 artery arterial
 virus viral
 war wartime
-weigh weight";
+weigh weight
+alga algae algal
+aristotle aristotelian
+axis axes
+boole boolean
+buddha buddhism buddhist
+byzantium byzantine
+calvin calvinism calvinist
+cell cellular
+confucius confucian confucianism
+crisis crises
+criterion criteria
+darwin darwinian darwinism
+descartes cartesian
+ellipse elliptical elliptic
+euclid euclidean
+exponent exponential
+freud freudian
+fungus fungi fungal
+gauss gaussian
+glacier glacial glaciation
+heart cardiac
+hegel hegelian
+hobbes hobbesian
+hyperbola hyperbolic
+kant kantian
+keynes keynesian keynesianism
+kidney renal
+larva larvae larval
+lenin leninism leninist
+liver hepatic
+lung pulmonary
+luther lutheran lutheranism
+machiavelli machiavellian
+malthus malthusian
+mao maoism maoist
+marx marxism marxist marxian
+mendel mendelian
+newton newtonian
+parabola parabolic
+pavlov pavlovian
+phenomenon phenomena
+plato platonic platonism
+shakespeare shakespearean
+slave slavery enslaved enslavement
+spectrum spectra spectral
+stalin stalinism stalinist
+stomach gastric
+victoria victorian";
 
 /// Endings of the names of fields and what belongs to them. A word made like this that isn't in the
 /// notes is never looked for.
@@ -206,6 +254,9 @@ mod tests {
             ("philosophy", "philosopher", true),
             ("osmotic", "osmosis", true),
             ("photosynthesis", "photosynthetic", true),
+            ("marxism", "marx", true),
+            ("renal", "kidney", true),
+            ("spectra", "spectrum", true),
             ("evolve", "evolves", false),
             ("logical", "logy", false),
         ] {

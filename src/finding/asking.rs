@@ -3,10 +3,11 @@
 
 use std::borrow::Cow;
 
+use super::equations;
 use crate::db;
 
 /// How a question can begin.
-const BEFORE: [&str; 42] = [
+const BEFORE: [&str; 46] = [
     "please",
     "can you",
     "could you",
@@ -49,6 +50,10 @@ const BEFORE: [&str; 42] = [
     "whos",
     "hows",
     "how many",
+    "formula for",
+    "the formula for",
+    "equation for",
+    "the equation for",
 ];
 /// How it can end.
 const BEHIND: [&str; 17] = [
@@ -139,6 +144,12 @@ fn without_question(query: &str) -> &str {
         if let Some(rest) = BEHIND.iter().find_map(|words| ends(left, words)) {
             left = rest;
         }
+        // "Photosynthesis equation", but not "chemical formula".
+        if let Some(rest) = ["formula", "equation"].iter().find_map(|w| ends(left, w))
+            && equations::is_name(&format!(" {} ", rest.to_lowercase()))
+        {
+            left = rest;
+        }
         if left.len() == before {
             break;
         }
@@ -181,6 +192,11 @@ mod tests {
     fn a_question_is_about_its_topic() {
         for (query, about) in [
             ("explain recursion to me", "recursion"),
+            ("what's the formula for density?", "density?"),
+            ("Kinetic energy formula", "Kinetic energy"),
+            ("chemical formula", "chemical formula"),
+            ("quadratic formula", "quadratic formula"),
+            ("equation of a circle", "equation of a circle"),
             ("Can you explain osmosis, please?", "osmosis"),
             (
                 "notes on supply and demand from last week",
