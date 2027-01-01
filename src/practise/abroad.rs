@@ -207,6 +207,8 @@ const PLACES: &[&str] = &[
     "lezione", "settimana", "capitolo",
     "aula",
     "les", "college", "week", "hoofdstuk", "deel",
+    "المحاضرة", "محاضرة", "الفصل", "الأسبوع", "الدرس", "الوحدة", "جلسه", "درس", "هفته",
+    "הרצאה", "שיעור", "פרק", "שבוע", "יחידה",
 ];
 
 /// "Montag, 7. Dezember" and "7 de diciembre de 2026". "Mars" is a planet too, so a month

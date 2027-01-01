@@ -1,6 +1,7 @@
 //! Questions on slides whose answer is on the next one: a slide called "Answer", or the same choices again
 //! with the right one marked.
 
+use super::super::ASKS;
 use super::answer;
 use super::apart::choice;
 
@@ -31,9 +32,7 @@ const NOTES: &str = "Speaker notes:";
 pub fn question(slide: &str, next: &str) -> Option<(String, String)> {
     let (one, two) = (lines(slide), lines(next));
     let (title, answer) = (*one.first()?, *two.first()?);
-    let asks = one
-        .iter()
-        .any(|l| l.trim_end_matches('*').ends_with(['?', '？']));
+    let asks = one.iter().any(|l| l.trim_end_matches('*').ends_with(ASKS));
     let choices = one.iter().filter(|l| choice(l).is_some()).count();
     let words = |lines: &[&str]| lines.iter().flat_map(|l| l.split_whitespace()).count();
     let front = one.join("\n");
@@ -101,10 +100,12 @@ pub fn on_one(slide: &str) -> Option<(String, String)> {
     let first = if has_verdict { 2 } else { 1 };
     let at = first + all.get(first..)?.iter().position(|l| is_answer(l))?;
     let (front, back) = all.split_at(at);
-    let asks = front.iter().any(|l| l.ends_with(['?', '？']))
+    let asks = front.iter().any(|l| l.ends_with(ASKS))
         || front.iter().filter(|l| choice(l).is_some()).count() > 1;
     // A few questions on one slide.
-    let is_one = back[1..].iter().all(|l| !is_answer(l) && !l.ends_with('?'));
+    let is_one = back[1..]
+        .iter()
+        .all(|l| !is_answer(l) && !l.ends_with(ASKS));
     (asks && is_one).then(|| {
         let start = answer(back[0]).filter(|_| !has_verdict).unwrap_or(back[0]);
         let more = back[1..].iter().copied();

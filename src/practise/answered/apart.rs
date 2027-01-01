@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use super::super::parts::marked_up;
-use super::super::shown_line;
 use super::super::written::{Written, add, tidy};
+use super::super::{ASKS, shown_line};
 use super::{Found, answer, asks, exam, has_choices, is_answer_name, is_heading};
 
 /// A longer text below a question in bold is about more than the question.
@@ -78,7 +78,7 @@ fn answered_below(lines: &[(&str, bool)]) -> Option<Found> {
     let back: Vec<&str> = lines[1..=long].iter().map(|l| l.0).collect();
     let back = tidy(&back);
     // Questions in a list below it are smaller ones, and "Q:" has rules of its own.
-    let asks = back.lines().any(|l| shown_line(l).ends_with('?'));
+    let asks = back.lines().any(|l| shown_line(l).ends_with(ASKS));
     let is_answer = !back.is_empty()
         && !asks
         && back.chars().count() <= LONGEST
@@ -116,7 +116,7 @@ fn bold_line(line: &str) -> Option<&str> {
 /// "Why??" is something the student doesn't know yet.
 fn is_question(text: &str) -> bool {
     let plain = shown_line(text);
-    plain.ends_with('?') && !plain.ends_with("??")
+    plain.ends_with(ASKS) && !plain.ends_with("??")
 }
 
 fn is_rule(line: &str) -> bool {
@@ -126,7 +126,7 @@ fn is_rule(line: &str) -> bool {
 
 /// What people write above a column of questions, as in Cornell notes. A word next to its meaning is
 /// something else.
-const CUES: [&str; 12] = [
+const CUES: [&str; 18] = [
     "cue",
     "cues",
     "question",
@@ -139,10 +139,16 @@ const CUES: [&str; 12] = [
     "pregunta",
     "preguntas",
     "vraag",
+    "سؤال",
+    "السؤال",
+    "الأسئلة",
+    "پرسش",
+    "שאלה",
+    "שאלות",
 ];
 
 /// What stands above the other column that matters, when there are more than two.
-const ANSWERS: [&str; 12] = [
+const ANSWERS: [&str; 17] = [
     "answer",
     "answers",
     "your answer",
@@ -155,6 +161,11 @@ const ANSWERS: [&str; 12] = [
     "respuesta",
     "réponse",
     "antwoord",
+    "الجواب",
+    "الإجابة",
+    "پاسخ",
+    "תשובה",
+    "תשובות",
 ];
 
 /// Which two columns of a table have the questions and the answers: the first two, behind the number of each
