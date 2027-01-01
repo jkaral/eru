@@ -173,6 +173,8 @@ struct RawPage {
     /// All text in the file for this page (typed text plus any hidden recognition text).
     text: String,
     needs_reading: bool,
+    /// Most of that text is hidden: what the note app made of the handwriting.
+    rough: bool,
     /// Its text says nothing about the handwriting on it.
     unspelled: bool,
     image: Option<render::RenderedPage>,
@@ -261,6 +263,7 @@ fn extract(cfg: &Config, path: &Path, quick: bool) -> Result<Extracted> {
                 .map(|(text, image)| RawPage {
                     text: pdftext::as_typed(text),
                     needs_reading: image.is_some(),
+                    rough: false,
                     unspelled: false,
                     image,
                 })
@@ -283,6 +286,7 @@ fn extract(cfg: &Config, path: &Path, quick: bool) -> Result<Extracted> {
         let page = |text: String, image: Option<render::RenderedPage>| RawPage {
             text,
             needs_reading: image.is_some(),
+            rough: false,
             unspelled: false,
             image,
         };
@@ -354,6 +358,7 @@ fn extract(cfg: &Config, path: &Path, quick: bool) -> Result<Extracted> {
                 .map(|t| t.trim().to_string())
                 .unwrap_or_default(),
             needs_reading: to_render.contains(&i),
+            rough: amounts.get(i).is_some_and(pdfscan::TextAmounts::is_rough),
             unspelled: added.get(i).is_some_and(|a| a.by_hand),
             image,
         })
@@ -417,6 +422,8 @@ struct ToRead {
     hash: String,
     /// The text the file itself has for this page.
     own: String,
+    /// What is read takes the place of `own`, see `RawPage::rough`.
+    rough: bool,
     /// It has next to no text until it is read, so nobody can find it.
     bare: bool,
 }
@@ -483,15 +490,16 @@ pub fn settle(own: &str, read: String) -> String {
     office::beside(own, &read).unwrap_or(read)
 }
 
-/// Prefer eru's reading; keep the file's own text when there is nothing better.
-fn combine(reader: &Reader, own: &str, read: &str) -> String {
+/// Prefer eru's reading; keep the file's own text when there is nothing better. What is typed on a
+/// page stays next to what was read. `rough` text is the same handwriting, only worse.
+fn combine(reader: &Reader, own: &str, rough: bool, read: &str) -> String {
     if reader.is_rough() && length(office::own_words(own)) > BARE {
         own.to_string()
     } else if let Some(text) = office::beside(own, read) {
         text
     } else if read.trim().is_empty() {
         own.to_string()
-    } else if length(own) > 200 {
+    } else if length(own) > 200 && !rough {
         format!("{own}\n{read}")
     } else {
         with_comments(read, own)
@@ -564,7 +572,8 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
                 Reader::None | Reader::Apple | Reader::Windows => db.cached_better(&hash)?,
                 _ => None,
             };
-            let better = better.map(|read| combine(&Reader::None, &text, &in_file(&path, read)));
+            let better =
+                better.map(|read| combine(&Reader::None, &text, raw.rough, &in_file(&path, read)));
             let known = better.is_some();
             // Until there is a better reading, the page keeps the one it has.
             let before = match better {
@@ -579,7 +588,7 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
                 None if !reader.is_rough() => db
                     .last_read_on(&source, page)?
                     .filter(|last| last.added(&img.png).is_some())
-                    .map(|last| combine(reader, &text, &last.text)),
+                    .map(|last| combine(reader, &text, raw.rough, &last.text)),
                 before => before,
             };
             // The rough reader never replaces text.
@@ -593,7 +602,7 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
                 db.cached_read(&hash, &reader.id())?
             };
             if let Some(read) = cached {
-                text = combine(reader, &text, &in_file(&path, read));
+                text = combine(reader, &text, raw.rough, &in_file(&path, read));
             } else {
                 let own = text;
                 text = before.map_or_else(|| own.clone(), |t| with_comments(&t, &own));
@@ -606,6 +615,7 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
                             image: img.path.clone(),
                             hash: hash.clone(),
                             own,
+                            rough: raw.rough,
                             // Nobody misses the photos in a note as much as a handwritten page.
                             bare: length(office::own_words(&text)) <= BARE
                                 && !pictures::shows_pictures(&path),
@@ -1131,6 +1141,11 @@ impl<'a> Job<'a> {
             return Ok(None);
         };
         let path = PathBuf::from(p.source_path);
+        let scan = || Some(pdfscan::scan(&std::fs::read(&path).ok()?));
+        let scanned = if is_pdf(&path) { scan() } else { None };
+        let rough = usize::try_from(page - 1)
+            .ok()
+            .and_then(|i| Some(scanned?.get(i)?.0.is_rough()));
         Ok(stamp_now(self.cfg, self.db, &path)?.map(|stamp| Unread {
             path,
             notebook: notebook.to_string(),
@@ -1140,6 +1155,7 @@ impl<'a> Job<'a> {
                 image: p.image_path.into(),
                 hash: p.picture,
                 own: p.text,
+                rough: rough.unwrap_or(false),
                 bare: false,
             }]),
             // This says nothing about the rest of the file, so it must not be marked as done.
@@ -1329,7 +1345,7 @@ fn read_page(
             t
         }
     };
-    let text = combine(reader, &page.own, &in_file(&file.path, text));
+    let text = combine(reader, &page.own, page.rough, &in_file(&file.path, text));
     db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
     Ok(took)
 }
@@ -1876,7 +1892,7 @@ mod tests {
     #[test]
     fn comments_stay_when_a_page_is_read() {
         let own = "short\nComment: ask ??";
-        let read = combine(&model("a"), own, "what the page says");
+        let read = combine(&model("a"), own, false, "what the page says");
         assert_eq!(read, "what the page says\nComment: ask ??");
         assert_eq!(with_comments(&read, own), read);
     }
@@ -1941,6 +1957,7 @@ mod tests {
             let raw = vec![RawPage {
                 text: "hidden text the note app wrote".into(),
                 needs_reading: true,
+                rough: true,
                 unspelled: false,
                 image: Some(render::RenderedPage {
                     png: png.clone(),
@@ -2012,7 +2029,9 @@ mod tests {
                 let content = doc.add_object(Stream::new(dictionary! {}, drawing.into_bytes()));
                 doc.add_object(dictionary! {
                     "Type" => "Page", "Parent" => pages, "Contents" => content,
-                    "Resources" => dictionary! {},
+                    "Resources" => dictionary! { "Font" => dictionary! { "F" => dictionary! {
+                        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+                    } } },
                     "MediaBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
                 })
                 .into()
@@ -2230,6 +2249,7 @@ mod tests {
             RawPage {
                 text: text.into(),
                 needs_reading: true,
+                rough: true,
                 unspelled: false,
                 image: Some(render::RenderedPage { png, path }),
             }
@@ -2270,6 +2290,52 @@ mod tests {
         assert_eq!(texts(&db, "a"), [PROSE, "a good reading", "a good reading"]);
         db.ask_for("a", 3)?;
         assert!(db.take_asked()?.is_empty(), "it has been read");
+        Ok(())
+    }
+
+    /// What Goodnotes makes of handwriting is hidden behind it. What is typed can be seen.
+    #[test]
+    fn what_was_read_takes_the_place_of_hidden_text() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        let reader = model("a");
+        let page = |mode: u8, height: u8, text: &str| {
+            let line = |y: usize| format!("1 0 0 1 2 {y} Tm ({text}) Tj ");
+            let lines: String = (1..9).map(|n| line(n * 10)).collect();
+            format!("BT {mode} Tr /F 2 Tf {lines}ET 5 w 10 10 m 90 {height} l S")
+        };
+        let (odd, typed) = (
+            "Tn3 U55R f4c3d 8O% 0f N4z1 r3s0urc3s",
+            "Typed on this slide, not by hand",
+        );
+        let hidden = "nothing much in here";
+        let drawings = vec![
+            page(3, 50, odd),
+            page(3, 60, "The others refused to open a second front"),
+            format!(
+                "{} BT 3 Tr /F 2 Tf 5 95 Td ({hidden}) Tj ET",
+                page(0, 70, typed)
+            ),
+        ];
+        write_pages(&dir.path().join("a.pdf"), drawings)?;
+        let read = |_: &[u8]| Ok("a good reading".to_string());
+        let mut job = Job::new(&cfg, &db, &reader, &read);
+        job.all()?;
+        db.ask_for("a", 2)?;
+        db.ask_for("a", 3)?;
+        job.asked = db.take_asked()?;
+        job.read_handwriting()?;
+        let check = || {
+            let texts = texts(&db, "a");
+            assert_eq!(texts[..2], ["a good reading", "a good reading"]);
+            assert!(texts[2].starts_with(typed) && texts[2].ends_with("\na good reading"));
+        };
+        check();
+        // The same when the file is looked at again.
+        set_age(&dir.path().join("a.pdf"), 5)?;
+        Job::new(&cfg, &db, &reader, &read).all()?;
+        check();
         Ok(())
     }
 
