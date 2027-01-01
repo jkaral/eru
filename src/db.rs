@@ -224,8 +224,12 @@ pub const COMMON: &[&str] = &[
 /// Words that say what is asked about a subject, and not which: "the function of the Golgi", "where does
 /// glycolysis take place". A page about the subject comes before one that only has such a word.
 const VAGUE: &[&str] = &[
+    "advantage",
+    "advantages",
     "affect",
     "affects",
+    "benefit",
+    "benefits",
     "between",
     "calculate",
     "calculated",
@@ -234,13 +238,19 @@ const VAGUE: &[&str] = &[
     "cause",
     "caused",
     "causes",
+    "characteristic",
+    "characteristics",
     "compare",
+    "conjugate",
     "define",
     "definition",
     "describe",
     "difference",
     "differences",
     "different",
+    "disadvantage",
+    "disadvantages",
+    "discovered",
     "during",
     "effect",
     "effects",
@@ -249,6 +259,8 @@ const VAGUE: &[&str] = &[
     "examples",
     "explain",
     "fast",
+    "feature",
+    "features",
     "find",
     "formula",
     "function",
@@ -262,6 +274,7 @@ const VAGUE: &[&str] = &[
     "happens",
     "if",
     "important",
+    "invented",
     "involved",
     "keep",
     "keeps",
@@ -291,21 +304,30 @@ const VAGUE: &[&str] = &[
     "purpose",
     "reason",
     "reasons",
+    "responsible",
     "role",
     "said",
     "say",
     "says",
     "show",
+    "side",
     "simple",
     "solve",
     "stage",
     "stages",
+    "state",
+    "stated",
+    "states",
     "step",
     "steps",
+    "symptom",
+    "symptoms",
     "take",
     "takes",
     "type",
     "types",
+    "unit",
+    "units",
     "use",
     "used",
     "uses",
@@ -2277,7 +2299,8 @@ pub fn words(text: &str) -> impl Iterator<Item = &str> {
 /// asked like one: there, every word was chosen.
 fn subject(q: &str) -> Option<String> {
     let is_vague = |word: &str| VAGUE.contains(&word.to_lowercase().as_str());
-    let is_asked = words(q).any(|w| is_common(w) && !["a", "and"].contains(&w));
+    let asks = |w: &str| is_common(w) && !["a", "and"].contains(&w) || w == "between";
+    let is_asked = words(q).any(asks);
     let (vague, rest): (Vec<&str>, Vec<&str>) =
         query_words(q).into_iter().partition(|w| is_vague(w));
     (is_asked && !vague.is_empty() && !rest.is_empty()).then(|| rest.join(" "))

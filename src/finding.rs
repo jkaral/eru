@@ -2774,6 +2774,16 @@ mod tests {
                 "Habeas corpus: the right to see a judge, from England",
                 "What mens rea can mean",
             ),
+            (
+                "difference between speed and velocity",
+                "Velocity has a direction, speed doesn't, as on a map",
+                "The difference between mass and weight",
+            ),
+            (
+                "what are the side effects of aspirin",
+                "Aspirin: bad for the stomach, and thins the blood",
+                "Side effects of ibuprofen",
+            ),
         ] {
             let db = notes(&[("wrong", wrong), ("right", right), ("other", "Tides")]);
             assert_eq!(first(&db, question), "right", "{question}");
