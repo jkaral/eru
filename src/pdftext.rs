@@ -14,6 +14,7 @@ mod nuclides;
 mod order;
 mod rtl;
 mod tables;
+mod tex;
 mod widths;
 
 use std::collections::HashSet;

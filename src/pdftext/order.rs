@@ -5,6 +5,8 @@
 
 use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, Transform};
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::layout::Text;
 
 /// Signs that are this close in the order of the PDF were printed together.
@@ -98,7 +100,45 @@ const WORDS: f64 = 0.75;
 /// Fewer signs than this stand alone on a line that was printed without them.
 const FEW: usize = 3;
 
+/// The stroke of "≠" belongs to the sign that it goes through, wherever it was printed. Without it a
+/// formula says the opposite.
+fn strike(signs: &mut Vec<Printed>) {
+    const STROKE: char = '\u{338}';
+    let is_stroke = |s: &Printed| s.letters.contains(STROKE) && s.letters.chars().count() == 1;
+    let mut struck = vec![];
+    for (i, stroke) in signs.iter().enumerate().filter(|(_, s)| is_stroke(s)) {
+        let size = stroke.tall();
+        let far = |s: &Printed| (s.from() - stroke.from()).abs() / size;
+        let is_below = |s: &Printed| {
+            let mut letters = s.letters.chars();
+            let is_sign = letters.next().is_some_and(|c| {
+                !c.is_alphanumeric() && !c.is_whitespace() && !"()[]{},.".contains(c)
+            });
+            is_sign
+                && letters.next().is_none()
+                && !is_stroke(s)
+                && (s.y() - stroke.y()).abs() < size * 0.05
+                && far(s) < 0.3
+        };
+        let on = (0..signs.len()).filter(|n| is_below(&signs[*n]));
+        if let Some(on) = on.min_by(|a, b| far(&signs[*a]).total_cmp(&far(&signs[*b]))) {
+            struck.push((i, on));
+        }
+    }
+    for (_, on) in &struck {
+        let sign = &mut signs[*on];
+        // Some PDFs say already that it is "≠".
+        if !sign.letters.nfd().any(|c| c == STROKE) {
+            sign.letters = sign.letters.chars().chain([STROKE]).nfc().collect();
+        }
+    }
+    for (i, _) in struck.iter().rev() {
+        signs.remove(*i);
+    }
+}
+
 fn in_order(mut signs: Vec<Printed>) -> Vec<Printed> {
+    strike(&mut signs);
     let mut homes: Vec<Option<Home>> = vec![None; signs.len()];
     let lines = lines(&signs);
     for line in &lines {
@@ -556,6 +596,18 @@ mod tests {
         assert!(text.contains("The sum = ∑ ak is known."), "{text}");
         assert!(text.contains("The total = ∑ bk is not."), "{text}");
         assert!(text.starts_with("The first lemma"), "{text}");
+    }
+
+    #[test]
+    fn a_stroke_goes_through_its_sign() {
+        let text = read(&[
+            (110., 700., 10., "\u{338}"),
+            (50., 720., 10., "The first line of the page."),
+            (50., 700., 10., "Here u(x)"),
+            (110., 700., 10., "="),
+            (120., 700., 10., "0 holds."),
+        ]);
+        assert!(text.ends_with("Here u(x) ≠ 0 holds."), "{text}");
     }
 
     #[test]
