@@ -1,7 +1,7 @@
 //! Pictures with their names and a text about each: "[Picture]", "Mona Lisa, 1503" and "Oil on wood. …", and
 //! then the next picture. The name is the question, and the picture belongs to what stands below it.
 
-use super::title;
+use super::{MOST_WORDS, title};
 use crate::practise::letters;
 use crate::practise::written::point;
 
@@ -37,7 +37,12 @@ pub fn captions<'a>(lines: &[(&'a str, bool)]) -> Vec<Caption<'a>> {
             .get(at)
             .is_none_or(|(l, code)| !code && title(l).is_some());
         if ends {
-            out.extend(in_section(lines, from, at));
+            let found = in_section(lines, from, at);
+            out.extend(if found.is_empty() {
+                without_pictures(lines, from, at)
+            } else {
+                found
+            });
             from = at + 1;
         }
     }
@@ -85,6 +90,84 @@ fn in_section<'a>(lines: &[(&'a str, bool)], from: usize, to: usize) -> Vec<Capt
         out.clear();
     }
     out
+}
+
+/// A PDF doesn't say where its pictures are. Then "Figure 1: Mona Lisa", "Figure 2: Guernica" and so on
+/// have to stand above all text, each with something about it.
+fn without_pictures<'a>(lines: &[(&'a str, bool)], from: usize, to: usize) -> Vec<Caption<'a>> {
+    let filled = (from..to).filter(|at| !lines[*at].0.trim().is_empty());
+    let mut filled: Vec<usize> = filled.collect();
+    if filled
+        .iter()
+        .any(|at| lines[*at].1 || is_picture(lines[*at].0))
+    {
+        return vec![];
+    }
+    let found = |at: usize| Some((number(lines[at].0)?, name(lines[at].0)?));
+    // The title of a PDF has no sign in front.
+    let is_title = |l: &str| l.split_whitespace().count() <= MOST_WORDS && !l.ends_with(['.', ',']);
+    if from == 0
+        && filled
+            .first()
+            .is_some_and(|at| found(*at).is_none() && is_title(lines[*at].0.trim()))
+    {
+        filled.remove(0);
+    }
+    let mut out: Vec<Caption> = vec![];
+    let mut numbers: Vec<usize> = vec![];
+    let mut texts: Vec<usize> = vec![];
+    for at in filled {
+        let line = lines[at].0;
+        if let Some((number, name)) = found(at) {
+            if numbers.last().is_some_and(|last| last + 1 != number) {
+                return vec![];
+            }
+            numbers.push(number);
+            texts.push(0);
+            out.push(Caption {
+                picture: at,
+                at,
+                name,
+            });
+        } else if texts.is_empty() || speaks_of_one(line) {
+            // A report goes on around its figures, and says what they show.
+            return vec![];
+        } else if let Some(text) = texts.last_mut() {
+            *text += letters(line, char::is_alphabetic);
+        }
+    }
+    // The page of a report can begin with two figures, but not its first page.
+    let is_enough = out.len() > 2 || out.len() == 2 && numbers[0] == 1;
+    if !is_enough || texts.iter().any(|text| *text < TEXT) {
+        out.clear();
+    }
+    out
+}
+
+/// The 2 of "Figure 2: Guernica"
+fn number(line: &str) -> Option<usize> {
+    let words = line.trim_matches(['*', '_', ' ', '\t', '\n', '\r']);
+    let (front, rest) = words.split_at(words.find([' ', '.', '\u{a0}'])?);
+    let front = front.to_lowercase();
+    FRONTS.split_whitespace().find(|f| *f == front)?;
+    let rest = rest.trim_start_matches(['.', ' ', '\u{a0}']);
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    let has_sign = rest[end..]
+        .trim_start()
+        .starts_with([':', '.', '-', '–', '—']);
+    rest[..end].parse().ok().filter(|_| has_sign)
+}
+
+/// "as Figure 2 shows" and "(Fig. 2)"
+fn speaks_of_one(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.windows(2).any(|pair| {
+        let front = pair[0]
+            .trim_matches(|c: char| !c.is_alphabetic())
+            .to_lowercase();
+        pair[1].starts_with(|c: char| c.is_ascii_digit())
+            && FRONTS.split_whitespace().any(|f| f == front)
+    })
 }
 
 /// "Mona Lisa, 1503" in "Figure 1: Mona Lisa, 1503" and in "*Mona Lisa, 1503*"
@@ -171,6 +254,33 @@ mod tests {
             "[Picture]\nMona Lisa, 1503\n[Picture]\nGuernica, 1937\n",
             "[Picture]\nIt was painted in Florence.\nOil on wood, by Leonardo.\n[Picture]\nGuernica, 1937\nOil on canvas, by Picasso.\n",
             "## One\n[Picture]\nFigure 1: Growth\nThe plants grew for a week.\n## Two\n[Picture]\nFigure 2: Loss\nThe plants lost their leaves.\n",
+        ] {
+            assert!(found(note).is_empty(), "{note}: {:?}", found(note));
+        }
+    }
+
+    #[test]
+    fn a_pdf_has_only_the_names_of_its_pictures() {
+        let wanted = ["Mona Lisa, 1503", "Guernica, 1937"];
+        for note in [
+            "Art history: works\n\nFigure 1: Mona Lisa, 1503\n\nOil on wood, by Leonardo. It has soft\nedges.\n\nFigure 2: Guernica, 1937\n\nOil on canvas, by Picasso.\n",
+            "# Art\n\nAbb. 1 – Mona Lisa, 1503\nOil on wood, by Leonardo.\nAbb. 2 – Guernica, 1937\nOil on canvas, by Picasso.\n",
+        ] {
+            assert_eq!(found(note), wanted, "{note}");
+            let parts = parts(note, None);
+            let names = parts
+                .iter()
+                .map(|p| &*p.name)
+                .filter(|n| wanted.contains(n));
+            assert_eq!(names.count(), 2, "{parts:?}");
+        }
+        for note in [
+            // The page of a report
+            "Growth of plants\n\nThe plants grew for a week.\n\nFigure 1: Growth\n\nThey lost their leaves after it.\n\nFigure 2: Loss\n\nNo plant was left in the end.\n",
+            "Results\n\nFigure 1: Growth\n\nThe plants grew, as Figure 1 shows.\n\nFigure 2: Loss\n\nNo plant was left in the end.\n",
+            "Figure 4: Growth\n\nThe plants grew for a week.\n\nFigure 5: Loss\n\nNo plant was left in the end.\n",
+            "Figure 1: Growth\n\nFigure 2: Loss\n\nNo plant was left in the end.\n",
+            "Art\n\nFigure 1 Mona Lisa\n\nOil on wood, by Leonardo.\n\nFigure 2 Guernica\n\nOil on canvas, by Picasso.\n",
         ] {
             assert!(found(note).is_empty(), "{note}: {:?}", found(note));
         }
