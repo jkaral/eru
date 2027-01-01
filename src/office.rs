@@ -766,6 +766,13 @@ fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
     all(&is_bold) || all(&is_underlined) || all(&is_large)
 }
 
+/// Was the break behind this paragraph deleted, or moved away, while changes were tracked? Then it goes on
+/// with the next one, or is gone when it has no words left.
+fn ends_without_break(paragraph: Node) -> bool {
+    let mark = child(paragraph, "pPr").and_then(|p| child(p, "rPr"));
+    mark.is_some_and(|m| child(m, "del").is_some() || child(m, "moveFrom").is_some())
+}
+
 /// The heading level set on a style or paragraph itself. 9 is ordinary text.
 fn outline(node: Node) -> Option<usize> {
     let level = value(child(child(node, "pPr")?, "outlineLvl")?, "val")?;
@@ -972,6 +979,11 @@ impl Writer {
     }
 
     fn paragraph(&self, node: Node, words: &str, out: &mut String) {
+        let goes_on = ends_without_break(node);
+        // It doesn't count in a numbered list either.
+        if goes_on && words.trim().is_empty() {
+            return;
+        }
         let about = child(node, "pPr");
         let style = about
             .and_then(|p| child(p, "pStyle"))
@@ -1002,7 +1014,13 @@ impl Writer {
         if out.ends_with(BEGUN) {
             out.pop();
             *out += words.trim_start();
-            out.push('\n');
+            out.push(if goes_on { JOINED } else { '\n' });
+            return;
+        }
+        if out.ends_with(JOINED) {
+            out.pop();
+            *out += words;
+            out.push(if goes_on { JOINED } else { '\n' });
             return;
         }
         // A text box stands inside a paragraph and has paragraphs of its own.
@@ -1044,7 +1062,7 @@ impl Writer {
             }
         }
         out.push_str(words);
-        out.push('\n');
+        out.push(if goes_on { JOINED } else { '\n' });
     }
 
     fn table(&self, node: Node, depth: usize, out: &mut String) {
@@ -1108,7 +1126,10 @@ impl Writer {
 fn squeezed(out: &str) -> String {
     let out = tabs::tables(out);
     let mut text = String::new();
-    for line in out.lines().map(|l| l.trim_end().trim_end_matches(BEGUN)) {
+    for line in out
+        .lines()
+        .map(|l| l.trim_end().trim_end_matches([BEGUN, JOINED]))
+    {
         if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
             text += line;
             text.push('\n');
@@ -1131,6 +1152,8 @@ fn drawn_table(mut rows: Vec<Vec<String>>, out: &mut String) {
 
 /// Behind a large first letter, until the rest of its word comes.
 const BEGUN: char = '\u{1e}';
+/// Behind a paragraph whose break was deleted: the next one goes on right there.
+const JOINED: char = '\u{17}';
 
 /// In front of each row of a table inside another one, until it is in its cell.
 const INNER: char = '\u{1f}';
@@ -1629,6 +1652,25 @@ pub mod tests {
         let slide = r#"<x xmlns:a="a"><a:p><a:r><a:rPr strike="sngStrike"/><a:t>Old</a:t></a:r><a:r><a:rPr strike="noStrike"/><a:t> new</a:t></a:r></a:p></x>"#;
         let doc = Document::parse(slide)?;
         assert_eq!(Writer::default().text_of(doc.root_element()), "~~Old~~ new");
+        Ok(())
+    }
+
+    #[test]
+    fn a_paragraph_whose_end_was_deleted_goes_on_with_the_next() -> Result<()> {
+        let mark = |kind: &str| format!("<w:pPr><w:rPr><w:{kind}/></w:rPr></w:pPr>");
+        let gone = "<w:del><w:r><w:delText>Gone.</w:delText></w:r></w:del>";
+        let words = |w: &str| format!("<w:r><w:t>{w}</w:t></w:r>");
+        let body = [
+            format!("<w:p>{}{}</w:p>", mark("del"), words("The king")),
+            format!("<w:p>{}{gone}</w:p>", mark("del")),
+            format!("<w:p>{}</w:p>", words(" fled.")),
+            format!("<w:p>{}{gone}</w:p>", mark("del")),
+            format!("<w:p>{}{}</w:p>", mark("ins"), words("He came back.")),
+            format!("<w:p>{}{}</w:p>", mark("del"), words("The end.")),
+        ]
+        .concat();
+        let pages = read("King.docx", &[word(&body)])?;
+        assert_eq!(pages, ["The king fled.\nHe came back.\nThe end."]);
         Ok(())
     }
 
