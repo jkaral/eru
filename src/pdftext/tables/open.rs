@@ -7,10 +7,10 @@ use super::{Bar, Grid, NEAR, Post, Rule, Sign};
 const APART: f64 = 1.;
 
 /// The words on one line: how high it is, and where each piece of it begins and ends.
-struct Line {
-    y: f64,
-    size: f64,
-    pieces: Vec<(f64, f64)>,
+pub(super) struct Line {
+    pub y: f64,
+    pub size: f64,
+    pub pieces: Vec<(f64, f64)>,
 }
 
 pub fn grids(signs: &[Sign], bars: &[Bar], posts: &[Post]) -> Vec<Grid> {
