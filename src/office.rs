@@ -6,6 +6,7 @@
 mod arrows;
 mod charts;
 mod diagrams;
+mod looks;
 mod mathml;
 mod numbers;
 mod open;
@@ -24,6 +25,7 @@ use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node, NodeId};
 use zip::ZipArchive;
 
+use looks::Looks;
 use numbers::Numbers;
 use pictures::Frame;
 
@@ -280,8 +282,10 @@ fn document(file: &mut Parts) -> Result<(Vec<String>, Vec<Sheet>)> {
     let (mut sheets, places) = pictures::in_document(file, &doc, &links);
     let notes = doc.descendants().filter_map(note).collect();
     let drawn = diagrams::all(file, &links)?;
+    let looks = Looks::new(named.as_deref())?;
     let writer = Writer {
-        usual: usual_size(&doc),
+        usual: looks.usual_size(&doc),
+        looks,
         styles,
         numbers,
         places,
@@ -662,6 +666,7 @@ fn styles(xml: &str) -> Result<HashMap<String, Style>> {
         let level = name
             .strip_prefix("heading ")
             .and_then(|n| n.parse::<usize>().ok())
+            .or_else(|| named_by_pages(&name))
             .or_else(|| outline(style));
         let meaning = match level {
             _ if name.starts_with("toc ") => Some(Style::Contents),
@@ -687,6 +692,17 @@ fn styles(xml: &str) -> Result<HashMap<String, Style>> {
     Ok(found)
 }
 
+/// How high a heading in one of the styles of Apple Pages is: "Title A", "Heading" and "Heading 2 A".
+fn named_by_pages(name: &str) -> Option<usize> {
+    let (front, letter) = name.rsplit_once(' ').unwrap_or((name, ""));
+    let is_copy = letter.len() == 1 && letter.chars().all(|c| c.is_ascii_lowercase());
+    let name = if is_copy { front } else { name };
+    match name {
+        "title" | "heading" => Some(1),
+        _ => name.strip_prefix("heading ")?.parse().ok(),
+    }
+}
+
 /// Can this line be the name of what comes after it?
 fn is_like_a_name(words: &str) -> bool {
     const LONGEST: usize = 60;
@@ -695,26 +711,6 @@ fn is_like_a_name(words: &str) -> bool {
     is_short
         && !words.contains(['*', '[', '\n', '\t', tabs::TAB])
         && !words.ends_with(['.', ',', ';'])
-}
-
-/// How large the letters of most of a document are, in half points as Word counts them, when it
-/// says so. Word's own size is 11 or 12 points.
-fn usual_size(doc: &Document) -> usize {
-    const WORDS_OWN: usize = 24;
-    let mut long: HashMap<usize, usize> = HashMap::new();
-    for run in doc.descendants().filter(|n| named(n, "r")) {
-        let text = run.children().filter(|n| named(n, "t"));
-        let letters = text.filter_map(|t| t.text()).map(str::len).sum::<usize>();
-        *long.entry(size(run).unwrap_or(WORDS_OWN)).or_default() += letters;
-    }
-    let most = long
-        .into_iter()
-        .max_by_key(|(size, letters)| (*letters, *size));
-    most.map_or(WORDS_OWN, |(size, _)| size)
-}
-
-fn size(run: Node) -> Option<usize> {
-    value(child(child(run, "rPr")?, "sz")?, "val")?.parse().ok()
 }
 
 /// A short line without an end above a paragraph is its name, also when nothing marks it.
@@ -740,19 +736,14 @@ fn is_above_a_text(paragraph: Node, words: &str) -> bool {
     is_name && is_in_text && next().is_some_and(|n| long(n) >= TEXT)
 }
 
-fn is_bold(run: Node) -> bool {
-    let bold = child(run, "rPr").and_then(|r| child(r, "b"));
-    bold.is_some_and(|b| !matches!(value(b, "val"), Some("0" | "false" | "off")))
-}
-
 /// The bold words that a paragraph of a document begins with.
-fn bold_in_front(paragraph: Node) -> String {
+fn bold_in_front(paragraph: Node, looks: &Looks) -> String {
     let said = paragraph.descendants().filter(|n| named(n, "t"));
     let bold = said.take_while(|t| {
         let is_empty = t.text().is_none_or(|t| t.trim().is_empty());
         is_empty
             || t.parent()
-                .is_some_and(|run| named(&run, "r") && is_bold(run))
+                .is_some_and(|run| named(&run, "r") && looks.is_bold(run))
     });
     bold.filter_map(|t| t.text()).collect()
 }
@@ -776,7 +767,7 @@ fn with_name_in_front(words: &str, bold: &str) -> Option<String> {
 
 /// Whoever presses Shift and Enter, as many notes from Google Docs do, has many lines in one paragraph. Their
 /// names and the words they begin with stay in bold, as if each were a paragraph of its own.
-fn with_bold_lines(paragraph: Node, words: &str) -> Option<String> {
+fn with_bold_lines(paragraph: Node, words: &str, looks: &Looks) -> Option<String> {
     let lines: Vec<&str> = words.trim_end().split('\n').collect();
     // What each line says, and how much of its front is in bold.
     let mut said = vec![(String::new(), String::new())];
@@ -785,7 +776,9 @@ fn with_bold_lines(paragraph: Node, words: &str) -> Option<String> {
         if named(&n, "br") || named(&n, "cr") {
             said.push(Default::default());
         } else if let Some(text) = n.text().filter(|_| named(&n, "t")) {
-            let bold = n.parent().is_some_and(|r| named(&r, "r") && is_bold(r));
+            let bold = n
+                .parent()
+                .is_some_and(|r| named(&r, "r") && looks.is_bold(r));
             if line.0 == line.1 && (bold || text.trim().is_empty()) {
                 line.1 += text;
             }
@@ -821,7 +814,7 @@ fn with_bold_lines(paragraph: Node, words: &str) -> Option<String> {
 
 /// Many people make a heading by hand: a short line of its own, all of it in bold, underlined or in
 /// larger letters than `usual`.
-fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
+fn is_name_by_hand(paragraph: Node, words: &str, usual: usize, looks: &Looks) -> bool {
     if !is_like_a_name(words) || !paragraph.parent().is_some_and(|p| named(&p, "body")) {
         return false;
     }
@@ -830,7 +823,7 @@ fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
         line.is_some_and(|u| value(u, "val") != Some("none"))
     };
     // A point and a half larger.
-    let is_large = |run: Node| size(run).is_some_and(|size| size >= usual + 3);
+    let is_large = |run: Node| looks.size(run) >= usual + 3;
     let said = paragraph.descendants().filter(|n| named(n, "t"));
     let said = said.filter(|t| t.text().is_some_and(|t| !t.trim().is_empty()));
     let runs: Vec<Option<Node>> = said.map(|t| t.parent()).collect();
@@ -839,7 +832,7 @@ fn is_name_by_hand(paragraph: Node, words: &str, usual: usize) -> bool {
         // A picture has no text of its own.
         !runs.is_empty() && runs.iter().all(is_it)
     };
-    all(&is_bold) || all(&is_underlined) || all(&is_large)
+    all(&|run| looks.is_bold(run)) || all(&is_underlined) || all(&is_large)
 }
 
 /// Was the break behind this paragraph deleted, or moved away, while changes were tracked? Then it goes on
@@ -861,8 +854,9 @@ fn outline(node: Node) -> Option<usize> {
 
 #[derive(Default)]
 struct Writer {
-    /// The size of most letters (`usual_size`).
+    /// The size of most letters (`Looks::usual_size`).
     usual: usize,
+    looks: Looks,
     styles: HashMap<String, Style>,
     numbers: Numbers,
     /// The pictures and pen strokes that are on a sheet behind the text, counted from 0.
@@ -1126,14 +1120,14 @@ impl Writer {
             Some(Style::Heading(_)) => {}
             style => {
                 let listed = style.is_some() || is_listed || number.is_some() || level > 0;
-                if !listed && is_name_by_hand(node, words, self.usual) {
+                if !listed && is_name_by_hand(node, words, self.usual, &self.looks) {
                     *out += &format!("\n**{}**\n", words.trim());
                     return;
                 }
                 let is_in_text = !listed && node.parent().is_some_and(|p| named(&p, "body"));
                 if is_in_text
                     && !goes_on
-                    && let Some(words) = with_bold_lines(node, words)
+                    && let Some(words) = with_bold_lines(node, words, &self.looks)
                 {
                     if words.starts_with("**") && !out.is_empty() {
                         out.push('\n');
@@ -1141,7 +1135,10 @@ impl Writer {
                     *out += &words;
                     return;
                 }
-                if is_in_text && let Some(words) = with_name_in_front(words, &bold_in_front(node)) {
+                if is_in_text
+                    && let Some(words) =
+                        with_name_in_front(words, &bold_in_front(node, &self.looks))
+                {
                     *out += &words;
                     out.push('\n');
                     return;
@@ -1644,6 +1641,46 @@ pub mod tests {
             [
                 "# Cell division\n\n## Mitosis\n\nOne cell becomes\ntwo.\n  - Prophase\n\n\
               | Phase | a\\|b |\n| --- | --- |\n| Ana phase |  |\n\nIn a box"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn headings_in_styles_of_their_own_are_found() -> Result<()> {
+        let styles = r#"<w:styles xmlns:w="w"><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>
+            <w:style w:type="paragraph" w:styleId="A"><w:name w:val="Heading 2 A"/></w:style>
+            <w:style w:type="paragraph" w:styleId="Big"><w:name w:val="Big"/><w:rPr><w:sz w:val="32"/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Bold"><w:name w:val="Bold"/><w:rPr><w:b/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Mine"><w:name w:val="Mine"/><w:basedOn w:val="Bold"/></w:style>
+            <w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:rPr><w:b/></w:rPr></w:style>
+            <w:style w:type="character" w:styleId="Strong"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style></w:styles>"#;
+        let line = |style: &str, letters: &str, words: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:rPr>{letters}</w:rPr><w:t xml:space="preserve">{words}</w:t></w:r>"#
+            )
+        };
+        let strong = r#"<w:rStyle w:val="Strong"/>"#;
+        let body = [
+            line("A", "", "Cells"),
+            line("Big", "", "Membrane"),
+            line("", "", "It has two layers."),
+            line("Mine", "", "Nucleus"),
+            line("Mine", r#"<w:b w:val="0"/>"#, "It holds the DNA"),
+            line("", strong, "Ribosomes"),
+            line("Caption", "", "Figure 1: A ribosome"),
+            line("", strong, "Osmosis.")
+                + "<w:r><w:t xml:space=\"preserve\"> Water moves.</w:t></w:r>",
+        ];
+        let body = body.map(|l| l + "</w:p>").concat();
+        assert_eq!(
+            read(
+                "Own.docx",
+                &[word(&body), ("word/styles.xml", styles.to_string())]
+            )?,
+            [
+                "## Cells\n\n**Membrane**\nIt has two layers.\n\n**Nucleus**\nIt holds the DNA\n\n**Ribosomes**\n\
+                 Figure 1: A ribosome\n**Osmosis.** Water moves."
             ]
         );
         Ok(())
