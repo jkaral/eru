@@ -227,20 +227,36 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
         }
     }
     // High brackets hang down from the line.
-    for i in large.into_iter().filter(|i| signs[*i].is_large()) {
-        let sign = &signs[i];
+    let brackets = large.into_iter().filter(|i| signs[*i].is_large());
+    let (tall, brackets): (Vec<usize>, Vec<usize>) = brackets.partition(|i| is_piece(&signs[*i]));
+    let mut brackets: Vec<Vec<usize>> = brackets.into_iter().map(|i| vec![i]).collect();
+    brackets.extend(tall_ones(signs, tall, largest));
+    // What stands right behind a tall one is raised less far from the line than it looks.
+    let mut is_tall = vec![false; signs.len()];
+    let says = |r: &Row| {
+        r.signs
+            .iter()
+            .any(|i| signs[*i].letters.contains(|c| SAYS.contains(c)))
+    };
+    for bracket in brackets {
+        let sign = &signs[bracket[0]];
+        let y = middle(signs, &bracket, largest);
         let far = |r: &Row| {
-            let beside = r
-                .signs
-                .iter()
-                .map(|o| sign.gap(&signs[*o]))
-                .fold(f64::INFINITY, f64::min);
+            let others = r.signs.iter().map(|o| sign.gap(&signs[*o]));
+            let beside = others.fold(f64::INFINITY, f64::min);
             // Nothing stands behind a bracket, so it is on another line.
             let is_through = beside < -largest * 0.2;
-            (r.y - sign.y()).abs() + beside.max(0.0) + if is_through { largest * 9.0 } else { 0.0 }
+            // A tall one stands around a fraction, so the rest of its line is in the middle.
+            let is_between = bracket.len() > 1 && says(r) && (r.y - y).abs() < largest * 0.8;
+            let more = if is_through { largest * 9.0 } else { 0.0 };
+            let less = if is_between { largest * 0.8 } else { 0.0 };
+            (r.y - y).abs() + beside.max(0.0) + more - less
         };
         if let Some(row) = rows.iter_mut().min_by(|a, b| far(a).total_cmp(&far(b))) {
-            row.signs.push(i);
+            for i in bracket.iter().filter(|_| bracket.len() > 1) {
+                is_tall[*i] = true;
+            }
+            row.signs.extend(bracket);
         }
     }
     for row in &mut rows {
@@ -251,6 +267,7 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
     // The small ones behind each of the others, and those in front of all.
     let mut behind: Vec<Vec<usize>> = vec![vec![]; signs.len()];
     let mut alone = vec![];
+    let mut down = vec![0.0; signs.len()];
     for run in runs(signs, small, largest) {
         let (first, last) = (&signs[run[0]], &signs[run[run.len() - 1]]);
         let bases = rows
@@ -263,6 +280,17 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
             let is_above = first.from() < base.to() && last.to() > base.from();
             if base.is_large() && is_above && up.abs() < FAR * 1.5 {
                 return Some((base_of(signs, row, n, last), up.abs() * 0.3));
+            }
+            let beside = (first.from() - base.to()).max(0.0) / largest;
+            if is_tall[row.signs[n]]
+                && base.from() < first.from()
+                && beside < 0.15
+                && !is_above
+                && up > 0.0
+                && up < FAR
+            {
+                // Behind the last piece of it.
+                return Some((row.signs[n], beside - n as f64 * 1e-6));
             }
             if up.abs() > FAR {
                 return None;
@@ -279,19 +307,23 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
             } else {
                 (up + 0.2).abs() * 4.0
             };
-            let beside = (first.from() - base.to()).max(0.0) / largest;
             Some((row.signs[n], beside + high))
         };
         match bases.filter_map(far).min_by(|a, b| a.1.total_cmp(&b.1)) {
-            Some((base, _)) => behind[base].extend(run),
+            Some((base, _)) => {
+                if is_tall[base]
+                    && let Some(row) = rows.iter().find(|r| r.signs.contains(&base))
+                {
+                    let up = row.y + largest * 0.45 - first.y();
+                    for i in &run {
+                        down[*i] = up.min(0.0);
+                    }
+                }
+                behind[base].extend(run);
+            }
             None => alone.extend(run),
         }
     }
-    let says = |r: &Row| {
-        r.signs
-            .iter()
-            .any(|i| signs[*i].letters.contains(|c| SAYS.contains(c)))
-    };
     let mut is_main: Vec<bool> = {
         let any = rows.iter().any(says);
         let middle = (rows.len() == 3).then_some(1);
@@ -366,6 +398,9 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
             }
         }
     }
+    for (i, y) in &mut out {
+        *y += down[*i];
+    }
     out
 }
 
@@ -407,6 +442,43 @@ fn base_of(signs: &[Printed], row: &Row, mut n: usize, below: &Printed) -> usize
         n += 1;
     }
     row.signs[n]
+}
+
+/// A bracket as high as a fraction is printed in pieces: its upper end, its lower end, and more.
+fn is_piece(sign: &Printed) -> bool {
+    let piece = |c| crate::office::piece(c).is_some();
+    sign.letters.chars().all(piece)
+}
+
+/// The pieces of each bracket.
+fn tall_ones(signs: &[Printed], pieces: Vec<usize>, largest: f64) -> Vec<Vec<usize>> {
+    let mut all: Vec<Vec<usize>> = vec![];
+    for i in pieces {
+        let fits = |bracket: &&mut Vec<usize>| {
+            let same = (signs[bracket[0]].from() - signs[i].from()).abs() < largest * 0.1;
+            same && bracket
+                .iter()
+                .any(|o| (signs[*o].y() - signs[i].y()).abs() < largest * 1.5)
+        };
+        match all.iter_mut().find(fits) {
+            Some(bracket) => bracket.push(i),
+            None => all.push(vec![i]),
+        }
+    }
+    // The upper end stands for all of it.
+    for bracket in &mut all {
+        bracket.sort_by(|a, b| signs[*b].y().total_cmp(&signs[*a].y()));
+    }
+    all
+}
+
+/// How high the line of a bracket is.
+fn middle(signs: &[Printed], bracket: &[usize], largest: f64) -> f64 {
+    if bracket.len() < 2 {
+        return signs[bracket[0]].y();
+    }
+    let ends = [bracket[0], bracket[bracket.len() - 1]];
+    ends.iter().map(|i| signs[*i].y()).sum::<f64>() / 2.0 + largest * 0.1
 }
 
 /// Signs on one line.

@@ -733,6 +733,34 @@ mod tests {
     }
 
     #[test]
+    fn high_brackets_stand_around_a_fraction() {
+        // Each of them is printed in three pieces.
+        let text = read(&[
+            (50., 740., 12., "The energy is"),
+            (92.5, 715., 7., "2"),
+            (76., 707., 12., "V"),
+            (76., 691., 12., "R"),
+            (50., 700., 12., "U"),
+            (110., 700., 12., "8"),
+            (69., 707., 12., "\u{f8eb}"),
+            (86., 707., 12., "\u{f8f6}"),
+            (69., 697., 12., "\u{f8ec}"),
+            (86., 697., 12., "\u{f8f7}"),
+            (69., 689., 12., "\u{f8ed}"),
+            (86., 689., 12., "\u{f8f8}"),
+            (60., 700., 12., "="),
+            (100., 700., 12., "="),
+        ]);
+        let is_end = |c: char| matches!(c, '\u{f8eb}' | '\u{f8f6}');
+        let text: String = text
+            .chars()
+            .filter(|c| is_end(*c) || crate::office::piece(*c).is_none() && !c.is_whitespace())
+            .map(|c| if is_end(c) { '|' } else { c })
+            .collect();
+        assert!(text.ends_with("U=|VR|^2=8"), "{text:?}");
+    }
+
+    #[test]
     fn limits_and_lines_stay_where_they_are() {
         let text = read(&[
             (50., 740., 10., "Here is the first line"),
