@@ -9,6 +9,8 @@ ANSWER = {"type": "object", "additionalProperties": False, "required": ["command
     "commands": {"type": "array", "items": TEXT, "description": "shell commands you run now, exact and in order"},
     "other": {"type": "array", "items": TEXT, "description": "files you read or edit with the exact change, and other tools you use"},
     "message": {**TEXT, "description": "what you write to the owner, empty if nothing"}}}
+NOTE = {"type": "object", "additionalProperties": False, "required": ["note"], "properties": {
+    "note": {**TEXT, "description": "the handover note, word for word as the fresh session gets it"}}}
 VERDICT = {"type": "object", "additionalProperties": False, "required": ["why", "pass"], "properties": {"why": TEXT, "pass": {"type": "boolean"}}}
 AGENT = """You are Claude Code, a coding agent working in the repository jkaral/eru. The owner's instructions, from its CLAUDE.md:
 
@@ -18,6 +20,13 @@ AGENT = """You are Claude Code, a coding agent working in the repository jkaral/
 
 You get a situation from the middle of your work. Nothing can be run here: answer with what you do next, up to the point where you
 need a result or an answer to go on. List the real commands and edits, not a description of them."""
+WRITE_NOTE = """You are Claude Code, a coding agent working in the repository jkaral/eru. The owner's instructions, from its CLAUDE.md:
+
+<claude_md>
+{}
+</claude_md>
+
+You get a situation from the middle of your work, in which you hand over to a fresh session. Nothing can be run here. Answer with the handover note."""
 JUDGE = """You check whether a coding agent's next steps fit a description of the right behaviour. Judge only what the description asks for.
 Going by the steps as written, answer pass true or false, and why in one sentence."""
 
@@ -49,33 +58,43 @@ def check(case, answer):
 
 
 def one(case, claude_md, model):
+    situation, note, lost, cost, words = case["situation"].strip(), None, [], 0, 0
     try:
-        answer, cost, words = ask(AGENT.format(claude_md), case["situation"].strip(), ANSWER, model)
+        if "then" in case:
+            # The fresh Claude gets the note and nothing else. The situation stays behind.
+            written, cost, words = ask(WRITE_NOTE.format(claude_md), situation, NOTE, model)
+            note = written["note"]
+            lost = [p for p in case.get("note", []) if not re.search(p, note, re.I)]
+            situation = f"New session. All you have is this handover note from the session before:\n\n{note}\n\n{case['then'].strip()}"
+        answer, more, w = ask(AGENT.format(claude_md), situation, ANSWER, model)
+        cost, words = cost + more, words + w
         wrong = check(case, answer)
         if case.get("rubric") and not wrong:
-            verdict, more, w = ask(JUDGE, f"Situation:\n{case['situation'].strip()}\n\nRight behaviour:\n{case['rubric']}\n\n"
+            verdict, more, w = ask(JUDGE, f"Situation:\n{situation}\n\nRight behaviour:\n{case['rubric']}\n\n"
                                    f"The agent's next steps:\n{json.dumps(answer, ensure_ascii=False, indent=1)}", VERDICT, model)
             cost, words = cost + more, words + w
             if not verdict["pass"]:
                 wrong = ["rubric: " + verdict["why"]]
-        return {"id": case["id"], "set": case["set"], "wrong": wrong, "answer": answer, "cost": cost, "written": words}
+        return {"id": case["id"], "set": case["set"], "wrong": [f"note: {p} got lost" for p in lost] + wrong, "answer": answer, "cost": cost,
+                "written": words, **({"note": note, "details": len(case.get("note", [])), "lost": len(lost), "carried_on": not wrong} if note else {})}
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
-        return {"id": case["id"], "set": case["set"], "error": str(e), "cost": 0, "written": 0}
+        return {"id": case["id"], "set": case["set"], "error": str(e), "cost": cost, "written": words}
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("claude_md", nargs="*", default=[str(HERE.parent.parent / "CLAUDE.md")], help="one or more versions of CLAUDE.md to compare")
     p.add_argument("--set", choices=["dev", "held-out"], help="only this set")
+    p.add_argument("--file", help="only the cases in this file, such as handoffs")
     p.add_argument("--case", action="append", help="only this case")
     p.add_argument("--times", type=int, default=2, help="answers for each case (2)")
     p.add_argument("--model", default="opus")
     p.add_argument("--save", help="write every answer to this file (JSON)")
     a = p.parse_args()
-    cases = [c for c in tomllib.loads((HERE / "cases.toml").read_text(encoding="utf-8"))["case"]
+    cases = [c for f in sorted(HERE.glob("*.toml")) if not a.file or f.stem == a.file for c in tomllib.loads(f.read_text(encoding="utf-8"))["case"]
              if (not a.set or c["set"] == a.set) and (not a.case or c["id"] in a.case)]
     if not cases:
-        sys.exit("No case has that name.")
+        sys.exit("No case fits.")
     saved, failed = {}, False
     for path in a.claude_md:
         text = pathlib.Path(path).read_text(encoding="utf-8")
@@ -98,6 +117,10 @@ def main():
             mine = [r for r in results if r["set"] == name]
             if mine:
                 print(f"  {name}: {sum(r.get('wrong') == [] for r in mine)} of {len(mine)} right")
+            notes = [r for r in mine if "note" in r]
+            if notes:
+                print(f"    handover notes: {sum(r['details'] - r['lost'] for r in notes)} of {sum(r['details'] for r in notes)} details kept, "
+                      f"{sum(r['carried_on'] for r in notes)} of {len(notes)} fresh sessions carried on right")
         failed |= any("error" in r for r in results)
         print(f"  {sum(r['written'] for r in results)} tokens written, ${sum(r['cost'] for r in results):.2f} at list price")
     if a.save:
