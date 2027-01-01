@@ -11,6 +11,8 @@ use super::{Found, answer, exam, has_choices, is_answer_name, is_heading};
 
 /// A longer text below a question in bold is about more than the question.
 const LONGEST: usize = 800;
+/// The name of a column has no more words.
+const LONGEST_HEAD: usize = 4;
 /// A line longer than this is a paragraph that ends with a question.
 const LONGEST_LINE: usize = 160;
 
@@ -133,27 +135,65 @@ const CUES: [&str; 12] = [
     "vraag",
 ];
 
+/// What stands above the other column that matters, when there are more than two.
+const ANSWERS: [&str; 12] = [
+    "answer",
+    "answers",
+    "your answer",
+    "my answer",
+    "model answer",
+    "correct answer",
+    "response",
+    "a",
+    "antwort",
+    "respuesta",
+    "réponse",
+    "antwoord",
+];
+
+/// Which two columns of a table have the questions and the answers: the first two, behind the number of each
+/// row, or those that are called that way.
+fn sides(head: &[String], rows: &[Vec<String>]) -> Option<(usize, usize)> {
+    let name = |cell: &String| shown_line(cell).to_lowercase();
+    let is_number = |cell: &String| {
+        let cell = cell.trim_end_matches(['.', ')']);
+        !cell.is_empty() && cell.chars().all(|c| c.is_ascii_digit())
+    };
+    let named = |names: &[&str]| head.iter().position(|c| names.contains(&name(c).as_str()));
+    match head.len() {
+        2 => Some((0, 1)),
+        3 if !rows.is_empty() && rows.iter().all(|row| is_number(&row[0])) => Some((1, 2)),
+        3..=6 => Some((named(&CUES)?, named(&ANSWERS)?)),
+        _ => None,
+    }
+}
+
 /// A table with a question at the start of every row, or one that says that they are cues. How many
 /// lines it has.
 pub fn table(lines: &[(&str, bool)]) -> Option<(Vec<(String, String)>, usize)> {
     let head = cells(lines[0].0)?;
     let rule = lines.get(1).filter(|l| !l.1 && l.0.contains("--"))?.0;
-    if head.len() != 2 || !rule.trim().chars().all(|c| "|-: ".contains(c)) {
+    if !rule.trim().chars().all(|c| "|-: ".contains(c)) {
         return None;
     }
     let rows = lines[2..]
         .iter()
         .take_while(|(l, code)| !code && l.contains('|'));
+    let rows = rows.map(|(l, _)| cells(l).filter(|row| row.len() == head.len()));
+    let rows = rows.collect::<Option<Vec<Vec<String>>>>()?;
+    let (front, back) = sides(&head, &rows)?;
+    let only = |row: &[String]| [row[front].clone(), row[back].clone()];
+    let head = only(&head);
     let mut out = vec![];
-    let mut long = 2;
+    let long = rows.len() + 2;
     let has_cues = CUES.contains(&shown_line(&head[0]).to_lowercase().as_str());
     // Without names for the columns, the first question stands where they would.
-    if is_question(&head[0]) && !head[1].is_empty() {
+    let is_row = || !has_cues && head[1].split_whitespace().count() > LONGEST_HEAD;
+    if (is_question(&head[0]) || is_row()) && !head[0].is_empty() && !head[1].is_empty() {
         out.push((head[0].clone(), head[1].replace("<br>", "\n")));
     }
-    for (row, _) in rows {
-        let row = cells(row).filter(|row| row.len() == 2)?;
-        long += 1;
+    for row in rows {
+        let row = only(&row);
         let name = shown_line(&row[0]).to_lowercase();
         // The last row of Cornell notes, and a cue that was never written.
         if has_cues && (name.is_empty() || name == "summary" || row[1].is_empty()) {
@@ -456,6 +496,32 @@ mod tests {
         ];
         assert_eq!(found, wanted, "{note}");
         assert_eq!(rest.trim(), left, "{note}");
+    }
+
+    #[test]
+    fn a_table_can_have_more_columns_than_two() {
+        let wanted = [
+            ("What is ATP?", "Energy."),
+            ("Where is DNA?", "In the nucleus."),
+        ];
+        for note in [
+            "| # | Question | Your answer |\n| --- | --- | --- |\n| 1 | What is ATP? | Energy. |\n| 2. | Where is DNA? | In the nucleus. |\n| 3 | Why? | |\n",
+            "| Question | Page | Answer |\n| --- | --- | --- |\n| What is ATP? | 12 | Energy. |\n| Where is DNA? | 14 | In the nucleus. |\n",
+        ] {
+            let (found, left) = pairs(note);
+            let found: Vec<_> = found.iter().map(|(a, b)| (&**a, &**b)).collect();
+            assert_eq!(found, wanted, "{note}");
+            assert_eq!(left.trim(), "");
+        }
+        for note in [
+            "| # | Cell | Job |\n| --- | --- | --- |\n| 1 | Red | carries oxygen |\n| 2 | White | fights infection |\n",
+            "| What is it? | Passive | Active |\n| --- | --- | --- |\n| Is it fast? | no | yes |\n",
+        ] {
+            assert!(pairs(note).0.is_empty(), "{note}");
+        }
+        // The first row of a table without names stands where they would.
+        let note = "| Demand | How much people want to buy. |\n| --- | --- |\n| What shifts it? | Income and taste. |\n";
+        assert_eq!(pairs(note).0.len(), 2);
     }
 
     #[test]
