@@ -1,8 +1,9 @@
 //! `pdf_extract` reads one of the two ways to say how wide the signs of a font are wrong. It takes
 //! them for signs without a width then, and sees a gap behind each one: "brack ets". Chrome writes
-//! its PDFs that way. So this writes those widths the other way before it reads the page.
+//! its PDFs that way. So this writes those widths the other way before it reads the page. Nor does it
+//! know the scale of fonts whose signs are drawings.
 
-use lopdf::{Document, Object};
+use lopdf::{Dictionary, Document, Object};
 
 /// More signs than this don't fit in a font.
 const MOST: i64 = 65_536;
@@ -12,6 +13,7 @@ pub fn repair(doc: &mut Document) {
     for (id, object) in &doc.objects {
         let Ok(font) = object.as_dict() else { continue };
         let Ok(widths) = font.get(b"W").and_then(|w| doc.dereference(w)) else {
+            lists.extend(drawn(doc, font).map(|list| (*id, "Widths", list)));
             continue;
         };
         let kind = font.get(b"Subtype").and_then(Object::as_name);
@@ -19,14 +21,32 @@ pub fn repair(doc: &mut Document) {
             continue;
         }
         if let Some(list) = widths.1.as_array().ok().and_then(|w| one_by_one(doc, w)) {
-            lists.push((*id, list));
+            lists.push((*id, "W", list));
         }
     }
-    for (id, list) in lists {
+    for (id, key, list) in lists {
         if let Ok(font) = doc.get_object_mut(id).and_then(Object::as_dict_mut) {
-            font.set("W", list);
+            font.set(key, list);
         }
     }
+}
+
+/// The widths of a font whose signs are drawings, in thousandths like everywhere else. Such a font has a
+/// scale of its own, and older LaTeX files are full of them. Without it all signs are thin: "Massac h usetts".
+fn drawn(doc: &Document, font: &Dictionary) -> Option<Vec<Object>> {
+    if font.get(b"Subtype").and_then(Object::as_name).ok()? != b"Type3" {
+        return None;
+    }
+    let list = |key| doc.dereference(font.get(key).ok()?).ok()?.1.as_array().ok();
+    let number = |o: &Object| doc.dereference(o).ok()?.1.as_float().ok();
+    let scale = number(list(b"FontMatrix")?.first()?)?.abs() * 1000.0;
+    if !(0.001..=100_000.0).contains(&scale) || (scale - 1.0).abs() < 0.001 {
+        return None;
+    }
+    let widths = list(b"Widths")?.iter();
+    widths
+        .map(|w| Some(Object::Real(number(w)? * scale)))
+        .collect()
 }
 
 /// "19 25 636", which stands for the signs 19 to 25, as "19 [636 636 636 636 636 636 636]". `None`
@@ -57,6 +77,28 @@ fn one_by_one(doc: &Document, widths: &[Object]) -> Option<Vec<Object>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_of_drawings_has_a_scale_of_its_own() {
+        let doc = Document::with_version("1.5");
+        let font = |kind: &str, scale: f32| {
+            let matrix: Vec<Object> = [scale, 0.0, 0.0, scale, 0.0, 0.0]
+                .map(Object::Real)
+                .to_vec();
+            let widths = Object::Array(vec![50.into(), Object::Real(62.5)]);
+            let kind = Object::Name(kind.into());
+            Dictionary::from_iter([
+                ("Subtype", kind),
+                ("FontMatrix", matrix.into()),
+                ("Widths", widths),
+            ])
+        };
+        let wanted = vec![Object::Real(500.0), Object::Real(625.0)];
+        assert_eq!(drawn(&doc, &font("Type3", 0.01)), Some(wanted));
+        assert_eq!(drawn(&doc, &font("Type3", 0.001)), None);
+        assert_eq!(drawn(&doc, &font("Type3", 0.0)), None);
+        assert_eq!(drawn(&doc, &font("Type1", 0.01)), None);
+    }
 
     #[test]
     fn writes_a_range_as_a_list() {
