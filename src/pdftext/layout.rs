@@ -956,7 +956,7 @@ impl OutputDev for Text {
         let mut letters = if letters == "\u{ad}" && width > 0.0 {
             "-"
         } else {
-            letters
+            rtl::with_spaces(letters, width)
         };
         let (here, way) = ((at.m31, at.m32), Way::of(at));
         let size = size * (at.m11 * at.m22 - at.m12 * at.m21).abs().sqrt();
