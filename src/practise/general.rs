@@ -22,6 +22,22 @@ practice_questions practice_problem practice_problems learning_check check_your_
 symptoms table takeaways terms theorem theory treatment types uses variables vocabulary worked_example
 worked_examples
 
+author setting plot characters main_characters theme themes main_themes symbols symbolism quotes key_quotes important_quotes
+quotations context historical_context thesis thesis_statement topic_sentence evidence argument arguments main_argument
+main_arguments counterargument counterarguments claim tone genre narrator narration style rhyme_scheme message
+research_question sample participants my_thoughts thoughts criticism criticisms strengths weaknesses
+strengths_and_weaknesses pros cons pros_and_cons pros_cons advantages_and_disadvantages key_vocabulary key_vocab vocab
+key_people key_figures key_dates key_events key_questions timeline dates people
+signs signs_and_symptoms signs_symptoms diagnosis risk_factors complications prevention pathophysiology epidemiology
+etiology aetiology prognosis management indications contraindications side_effects adverse_effects dosage mechanism
+mechanism_of_action clinical_features clinical_presentation presentation investigations
+issue issues holding rule reasoning ruling dissent procedural_history case_facts legal_issue
+
+figuren charaktere hauptfiguren themen thema zitate inhalt personen handlung ort_und_zeit erzahler sprache symptome
+diagnose therapie ursache szene
+personnages themes_principaux citations contexte intrigue symptomes traitement diagnostic
+personajes temas citas contexto trama sintomas tratamiento diagnostico
+
 anwendung anwendungen aufbau aufgabe beispiel beispiele beweis definitionen durchfuhrung
 eigenschaften einfuhrung einleitung ergebnis ergebnisse erklarung fazit folgen formel formeln
 geschichte losung merkmale nachteile satz theorie uberblick ursachen vorteile wichtig ziel ziele
@@ -49,6 +65,31 @@ nadelen oorzaken werkwijze materiaal benodigdheden waarneming waarnemingen discu
 הגדרה הגדרות מבוא סיכום דוגמה דוגמאות יתרונות חסרונות תכונות סיבות מטרה תוצאות מסקנות הערות
 ";
 
+/// Parts of a book or a course. "Chapter 1" alone says nothing, but "Chapter 1: Water" is a title.
+const PARTS: [&str; 17] = [
+    "chapter",
+    "chapters",
+    "act",
+    "scene",
+    "section",
+    "part",
+    "paragraph",
+    "body paragraph",
+    "stanza",
+    "verse",
+    "unit",
+    "week",
+    "lesson",
+    "lecture",
+    "session",
+    "kapitel",
+    "chapitre",
+];
+
+pub fn is_part(heading: &str) -> bool {
+    PARTS.contains(&only_letters(heading).as_str())
+}
+
 /// Is this heading the same in many notes? "Example 2" and "3. Results (continued)" are too.
 pub fn is_general(heading: &str) -> bool {
     let name = only_letters(heading);
@@ -57,7 +98,7 @@ pub fn is_general(heading: &str) -> bool {
         .find_map(|end| name.strip_suffix(end))
         .unwrap_or(&name);
     let is_it = |word: &str| word.split('_').eq(name.split(' '));
-    !name.is_empty() && GENERAL.split_whitespace().any(is_it)
+    !name.is_empty() && (PARTS.contains(&name) || GENERAL.split_whitespace().any(is_it))
 }
 
 /// Are there only questions in this text? With no answers under them there is nothing to look at.
@@ -82,12 +123,19 @@ mod tests {
             "Résumé",
             "Einführung",
             "Définition",
+            "Key quotes",
+            "Chapter 3",
+            "Body paragraph 1",
+            "Signs & Symptoms",
+            "Side effects",
         ] {
             assert!(is_general(name), "{name}");
         }
         for name in [
             "Osmosis",
             "Example of osmosis",
+            "Chapter 3: The party",
+            "Act of Supremacy",
             "Enzymes: Definition",
             "",
             "42",

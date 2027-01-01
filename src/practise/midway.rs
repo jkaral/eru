@@ -203,7 +203,7 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
         let label = words
             .split_once(':')
             .filter(|(_, text)| !text.trim().is_empty());
-        if label.is_some_and(|(label, _)| general::is_general(label)) {
+        if label.is_some_and(|(l, _)| general::is_general(l) && !general::is_part(l)) {
             continue;
         }
         if is_near && !is_right_above(words, &lines[at + 1..]) {
