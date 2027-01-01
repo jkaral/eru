@@ -5,6 +5,7 @@ use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, PathOp, Tr
 
 use unicode_normalization::UnicodeNormalization;
 
+use super::boxes;
 use super::fractions::{self, Bar, Fraction, Sign};
 use super::limits;
 use crate::office;
@@ -44,6 +45,8 @@ pub struct Text {
     powers: Vec<std::ops::Range<usize>>,
     /// How far each line is below the one before, and where it has an empty line above it.
     steps: Vec<(f64, Option<usize>)>,
+    /// Where the text goes on further to the right and further up.
+    beside: Vec<usize>,
     /// Where the last sign ended, and which way it was written. `None` before the first one.
     last: Option<(Point, Way)>,
     /// Where `out` got a space because of a gap, and how wide that gap was next to the letters.
@@ -90,6 +93,7 @@ impl Text {
     pub fn finish(mut self) -> String {
         self.end_power();
         self.end_below();
+        self.part_boxes();
         self.close_up();
         self.title_first();
         self.indent();
@@ -122,6 +126,20 @@ impl Text {
             }
         }
         out
+    }
+
+    /// Put an empty line in front of each box that stands beside another one.
+    fn part_boxes(&mut self) {
+        let beside = std::mem::take(&mut self.beside);
+        let found = boxes::begins(&self.out, &self.signs, &beside);
+        for at in found.iter().rev() {
+            self.out.insert(*at, '\n');
+        }
+        let moved = |at: usize| at + found.partition_point(|f| *f <= at);
+        for (_, empty) in &mut self.steps {
+            *empty = empty.map(moved);
+        }
+        self.shift(moved);
     }
 
     /// Take out the empty lines of a page with room between all of its lines, such as an essay with
@@ -498,6 +516,14 @@ impl Text {
         }
     }
 
+    /// Can a box begin here, next to the last one? In a row of a table the last line can also be the rest
+    /// of a sentence.
+    fn is_next_box(&self, letters: &str) -> bool {
+        let last = self.out.trim_end().lines().next_back().unwrap_or("");
+        let begins = |words: &str| words.starts_with(|c: char| c.is_uppercase() || c.is_numeric());
+        begins(letters) && (self.out.ends_with('\n') || begins(last))
+    }
+
     /// Does this start right behind the last letter of the line, where something else is already?
     fn is_over(&self, x: f64, size: f64, way: Way) -> bool {
         (x - way.see(self.base).0).abs() < size * 0.15
@@ -789,8 +815,14 @@ impl OutputDev for Text {
                     if empty.is_some() {
                         self.out.push('\n');
                     }
-                    if gap >= 0.0 && self.is_new_part((gap, before - down), letters, size) {
+                    let up = before - down;
+                    if gap >= 0.0 && self.is_new_part((gap, up), letters, size) {
                         self.out += if empty.is_some() { "\n" } else { "\n\n" };
+                    } else if gap > size && up > size * 0.5 && self.is_next_box(letters) {
+                        if empty.is_none() {
+                            self.out.push('\n');
+                        }
+                        self.beside.push(self.out.len());
                     }
                     if gap < 0.0 && far > size * 0.5 {
                         self.out.push('\n');
@@ -1420,6 +1452,33 @@ mod tests {
         assert_eq!(list("or"), "Mitosis\nor Two cells Meiosis");
         let middle = [(0.0, 50.0, "Short."), (90.0, 20.0, "Cells")];
         assert_eq!(turned(0.0, &middle), "Short.\n\nCells");
+    }
+
+    #[test]
+    fn boxes_side_by_side_with_titles_in_bold_stay_apart() {
+        let boxes = |left: [&str; 2], right: [&str; 2]| {
+            let words = [
+                (0.0, 50.0, left[0]),
+                (0.0, 37.0, left[1]),
+                (200.0, 50.0, right[0]),
+                (200.0, 37.0, right[1]),
+            ];
+            turned(0.0, &words)
+        };
+        let solid = ["Solid", "Particles vibrate"];
+        assert_eq!(
+            boxes(solid, ["Gas", "Particles move"]),
+            "Solid\nParticles vibrate\n\nGas\nParticles move"
+        );
+        // Cells of a table, where a line ends because it is full.
+        assert_eq!(
+            boxes(["Amylase", "Enzyme"], ["Starch from", "Potatoes"]),
+            "Amylase\nEnzyme\nStarch from\nPotatoes"
+        );
+        assert_eq!(
+            boxes(["Mouth,", "pancreas"], ["Starch", "Sugar"]),
+            "Mouth,\npancreas Starch\nSugar"
+        );
     }
 
     #[test]

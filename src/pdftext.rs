@@ -2,6 +2,7 @@
 //! accent next to its letter, and split words over two lines. Then nobody finds "definition",
 //! "Schrödinger" or "information" on the page. Some don't say which letters their signs are.
 
+mod boxes;
 mod fractions;
 mod layout;
 mod limits;
