@@ -194,6 +194,23 @@ fn back_in_place(mut signs: Vec<Printed>) -> Vec<Printed> {
             signs[i].at.m32 = y;
         }
     }
+    let mut shadows = vec![];
+    for (i, home, y) in points(&signs, &lines, &homes) {
+        // Some points have a shadow, which is one more of them.
+        let is_twice = |o: usize| {
+            let (a, b): (&Printed, &Printed) = (&signs[i], &signs[o]);
+            homes[o] == Some(home) && a.letters == b.letters && a.gap(b) < -a.tall() * 0.2
+        };
+        if (0..i).rev().any(is_twice) {
+            shadows.push(i);
+            continue;
+        }
+        homes[i] = Some(home);
+        signs[i].at.m32 = y;
+    }
+    for i in shadows {
+        signs[i].letters.clear();
+    }
     if homes.iter().all(Option::is_none) {
         return signs;
     }
@@ -485,6 +502,63 @@ fn large(signs: &[Printed], lines: &[Vec<usize>]) -> Vec<(usize, (Home, f64))> {
     found
 }
 
+/// The points of a list that were printed before all of its lines, and the places in front of those.
+fn points(
+    signs: &[Printed],
+    lines: &[Vec<usize>],
+    homes: &[Option<Home>],
+) -> Vec<(usize, Home, f64)> {
+    let mut found = vec![];
+    for (i, point) in signs.iter().enumerate() {
+        let is_point = matches!(
+            point.letters.trim(),
+            "•" | "●"
+                | "○"
+                | "◦"
+                | "▶"
+                | "►"
+                | "▸"
+                | "■"
+                | "□"
+                | "▪"
+                | "▫"
+                | "◆"
+                | "➢"
+                | "✓"
+        );
+        if !is_point || !point.is_upright() || homes[i].is_some() {
+            continue;
+        }
+        let is_in_front = |k: &usize| {
+            let (sign, size) = (&signs[*k], signs[*k].tall());
+            *k != i
+                && point.tall() < size * 1.3
+                && (sign.y() - point.y()).abs() < size * 0.4
+                && (-size * 0.2..size * 3.0).contains(&(sign.from() - point.to()))
+        };
+        // Its line can begin with an accent, or with a word in another font that was printed later.
+        let mut next = signs[i + 1..].iter().filter(|s| !s.is_blank()).take(3);
+        if next.any(|s| {
+            let size = s.tall().max(point.tall());
+            s.letters != point.letters
+                && (s.y() - point.y()).abs() < size
+                && (0.0..size * 8.0).contains(&(s.from() - point.from()))
+        }) {
+            continue;
+        }
+        let firsts = lines.iter().filter_map(|l| l.iter().find(|k| **k != i));
+        let near = firsts.filter(|k| is_in_front(k)).min_by(|a, b| {
+            let far = |k: usize| (signs[k].y() - point.y()).abs();
+            far(**a).total_cmp(&far(**b))
+        });
+        // Behind what was printed before the line.
+        if let Some(&first) = near.filter(|k| **k > 0 && homes[**k].is_none()) {
+            found.push((i, (first - 1, f64::INFINITY), signs[first].y()));
+        }
+    }
+    found
+}
+
 /// How badly a large sign fits on a line, and which sign it follows there.
 fn place(signs: &[Printed], sign: &Printed, line: &[usize]) -> Option<(f64, usize)> {
     let (size, y) = (sign.tall(), signs[*line.first()?].y());
@@ -748,6 +822,24 @@ mod tests {
         assert_eq!(lines[1], "• It is even for all n.");
         assert_eq!(lines[2], "• It is never zero.");
         assert_eq!(lines[3], "And this is why. □");
+    }
+
+    #[test]
+    fn small_points_are_in_front_of_their_lines() {
+        let text = read(&[
+            (38., 701., 8., "▶"),
+            (39., 700.5, 8., "▶"),
+            (38., 681., 8., "▶"),
+            (38., 661., 8., "▶"),
+            (20., 730., 14., "Permutations"),
+            (50., 700., 11., "How many ways are there?"),
+            (50., 680., 11., "There are n! of them."),
+            (50., 660., 11., "All are equally likely."),
+        ]);
+        assert_eq!(
+            text,
+            "Permutations\n▶ How many ways are there?\n▶ There are n! of them.\n▶ All are equally likely."
+        );
     }
 
     #[test]
