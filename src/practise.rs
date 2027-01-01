@@ -238,14 +238,21 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     for p in &pages {
         on_page.entry(p.page).or_default().push(p.text.clone());
     }
-    // Nobody has to know a table of contents or a list of sources by heart.
     let first = pages.first().map_or(1, |p| p.page);
+    let steps = built_up(&pages, has_slides(notebook));
+    pages.retain(|p| !steps.contains(&p.page) || questions.contains_key(&p.page));
+    let printed = on_every_page(&pages);
+    // Nobody has to know a table of contents or a list of sources by heart. A number or the name of the
+    // course can stand above its title.
     let is_slide = |p: &PageText| {
         let is_typed = p.image_path.is_none() || office::has_pictures(&p.text);
         is_typed && (p.in_pdf || office::is_slides(Path::new(notebook)))
     };
     let is_worth = |p: &PageText| {
-        let is_around = || is_slide(p) && around::is_around(&p.text, p.page == first);
+        let is_around = || {
+            let is_it = |text: &str| around::is_around(text, p.page == first);
+            is_slide(p) && (is_it(&p.text) || p.in_pdf && is_it(&bare(p, &printed)))
+        };
         questions.contains_key(&p.page)
             || is_flagged(&p.text)
             || !(is_index(&p.text) || is_around())
@@ -253,9 +260,6 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     if pages.iter().any(is_worth) {
         pages.retain(is_worth);
     }
-    let steps = built_up(&pages, has_slides(notebook));
-    pages.retain(|p| !steps.contains(&p.page) || questions.contains_key(&p.page));
-    let printed = on_every_page(&pages);
     // A page of a PDF with nothing but those lines on it had a picture.
     let has_own = |p: &PageText| {
         !p.in_pdf
