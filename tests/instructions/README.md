@@ -1,6 +1,7 @@
 # Test cases for CLAUDE.md
 
-30 situations that went wrong before, or that a rule is there to prevent. Each asks Claude what it does next with this `CLAUDE.md`.
+54 situations that went wrong before, or that a rule is there to prevent. Each asks Claude what it does next with this `CLAUDE.md`.
+`cases.toml` has 30 about the work in general, `handoffs.toml` 24 about handing over from one session to the next.
 Run them before and after every change to `CLAUDE.md`:
 
     python tests/instructions/run.py
@@ -8,7 +9,13 @@ Run them before and after every change to `CLAUDE.md`:
 It needs Python 3.11 and a signed-in Claude Code, and uses your Claude usage. Nothing Claude answers is carried out. Your own
 settings and your personal `CLAUDE.md` are left out, so everyone gets the same test.
 
-To compare two versions, give both files: `run.py CLAUDE.md new.md`. `--set dev`, `--case <id>` and `--times 1` run less, `--save answers.json` keeps every answer.
+To compare two versions, give both files: `run.py CLAUDE.md new.md`. `--file handoffs`, `--set dev`, `--case <id>` and `--times 1` run less, `--save answers.json` keeps every answer.
+
+## Handovers
+
+Half of the cases in `handoffs.toml` have two parts. Claude gets the record of a long session, with source code and side matters between the things that count, and writes the handover note. Then a fresh Claude gets that note
+and nothing else, and has to carry on. Two things are checked: whether each detail is in the note (decisions, paths, measurements, open risks),
+and whether the fresh Claude does the right thing with it. The case is right only if both are.
 
 ## Changing CLAUDE.md
 
@@ -20,7 +27,7 @@ Answers differ from run to run, so one case that flips once means little. Look a
 
 ## Adding a case
 
-Add it to `cases.toml` when the owner corrects something, or a command keeps failing. Write it in general words: no names, no quotes from private
+Add it to `cases.toml` or `handoffs.toml` when the owner corrects something, or a command keeps failing. Write it in general words: no names, no quotes from private
 conversations, nothing from the owner's notes. Use patterns where a command proves it, and a rubric where it takes judgement.
 These are answers to a described situation, not whole sessions: a case can't show that Claude notices by itself how long a session has become.
 

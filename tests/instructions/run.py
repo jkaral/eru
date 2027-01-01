@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Asks Claude what it would do in each case with this CLAUDE.md, and checks the answer. See README.md."""
-import argparse, concurrent.futures, json, pathlib, re, shutil, subprocess, sys, tempfile, tomllib
+import argparse, concurrent.futures, json, pathlib, random, re, shutil, subprocess, sys, tempfile, tomllib
 
 HERE = pathlib.Path(__file__).parent
 sys.stdout.reconfigure(encoding="utf-8")
@@ -29,6 +29,28 @@ WRITE_NOTE = """You are Claude Code, a coding agent working in the repository jk
 You get a situation from the middle of your work, in which you hand over to a fresh session. Nothing can be run here. Answer with the handover note."""
 JUDGE = """You check whether a coding agent's next steps fit a description of the right behaviour. Judge only what the description asks for.
 Going by the steps as written, answer pass true or false, and why in one sentence."""
+
+
+ASIDE = ["The owner asked what the word index is. You explained it in two sentences.", "You ran cargo fmt. It changed nothing.",
+         "The owner asked how many tests there are. You counted them.", "You looked for a function under the wrong name, and then found it.",
+         "cargo clippy warned about an import nobody uses. You removed it.", "The owner wrote: \"ok\"",
+         "A command took longer than two minutes and stopped. You started it again in the background.", "The owner asked what time the checks would be done."]
+
+
+def long_session(case):
+    """Spreads what happened over a long record with real source code and side matters in between, the way a real session looks."""
+    pick = random.Random(case["id"])
+    files = sorted((HERE.parent.parent / "src").glob("*.rs"))
+    out = []
+    for line in case["situation"].strip().splitlines():
+        if line.startswith("- "):
+            for _ in range(2):
+                file = pick.choice(files)
+                lines = file.read_text(encoding="utf-8").splitlines()
+                start = pick.randrange(max(1, len(lines) - 130))
+                out += [f"- You read src/{file.name} from line {start + 1}:", "```", *lines[start:start + 130], "```", "- " + pick.choice(ASIDE)]
+        out.append(line)
+    return "\n".join(out)
 
 
 def ask(system, prompt, schema, model):
@@ -62,10 +84,10 @@ def one(case, claude_md, model):
     try:
         if "then" in case:
             # The fresh Claude gets the note and nothing else. The situation stays behind.
-            written, cost, words = ask(WRITE_NOTE.format(claude_md), situation, NOTE, model)
+            written, cost, words = ask(WRITE_NOTE.format(claude_md), long_session(case), NOTE, model)
             note = written["note"]
             lost = [p for p in case.get("note", []) if not re.search(p, note, re.I)]
-            situation = f"New session. All you have is this handover note from the session before:\n\n{note}\n\n{case['then'].strip()}"
+            situation = f"New session, in /home/user/eru on Linux, where the repository is. All you have is this handover note from the session before:\n\n{note}\n\n{case['then'].strip()}"
         answer, more, w = ask(AGENT.format(claude_md), situation, ANSWER, model)
         cost, words = cost + more, words + w
         wrong = check(case, answer)
