@@ -622,11 +622,31 @@ pub fn below_course(page: &str) -> &str {
     let mut rest = page;
     loop {
         let (line, below) = rest.split_once('\n').unwrap_or((rest, ""));
-        if below.is_empty() || !line.trim().is_empty() && !names_course(line.trim()) {
+        let next = below.lines().map(str::trim).find(|l| !l.is_empty());
+        let is_part = || is_part_of_school(line) && next.is_some_and(names_course);
+        let goes = line.trim().is_empty() || names_course(line.trim()) || is_part();
+        if below.is_empty() || !goes {
             return rest;
         }
         rest = below;
     }
+}
+
+/// "HST.151", and "BIO 151" in front of a colon.
+fn is_code(word: &str) -> bool {
+    let (name, number) = word.split_once(['.', ' ', '-']).unwrap_or_default();
+    (2..=5).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_uppercase())
+        && number.len() == 3
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// "Hill School of Health" above a course. "Division of labour" can be a title too.
+fn is_part_of_school(line: &str) -> bool {
+    let small = line.to_lowercase();
+    let mut words = small.split(|c: char| !c.is_alphanumeric());
+    line.split_whitespace().count() <= 10
+        && words.any(|w| ["division", "department", "school", "faculty", "college"].contains(&w))
 }
 
 /// "10.37 Reaction Engineering, Spring 2007", "Massachusetts Institute of Technology", "Fall 2017",
@@ -650,6 +670,9 @@ fn names_course(line: &str) -> bool {
         && (has_semester && (words.len() == 2 || begins_with_course(line))
             || is_school && words.len() <= 5
             || is_teacher && words.len() <= 6)
+        || small.starts_with("instructor:")
+        || small.starts_with("instructors:")
+        || line.split_once(':').is_some_and(|(code, _)| is_code(code))
 }
 
 /// "9.85 Cognition", "24.900", "BIO 110: Cells" and "CHEM101".
@@ -798,6 +821,10 @@ mod tests {
     fn the_title_stands_below_the_course() {
         let page = "Hill Institute of Technology\n\n5.61 Cells, Fall 2017\nProfessor Ann B. Lee\n\nLecture 2: Walls\nFall 2017 was warm";
         assert_eq!(below_course(page), "Lecture 2: Walls\nFall 2017 was warm");
+        let page = "Hill Division of Health Sciences\nHST.151: Cells\nInstructor: Dr. Ann Lee\nWalls\nThey are hard";
+        assert_eq!(below_course(page), "Walls\nThey are hard");
+        let page = "Division of labour\nSmith saw it in a factory";
+        assert_eq!(below_course(page), page);
         for page in [
             "The fall of Rome\nIt fell",
             "Spring 1848 in Europe\nIt began",
