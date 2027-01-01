@@ -6,7 +6,7 @@ use super::letters;
 /// Longer slides say more than their title does.
 const LONGEST: usize = 600;
 /// Titles of slides that name what others explain, in small letters.
-const PLANS: [&str; 41] = [
+const PLANS: [&str; 62] = [
     "agenda",
     "outline",
     "lecture outline",
@@ -48,9 +48,30 @@ const PLANS: [&str; 41] = [
     "plan de la clase",
     "objetivos de la clase",
     "contenidos de la clase",
+    "ordre du jour",
+    "leerdoelen",
+    "leerdoel",
+    "lesdoelen",
+    "doelen van de les",
+    "inhoud van de les",
+    "programma van vandaag",
+    "vandaag",
+    "obiettivi",
+    "obiettivi della lezione",
+    "obiettivi di apprendimento",
+    "scaletta",
+    "scaletta della lezione",
+    "programma di oggi",
+    "indice della lezione",
+    "oggi",
+    "objetivos da aula",
+    "objetivos de aprendizagem",
+    "plano da aula",
+    "sumário",
+    "hoje",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 46] = [
+const OTHERS: [&str; 61] = [
     "announcements",
     "reminders",
     "admin",
@@ -97,9 +118,24 @@ const OTHERS: [&str; 46] = [
     "poll everywhere",
     "exit ticket",
     "turn and talk",
+    "mededelingen",
+    "huiswerk",
+    "huiswerk voor volgende week",
+    "volgende les",
+    "volgende week",
+    "volgende keer",
+    "spreekuur",
+    "avvisi",
+    "comunicazioni",
+    "compiti",
+    "compiti per casa",
+    "prossima lezione",
+    "orario di ricevimento",
+    "trabalho de casa",
+    "próxima aula",
 ];
 /// The last slide. A slide with more on it can have questions to answer.
-const ENDS: [&str; 27] = [
+const ENDS: [&str; 48] = [
     "questions",
     "any questions",
     "questions and answers",
@@ -127,6 +163,27 @@ const ENDS: [&str; 27] = [
     "gracias por su atención",
     "gracias por vuestra atención",
     "alguna pregunta",
+    "bedankt",
+    "bedankt voor jullie aandacht",
+    "bedankt voor uw aandacht",
+    "dank voor jullie aandacht",
+    "dank je wel",
+    "dank jullie wel",
+    "vragen",
+    "zijn er vragen",
+    "nog vragen",
+    "grazie",
+    "grazie per l'attenzione",
+    "grazie per la vostra attenzione",
+    "domande",
+    "ci sono domande",
+    "obrigado",
+    "obrigada",
+    "obrigado pela atenção",
+    "obrigada pela atenção",
+    "obrigado pela vossa atenção",
+    "perguntas",
+    "dúvidas",
 ];
 const LONGEST_END: usize = 60;
 /// Only in a typed note.
@@ -148,7 +205,7 @@ const LONGEST_HOMEWORK: usize = 150;
 /// What stands with a title: "Learning objectives (cont.)", "Reading for next week".
 const BEHIND: [&str; 7] = ["for", "cont", "continued", "today", "this", "next", "very"];
 /// Who teaches it, where and when.
-const COURSE: [&str; 18] = [
+const COURSE: [&str; 24] = [
     "prof",
     "professor",
     "dr",
@@ -167,6 +224,12 @@ const COURSE: [&str; 18] = [
     "université",
     "universidad",
     "wise",
+    "universiteit",
+    "hogeschool",
+    "docent",
+    "università",
+    "docente",
+    "universidade",
 ];
 
 /// Does it only name what other slides explain?
@@ -259,6 +322,13 @@ fn is_titled(text: &str, names: &[&str]) -> bool {
         .trim_start_matches(['#', ' ', '¡', '¿'])
         .replace('’', "'");
     let title = title.to_lowercase();
+    // "Agenda / Ordre du jour" is one title in two languages.
+    let (title, other) = title.split_once(['/', '|']).unwrap_or((&title, ""));
+    let other = other.trim();
+    is_one_of(title, names) && (other.is_empty() || !other.contains(char::is_numeric))
+}
+
+fn is_one_of(title: &str, names: &[&str]) -> bool {
     names.iter().any(|name| {
         let after = title.strip_prefix(name);
         let after = after.filter(|a| !a.starts_with(char::is_alphanumeric));
@@ -357,6 +427,13 @@ mod tests {
             "# Think-Pair-Share\n\nTalk to your neighbour for two minutes",
             "Lernziele\n\nMitose",
             "Next time: Language\n\nRead chapter 8",
+            "Agenda / Ordre du jour\n\nMembrane",
+            "Questions? / Des questions ?",
+            "Leerdoelen\n\nJe kunt het membraan beschrijven",
+            "Bedankt voor jullie aandacht!\n\nVragen?",
+            "Obiettivi\n\nDescrivere la membrana",
+            "Grazie per l’attenzione!\n\nDomande?",
+            "Obrigado!\n\nPerguntas?",
         ] {
             assert!(is_around(text, false), "{text}");
         }

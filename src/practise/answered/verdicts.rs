@@ -9,7 +9,7 @@ use super::{Found, is_heading};
 
 const LONGEST: usize = 300;
 /// What is right and what is wrong, and how a student is asked which.
-const WORDS: [(&str, &str, &str); 7] = [
+const WORDS: [(&str, &str, &str); 9] = [
     ("True", "False", "True or false?"),
     ("Richtig", "Falsch", "Richtig oder falsch?"),
     ("Wahr", "Falsch", "Wahr oder falsch?"),
@@ -17,7 +17,11 @@ const WORDS: [(&str, &str, &str); 7] = [
     ("Verdadero", "Falso", "¿Verdadero o falso?"),
     ("Verdadeiro", "Falso", "Verdadeiro ou falso?"),
     ("Vero", "Falso", "Vero o falso?"),
+    ("Waar", "Niet waar", "Waar of niet waar?"),
+    ("Juist", "Onjuist", "Juist of onjuist?"),
 ];
+/// "Waar" alone can be "where", and "juist" is "just".
+const BOTH: [&str; 2] = ["Waar", "Juist"];
 
 /// Every such line, and where it is. One alone can be a sentence that ends that way.
 pub fn all(lines: &[(&str, bool)]) -> HashMap<usize, Found> {
@@ -31,8 +35,14 @@ pub fn all(lines: &[(&str, bool)]) -> HashMap<usize, Found> {
                 || v.word.len() == 1 && right.starts_with(&v.word.to_uppercase())
         })
     };
-    let words = WORDS.iter().find(|w| has(w.0));
-    let words = words.or_else(|| WORDS.iter().find(|w| has(w.1)));
+    let is_sure = |w: &&(&str, &str, &str)| !BOTH.contains(&w.0) || has(w.1);
+    let whole = |w: &&(&str, &str, &str)| found.iter().any(|(_, v)| v.word == w.0.to_lowercase());
+    let words = || WORDS.iter().filter(is_sure);
+    // "V" can be "vrai" and "vero": where one of them is written out, that is the one.
+    let words = words()
+        .find(whole)
+        .or_else(|| words().find(|w| has(w.0)))
+        .or_else(|| words().find(|w| has(w.1)));
     let cards = found.iter().filter_map(|(at, v)| {
         let (right, wrong, asks) = words?;
         let is = |name: &str| {
@@ -48,7 +58,8 @@ pub fn all(lines: &[(&str, bool)]) -> HashMap<usize, Found> {
     let mut out: HashMap<usize, Found> = cards.collect();
     // "Meyer, A. R" and "Lang, B. V" are names.
     let is_letter = |letter: &str| found.iter().any(|(_, v)| v.word == letter);
-    if (is_letter("v") || is_letter("r")) && !is_letter("f") {
+    let has_word = found.iter().any(|(_, v)| v.word.len() > 1);
+    if (is_letter("v") || is_letter("r")) && !is_letter("f") && !has_word {
         out.clear();
     }
     if out.len() < 2 {
@@ -99,9 +110,13 @@ fn verdict(line: &str) -> Option<Verdict> {
 /// "F)" is false, and "False, because it can be zero" says why.
 fn right_or_wrong(text: &str) -> Option<(String, String)> {
     let text = text.trim_start_matches('*');
-    let long = text
-        .find(|c: char| !c.is_alphabetic())
-        .unwrap_or(text.len());
+    let is_end = |rest: &str| !rest.starts_with(char::is_alphanumeric);
+    let two = ["niet waar", "Niet waar"]
+        .into_iter()
+        .find(|w| text.starts_with(w));
+    let two = two.map(str::len).filter(|long| is_end(&text[*long..]));
+    let long = two.or_else(|| text.find(|c: char| !c.is_alphabetic()));
+    let long = long.unwrap_or(text.len());
     let (word, after) = text.split_at(long);
     let after = after
         .trim_start_matches('*')
@@ -183,9 +198,27 @@ mod tests {
                 "Vero",
                 "Falso",
             ),
+            (
+                "1. De aarde is rond. (waar)\n2. De zon is koud. (niet waar)\n",
+                "Waar of niet waar?",
+                "Waar",
+                "Niet waar",
+            ),
+            (
+                "1. De aarde is rond. Juist\n2. De zon is koud. Onjuist\n",
+                "Juist of onjuist?",
+                "Juist",
+                "Onjuist",
+            ),
+            (
+                "1. La Terra è rotonda. (V)\n2. Il Sole è freddo. (falso)\n3. La Luna è piccola. (vero)\n",
+                "Vero o falso?",
+                "Vero",
+                "Falso",
+            ),
         ] {
             let found = found(note);
-            assert_eq!(found.len(), 2, "{note}");
+            assert!(found.len() > 1, "{note}");
             assert!(found.iter().all(|f| f.0.starts_with(asks)), "{found:?}");
             assert_eq!((&*found[0].1, &*found[1].1), (right, wrong), "{note}");
         }
