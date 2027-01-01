@@ -1,0 +1,601 @@
+//! The order in which a page prints its signs. Some programs that fix up a PDF print a part of them on
+//! their own, before all the others: the large signs of the formulas ("∑", "∫" and high brackets), or every
+//! "l", "i" and "t". The page looks right, but its text begins with a heap of them, and they are missing where
+//! they belong. So this puts them back before `layout.rs` reads the page.
+
+use pdf_extract::{ColorSpace, MediaBox, OutputDev, OutputError, Path, Transform};
+
+use super::layout::Text;
+
+/// Signs that are this close in the order of the PDF were printed together.
+const NEAR: usize = 10;
+
+#[derive(Clone)]
+struct Printed {
+    at: Transform,
+    width: f64,
+    size: f64,
+    letters: String,
+    /// How many signs were printed before it, without spaces.
+    number: usize,
+    /// Whether the PDF put it there itself.
+    moved: bool,
+}
+
+impl Printed {
+    /// How large it is on the page.
+    fn tall(&self) -> f64 {
+        self.size
+            * (self.at.m11 * self.at.m22 - self.at.m12 * self.at.m21)
+                .abs()
+                .sqrt()
+    }
+
+    fn from(&self) -> f64 {
+        self.at.m31
+    }
+
+    fn to(&self) -> f64 {
+        self.from() + self.width * self.tall()
+    }
+
+    fn y(&self) -> f64 {
+        self.at.m32
+    }
+
+    fn is_blank(&self) -> bool {
+        self.letters.trim().is_empty()
+    }
+
+    fn is_upright(&self) -> bool {
+        self.at.m11 > 0.0 && self.at.m12.abs() < self.at.m11 * 0.01 && self.tall() > 0.0
+    }
+
+    /// Is it one that hangs down from its place, as large signs of formulas do?
+    fn is_large(&self) -> bool {
+        let is = |c| "∑∏∐∫∬∮⋃⋂√()[]{}|⟨⟩".contains(c) || crate::office::piece(c).is_some();
+        let mut signs = self.letters.chars();
+        signs.next().is_some_and(is) && signs.next().is_none()
+    }
+
+    /// Does this one stand next to a large sign?
+    fn is_beside(&self, large: &Self) -> bool {
+        let size = large.tall();
+        let gap = (self.from() - large.to()).max(large.from() - self.to());
+        let down = large.y() - self.y();
+        gap < size * 1.5 && (-size * 0.5..size * 3.0).contains(&down)
+    }
+}
+
+/// Keeps what is printed until the whole page is there.
+#[derive(Default)]
+pub struct Page {
+    text: Text,
+    signs: Vec<Printed>,
+    printed: usize,
+    moved: bool,
+}
+
+impl Page {
+    pub fn finish(mut self) -> Result<String, OutputError> {
+        for sign in in_order(self.signs) {
+            if sign.moved {
+                self.text.begin_word()?;
+            }
+            self.text
+                .output_character(&sign.at, sign.width, 0.0, sign.size, &sign.letters)?;
+        }
+        Ok(self.text.finish())
+    }
+}
+
+/// Where a sign goes: behind the one with this number, and then from left to right.
+type Home = (usize, f64);
+
+/// How far words are from each other, next to the size of their letters.
+const WORDS: f64 = 0.75;
+
+/// Fewer signs than this stand alone on a line that was printed without them.
+const FEW: usize = 3;
+
+fn in_order(mut signs: Vec<Printed>) -> Vec<Printed> {
+    let mut homes: Vec<Option<Home>> = vec![None; signs.len()];
+    let lines = lines(&signs);
+    for line in &lines {
+        put_together(&signs, line, &mut homes);
+    }
+    for (i, (home, y)) in large(&signs, &lines) {
+        if homes[i].is_none() {
+            // What it stands next to can have been put back too.
+            let at = homes[home.0].map_or(home.0, |(behind, _)| behind);
+            homes[i] = Some((at, home.1));
+            // On the line, where `layout.rs` sees that it belongs to it.
+            signs[i].at.m32 = y;
+        }
+    }
+    if homes.iter().all(Option::is_none) {
+        return signs;
+    }
+    take_along(&signs, &lines, &mut homes);
+    let mut out: Vec<(Home, Printed)> = Vec::with_capacity(signs.len());
+    let (mut jumps, mut is_gone) = (false, false);
+    for (i, mut sign) in signs.into_iter().enumerate() {
+        // The space behind it was printed with it.
+        if is_gone && sign.is_blank() {
+            continue;
+        }
+        is_gone = homes[i].is_some();
+        sign.moved |= is_gone || jumps;
+        jumps = is_gone;
+        out.push((homes[i].unwrap_or((i, f64::NEG_INFINITY)), sign));
+    }
+    out.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    // The one behind a sign that was put back doesn't follow on what was printed before it.
+    for i in 1..out.len() {
+        let was_put = out[i - 1].0.1 > f64::NEG_INFINITY;
+        out[i].1.moved |= was_put;
+    }
+    // Without the spaces that are left over from another line.
+    let mut signs: Vec<Printed> = out.into_iter().map(|(_, sign)| sign).collect();
+    let on_line = |blank: &Printed, sign: Option<&Printed>| {
+        sign.is_some_and(|s| (s.y() - blank.y()).abs() < s.tall())
+    };
+    let mut is_here = vec![true; signs.len()];
+    let mut start = 0;
+    for part in signs.chunk_by(|a, b| a.is_blank() == b.is_blank()) {
+        let end = start + part.len();
+        if part[0].is_blank() {
+            let (last, next) = (start.checked_sub(1).map(|i| &signs[i]), signs.get(end));
+            for (i, blank) in part.iter().enumerate() {
+                is_here[start + i] = on_line(blank, last) || on_line(blank, next);
+            }
+        }
+        start = end;
+    }
+    let mut is_here = is_here.into_iter();
+    signs.retain(|_| is_here.next().unwrap_or(true));
+    signs
+}
+
+/// The signs that stand on one line and are equally large, from left to right.
+fn lines(signs: &[Printed]) -> Vec<Vec<usize>> {
+    let is_one = |i: &usize| !signs[*i].is_blank() && signs[*i].is_upright();
+    let mut all: Vec<usize> = (0..signs.len()).filter(is_one).collect();
+    all.sort_by(|a, b| signs[*b].y().total_cmp(&signs[*a].y()));
+    let mut lines: Vec<Vec<usize>> = vec![];
+    for i in all {
+        let (y, size) = (signs[i].y(), signs[i].tall());
+        let mut near = lines.iter_mut().rev().take(6);
+        let fits = |line: &&mut Vec<usize>| {
+            let (first, large) = (signs[line[0]].y(), signs[line[0]].tall());
+            (first - y).abs() < size * 0.05 && (large - size).abs() < size * 0.08
+        };
+        match near.find(fits) {
+            Some(line) => line.push(i),
+            None => lines.push(vec![i]),
+        }
+    }
+    for line in &mut lines {
+        line.sort_by(|a, b| signs[*a].from().total_cmp(&signs[*b].from()));
+    }
+    lines
+}
+
+/// Letters of one word, or words next to each other, that were printed at different times.
+fn put_together(signs: &[Printed], line: &[usize], homes: &mut [Option<Home>]) {
+    let gap = |a: usize, b: usize| (signs[b].from() - signs[a].to()) / signs[a].tall();
+    let mut printed = line.to_vec();
+    printed.sort_unstable();
+    // Some print a formula once for each of its fonts: "( ) sin( )" first, and then "It=I ωt".
+    let together = |a: &usize, b: &usize| {
+        let (a, b) = (&signs[*a], &signs[*b]);
+        b.number - a.number <= NEAR && b.from() > a.from() - a.tall() * 0.3
+    };
+    let times: Vec<Vec<usize>> = printed.chunk_by(together).map(<[usize]>::to_vec).collect();
+    if times.len() < 2 {
+        return;
+    }
+    let of = |i: &usize| times.iter().position(|t| t.contains(i)).unwrap_or(0);
+    let parts: Vec<&[usize]> = line.chunk_by(|a, b| gap(*a, *b) < WORDS).collect();
+    for (n, part) in parts.iter().enumerate() {
+        // Two texts on top of each other, or one that is printed twice to look bold.
+        if part.windows(2).any(|w| gap(w[0], w[1]) < -0.25) {
+            continue;
+        }
+        let Some(mut most) = part.iter().map(of).max_by_key(|t| (times[*t].len(), *t)) else {
+            continue;
+        };
+        // "→" has room on both sides.
+        if times[most].len() <= FEW
+            && let (Some(left), Some(right)) = (n.checked_sub(1), parts.get(n + 1))
+            && let (Some(left), Some(right)) = (parts[left].last(), right.first())
+            && of(left) == of(right)
+            && times[of(left)].len() > FEW * 2
+        {
+            most = of(left);
+        }
+        let is_column = |time: usize| {
+            let first = |t: usize| part.iter().position(|i| of(i) == t).unwrap_or(0);
+            let second = first(time).max(first(most));
+            second > 0
+                && gap(part[second - 1], part[second]) > 0.3
+                && begins_column(signs, part[second])
+        };
+        for i in part.iter().filter(|i| of(i) != most && !is_column(of(i))) {
+            let (from, number) = (signs[*i].from(), signs[*i].number);
+            let most = &times[most];
+            let before = most.iter().rev().find(|m| signs[**m].from() < from);
+            // Were many signs of other lines printed after the one before it?
+            let others = |b: &usize| {
+                let between = signs[*b].number.min(number)..signs[*b].number.max(number);
+                let here = line.iter().filter(|l| between.contains(&signs[**l].number));
+                between.len() - here.count()
+            };
+            let is_far = before.is_none_or(|b| others(b) > NEAR);
+            let is_between = most
+                .iter()
+                .any(|m| (signs[*m].from() < from) != (signs[*m].number < number));
+            let behind = before.copied().unwrap_or(most[0].saturating_sub(1));
+            let behind = past_small(signs, behind, *i);
+            if is_far || is_between {
+                homes[*i] = Some((behind, signs[*i].from()));
+            }
+        }
+    }
+}
+
+/// Is there a line right above or below that begins at the same place, as in a cell of a table?
+fn begins_column(signs: &[Printed], first: usize) -> bool {
+    let sign = &signs[first];
+    let size = sign.tall();
+    let near = first.saturating_sub(150)..(first + 150).min(signs.len());
+    near.into_iter().any(|i| {
+        let other = &signs[i];
+        let far = (other.y() - sign.y()).abs() / size;
+        let last = signs[..i].iter().rfind(|s| !s.is_blank());
+        !other.is_blank()
+            && (other.from() - sign.from()).abs() < size * 0.02
+            && (0.8..2.0).contains(&far)
+            && last.is_none_or(|l| (l.y() - other.y()).abs() > size * 0.5)
+    })
+}
+
+/// Small letters behind a sign stay on it, and those that belong to what is put there come after that.
+fn past_small(signs: &[Printed], mut behind: usize, put: usize) -> usize {
+    let put = &signs[put];
+    let size = put.tall();
+    let is_small = |i: usize| {
+        let sign = &signs[i];
+        sign.is_blank() || sign.tall() < size * 0.85 && (sign.y() - put.y()).abs() < size
+    };
+    while behind + 1 < signs.len()
+        && is_small(behind + 1)
+        && signs[behind + 1].to() < put.from() + size * 0.1
+    {
+        behind += 1;
+    }
+    while behind > 0 && is_small(behind) && signs[behind].from() > put.to() - size * 0.1 {
+        behind -= 1;
+    }
+    behind
+}
+
+/// Small letters go where the one goes that they belong to: the n of "Rⁿ".
+fn take_along(signs: &[Printed], lines: &[Vec<usize>], homes: &mut [Option<Home>]) {
+    let is_on = |i: usize, large: usize| {
+        let (small, large) = (&signs[i], &signs[large]);
+        let size = large.tall();
+        let gap = (small.from() - large.to()).max(large.from() - small.to());
+        small.tall() < size * 0.85 && gap < size * 0.2 && (small.y() - large.y()).abs() < size
+    };
+    let follows = |i: usize, last: usize| {
+        let (sign, last) = (&signs[i], &signs[last]);
+        (sign.from() - last.to()).abs() < last.tall() * 0.2
+            && (sign.y() - last.y()).abs() < last.tall() * 0.05
+    };
+    let all: Vec<usize> = (0..signs.len()).filter(|i| !signs[*i].is_blank()).collect();
+    // The one they stand on, for those that were taken along.
+    let mut on: Vec<Option<usize>> = vec![None; signs.len()];
+    for w in all.windows(2) {
+        let (last, i) = (w[0], w[1]);
+        let large = on[last].unwrap_or(last);
+        if homes[i].is_none()
+            && let Some((behind, _)) = homes[last]
+            && (is_on(i, large) || on[last].is_some() && follows(i, last))
+        {
+            homes[i] = Some((behind, signs[i].from()));
+            on[i] = Some(large);
+        }
+    }
+    // Those that were printed with other small ones, before or after the signs they stand on.
+    for (n, i) in all.iter().enumerate() {
+        let is_beside = |o: usize| is_on(*i, o) || follows(*i, o) || follows(o, *i);
+        let (last, next) = (n.checked_sub(1).map(|n| all[n]), all.get(n + 1).copied());
+        if homes[*i].is_some() || last.into_iter().chain(next).any(is_beside) {
+            continue;
+        }
+        if let Some(large) = lines
+            .iter()
+            .filter_map(|line| stands(signs, *i, line))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|l| l.1)
+        {
+            homes[*i] = Some((homes[large].map_or(large, |(b, _)| b), signs[*i].from()));
+            on[*i] = Some(large);
+        }
+    }
+    for w in all.windows(3).rev() {
+        let (i, next) = (w[1], w[2]);
+        if homes[i].is_none()
+            && on[next].is_none()
+            && let Some((behind, _)) = homes[next]
+            && is_on(i, next)
+            && !is_on(i, w[0])
+        {
+            homes[i] = Some((behind, signs[i].from()));
+        }
+    }
+}
+
+/// The sign of a line on which a small one stands, as a power or an index, and how well it fits there.
+fn stands(signs: &[Printed], small: usize, line: &[usize]) -> Option<(f64, usize)> {
+    let small = &signs[small];
+    let first = &signs[*line.first()?];
+    let size = first.tall();
+    let up = (small.y() - first.y()) / size;
+    if small.tall() > size * 0.85 || !(0.1..0.7).contains(&up) && !(-0.5..-0.05).contains(&up) {
+        return None;
+    }
+    let gap = |i: usize| (small.from() - signs[i].to()) / size;
+    let last = line.iter().copied().rfind(|i| gap(*i) > -0.25)?;
+    // Is there room for it?
+    let is_over = |i: &usize| {
+        signs[*i].to() > small.from() + size * 0.25 && signs[*i].from() < small.to() - size * 0.1
+    };
+    (gap(last) < 0.25 && !line.iter().any(is_over)).then_some((gap(last).abs() + up.abs(), last))
+}
+
+/// Large signs that were printed on their own, where they belong, and how high that line is.
+fn large(signs: &[Printed], lines: &[Vec<usize>]) -> Vec<(usize, (Home, f64))> {
+    let is_word = |i: &usize| !signs[*i].is_blank() && !signs[*i].is_large();
+    let mut found = vec![];
+    for (i, sign) in signs.iter().enumerate() {
+        if !sign.is_large() || !sign.is_upright() {
+            continue;
+        }
+        let before = (0..i).rev().find(is_word);
+        let next = (i + 1..signs.len()).find(is_word);
+        if before
+            .into_iter()
+            .chain(next)
+            .any(|n| signs[n].is_beside(sign))
+        {
+            continue;
+        }
+        let places = lines
+            .iter()
+            .filter_map(|line| Some((place(signs, sign, line)?, signs[line[0]].y())));
+        let best = places.min_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        if let Some(((_, behind), y)) = best
+            && signs[behind].number.abs_diff(sign.number) > NEAR
+        {
+            found.push((i, ((behind, sign.from()), y)));
+        }
+    }
+    found
+}
+
+/// How badly a large sign fits on a line, and which sign it follows there.
+fn place(signs: &[Printed], sign: &Printed, line: &[usize]) -> Option<(f64, usize)> {
+    let (size, y) = (sign.tall(), signs[*line.first()?].y());
+    let down = (sign.y() - y) / size;
+    // Small ones stand on the line themselves.
+    let off = if down.abs() < 0.05 {
+        0.0
+    } else {
+        (down - 1.0).abs()
+    };
+    if off > 0.9 || signs[line[0]].tall() < size * 0.85 {
+        return None;
+    }
+    let words = || line.iter().copied().filter(|i| !signs[*i].is_large());
+    let (from, to) = (sign.from() + size * 0.2, sign.to() - size * 0.2);
+    let before = words().rev().find(|i| signs[*i].to() <= from);
+    let next = words().find(|i| signs[*i].from() >= to);
+    let is_over = |i: usize| signs[i].to() > from && signs[i].from() < to;
+    if words().any(is_over) {
+        return None;
+    }
+    let left = before.map_or(f64::INFINITY, |i| sign.from() - signs[i].to());
+    let right = next.map_or(f64::INFINITY, |i| signs[i].from() - sign.to());
+    let gap = left.min(right) / size;
+    if gap > 1.5 {
+        return None;
+    }
+    let Some(mut behind) = before else {
+        // First on its line. What stands above and below it is small, and follows it.
+        let mut next = next?;
+        let small = |i: usize| {
+            let n = &signs[i];
+            n.is_blank() || n.tall() < size * 0.85 && n.is_beside(sign)
+        };
+        while next > 0 && small(next - 1) {
+            next -= 1;
+        }
+        return Some((off + gap, next.saturating_sub(1)));
+    };
+    // A fraction or a power before it.
+    while let Some(n) = signs.get(behind + 1) {
+        let is_part = n.to() <= from && n.from() >= signs[behind].from() - size * 4.0;
+        let is_on = n.tall() >= size * 0.85 || (n.y() - y).abs() < size * 0.6;
+        if !is_part || !is_on || (n.y() - y).abs() > size * 1.5 {
+            break;
+        }
+        behind += 1;
+    }
+    Some((off + gap, behind))
+}
+
+impl OutputDev for Page {
+    fn output_character(
+        &mut self,
+        at: &Transform,
+        width: f64,
+        _: f64,
+        size: f64,
+        letters: &str,
+    ) -> Result<(), OutputError> {
+        self.printed += usize::from(!letters.trim().is_empty());
+        self.signs.push(Printed {
+            at: *at,
+            width,
+            size,
+            letters: letters.into(),
+            number: self.printed,
+            moved: std::mem::take(&mut self.moved),
+        });
+        Ok(())
+    }
+
+    fn begin_page(
+        &mut self,
+        _: u32,
+        _: &MediaBox,
+        _: Option<(f64, f64, f64, f64)>,
+    ) -> Result<(), OutputError> {
+        Ok(())
+    }
+    fn end_page(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
+    fn begin_word(&mut self) -> Result<(), OutputError> {
+        self.moved = true;
+        Ok(())
+    }
+    fn end_word(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
+    fn end_line(&mut self) -> Result<(), OutputError> {
+        Ok(())
+    }
+    fn stroke(
+        &mut self,
+        at: &Transform,
+        color: &ColorSpace,
+        parts: &[f64],
+        path: &Path,
+    ) -> Result<(), OutputError> {
+        self.text.stroke(at, color, parts, path)
+    }
+    fn fill(
+        &mut self,
+        at: &Transform,
+        color: &ColorSpace,
+        parts: &[f64],
+        path: &Path,
+    ) -> Result<(), OutputError> {
+        self.text.fill(at, color, parts, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Words as (from the left, from below, size, letters), in the order of the PDF. Every letter is half
+    /// as wide as it is high.
+    fn read(words: &[(f64, f64, f64, &str)]) -> String {
+        let mut page = Page::default();
+        for (x, y, size, letters) in words {
+            page.begin_word().unwrap();
+            for (i, c) in letters.chars().enumerate() {
+                let at = Transform::row_major(1., 0., 0., 1., x + i as f64 * size * 0.5, *y);
+                page.output_character(&at, 0.5, 0., *size, &c.to_string())
+                    .unwrap();
+            }
+        }
+        let text = page.finish().unwrap();
+        let lines = text.lines().filter(|l| !l.is_empty());
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn large_signs_are_in_their_formulas() {
+        // LaTeX prints them from their upper end down.
+        let text = read(&[
+            (115., 409.5, 10., "∑"),
+            (115., 209.5, 10., "∑"),
+            (50., 700., 10., "The first lemma of this lecture"),
+            (50., 400., 10., "The sum"),
+            (100., 400., 10., "= "),
+            (122., 400., 10., "ak is known."),
+            (50., 300., 10., "Another one is longer"),
+            (50., 200., 10., "The total"),
+            (100., 200., 10., "= "),
+            (122., 200., 10., "bk is not."),
+        ]);
+        assert!(text.contains("The sum = ∑ ak is known."), "{text}");
+        assert!(text.contains("The total = ∑ bk is not."), "{text}");
+        assert!(text.starts_with("The first lemma"), "{text}");
+    }
+
+    #[test]
+    fn letters_are_in_their_words() {
+        let text = read(&[
+            (65., 700., 10., "l"),
+            (55., 650., 10., "h"),
+            (50., 700., 10., "Gen"),
+            (70., 700., 10., "ty and more"),
+            (50., 675., 10., "goes on here"),
+            (50., 650., 10., "T"),
+            (60., 650., 10., "ree words"),
+        ]);
+        assert_eq!(text, "Genlty and more\ngoes on here\nThree words");
+    }
+
+    #[test]
+    fn a_formula_that_is_printed_by_font_reads_from_left_to_right() {
+        let text = read(&[
+            (50., 720., 10., "the voltage is"),
+            (55., 700., 10., "("),
+            (65., 700., 10., ")"),
+            (90., 700., 10., "sin("),
+            (115., 700., 10., ")"),
+            (50., 700., 10., "V"),
+            (60., 700., 10., "t"),
+            (110., 700., 10., "t"),
+            (75., 700., 10., "="),
+            (50., 680., 10., "at any time"),
+        ]);
+        assert_eq!(text, "the voltage is\nV(t) = sin(t)\nat any time");
+    }
+
+    #[test]
+    fn two_columns_stay_apart() {
+        let text = read(&[
+            (50., 700., 10., "left one"),
+            (50., 688., 10., "left two"),
+            (50., 676., 10., "left three"),
+            (200., 700., 10., "right one"),
+            (200., 688., 10., "right two"),
+        ]);
+        let at = |words| text.find(words).unwrap();
+        assert!(at("left three") < at("right one"), "{text}");
+        assert!(at("right one") < at("right two"), "{text}");
+    }
+
+    #[test]
+    fn a_table_with_little_room_keeps_its_cells() {
+        // The name of the row is halfway down, on the same line as a part of the cell beside it.
+        let cells = [
+            (50., 690., 10., "Amylase"),
+            (89., 700., 10., "breaks starch down"),
+            (89., 690., 10., "into maltose in the"),
+            (89., 680., 10., "mouth"),
+        ];
+        let mut late = cells.to_vec();
+        late.rotate_left(1);
+        assert!(read(&cells).contains("breaks starch down\ninto maltose"));
+        assert!(read(&late).contains("breaks starch down\ninto maltose"));
+    }
+}
