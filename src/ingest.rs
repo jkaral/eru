@@ -516,6 +516,7 @@ pub fn settle(own: &str, read: String) -> String {
 /// page stays, once. `rough` text is the same handwriting, only worse, and so is what is `hidden`
 /// next to typed text.
 fn combine(reader: &Reader, own: &str, rough: bool, hidden: &str, read: &str) -> String {
+    let read = &*crate::prep::tagged::as_markdown(read);
     if reader.is_rough() && length(office::own_words(own)) > BARE {
         own.to_string()
     } else if let Some(text) = office::beside(own, read) {
