@@ -404,7 +404,10 @@ impl Text {
                 if !apart && self.out.ends_with(char::is_alphanumeric) {
                     self.out.push(' ');
                 }
-            } else if before.is_some() && !self.out.ends_with('\n') && !self.out.ends_with('^') {
+            } else if before.is_some()
+                && !self.out.ends_with(['\n', '^'])
+                && !self.out.ends_with("| ")
+            {
                 self.out.truncate(self.out.trim_end().len());
                 self.out.push('\n');
             }
