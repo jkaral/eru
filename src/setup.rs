@@ -7,7 +7,7 @@ use anyhow::Result;
 
 use crate::config::{Config, full_path};
 use crate::db::Db;
-use crate::drive::{self, DriveConfig};
+use crate::drive::{self, DriveConfig, percent_decode};
 use crate::{connect, detect, ingest, reader};
 
 /// Google OAuth client baked in at build time (set as a CI secret for releases), if any.
@@ -92,6 +92,38 @@ pub fn is_whole_computer(path: &Path, home: &Path) -> bool {
     path.parent().is_none() && home.starts_with(path)
 }
 
+/// What is wrong with a path that eru can't open, in words that help to fix it.
+pub fn what_is_wrong(answer: &str, path: &Path) -> String {
+    let answer = answer.trim();
+    if answer.is_empty() {
+        return "Paste the path of a folder first.".into();
+    }
+    if answer.starts_with("https://") || answer.starts_with("http://") {
+        return "That's a web address, and eru reads folders on this computer. For notes in Google Drive, install its desktop app or sign in under Settings.".into();
+    }
+    if path.is_file()
+        && let Some(folder) = path.parent()
+    {
+        return format!(
+            "That's a file. Add the folder it is in: {}",
+            folder.display()
+        );
+    }
+    // Where the path stops being right, which shows a word that was mistyped.
+    let there = path.ancestors().skip(1).find(|p| p.is_dir());
+    match there.filter(|p| p.parent().is_some()) {
+        Some(there) => {
+            let missing = path.strip_prefix(there).ok().and_then(|r| r.iter().next());
+            format!(
+                "That folder doesn't exist on this computer. There is no \"{}\" in {}",
+                missing.unwrap_or_default().to_string_lossy(),
+                there.display()
+            )
+        }
+        None => "That folder doesn't exist on this computer.".into(),
+    }
+}
+
 /// A path pasted into setup or the window: quotes off, `~` is the home folder, and on a Mac or Linux without the
 /// backslashes of a dragged folder.
 pub fn folder_path(answer: &str, home: &Path) -> PathBuf {
@@ -104,6 +136,12 @@ pub fn folder_path(answer: &str, home: &Path) -> PathBuf {
         Some(inner) => (inner, true),
         None => (answer, false),
     };
+    // What some file managers and browsers copy, such as file:///C:/My%20Notes.
+    if let Some(address) = answer.strip_prefix("file://") {
+        let path = percent_decode(&address.replace('+', "%2B"));
+        let drive = cfg!(windows) && path.starts_with('/') && path.get(2..3) == Some(":");
+        return PathBuf::from(if drive { &path[1..] } else { &path });
+    }
     let owned;
     let answer = if cfg!(windows) || quoted {
         answer
@@ -161,7 +199,7 @@ pub fn run(yes: bool) -> Result<()> {
                 println!("  That's the whole computer. Choose the folder your notes are in.");
             }
             Ok(path) if path.is_dir() => cfg.folders.push(path),
-            _ => println!("  That isn't a folder on this computer."),
+            _ => println!("  {}", what_is_wrong(&extra, &path)),
         }
     }
 
@@ -312,6 +350,35 @@ pub fn which(cmd: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_what_is_wrong_with_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bio = dir.path().join("School/Bio");
+        std::fs::create_dir_all(&bio).unwrap();
+        std::fs::write(bio.join("Cells.pdf"), "x").unwrap();
+        let wrong = |path: PathBuf| what_is_wrong(&path.to_string_lossy(), &path);
+        assert!(wrong(bio.join("Cells.pdf")).ends_with(&format!("it is in: {}", bio.display())));
+        let typo = wrong(dir.path().join("Schol/Bio"));
+        let here = format!("no \"Schol\" in {}", dir.path().display());
+        assert!(typo.ends_with(&here), "{typo}");
+        let link = "https://drive.google.com/drive/folders/abc";
+        assert!(what_is_wrong(link, &dir.path().join(link)).contains("web address"));
+        assert!(what_is_wrong(" ", dir.path()).contains("first"));
+    }
+
+    #[test]
+    fn a_pasted_address_of_a_folder_is_the_folder() {
+        let home = Path::new("/home/me");
+        let (typed, meant) = if cfg!(windows) {
+            ("file:///C:/My%20Notes/C++", "C:/My Notes/C++")
+        } else {
+            ("file:///tmp/My%20Notes/C++", "/tmp/My Notes/C++")
+        };
+        assert_eq!(folder_path(typed, home), PathBuf::from(meant));
+        // Not a code, and not a crash either.
+        assert!(folder_path("file:///tmp/100%é", home).ends_with("100%é"));
+    }
 
     #[test]
     fn a_pasted_folder_is_the_folder() {

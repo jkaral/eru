@@ -227,6 +227,12 @@ async function pastedFolder(browser) {
   await page.locator('#welcome [name=path]').fill(notes);
   await page.locator('#wpath').click();
   await page.locator('#welcome .tag.ok').waitFor();
+  // The wrong folder is taken out again right there.
+  await page.locator('[data-wdrop]').click();
+  await page.locator('#welcome .tag.ok').waitFor({ state: 'detached', timeout: SOON }).catch(() => problem("pasted folder: a wrong one can't be taken out again"));
+  await page.locator('#welcome [name=path]').fill('file://' + (path.sep === '/' ? '' : '/') + notes.replaceAll(path.sep, '/'));
+  await page.locator('#wpath').click();
+  await page.locator('#welcome .tag.ok').waitFor();
   const next = page.locator('#welcome .foot .btn:not(.light)');
   await next.click();
   await page.locator('#welcome [data-pick="1"]').waitFor({ timeout: SOON }).catch(() => problem('pasted folder: its courses are not offered'));
