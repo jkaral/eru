@@ -332,7 +332,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
             let slides = on_handout.get(&p.page).filter(|_| own.is_empty());
             let parts = match slides {
                 Some(slides) => slides.iter().flat_map(|s| midway::slide(s)).collect(),
-                None => midway::parts(&bare(&p, &printed), &mut above),
+                None => {
+                    let own = bare(&p, &printed);
+                    midway::parts(around::below_course(&own), &mut above)
+                }
             };
             let whole = || parts::parts(&bare(&p, &printed), None);
             let mut parts = if parts.is_empty() { whole() } else { parts };
@@ -956,13 +959,14 @@ fn without_header(p: &PageText, printed: &Printed) -> String {
     let lines = lines
         .skip_while(|(_, l)| is_sign(l))
         .filter(|(_, l)| l.trim() != "\u{fffd}" && !(p.in_pdf && is_unreadable(l)));
-    // Some PDFs print the line at the bottom before the rest of the page.
+    // Some PDFs print the line at the bottom before the rest of the page, and on a first page the one
+    // at the top can stand below the school and the course.
     let is_footer = |line: &str| {
         let ways = ways(line, p.page);
         let counts = |way: &&String| way.contains([COUNTED, '#']) && way.contains(' ');
         ways.iter()
             .filter(counts)
-            .any(|way| printed.below.contains(way))
+            .any(|way| printed.below.contains(way) || printed.above.contains(way))
     };
     let own = lines.filter(|(at, l)| {
         !header.contains(l) && !footer.contains(at) && !(p.in_pdf && is_footer(l))
@@ -2623,6 +2627,14 @@ mod tests {
         ];
         let four = ["Walls", "Pores", "Pumps", "Osmosis"];
         assert_eq!(headings(&twice)?, four);
+        // On the first page the line at the top is below the school and the course.
+        let deep = [
+            "Hill School of Health\nBIO 151: Cells\nInstructor: Dr. A. Lee\nLee / BIO-151 1\nWalls\nPlants have walls around their cells",
+            "Lee / BIO-151 2\nPores\nWater goes through the pores",
+            "Lee / BIO-151 3\nPumps\nThey need energy for their work",
+            "Lee / BIO-151 4\nOsmosis\nWater moves to the salt",
+        ];
+        assert_eq!(headings(&deep)?[1..], four[1..]);
         // A chapter that begins at page 52, with names of its parts that are on one page only.
         let chapter = [
             "4 Cells 52\nWalls\nPlants have walls around their cells",
@@ -2726,6 +2738,12 @@ mod tests {
         ];
         assert_eq!(asked(&pictures)?.len(), 1);
         assert_eq!(asked(&pictures[..1])?.len(), 1);
+        let deep = [
+            "Hill School of Health\nBIO 151: Cells\nInstructor: Dr. A. Lee\nLee / BIO-151 1\nWalls\nPlants have walls around their cells, and they hold them in their shape",
+            "Lee / BIO-151 2\nPores\nWater goes through the pores",
+            "Lee / BIO-151 3\nPumps\nThey need energy for their work",
+        ];
+        assert!(asked(&deep)?.iter().all(|text| !text.contains("Lee /")));
         Ok(())
     }
 
