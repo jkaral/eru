@@ -6,6 +6,7 @@
 
 mod apart;
 mod exercise;
+mod same_line;
 
 use super::parts::marked_up;
 use super::shown_line;
@@ -19,6 +20,7 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     let body = apart::at_the_end(body, out);
     let lines: Vec<(&str, bool)> = marked_up(&body).collect();
     let mut below = apart::below(&lines);
+    let mut beside = same_line::all(&lines);
     let mut rest = String::with_capacity(body.len());
     // Where the paragraph began that stands right above, in the lines and in the rest.
     let mut above = (0, 0);
@@ -60,9 +62,10 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
             .or_else(|| boxed(from))
             .or_else(|| listed(from))
             .or_else(|| apart::bold(from))
-            .or_else(|| below.remove(&at));
+            .or_else(|| below.remove(&at))
+            .or_else(|| beside.remove(&at));
         if let Some((front, back, long)) = found
-            && add(out, &front, &back, false)
+            && add(out, question(&front).unwrap_or(&front), &back, false)
         {
             at += long;
             above = (at, rest.len());
@@ -141,7 +144,7 @@ const ANSWERS: [&str; 17] = [
 /// Their first letters. "P: pressure" and "V: volume" explain signs, so these need a question mark.
 const LETTERS: [&str; 4] = ["f", "p", "d", "v"];
 
-fn question(line: &str) -> Option<&str> {
+pub fn question(line: &str) -> Option<&str> {
     let asks = |front: &&str| shown_line(front).ends_with(['?', '？']);
     behind(line, &QUESTIONS).or_else(|| behind(line, &LETTERS).filter(asks))
 }
