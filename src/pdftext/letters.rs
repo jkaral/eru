@@ -28,6 +28,7 @@ pub fn repair(doc: &mut Document) {
             Some(list) => readable(list),
             None => None,
         };
+        let new = new.or_else(|| joined(doc, font));
         lists.extend(new.map(|new| (*id, new)));
     }
     for (id, list) in lists {
@@ -46,6 +47,59 @@ fn said(doc: &Document, list: &Object) -> Option<Vec<u8>> {
             .decompressed_content()
             .unwrap_or_else(|_| stream.content.clone()),
     )
+}
+
+/// Where "ff", "fi", "fl", "ffi" and "ffl" are in a font from LaTeX whose signs are drawings. Nothing in the
+/// PDF says it, and the usual table has accents there: "the ˝rst".
+fn joined(doc: &Document, font: &Dictionary) -> Option<Vec<u8>> {
+    if font.get(b"Subtype").and_then(Object::as_name).ok()? != b"Type3" {
+        return None;
+    }
+    let list = |from: &Dictionary, key: &[u8]| {
+        let list = doc
+            .dereference(from.get(key).ok()?)
+            .ok()?
+            .1
+            .as_array()
+            .ok()?;
+        Some(list.clone())
+    };
+    let names = doc
+        .dereference(font.get(b"Encoding").ok()?)
+        .ok()?
+        .1
+        .as_dict()
+        .ok()?;
+    // "/a28" for the sign 28 is the name that programs make up.
+    let has = |code: i64| {
+        let name = format!("a{code}");
+        let all = list(names, b"Differences").unwrap_or_default();
+        all.iter()
+            .any(|n| n.as_name().is_ok_and(|n| n == name.as_bytes()))
+    };
+    let first = [0x1b, 0x0b]
+        .into_iter()
+        .find(|first| (*first..first + 5).any(has))?;
+    // A font with both has other signs at the first.
+    let first = if first == 0x1b && (0x0b..0x10).any(has) {
+        0x0b
+    } else {
+        first
+    };
+    let mut out = String::from("1 begincodespacerange\n<00> <ff>\nendcodespacerange\n");
+    let letters = [
+        "00660066",
+        "00660069",
+        "0066006c",
+        "006600660069",
+        "00660066006c",
+    ];
+    let _ = writeln!(out, "{} beginbfchar", letters.len());
+    for (code, letters) in (first..).zip(letters) {
+        let _ = writeln!(out, "<{code:02x}> <{letters}>");
+    }
+    out += "endbfchar\n";
+    Some(out.into_bytes())
 }
 
 /// "ABCDEF+SymbolMT" with one byte for each sign.
@@ -175,6 +229,32 @@ mod tests {
             b"/CIDSystemInfo << /Registry (Adobe) /Supplement 0 >> def\n1 begincodespacerange";
         assert_eq!(readable(good), None);
         assert_eq!(readable(b"1 begincodespacerange <00> <ff>"), None);
+    }
+
+    #[test]
+    fn a_font_of_drawings_has_joined_letters() {
+        let doc = Document::with_version("1.5");
+        let font = |kind: &str, codes: &[i64]| {
+            let names = codes.iter().map(|c| Object::Name(format!("a{c}").into()));
+            let names = Dictionary::from_iter([("Differences", Object::Array(names.collect()))]);
+            Dictionary::from_iter([
+                ("Subtype", Object::Name(kind.into())),
+                ("Encoding", Object::Dictionary(names)),
+            ])
+        };
+        let list = |font: &Dictionary| joined(&doc, font).map(|l| String::from_utf8(l).unwrap());
+        assert!(
+            list(&font("Type3", &[28, 97]))
+                .unwrap()
+                .contains("<1c> <00660069>")
+        );
+        assert!(
+            list(&font("Type3", &[12, 28, 97]))
+                .unwrap()
+                .contains("<0c> <00660069>")
+        );
+        assert_eq!(list(&font("Type3", &[97])), None);
+        assert_eq!(list(&font("Type1", &[28, 97])), None);
     }
 
     #[test]
