@@ -10,7 +10,7 @@ pub mod names;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -850,10 +850,24 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     // "Biology/Cells" for "Bio/Cells"
     let all: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
     let fits = all.iter().filter(|n| names::fits_short(n, name));
-    only_one(name.trim(), fits.map(String::as_str).collect())?.ok_or_else(|| {
-        let name = name.trim();
-        anyhow!("There is no notebook called \"{name}\". list_notebooks shows them all.")
-    })
+    if let Some(notebook) = only_one(name.trim(), fits.map(String::as_str).collect())? {
+        return Ok(notebook);
+    }
+    // "my osmosis notes"
+    let said = names::without_talk(name);
+    if said != name.trim()
+        && !said.is_empty()
+        && let Some(notebook) = notebook_named(db, &said)?.or(notebook_titled(db, &said)?)
+    {
+        return Ok(notebook);
+    }
+    let close = names::close(all.iter().map(String::as_str), name);
+    let close = match close.is_empty() {
+        true => String::new(),
+        false => format!(" The names closest to it: {}.", close.join("; ")),
+    };
+    let name = name.trim();
+    bail!("There is no notebook called \"{name}\".{close} list_notebooks shows them all.")
 }
 
 /// The one of these that fits, or a list of them if there are several.
@@ -993,6 +1007,27 @@ mod tests {
             let said = find_notebook(&db, none).unwrap_err().to_string();
             assert!(said.contains("There is no notebook"), "{none}: {said}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_that_is_nearly_right_is_found_or_gets_close_ones() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for name in [
+            "Bio/Osmosis",
+            "Bio/Mitosis",
+            "Chem/Organic reactions",
+            "The notes",
+        ] {
+            add(&db, name, 1, "Words")?;
+        }
+        assert_eq!(find_notebook(&db, "my osmosis notes")?, "Bio/Osmosis");
+        assert_eq!(find_notebook(&db, "the notes")?, "The notes");
+        let said = |name: &str| find_notebook(&db, name).unwrap_err().to_string();
+        assert!(said("Osmossis").contains("closest to it: Bio/Osmosis. list"));
+        let organic = said("organic synthesis");
+        assert!(organic.contains("closest to it: Chem/Organic"), "{organic}");
+        assert!(!said("History").contains("closest"));
         Ok(())
     }
 

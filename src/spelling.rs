@@ -681,6 +681,20 @@ fn could_be(missing: &Missing, word: &str) -> bool {
         && word.chars().count().abs_diff(missing.word.len()) <= missing.allowed
 }
 
+/// Are these one word, one of them spelled wrong?
+pub fn could_be_typo(one: &str, other: &str) -> bool {
+    let (a, b) = (lower(one), lower(other));
+    let long = a.len().min(b.len());
+    let most = if long < SHORTEST {
+        0
+    } else if long < LONG {
+        1
+    } else {
+        2
+    };
+    a.first() == b.first() && a.len().abs_diff(b.len()) <= most && different(&a, &b) <= most
+}
+
 /// How many letters are wrong, missing, extra or swapped with the one next to them.
 fn different(a: &[char], b: &[char]) -> usize {
     let mut before: Vec<usize> = vec![];
