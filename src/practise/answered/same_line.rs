@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use super::super::shown_line;
 use super::super::written::{indent, point, tidy};
+use super::super::{ASKS, shown_line};
 use super::{Found, has_choices, is_heading};
 
 /// More than this behind a question is a paragraph that begins with one.
@@ -26,7 +26,7 @@ pub fn all(lines: &[(&str, bool)]) -> HashMap<usize, Found> {
         let more = lines[at + 1..].iter().take_while(is_below).count();
         let below: Vec<&str> = lines[at + 1..=at + more].iter().map(|l| l.0).collect();
         // Smaller questions are asked on their own.
-        if below.iter().any(|l| l.contains('?')) {
+        if below.iter().any(|l| l.contains(ASKS)) {
             continue;
         }
         let back = format!("{back}\n{}", tidy(&below));
@@ -53,9 +53,10 @@ fn sides(line: &str) -> Option<(&str, &str)> {
     }
     let bold = text.strip_prefix("**").and_then(|t| t.find("**"));
     let end = match bold {
-        Some(end) if text[2..2 + end].trim_end().ends_with('?') => end + 4,
+        Some(end) if text[2..2 + end].trim_end().ends_with(ASKS) => end + 4,
         _ => {
-            let end = text.find('?')? + 1;
+            let (end, sign) = text.match_indices(ASKS).next()?;
+            let end = end + sign.len();
             let signs = text[end..].chars();
             let signs = signs.take_while(|c| "\"”»*_)".contains(*c));
             end + signs.map(char::len_utf8).sum::<usize>()
@@ -81,7 +82,7 @@ fn sides(line: &str) -> Option<(&str, &str)> {
     let is_fine = words >= 2
         && front.chars().count() <= LONGEST_QUESTION
         && back.chars().count() <= LONGEST
-        && !back.contains('?')
+        && !back.contains(ASKS)
         && !has_choices(back);
     is_fine.then_some((front, answer))
 }

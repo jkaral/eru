@@ -1,6 +1,7 @@
 //! Headings that say nothing without what they are about. "Definition" and "Results" can be in
 //! every note of a course, so as a question they need the title of the note behind them.
 
+use super::ASKS;
 use crate::lessons::only_letters;
 
 /// In small letters and without accents, in English, German, French, Spanish, Portuguese, Italian
@@ -42,6 +43,10 @@ esempi introduzione metodo metodi metodologia procedimento materiali ipotesi oss
 
 betekenis bewijs conclusie definitie definities doel eigenschappen gevolgen inleiding kenmerken
 nadelen oorzaken werkwijze materiaal benodigdheden waarneming waarnemingen discussie onderzoeksvraag foutenbronnen verwerking resultaat resultaten samenvatting stelling voorbeeld voorbeelden voordelen
+
+تعريف التعريف مقدمة المقدمة خاتمة الخاتمة ملخص الملخص الخلاصة أمثلة مثال الأهمية الأهداف النتائج المزايا العيوب الأسباب
+الخصائص الوظائف الأنواع ملاحظات تعریف مقدمه خلاصه مثال نتیجه مزایا معایب
+הגדרה הגדרות מבוא סיכום דוגמה דוגמאות יתרונות חסרונות תכונות סיבות מטרה תוצאות מסקנות הערות
 ";
 
 /// Is this heading the same in many notes? "Example 2" and "3. Results (continued)" are too.
@@ -58,10 +63,7 @@ pub fn is_general(heading: &str) -> bool {
 /// Are there only questions in this text? With no answers under them there is nothing to look at.
 pub fn is_only_questions(text: &str) -> bool {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let is_question = |line: &str| {
-        line.trim_end_matches(['*', '_', ' '])
-            .ends_with(['?', '？'])
-    };
+    let is_question = |line: &str| line.trim_end_matches(['*', '_', ' ']).ends_with(ASKS);
     lines.clone().next().is_some() && lines.all(is_question)
 }
 

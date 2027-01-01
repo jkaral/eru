@@ -15,8 +15,8 @@ mod verdicts;
 
 use super::parts::cases::label;
 use super::parts::marked_up;
-use super::shown_line;
 use super::written::{Written, add, indent, tidy};
+use super::{ASKS, shown_line};
 
 /// Longer questions are texts of their own.
 const LONGEST_QUESTION: usize = 8;
@@ -183,7 +183,7 @@ fn behind<'a>(line: &'a str, names: &[&str]) -> Option<&'a str> {
 }
 
 /// The word for a question, and the one for its answer, in the languages that notes are in.
-const QUESTIONS: [&str; 13] = [
+const QUESTIONS: [&str; 18] = [
     "q",
     "question",
     "frage",
@@ -197,8 +197,13 @@ const QUESTIONS: [&str; 13] = [
     "問",
     "問題",
     "질문",
+    "سؤال",
+    "السؤال",
+    "سوال",
+    "پرسش",
+    "שאלה",
 ];
-const ANSWERS: [&str; 17] = [
+const ANSWERS: [&str; 24] = [
     "a",
     "ans",
     "answer",
@@ -216,12 +221,19 @@ const ANSWERS: [&str; 17] = [
     "답",
     "답변",
     "r",
+    "ج",
+    "جواب",
+    "الجواب",
+    "الإجابة",
+    "پاسخ",
+    "ת",
+    "תשובה",
 ];
 /// Their first letters. "P: pressure" and "V: volume" explain signs, so these need a question mark.
-const LETTERS: [&str; 4] = ["f", "p", "d", "v"];
+const LETTERS: [&str; 6] = ["f", "p", "d", "v", "س", "ש"];
 
 pub fn question(line: &str) -> Option<&str> {
-    let asks = |front: &&str| shown_line(front).ends_with(['?', '？']);
+    let asks = |front: &&str| shown_line(front).ends_with(ASKS);
     behind(line, &QUESTIONS).or_else(|| behind(line, &LETTERS).filter(asks))
 }
 
@@ -232,7 +244,7 @@ fn answer(line: &str) -> Option<&str> {
 /// "Q: …" and "A: …", on one line or below each other.
 fn lettered(lines: &[(&str, bool)]) -> Option<Found> {
     let first = question(lines[0].0)?;
-    let split = [" A: ", " R: ", " Antwort: ", " Respuesta: "];
+    let split = [" A: ", " R: ", " Antwort: ", " Respuesta: ", " ج: ", " ת: "];
     if let Some((front, back)) = split.iter().find_map(|sign| first.split_once(sign)) {
         return Some((front.trim().into(), back.trim().into(), 1));
     }
@@ -323,7 +335,7 @@ fn listed(lines: &[(&str, bool)]) -> Option<Found> {
     };
     let plain = shown_line(front);
     // "Why??" is something the student doesn't know yet.
-    if !plain.ends_with('?') || plain.ends_with("??") || front.starts_with('[') {
+    if !plain.ends_with(ASKS) || plain.ends_with("??") || front.starts_with('[') {
         return None;
     }
     let deep = indent(line);
@@ -336,7 +348,7 @@ fn listed(lines: &[(&str, bool)]) -> Option<Found> {
     let back: Vec<&str> = lines[1..=long].iter().map(|l| l.0).collect();
     let back = tidy(&back);
     // Below a question there can also be smaller questions.
-    let asks = back.lines().any(|l| shown_line(l).ends_with('?'));
+    let asks = back.lines().any(|l| shown_line(l).ends_with(ASKS));
     (!back.is_empty() && !asks && !has_choices(&back))
         .then(|| (front.trim().into(), back, long + 1))
 }
@@ -423,7 +435,7 @@ fn asks(title: &str) -> bool {
     let mut words = title.split_whitespace();
     let first = words.next().unwrap_or_default().to_lowercase();
     let is_order = ORDERS.contains(&first.as_str());
-    title.ends_with('?') || is_order && words.next().is_some_and(|next| next != "of")
+    title.ends_with(ASKS) || is_order && words.next().is_some_and(|next| next != "of")
 }
 
 fn is_answer_name(title: &str) -> bool {
@@ -523,6 +535,15 @@ mod tests {
             "P: What is ATP?\nR: Energy.\n\n**Pregunta 2:** Where is DNA?\n**Respuesta:** In the nucleus.",
         );
         both("D: What is ATP?\nR: Energy.\n\nV: Where is DNA?\nA: In the nucleus.");
+        // From right to left.
+        for (q, a) in [("س", "ج"), ("السؤال 1", "الجواب"), ("שאלה", "תשובה")]
+        {
+            both(&format!(
+                "{q}: What is ATP?\n{a}: Energy.\n\n{q}: Where is DNA?\n{a}: In the nucleus."
+            ));
+        }
+        let found = pairs("**ما هو الإنزيم؟**\nبروتين.\n**أين المادة الوراثية؟**\nفي النواة.\n");
+        assert_eq!(found.len(), 2, "{found:?}");
         both("问：What is ATP?\n答：Energy.\n\n問題：Where is DNA?\n答え：In the nucleus.");
         // What the signs in an equation stand for.
         let signs = "P: pressure\nV: volume\nR: gas constant\nF: force\nA: area";

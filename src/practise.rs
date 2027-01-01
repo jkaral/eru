@@ -35,6 +35,8 @@ use crate::typed::without_properties;
 use parts::Part;
 use written::Written;
 
+/// The signs behind a question, in Chinese and in Arabic too.
+const ASKS: [char; 3] = ['?', '？', '؟'];
 /// How many pages one round has. Short enough to finish.
 const ROUND: usize = 5;
 /// And in a practice test.

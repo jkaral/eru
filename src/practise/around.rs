@@ -6,7 +6,7 @@ use super::letters;
 /// Longer slides say more than their title does.
 const LONGEST: usize = 600;
 /// Titles of slides that name what others explain, in small letters.
-const PLANS: [&str; 62] = [
+const PLANS: [&str; 76] = [
     "agenda",
     "outline",
     "lecture outline",
@@ -69,9 +69,23 @@ const PLANS: [&str; 62] = [
     "plano da aula",
     "sumário",
     "hoje",
+    "المحتويات",
+    "محتويات المحاضرة",
+    "محاور المحاضرة",
+    "أهداف المحاضرة",
+    "الأهداف التعليمية",
+    "أهداف التعلم",
+    "أهداف الدرس",
+    "جدول الأعمال",
+    "فهرست مطالب",
+    "اهداف یادگیری",
+    "תוכן עניינים",
+    "נושאי השיעור",
+    "מטרות השיעור",
+    "סדר יום",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 61] = [
+const OTHERS: [&str; 67] = [
     "announcements",
     "reminders",
     "admin",
@@ -133,9 +147,15 @@ const OTHERS: [&str; 61] = [
     "orario di ricevimento",
     "trabalho de casa",
     "próxima aula",
+    "المحاضرة القادمة",
+    "الدرس القادم",
+    "المراجع",
+    "שיעורי בית",
+    "השיעור הבא",
+    "جلسه بعد",
 ];
 /// The last slide. A slide with more on it can have questions to answer.
-const ENDS: [&str; 48] = [
+const ENDS: [&str; 67] = [
     "questions",
     "any questions",
     "questions and answers",
@@ -184,10 +204,29 @@ const ENDS: [&str; 48] = [
     "obrigado pela vossa atenção",
     "perguntas",
     "dúvidas",
+    "أسئلة",
+    "الأسئلة",
+    "هل من أسئلة",
+    "هل لديكم أسئلة",
+    "شكرا",
+    "شكراً",
+    "شكرا لكم",
+    "شكراً لكم",
+    "شكرا لحسن استماعكم",
+    "شكراً لحسن استماعكم",
+    "سوال",
+    "پرسش و پاسخ",
+    "متشکرم",
+    "با تشکر",
+    "שאלות",
+    "יש שאלות",
+    "תודה",
+    "תודה רבה",
+    "תודה על ההקשבה",
 ];
 const LONGEST_END: usize = 60;
 /// Only in a typed note.
-const HOMEWORK: [&str; 12] = [
+const HOMEWORK: [&str; 17] = [
     "homework",
     "hw",
     "assignment",
@@ -200,12 +239,17 @@ const HOMEWORK: [&str; 12] = [
     "tarea",
     "compiti",
     "huiswerk",
+    "الواجب",
+    "الواجب المنزلي",
+    "واجب منزلي",
+    "שיעורי בית",
+    "تکلیف",
 ];
 const LONGEST_HOMEWORK: usize = 150;
 /// What stands with a title: "Learning objectives (cont.)", "Reading for next week".
 const BEHIND: [&str; 7] = ["for", "cont", "continued", "today", "this", "next", "very"];
 /// Who teaches it, where and when.
-const COURSE: [&str; 24] = [
+const COURSE: [&str; 39] = [
     "prof",
     "professor",
     "dr",
@@ -230,6 +274,21 @@ const COURSE: [&str; 24] = [
     "università",
     "docente",
     "universidade",
+    "جامعة",
+    "الجامعة",
+    "كلية",
+    "قسم",
+    "د",
+    "دكتور",
+    "الدكتور",
+    "الأستاذ",
+    "دانشگاه",
+    "استاد",
+    "دکتر",
+    "אוניברסיטת",
+    "אוניברסיטה",
+    "פרופ",
+    "מרצה",
 ];
 
 /// Does it only name what other slides explain?
@@ -431,6 +490,9 @@ mod tests {
             "Questions?",
             "# Think-Pair-Share\n\nTalk to your neighbour for two minutes",
             "Lernziele\n\nMitose",
+            "# المحتويات\n\nالخلية",
+            "أسئلة؟\n\nشكرا لكم",
+            "תודה רבה\n\nשאלות?",
             "Next time: Language\n\nRead chapter 8",
             "Agenda / Ordre du jour\n\nMembrane",
             "Questions? / Des questions ?",

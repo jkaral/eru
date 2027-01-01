@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use super::parts::Part;
-use super::{LABELS, PLACES, around, general, heading, letters, only_words_of};
+use super::{ASKS, LABELS, PLACES, around, general, heading, letters, only_words_of};
 use crate::ingest::is_flagged;
 
 /// Longer lines are sentences.
@@ -112,7 +112,7 @@ fn titles(lines: &[&str]) -> Vec<(usize, String)> {
             let is_long = words.split_whitespace().count() > 2 || around::is_end(words);
             is_long && next.is_some_and(|l| is_point(l))
         };
-        let question = words.strip_suffix('?').filter(|_| is_question());
+        let question = words.strip_suffix(ASKS).filter(|_| is_question());
         let name = of_points(words);
         if is_empty(at)
             || !is_first
@@ -217,7 +217,7 @@ pub fn is_title(line: &str) -> bool {
     name.starts_with(|c: char| c.is_alphabetic() && !c.is_lowercase())
         && name.split_whitespace().count() <= MOST_WORDS
         && name.chars().count() <= 90
-        && !name.ends_with(['.', ',', ';', ':', '?', '!', '。'])
+        && !name.ends_with(['.', ',', '،', ';', '؛', ':', '?', '؟', '!', '。'])
         && !name.contains(['=', '→', '|', '…', '@', '©'])
         && letters(name, char::is_alphabetic) >= 3
         && !BESIDE.contains(&first.as_str())

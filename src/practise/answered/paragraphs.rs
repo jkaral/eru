@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use super::super::midway::is_title;
-use super::super::shown_line;
 use super::super::written::{Written, add, tidy};
+use super::super::{ASKS, shown_line};
 use super::{Found, answer, asks, has_choices, is_heading, lettered, question};
 
 const LONGEST_QUESTION: usize = 240;
@@ -56,7 +56,7 @@ pub fn all(lines: &[(&str, bool)], in_pdf: bool) -> HashMap<usize, Found> {
                 return 0;
             }
             let words = text(*block);
-            let long = (1..=words.len()).find(|n| words[n - 1].ends_with(['?', '？']));
+            let long = (1..=words.len()).find(|n| words[n - 1].ends_with(ASKS));
             // "3. Name the parts of a neuron."
             let long = long.or_else(|| is_order(&words.join(" ")).then_some(words.len()));
             let is_it = |long: &usize| {
@@ -146,9 +146,9 @@ fn is_question(text: &str) -> bool {
         && bare.chars().count() <= LONGEST_QUESTION
         && !bare.starts_with(char::is_lowercase)
         // "Why??" is something the student doesn't know yet, and "It rains. Why?" is a text.
-        && plain.ends_with(['?', '？'])
+        && plain.ends_with(ASKS)
         && !plain.ends_with("??")
-        && !plain.trim_end_matches('?').contains(". ")
+        && !plain.trim_end_matches(ASKS).contains(". ")
 }
 
 fn is_rule(line: &str) -> bool {

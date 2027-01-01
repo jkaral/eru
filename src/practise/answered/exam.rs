@@ -44,7 +44,7 @@ fn marks(line: &str) -> Option<String> {
     let front = front.trim_end();
     // "He won the last game (3 points)" is a text.
     let said = front.trim_end_matches(['*', '_']);
-    let is_asked = said.ends_with(['?', '.', ':', '!', '？'])
+    let is_asked = said.ends_with(['?', '.', ':', '!', '？', '؟'])
         || unit.to_lowercase().starts_with("mark")
         || said.ends_with(|c: char| c.is_ascii_digit());
     // "**What is a gene? (2 marks)**"
