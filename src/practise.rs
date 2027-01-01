@@ -18,6 +18,7 @@ pub mod shown;
 mod spoken;
 mod templates;
 mod worth;
+mod wrapped;
 mod written;
 
 use std::collections::{HashMap, HashSet};
@@ -881,7 +882,7 @@ fn bare(p: &PageText, printed: &Printed) -> String {
         _ => own,
     };
     let own = if own.is_empty() { &p.text } else { own };
-    own.to_string()
+    wrapped::title_in_one(own)
 }
 
 /// "1/1/2027", "January 1, 2027" and "01.01.27, 3:45 PM" are the day something was printed.
@@ -908,7 +909,11 @@ fn is_print_date(line: &str) -> bool {
 
 /// The first line of a page that isn't on every other page too.
 fn own_heading(p: &PageText, printed: &Printed) -> String {
-    let own = heading(&without_header(p, printed));
+    let own = without_header(p, printed);
+    let own = match p.in_pdf && p.image_path.is_none() {
+        true => heading(&wrapped::title_in_one(&own)),
+        false => heading(&own),
+    };
     if own.is_empty() {
         heading(&p.text)
     } else {
