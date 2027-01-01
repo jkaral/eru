@@ -639,7 +639,7 @@ impl Text {
         is_first
             && signs.next().is_none()
             && letters.starts_with(char::is_lowercase)
-            && self.line.1 > size * 1.8
+            && self.line.1 > size * 2.2
             && up > size * 0.5
     }
 
@@ -920,7 +920,8 @@ impl OutputDev for Text {
             let (end, before) = last.map_or((f64::INFINITY, 0.0), |(end, _)| way.see(end));
             let gap = x - end;
             let place = self.next_place(gap, (x, down), size, way);
-            let place = place.filter(|_| letters != "•");
+            let is_begun = gap < size * 1.5 && self.is_large_first(letters, before - down, size);
+            let place = place.filter(|_| letters != "•" && !is_begun);
             if place != Some(self.place) {
                 // "log_2 8" and "log_28" are two things.
                 let below = self.place == Place::Lowered && self.power.is_some();
@@ -938,9 +939,7 @@ impl OutputDev for Text {
             }
             let mut marked = false;
             match (self.place, place) {
-                (_, None)
-                    if gap < size * 1.5 && self.is_large_first(letters, before - down, size) =>
-                {
+                (_, None) if is_begun => {
                     self.out.truncate(self.out.trim_end().len());
                     marked = true;
                 }
