@@ -2,12 +2,12 @@
 //! before its exam. Also as a file for a calendar app.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde::Serialize;
 
-use crate::config::{Plan, Style};
+use crate::config::{Emphasis, Plan, Style};
 use crate::lessons::{in_order, name_with, without_id};
 use crate::review::{Item, SHAKY, fitted_wait};
 
@@ -44,6 +44,7 @@ struct Road<'a> {
     item: &'a Item,
     exam: NaiveDate,
     due: NaiveDate,
+    seen: NaiveDate,
     looks: usize,
     /// Where it is in the notes.
     place: usize,
@@ -85,6 +86,7 @@ pub fn schedule(
                 item,
                 exam: *dates.get(&key(&item.area))?,
                 due: today - Duration::days(item.overdue),
+                seen: today - Duration::days(item.days_ago),
                 looks: 0,
                 place,
             })
@@ -105,35 +107,48 @@ pub fn schedule(
             .iter_mut()
             .filter(|r| r.due <= day && day < r.exam)
             .collect();
-        now.sort_by(|a, b| order(a).cmp(&order(b)));
+        now.sort_by(|a, b| order(a, day).cmp(&order(b, day)));
         // Two exams on one day take turns, or the second one would get what little is left.
-        let mut turns: BTreeMap<_, usize> = BTreeMap::new();
-        let mut now: Vec<_> = now
-            .into_iter()
-            .map(|r| {
-                let group = (r.looks, r.exam, Reverse(r.item.emphasis));
-                let turn = turns.entry((group, key(&r.item.area))).or_default();
-                *turn += 1;
-                ((group, *turn), r)
+        let mut turns: HashMap<String, usize> = HashMap::new();
+        let mut by_exam: BTreeMap<NaiveDate, Vec<(usize, &mut Road)>> = BTreeMap::new();
+        for r in now {
+            let turn = turns.entry(key(&r.item.area)).or_default();
+            *turn += 1;
+            by_exam.entry(r.exam).or_default().push((*turn, r));
+        }
+        let mut waiting: Vec<VecDeque<&mut Road>> = by_exam
+            .into_values()
+            .map(|mut of| {
+                of.sort_by_key(|(turn, r)| (lately(r, day), *turn));
+                of.into_iter().map(|(_, r)| r).collect()
             })
             .collect();
-        now.sort_by_key(|(place, _)| *place);
-        // The day before an exam, half of the day is for what was seen for it already. New
-        // notebooks for a later exam would take all of it.
+        let mut now: Vec<&mut Road> = vec![];
+        while let Some(next) = waiting
+            .iter_mut()
+            .filter(|of| !of.is_empty())
+            .min_by_key(|of| order(of[0], day))
+        {
+            now.extend(next.pop_front());
+        }
+        // The day before an exam, half of the day is for what was seen for it already. Notebooks
+        // for a later exam would take all of it.
         let half = a_day.div_ceil(2);
         let is_last = |r: &Road| r.exam - day == Duration::days(1);
-        let (mut first, later): (Vec<_>, Vec<_>) = now.into_iter().partition(|(_, r)| is_last(r));
-        // What wasn't seen yet still goes first: these are in order.
-        let new = first.iter().filter(|(_, r)| r.looks == 0).count();
-        let over = first.split_off(first.len().min(new.max(half)));
-        let now = first.into_iter().chain(later).chain(over);
-        let mut now: Vec<&mut Road> = now.map(|(_, r)| r).collect();
+        let (mut first, later): (Vec<_>, Vec<_>) = now.into_iter().partition(|r| is_last(r));
+        // Unless more than that wasn't seen for a while.
+        let new = first.iter().filter(|r| !lately(r, day)).count();
+        let over = first.split_off(first.len().min(half.max(new)));
+        first.extend(later);
+        let mut now = first;
+        now.extend(over);
         now.truncate(a_day.saturating_sub(done));
         if now.is_empty() {
             continue;
         }
         for r in &mut now {
             r.looks += 1;
+            r.seen = day;
             r.due = day + Duration::days(next_wait(plan.style, r, day));
         }
         days.push(Day {
@@ -162,17 +177,26 @@ fn next_wait(style: Style, r: &Road, day: NaiveDate) -> i64 {
     )
 }
 
-/// What comes first on a day: notebooks that aren't in the plan yet, the next exam, what matters
-/// most, what has waited longest, and what the student was shaky on.
-fn order<'a>(r: &Road<'a>) -> impl Ord + use<'a> {
-    (
-        r.looks,
-        r.exam,
-        Reverse(r.item.emphasis),
-        r.due,
-        r.item.confidence.is_none_or(|c| c >= SHAKY),
-        r.place,
-    )
+/// Was it seen yesterday, or so lately that more time is left than has passed since?
+fn lately(r: &Road, day: NaiveDate) -> bool {
+    let ago = day - r.seen;
+    ago <= Duration::days(1) || ago < r.exam - day
+}
+
+/// What comes first on a day. A notebook presses more the longer ago it was seen, and the less time
+/// is left: the share of the way from that day to the exam that is over. So everything is seen once
+/// before the next exam gets a third look, also when somebody opens the plan anew every day.
+fn order<'a>(r: &Road<'a>, day: NaiveDate) -> impl Ord + use<'a> {
+    let (ago, left) = ((day - r.seen).num_days(), (r.exam - day).num_days());
+    let shaky = r.item.confidence.is_some_and(|c| c < SHAKY);
+    // The same weights as in how long a notebook waits.
+    let ago = match r.item.emphasis {
+        Emphasis::Light => ago * 4,
+        Emphasis::Normal => ago * 6,
+        Emphasis::Most => ago * 9,
+    } * if shaky { 2 } else { 1 };
+    let over = ago * 10_000 / (ago + left * 6).max(1);
+    (Reverse(over), r.exam, r.due, r.place)
 }
 
 /// How many notebooks a day, so that every one is seen once in the first two thirds of the time.
@@ -288,7 +312,7 @@ fn line(out: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Area, Emphasis};
+    use crate::config::Area;
 
     fn day(n: i64) -> NaiveDate {
         NaiveDate::from_ymd_opt(2027, 4, 1).unwrap() + Duration::days(n)
@@ -484,6 +508,66 @@ mod tests {
         let whole = ics.replace("\r\n ", "");
         for year in ["Year 12", "Year 13"] {
             assert!(whole.contains(&format!("Cells ({year})")), "{whole}");
+        }
+    }
+
+    /// Somebody who does every day what the plan of that day says, and nothing else: how many days
+    /// before its exam each notebook was seen.
+    fn followed(plan: &Plan, items: &[Item]) -> (Vec<(String, Vec<i64>)>, Vec<usize>) {
+        let mut items = items.to_vec();
+        let exam = |i: &Item| {
+            let area = plan.areas.iter().find(|a| a.name == i.area).unwrap();
+            (area.exam.unwrap() - day(0)).num_days()
+        };
+        let mut last: Vec<i64> = items.iter().map(|i| -i.days_ago).collect();
+        let mut seen: Vec<_> = items.iter().map(|i| (i.notebook.clone(), vec![])).collect();
+        let mut a_day = vec![];
+        for today in 0..items.iter().map(exam).max().unwrap() {
+            for (i, last) in items.iter_mut().zip(&last) {
+                i.days_ago = today - last;
+                let until = (exam(i) >= today).then(|| exam(i) - last);
+                let wait = fitted_wait(plan.style, i.emphasis, i.times, i.confidence, until);
+                i.overdue = i.days_ago - wait;
+            }
+            let s = schedule(plan, &items, day(today), |n| n.into());
+            let now = s.days.iter().find(|d| d.date == day(today));
+            a_day.push(now.map_or(0, |d| d.notebooks.len()));
+            for n in now.iter().flat_map(|d| &d.notebooks) {
+                let at = items.iter().position(|i| i.notebook == *n).unwrap();
+                seen[at].1.push(exam(&items[at]) - today);
+                (last[at], items[at].times) = (today, items[at].times + 1);
+            }
+        }
+        (seen, a_day)
+    }
+
+    #[test]
+    fn who_follows_the_plan_sees_every_notebook_before_its_exam() {
+        // (course, days until its exam, notebooks, last opened so many days ago)
+        let finals = [
+            ("Maths", 12, 8, 10),
+            ("History", 14, 6, 20),
+            ("Bio", 15, 12, 5),
+            ("Chemistry", 18, 7, 9),
+            ("English", 20, 3, 30),
+        ];
+        let midterms = [("Maths", 7, 5, 3), ("Bio", 8, 5, 3), ("Law", 9, 5, 3)];
+        for exams in [&finals[..], &midterms] {
+            let plan = plan(&exams.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
+            let items: Vec<Item> = exams
+                .iter()
+                .flat_map(|(area, _, n, ago)| notebooks(area, *n, *ago))
+                .collect();
+            let (seen, a_day) = followed(&plan, &items);
+            assert!(a_day.iter().all(|n| *n <= MOST_A_DAY));
+            for (notebook, before) in seen {
+                // At the latest in the week before, and not only the first exam again and again.
+                assert!(
+                    before.last().is_some_and(|d| *d <= 7),
+                    "{notebook}: {before:?}"
+                );
+                assert!(before.len() <= 4, "{notebook}: {before:?}");
+            }
         }
     }
 }
