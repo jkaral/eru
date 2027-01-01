@@ -2471,9 +2471,9 @@ mod tests {
         assert_eq!(headings(&in_two)?, ["Walls", "Pores", "Pumps"]);
         // The numbers of a book and of its file in one line, and on one page the line is cut.
         let twice = [
-            "cells.tex — page 51 — #57\nWalls\nPlants have walls around their cells",
-            "cells.tex — page 52 — #58\nPores\nWater goes through the pores",
-            "cells.tex — page 53 — #59\nPumps\nThey need ATP for it",
+            "cells.tex — page 51 — 57\nWalls\nPlants have walls around their cells",
+            "cells.tex — page 52 — 58\nPores\nWater goes through the pores",
+            "cells.tex — page 53 — 59\nPumps\nThey need ATP for it",
             "cells.tex — page\nOsmosis\nWater moves to the salt",
         ];
         let four = ["Walls", "Pores", "Pumps", "Osmosis"];
