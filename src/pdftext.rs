@@ -6,6 +6,7 @@ mod boxes;
 mod fractions;
 mod headings;
 mod layout;
+mod letters;
 mod limits;
 mod lines;
 mod nuclides;
@@ -31,6 +32,7 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
     if doc.is_encrypted() {
         doc.decrypt("")?;
     }
+    letters::repair(&mut doc);
     widths::repair(&mut doc);
     lines::repair(&mut doc);
     let read = |n: u32| {
