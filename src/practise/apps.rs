@@ -6,7 +6,7 @@ use super::without_id;
 /// The note without Notion's properties, Obsidian's comments, the texts around an Excalidraw
 /// drawing, and Logseq's references to other blocks.
 pub fn without_app_marks(text: &str) -> String {
-    let text = without_notion(text);
+    let text = without_fields_of_page(text);
     let text = without_comments(&text);
     let is_drawing = text.contains(EXCALIDRAW);
     let has_cards = text.lines().any(is_card);
@@ -39,6 +39,9 @@ pub fn without_app_marks(text: &str) -> String {
             line
         };
         before = line;
+        if is_field_of_block(line) {
+            continue;
+        }
         let line = match without_id(line) {
             left if left.len() < line.len() => without_fields(left) + "\n",
             _ => without_fields(line),
@@ -92,6 +95,48 @@ const NOTION: [&str; 14] = [
     "Class",
     "Course",
 ];
+
+/// The note without what Notion or Logseq wrote above its text: when it was made, its tags, its class.
+pub fn without_fields_of_page(text: &str) -> String {
+    let text = without_notion(text);
+    let fields = text.lines().map_while(field);
+    let is_page = fields.clone().any(|name| LOGSEQ.contains(&name));
+    let long = if is_page { fields.count() } else { 0 };
+    let lines = text.split_inclusive('\n');
+    lines.skip(long).collect()
+}
+
+/// What Logseq writes at the top of a page, as in "tags:: biology".
+const LOGSEQ: [&str; 11] = [
+    "title",
+    "tags",
+    "alias",
+    "type",
+    "icon",
+    "public",
+    "created",
+    "created-at",
+    "updated-at",
+    "template",
+    "exclude-from-graph-view",
+];
+
+/// The name in "name:: value". A card has a capital letter at its start, or a few words.
+fn field(line: &str) -> Option<&str> {
+    let (name, value) = line.split_once("::")?;
+    let is_name = |c: char| c.is_ascii_lowercase() || "-._".contains(c) || c.is_ascii_digit();
+    let is_field = !name.is_empty() && name.chars().all(is_name);
+    (is_field && (value.trim().is_empty() || value.starts_with(' '))).then_some(name)
+}
+
+/// "collapsed:: true" and "id:: 64f0…" below a point, which Logseq hides.
+fn is_field_of_block(line: &str) -> bool {
+    field(line.trim_start()).is_some_and(|name| {
+        ["collapsed", "id", "background-color", "heading"].contains(&name)
+            || name.starts_with("logseq.")
+            || name.starts_with("card-")
+    })
+}
 
 /// Notion exports the properties of a page as lines below its title: "Created: December 3".
 fn without_notion(text: &str) -> String {
@@ -326,6 +371,16 @@ mod tests {
         ] {
             assert_eq!(without_app_marks(note), left);
         }
+    }
+
+    #[test]
+    fn leaves_out_what_logseq_hides() {
+        let note = "title:: Cells\ntags:: bio\n\n- Mitosis\n  collapsed:: true\n\t- Two cells\n\t  id:: 64f0a1b2\n";
+        let left = "\n- Mitosis\n\t- Two cells\n";
+        assert_eq!(without_app_marks(note), left);
+        // Cards, and a field that someone made up.
+        let cards = "osmosis:: water moves\nMitosis:: Two cells\n";
+        assert_eq!(without_fields_of_page(cards), cards);
     }
 
     #[test]

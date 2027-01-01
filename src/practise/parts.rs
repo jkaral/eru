@@ -291,10 +291,17 @@ pub fn marked_up(text: &str) -> impl Iterator<Item = (&str, bool)> {
 
 /// "## Mitosis" is a heading of level 2, "#biology" is a tag.
 fn title(line: &str) -> Option<(usize, &str)> {
+    let line = of_point(line);
     let words = line.trim_start_matches('#');
     let level = line.len() - words.len();
     ((1..=6).contains(&level) && words.starts_with([' ', '\t']) && !words.trim().is_empty())
         .then_some((level, words))
+}
+
+/// In Logseq everything is a point of a list, its headings too: "- ## Mitosis".
+pub fn of_point(line: &str) -> &str {
+    let words = line.trim_start().strip_prefix("- ");
+    words.filter(|w| w.starts_with('#')).unwrap_or(line)
 }
 
 /// A long text in pieces, cut between paragraphs where it can be.
@@ -353,6 +360,18 @@ mod tests {
 
     fn names(note: &str) -> Vec<String> {
         parts(note).into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn the_headings_of_logseq_are_points() {
+        let note = "- # Mitosis\n\t- Makes two cells\n\t- Keeps the number\n- # Meiosis\n\t- Makes four cells\n";
+        let found = parts(note);
+        let found: Vec<(&str, &str)> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
+        let wanted = [
+            ("Mitosis", "- Makes two cells\n- Keeps the number"),
+            ("Meiosis", "Makes four cells"),
+        ];
+        assert_eq!(found, wanted);
     }
 
     #[test]

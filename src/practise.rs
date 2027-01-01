@@ -190,6 +190,9 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut above: Option<String> = None;
     for mut p in pages {
         let mut own = vec![];
+        if is_note(&p) {
+            p.text = apps::without_fields_of_page(&p.text);
+        }
         if has_cards(&p) {
             (own, p.text) = written::cards(&p.text);
         } else if p.in_pdf && p.image_path.is_none() {
@@ -593,6 +596,7 @@ fn without_header(p: &PageText, printed: &HashSet<String>) -> String {
 /// A note without the headings that have nothing below them.
 fn without_empty_headings(text: &str) -> String {
     let level = |line: &str| {
+        let line = parts::of_point(line);
         let signs = line.len() - line.trim_start_matches('#').len();
         ((1..=6).contains(&signs) && line[signs..].starts_with(' ')).then_some(signs)
     };
