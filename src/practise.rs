@@ -561,9 +561,43 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     }
     cards.sort_by_key(|(order, when, card)| (*order, *when, card.page));
     later.sort_by_key(|(order, when, card): &Turn| (*order, *when, card.page));
+    let now = cards.len();
     cards.extend(later);
-    cards.sort_by_key(|(order, when, _)| (*order, *when));
+    let cards = apart(cards, now);
     Ok(cards)
+}
+
+/// Slides often have one title for many pages: "Feedback and Control". Each title is asked once before
+/// any comes again, or a round would be one question five times. What is left for a round keeps the order
+/// of the lecture, and the cards from `later` on stay last.
+fn apart(cards: Vec<Turn>, later: usize) -> Vec<Turn> {
+    let mut cards: Vec<(usize, Turn)> = cards.into_iter().enumerate().collect();
+    cards.sort_by_key(|(at, (order, when, _))| (*order, *when, *at));
+    let mut before: HashMap<(u8, String, Option<String>), usize> = HashMap::new();
+    let mut apart: Vec<(u8, usize, usize, Turn)> = vec![];
+    for (place, (at, turn)) in cards.into_iter().enumerate() {
+        let (order, _, card) = &turn;
+        let order = *order;
+        let words: Vec<&str> = card.heading.split_whitespace().collect();
+        let title = words.join(" ").to_lowercase();
+        // A page without a title is asked by its number.
+        let count = match title.as_str() {
+            "" => 0,
+            _ => {
+                let seen = before.entry((order, title, card.subject.clone()));
+                let seen = seen.or_default();
+                *seen += 1;
+                *seen - 1
+            }
+        };
+        let is_later = at >= later && turn.1.is_none();
+        let count = if is_later { usize::MAX } else { count };
+        apart.push((order, count, place, turn));
+    }
+    apart.sort_by_key(|(order, count, place, _)| (*order, *count, *place));
+    let first = ROUND.min(apart.len());
+    apart[..first].sort_by_key(|(_, _, place, _)| *place);
+    apart.into_iter().map(|(.., turn)| turn).collect()
 }
 
 /// How sure the student is of what they marked in a typed note, from its scores, oldest first. The
@@ -2420,6 +2454,46 @@ mod tests {
         assert!(is_index(book));
         let table = "1.1 mol of salt 23\n1.2 mol of salt 26\n1.3 mol of salt 21\n1.4 mol of salt 20\n1.5 mol of salt 29";
         assert!(!is_index(table));
+        Ok(())
+    }
+
+    #[test]
+    fn slides_with_one_title_are_not_a_whole_round() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let titles = [
+            "Cells", "Cells", "Cells", "Walls", "Cells", "Water", "Light",
+        ];
+        for (at, title) in titles.iter().enumerate() {
+            let says = [
+                "Salt goes in",
+                "Sugar goes out",
+                "Iron stays",
+                "They are hard",
+            ];
+            let more = ["Roots drink it", "It moves up", "Leaves catch it"];
+            let says = says.iter().chain(&more).nth(at).unwrap();
+            let page = PageInput {
+                notebook: "Maths",
+                source_path: "/n/Maths.pdf",
+                page: at as i64 + 1,
+                text: &format!("{title}\n\n{says} in every plant"),
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now() - Duration::days(9))?;
+        }
+        let asked = |db: &Db| -> Result<Vec<i64>> {
+            let cards = round(db, "Maths")?;
+            Ok(cards.iter().map(|c| c.page).collect())
+        };
+        assert_eq!(asked(&db)?, [1, 2, 4, 6, 7]);
+        // And the others get their turn.
+        for card in round(&db, "Maths")? {
+            save(&db, "Maths", card.page, &card.topic, Answer::Knew)?;
+        }
+        assert_eq!(asked(&db)?[..2], [3, 5]);
         Ok(())
     }
 
