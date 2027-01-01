@@ -241,13 +241,14 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
     for bracket in brackets {
         let sign = &signs[bracket[0]];
         let y = middle(signs, &bracket, largest);
+        let is_high = bracket.len() > 1 || sign.tall() > largest * 1.25;
         let far = |r: &Row| {
             let others = r.signs.iter().map(|o| sign.gap(&signs[*o]));
             let beside = others.fold(f64::INFINITY, f64::min);
             // Nothing stands behind a bracket, so it is on another line.
             let is_through = beside < -largest * 0.2;
             // A tall one stands around a fraction, so the rest of its line is in the middle.
-            let is_between = bracket.len() > 1 && says(r) && (r.y - y).abs() < largest * 0.8;
+            let is_between = is_high && says(r) && (r.y - y).abs() < largest * 0.8;
             let more = if is_through { largest * 9.0 } else { 0.0 };
             let less = if is_between { largest * 0.8 } else { 0.0 };
             (r.y - y).abs() + beside.max(0.0) + more - less
@@ -282,6 +283,11 @@ fn read(signs: &[Printed], all: Vec<usize>, deep: usize) -> Vec<(usize, f64)> {
                 return Some((base_of(signs, row, n, last), up.abs() * 0.3));
             }
             let beside = (first.from() - base.to()).max(0.0) / largest;
+            // The limits of an integral are right behind its ends.
+            let is_integral = base.letters.contains(['∫', '∬', '∮']);
+            if is_integral && base.from() < first.from() && beside < 0.3 && up.abs() < FAR {
+                return Some((row.signs[n], beside * 0.5));
+            }
             if is_tall[row.signs[n]]
                 && base.from() < first.from()
                 && beside < 0.15
@@ -451,7 +457,9 @@ fn is_piece(sign: &Printed) -> bool {
 }
 
 /// The pieces of each bracket.
-fn tall_ones(signs: &[Printed], pieces: Vec<usize>, largest: f64) -> Vec<Vec<usize>> {
+fn tall_ones(signs: &[Printed], mut pieces: Vec<usize>, largest: f64) -> Vec<Vec<usize>> {
+    // From the upper end down. That one stands for all of it.
+    pieces.sort_by(|a, b| signs[*b].y().total_cmp(&signs[*a].y()));
     let mut all: Vec<Vec<usize>> = vec![];
     for i in pieces {
         let fits = |bracket: &&mut Vec<usize>| {
@@ -465,17 +473,15 @@ fn tall_ones(signs: &[Printed], pieces: Vec<usize>, largest: f64) -> Vec<Vec<usi
             None => all.push(vec![i]),
         }
     }
-    // The upper end stands for all of it.
-    for bracket in &mut all {
-        bracket.sort_by(|a, b| signs[*b].y().total_cmp(&signs[*a].y()));
-    }
     all
 }
 
 /// How high the line of a bracket is.
 fn middle(signs: &[Printed], bracket: &[usize], largest: f64) -> f64 {
     if bracket.len() < 2 {
-        return signs[bracket[0]].y();
+        // A larger sign goes down further.
+        let sign = &signs[bracket[0]];
+        return sign.y() + (sign.tall() - largest).max(0.0) * 0.25;
     }
     let ends = [bracket[0], bracket[bracket.len() - 1]];
     ends.iter().map(|i| signs[*i].y()).sum::<f64>() / 2.0 + largest * 0.1

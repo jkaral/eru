@@ -74,8 +74,18 @@ fn limits(
     let mut rows = vec![];
     let mut last = end;
     while rows.len() < 2 && signs.get(last).is_some_and(small) {
+        if rows
+            .last()
+            .is_some_and(|r: &Side| signs[last].size > r.size * 1.4)
+        {
+            break;
+        }
         let mut next = last + 1;
-        while signs.get(next).is_some_and(small) && is_next(&signs[next - 1], &signs[next]) {
+        // Behind a large integral, the letters of the line are smaller than it too.
+        let is_line = |s: &Sign| s.size > signs[last].size * 1.4;
+        while signs.get(next).is_some_and(|s| small(s) && !is_line(s))
+            && is_next(&signs[next - 1], &signs[next])
+        {
             next += 1;
         }
         let Some(row) = row(last, next) else {
