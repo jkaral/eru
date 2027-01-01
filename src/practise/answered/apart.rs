@@ -435,6 +435,15 @@ fn has_choices_below(question: &str) -> bool {
     question.lines().filter(|l| choice(l).is_some()).count() > 1
 }
 
+/// The letters in "Answers: 1B 2A 3C" and "**Key:** 1. B, 2. A"
+fn key_beside(line: &str) -> Option<Vec<(u32, char)>> {
+    let (name, key) = line.split_once(':')?;
+    let name = name.trim_matches(['#', '*', '_', ' ']);
+    let is_name = is_answer_name(name) || name.eq_ignore_ascii_case("key");
+    let key = key.trim_matches(['*', '_', ' ', '\t', '\n', '\r']);
+    exam::key(&[(key, false)]).filter(|_| is_name)
+}
+
 /// The questions with their answers and the line each begins on, and which lines are gone with them.
 fn with_key(
     lines: &[(&str, bool)],
@@ -452,15 +461,17 @@ fn with_key(
     for at in 0..lines.len() {
         let (line, code) = lines[at];
         let name = bold_line(line).unwrap_or(line.trim().trim_start_matches('#'));
-        if code || !is_answer_name(name.trim().trim_end_matches(':')) {
+        // "Answers: 1B 2A 3C" says it all on one line.
+        let beside = key_beside(line).filter(|_| !code);
+        if code || beside.is_none() && !is_answer_name(name.trim().trim_end_matches(':')) {
             continue;
         }
         let rest = lines[at + 1..].iter();
         let below = rest.take_while(|(l, code)| *code || !is_heading(l)).count();
-        let end = at + 1 + below;
+        let end = at + 1 + if beside.is_some() { 0 } else { below };
         // The last list above it: an earlier part can have a list from 1 too.
         // An exam in sections goes on counting, and then the key belongs to all of them.
-        let key = exam::key(&lines[at + 1..end]);
+        let key = beside.or_else(|| exam::key(&lines[at + 1..end]));
         let numbers: Vec<u32> = match (&key, points(lines, at + 1, end)) {
             (Some(key), _) => key.iter().map(|k| k.0).collect(),
             (_, Some(answers)) => answers.iter().map(|a| a.number).collect(),
@@ -559,6 +570,33 @@ mod tests {
         ];
         assert_eq!(found, wanted, "{note}");
         assert_eq!(rest.trim(), left, "{note}");
+    }
+
+    #[test]
+    fn a_key_can_stand_on_one_line_with_its_name() {
+        for name in [
+            "Answers:",
+            "**Key:**",
+            "Antwoorden:",
+            "Risposte:",
+            "Lösungen:",
+        ] {
+            let note = format!(
+                "1. What makes ATP?\nA. Nucleus\nB. Mitochondrion\n2. Where is DNA?\nA. Nucleus\nB. Membrane\n\n{name} 1B 2A\n"
+            );
+            let (found, left) = pairs(&note);
+            let answers: Vec<&str> = found.iter().map(|(_, b)| &**b).collect();
+            assert_eq!(answers, ["b) Mitochondrion", "a) Nucleus"], "{note}");
+            assert_eq!(left.trim(), "", "{note}");
+        }
+        for line in [
+            "Answers: see page 3",
+            "Answers: 1B",
+            "Groups: 1B 2A",
+            "1B 2A",
+        ] {
+            assert!(super::key_beside(line).is_none(), "{line}");
+        }
     }
 
     #[test]
