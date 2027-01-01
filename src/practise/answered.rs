@@ -5,6 +5,7 @@
 //! to them, unless "Answer: b" stands below them.
 
 mod apart;
+pub mod exam;
 pub mod exercise;
 pub mod paragraphs;
 mod same_line;
@@ -20,7 +21,8 @@ const LONGEST_QUESTION: usize = 8;
 
 /// The note without the questions that are taken out of it.
 pub fn take(body: &str, out: &mut Vec<Written>) -> String {
-    let body = apart::at_the_end(body, out);
+    let body = exam::without_marks(body);
+    let body = apart::at_the_end(&body, out);
     let lines: Vec<(&str, bool)> = marked_up(&body).collect();
     let mut below = apart::below(&lines);
     let mut apart = paragraphs::all(&lines, false);
