@@ -754,7 +754,15 @@ fn with_name_in_front(words: &str, bold: &str) -> Option<String> {
     let words = words.trim();
     let name = bold.trim();
     let rest = words.strip_prefix(name)?;
+    // "**Theorem 2** (Ratio test). If ..." as LaTeX writes it.
+    let called = || {
+        let (inside, after) = rest.strip_prefix(" (")?.split_once(')')?;
+        let is_numbered = name.ends_with(|c: char| c.is_ascii_digit());
+        let is_short = inside.chars().count() <= 60 && after.starts_with(['.', ':']);
+        (is_numbered && is_short).then_some(inside.len() + 4)
+    };
     let (sign, text) = match rest.chars().next()? {
+        ' ' if let Some(end) = called() => rest.split_at(end),
         _ if name.ends_with(['.', ':', '?', '–', '—']) => ("", rest),
         c @ ('.' | ':' | '?') => rest.split_at(c.len_utf8()),
         _ if [" – ", " — ", " - "].iter().any(|s| rest.starts_with(s)) => ("", rest),
@@ -1371,10 +1379,22 @@ fn formula(node: Node, depth: usize) -> String {
         return String::new();
     }
     let all = || -> String {
-        node.children()
-            .filter(|c| c.is_element())
-            .map(|c| formula(c, depth + 1))
-            .collect()
+        let mut out = String::new();
+        let mut after_name = false;
+        for part in node.children().filter(|c| c.is_element()) {
+            let text = formula(part, depth + 1);
+            let first = text.split(['_', '^']).next().unwrap_or_default().trim();
+            let is_name = FUNCTIONS.contains(&first);
+            // "x ln x" and "2 sin x", not "xlnx".
+            let apart = is_name && out.ends_with(char::is_alphanumeric)
+                || after_name && text.starts_with(|c: char| c.is_alphanumeric() || c == '√');
+            if apart {
+                out.push(' ');
+            }
+            out += &text;
+            after_name = is_name && !text.ends_with(' ');
+        }
+        out
     };
     let part = |name: &str| child(node, name).map_or(String::new(), |c| formula(c, depth + 1));
     // "2a" needs brackets under a line, "2" doesn't.
@@ -1405,6 +1425,8 @@ fn formula(node: Node, depth: usize) -> String {
             .text()
             .unwrap_or_default()
             .chars()
+            // LaTeX leaves this one where there is no limit.
+            .filter(|c| *c != '\u{200b}')
             .map(plain_letter)
             .collect(),
         // Without a line, one above the other: how many ways there are to choose k of n.
@@ -1464,14 +1486,15 @@ fn formula(node: Node, depth: usize) -> String {
                     if cells.is_empty() {
                         formula(row, depth + 1)
                     } else {
-                        cells.join(", ")
+                        in_cells(&cells)
                     }
                 })
                 .collect();
             let rows = rows.join("; ");
             // A "&" in lines says where they stand under each other.
             if named(&node, "eqArr") {
-                rows.replace('&', "")
+                // Behind a "#" is the number of the equation.
+                rows.replace('&', "").replace('#', " ")
             } else {
                 rows
             }
@@ -1479,6 +1502,31 @@ fn formula(node: Node, depth: usize) -> String {
         name if name.ends_with("Pr") => String::new(),
         _ => all(),
     }
+}
+
+/// Names of functions, which have a space around them.
+const FUNCTIONS: [&str; 31] = [
+    "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth", "arcsin", "arccos",
+    "arctan", "log", "ln", "lg", "exp", "det", "dim", "ker", "lim", "max", "min", "sup", "inf",
+    "arg", "gcd", "mod", "tr", "rank", "span",
+];
+
+/// The cells of a row of a matrix. Equations below each other are written as one too, so that their
+/// "=" stand under each other: "x" and "= 2" are "x = 2".
+fn in_cells(cells: &[String]) -> String {
+    let mut out = String::new();
+    for (i, cell) in cells.iter().enumerate() {
+        let goes_on = cell.trim_start().starts_with([
+            '=', '<', '>', '≤', '≥', '≈', '≡', '≅', '∼', '≠', '→', '⇒', '⇔', '∝', '∈', '⊂', '⊆',
+        ]);
+        // "+ 3" below the right side of the line above.
+        let is_rest = i == 1 && out.trim().is_empty() && cell.starts_with(['+', '−', '-']);
+        if i > 0 {
+            out += if goes_on || is_rest { " " } else { ", " };
+        }
+        out += cell;
+    }
+    out.trim().to_string()
 }
 
 #[cfg(test)]
@@ -1782,6 +1830,8 @@ pub mod tests {
             + &line("What is it?", " A store.")
             + &line("Three", " words matter here.")
             + &line("1.", " Aim")
+            + &line("Theorem 2", " (Ratio test). It converges.")
+            + &line("Table 3", " (see below) has all of them.")
             + &line(
                 "This is a whole sentence that goes on for longer than any name would.",
                 " So.",
@@ -1789,6 +1839,8 @@ pub mod tests {
         let wanted = "**Encoding.** Turning what we see into memory.\n**Storage:** keeping it.\n\
                       **Retrieval** – getting it back.\n**What is it?** A store.\n\
                       Three words matter here.\n1. Aim\n\
+                      **Theorem 2 (Ratio test).** It converges.\n\
+                      Table 3 (see below) has all of them.\n\
                       This is a whole sentence that goes on for longer than any name would. So.";
         assert_eq!(read("Names.docx", &[word(&body)])?, [wanted]);
         Ok(())
@@ -2286,6 +2338,20 @@ pub mod tests {
             (
                 format!("<m:eqArr>{}{}</m:eqArr>", e("x&amp;=2"), e("y&amp;=3")),
                 "x=2; y=3",
+            ),
+            (format!("<m:eqArr>{}</m:eqArr>", e("E=mc#(1)")), "E=mc (1)"),
+            // As LaTeX does it.
+            (
+                format!(
+                    "<m:m><m:mr>{}{}</m:mr><m:mr>{}{}</m:mr></m:m>",
+                    e("x"), e("=2y+1"), e(""), e("+3")
+                ),
+                "x =2y+1; +3",
+            ),
+            (format!("<m:m><m:mr>{}{}</m:mr></m:m>", e("1"), e("−2")), "1, −2"),
+            (
+                "<m:r><m:t>2x</m:t></m:r><m:r><m:t>ln</m:t></m:r><m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r><m:r><m:t>\u{200b}</m:t></m:r><m:r><m:t>dx</m:t></m:r>".into(),
+                "2x ln x+dx",
             ),
         ] {
             let body = format!("<w:p><m:oMath>{formula}</m:oMath></w:p>");
