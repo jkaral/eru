@@ -15,6 +15,7 @@ mod midway;
 pub mod parts;
 mod prompts;
 pub mod shown;
+mod spoken;
 mod templates;
 mod worth;
 mod written;
@@ -178,6 +179,13 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     pages.retain(|p| !quiz.contains_key(&(p.page - 1)));
+    if pages.iter().all(|p| p.in_pdf && typed(p))
+        && spoken::is_lecture(pages.iter().map(|p| p.text.as_str()))
+    {
+        for p in &mut pages {
+            p.text = spoken::said(&p.text);
+        }
+    }
     // The slides of each page of a handout.
     let mut on_handout: HashMap<i64, Vec<String>> = HashMap::new();
     for p in &mut pages {
@@ -343,7 +351,14 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         };
         let left = || p.text.replacen(&title, "", 1);
         if parts.is_empty() && (own.is_empty() || says_more(&left())) {
-            let first = own_heading(&p, &printed);
+            let mut first = own_heading(&p, &printed);
+            // The page begins in the middle of a sentence. The next one that is whole can be asked.
+            if p.in_pdf
+                && p.image_path.is_none()
+                && let Some(next) = midway::next_paragraph(&bare(&p, &printed))
+            {
+                first = heading(next);
+            }
             let filled = is_note(&p).then(|| parts::only_filled(&p.text, &first));
             let file = file.filter(|_| is_note(&p) && parts::begins_with_text(&p.text, &first));
             let name = filled.flatten().or(file.map(str::to_string));
