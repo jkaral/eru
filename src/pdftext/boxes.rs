@@ -85,11 +85,14 @@ fn has_title(text: &str, lines: &[Line]) -> bool {
         .take_while(|s| s.at.start < second.at.start + word);
     let word = word.last().map_or(0., |s| s.to) - second.left();
     let widest = lines.iter().map(Line::right).fold(0., f64::max);
+    let is_apart = first.y() - second.y() > size * 1.6;
+    let is_year = title.len() == 4 && title.bytes().all(|b| b.is_ascii_digit());
     begins(title)
         && begins(below)
         && title.split_whitespace().count() <= 6
-        && title.chars().filter(|c| c.is_alphabetic()).count() >= 2
+        && (title.chars().filter(|c| c.is_alphabetic()).count() >= 2 || is_apart && is_year)
         && !title.ends_with(['.', ',', ';', '!', '-', '–'])
         && gaps.all(|g| g < size * 2.)
-        && first.right() + size * 0.3 + word <= widest
+        // Further down than the next line of a text, it is a paragraph of its own.
+        && (first.right() + size * 0.3 + word <= widest || is_apart)
 }

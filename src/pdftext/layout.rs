@@ -1593,6 +1593,22 @@ mod tests {
             boxes(["Mouth,", "pancreas"], ["Starch", "Sugar"]),
             "Mouth,\npancreas Starch\nSugar"
         );
+        // Names and texts of cards, and the years of a timeline.
+        let cards = |names: [&str; 2]| {
+            let words = [
+                (0.0, 50.0, names[0]),
+                (0.0, 30.0, "Covers surfaces"),
+                (200.0, 50.0, names[1]),
+                (200.0, 30.0, "Sends signals"),
+            ];
+            turned(0.0, &words)
+        };
+        for [one, other] in [["Epithelial", "Nervous"], ["1789", "1793"]] {
+            assert_eq!(
+                cards([one, other]),
+                format!("{one}\n\nCovers surfaces\n\n{other}\n\nSends signals")
+            );
+        }
     }
 
     #[test]
