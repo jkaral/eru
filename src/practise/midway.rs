@@ -297,6 +297,17 @@ fn is_in_contents(line: &str) -> bool {
     is_number(words.next()) && is_number(words.next_back())
 }
 
+/// "1 de Broglie wavelength": with a number, a title can begin with a small letter.
+pub fn is_numbered(line: &str) -> bool {
+    let (number, name) = line.trim().split_once(' ').unwrap_or_default();
+    let is_number = number.starts_with(|c: char| c.is_ascii_digit())
+        && number.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let mut letters = name.trim_start().chars();
+    let first = letters.next().filter(|c| c.is_alphabetic());
+    let first = first.map(|c| c.to_uppercase().chain(letters).collect::<String>());
+    is_number && first.is_some_and(|name| is_title(&name))
+}
+
 pub fn is_title(line: &str) -> bool {
     let name = line.trim_start_matches(|c: char| c.is_ascii_digit() || ". )".contains(c));
     let first = name.split_whitespace().next().unwrap_or("").to_lowercase();
@@ -407,6 +418,8 @@ mod tests {
         assert!(!is_title("The energy of this state is"));
         assert!(!is_title("Now consider the force on one side"));
         assert!(is_title("Now and then"));
+        assert!(is_numbered("1 de Broglie waves"));
+        assert!(!is_numbered("3 of them went home."));
         assert!(is_title("What to do with Vitamin A"));
         assert!(!is_title("Ψ(x, t) ≠ Ψ(y, t)"));
         assert!(!is_title("Ψ goes to Φ , (1.13)"));
