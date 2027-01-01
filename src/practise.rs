@@ -8,11 +8,8 @@ mod abroad;
 mod answered;
 mod apps;
 pub mod around;
-<<<<<<< HEAD
 mod contents;
-=======
 mod front;
->>>>>>> origin/main
 mod general;
 mod handout;
 mod kinds;
