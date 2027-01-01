@@ -12,6 +12,7 @@ mod same_line;
 pub mod slides;
 mod verdicts;
 
+use super::parts::cases::label;
 use super::parts::marked_up;
 use super::shown_line;
 use super::written::{Written, add, indent, tidy};
@@ -28,6 +29,17 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     let mut apart = paragraphs::all(&lines, false);
     let mut beside = same_line::all(&lines);
     beside.extend(verdicts::all(&lines));
+    // "Issue: is an ad an offer?" with "Held: …" below it is a line of a case.
+    let in_case = |at: usize| {
+        let next = lines[at + 1..].iter().find(|l| !l.0.trim().is_empty());
+        let next = next.filter(|l| answer(l.0).is_none());
+        question(lines[at].0).is_none()
+            && label(lines[at].0).is_some()
+            && next.is_some_and(|l| label(l.0).is_some())
+    };
+    for found in [&mut below, &mut apart, &mut beside] {
+        found.retain(|at, _| !in_case(*at));
+    }
     let mut rest = String::with_capacity(body.len());
     // Where the paragraph began that stands right above, in the lines and in the rest.
     let mut above = (0, 0);
