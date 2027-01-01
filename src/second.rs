@@ -45,6 +45,70 @@ pub fn opinion(read: &str, rough: &str) -> String {
     text + &read[from..]
 }
 
+/// What eru read on a page with a lot of typed text, and behind it what the file says that isn't in
+/// there. The reading comes first, because it has each answer under its question. What is typed is
+/// never lost, also when the reader misread it or stopped halfway. What the note app hid there is left
+/// out where eru read the same handwriting.
+pub fn with_typed(read: &str, own: &str, hidden: &str) -> String {
+    let all = bare(read);
+    let lines: Vec<String> = read.lines().map(bare).collect();
+    let mut before = String::new();
+    let mut is_there = |line: &str| {
+        let bare = bare(line);
+        // A short one could be anywhere, such as the number of a question.
+        let there = if line.split_whitespace().count() < 3 {
+            lines.contains(&bare) || (!before.is_empty() && all.contains(&(before.clone() + &bare)))
+        } else {
+            all.contains(&bare)
+        };
+        before = bare;
+        there
+    };
+    let behind: Vec<String> = hidden.lines().map(bare).collect();
+    let typed = bare(own);
+    let by_hand = |l: &&str| !typed.contains(&bare(l));
+    let by_hand: Vec<&str> = read.lines().filter(by_hand).collect();
+    let is_read = |l: &str| behind.contains(&bare(l)) && by_hand.iter().any(|r| is_like(l, r));
+    let missing = own
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !is_there(l) && !is_read(l));
+    let mut text = vec![read.trim_end()];
+    text.extend(missing);
+    text.join("\n")
+}
+
+/// Are these two readings of the same handwriting? Then they share many pairs of letters.
+fn is_like(rough: &str, read: &str) -> bool {
+    let pairs = |text: &str| {
+        let letters: Vec<char> = bare(text).to_lowercase().chars().collect();
+        letters.windows(2).map(|p| (p[0], p[1])).collect::<Vec<_>>()
+    };
+    let (rough, read) = (pairs(rough), pairs(read));
+    let same = rough.iter().filter(|p| read.contains(p)).count();
+    same * 5 >= rough.len() * 2 && !rough.is_empty()
+}
+
+/// Only what is written: no spaces, no signs for headings, lists and bold.
+fn bare(text: &str) -> String {
+    let line = |l: &str| {
+        let l = l.trim_start();
+        l.strip_prefix("- ")
+            .unwrap_or(l)
+            .trim_start_matches(|c: char| c.is_whitespace() || "*#>|•·".contains(c))
+            .replace(MARK, "")
+            .chars()
+            .filter(|c| !c.is_whitespace() && !"*|`".contains(*c))
+            .map(|c| match c {
+                '’' | '‘' => '\'',
+                '“' | '”' => '"',
+                '–' => '-',
+                c => c,
+            })
+            .collect::<String>()
+    };
+    text.lines().map(line).collect()
+}
+
 /// Can `other` stand where eru read `own`? Short words, and letters and numbers in a heap, are more
 /// often misread than not.
 fn is_better(own: &str, other: &str) -> bool {
@@ -132,6 +196,33 @@ fn words(text: &str) -> Vec<Word> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_text_is_there_once_and_never_lost() {
+        let own = "Cells\n• What bursts a red cell in\npure water?\n• Name the wall’s main sugar.\n7\nComment: ask again";
+        let read = "# Cells\n\n- What bursts a red cell in pure water?\n\n*osmosis[?]*\n\n- Name the wall's main sugar.\n\n*cellulose, page 7*\n";
+        assert_eq!(
+            with_typed(read, own, ""),
+            format!("{}\n7\nComment: ask again", read.trim_end()),
+            "answers stay under their questions; a lone number and a comment are kept"
+        );
+        let halfway = "# Cells\n- What bursts a red cell in pure wafer?";
+        assert_eq!(
+            with_typed(halfway, own, ""),
+            "# Cells\n- What bursts a red cell in pure wafer?\npure water?\n• Name the wall’s main sugar.\n7\nComment: ask again",
+            "misread and never read"
+        );
+        let garbled = "osmasis\nbring lob coot";
+        assert_eq!(
+            with_typed(read, &format!("{own}\n{garbled}"), garbled),
+            format!("{}\n7\nComment: ask again\nbring lob coot", read.trim_end()),
+            "what eru read is there once, what it missed stays"
+        );
+        assert_eq!(
+            with_typed("x = 4 + 1", "x = -4 + 1", ""),
+            "x = 4 + 1\nx = -4 + 1"
+        );
+    }
 
     #[test]
     fn two_readers_know_more_than_one() {
