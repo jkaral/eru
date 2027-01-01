@@ -1,5 +1,5 @@
-//! Tables without any lines, or with colours instead. Texts next to each other, in three rows or more
-//! with room between the columns, are one. A cell can have a few lines.
+//! Tables without any lines, or with colours instead. Three short texts next to each other, in three rows
+//! or more with room between the columns, are one.
 
 use super::open::Line;
 use super::{Bar, Grid, NEAR, Rule, Sign};
@@ -8,10 +8,8 @@ use super::{Bar, Grid, NEAR, Rule, Sign};
 /// much room there is between two columns in all rows.
 const APART: f64 = 0.6;
 const ROOM: f64 = 0.5;
-/// How far down the next line of a cell is at most.
-const NEXT_LINE: f64 = 1.7;
 const FEWEST_ROWS: usize = 3;
-const FEWEST_COLUMNS: usize = 2;
+const FEWEST_COLUMNS: usize = 3;
 
 pub fn grids(text: &str, signs: &[Sign], bars: &[Bar]) -> Vec<Grid> {
     let rows = rows(signs);
@@ -20,9 +18,11 @@ pub fn grids(text: &str, signs: &[Sign], bars: &[Bar]) -> Vec<Grid> {
         let many = rows[i].line.pieces.len();
         let fits = |from: usize, end: usize| {
             let lines: Vec<&Line> = rows[from..=end].iter().map(|r| &r.line).collect();
-            let next = if from < i { i } else { end };
-            let (above, row) = (&rows[next - 1].line, &rows[next].line);
-            let down = rows[next - 1].foot - row.y;
+            let (above, row) = match from < i {
+                true => (lines[0], lines[1]),
+                false => (lines[lines.len() - 2], lines[lines.len() - 1]),
+            };
+            let down = above.y - row.y;
             (row.size * 0.9..row.size * 4.).contains(&down)
                 && (row.size - above.size).abs() < row.size * 0.3
                 && above.pieces.len().min(row.pieces.len()) + 1 >= many
@@ -47,31 +47,10 @@ pub fn grids(text: &str, signs: &[Sign], bars: &[Bar]) -> Vec<Grid> {
     out
 }
 
-/// What the PDF printed next to each other, and which signs these are.
+/// What the PDF printed behind each other on one line, and which signs these are.
 struct Row<'a> {
-    /// The first line of its cells, and how wide each cell is.
     line: Line,
     signs: Vec<&'a [Sign]>,
-    /// How many lines each cell has.
-    long: Vec<usize>,
-    /// How high its lowest line is.
-    foot: f64,
-}
-
-impl<'a> Row<'a> {
-    fn new(piece: &'a [Sign]) -> Self {
-        let first = &piece[0];
-        Row {
-            line: Line {
-                y: first.y,
-                size: first.size,
-                pieces: vec![(first.from, piece[piece.len() - 1].to)],
-            },
-            signs: vec![piece],
-            long: vec![1],
-            foot: first.y,
-        }
-    }
 }
 
 fn rows(signs: &[Sign]) -> Vec<Row<'_>> {
@@ -80,56 +59,26 @@ fn rows(signs: &[Sign]) -> Vec<Row<'_>> {
         (a.y - b.y).abs() < a.size.max(b.size) * 0.5 && b.from > a.from - a.size * 0.5
     };
     let is_next = |a: &Sign, b: &Sign| on_line(a, b) && b.from - a.to < a.size.max(b.size) * APART;
-    // Where the last cell begins in `signs`, where the last piece does, and how high that one is.
-    let (mut cell, mut before, mut low) = (0, 0, 0.);
-    let mut at = 0;
     for piece in signs.chunk_by(is_next) {
-        let (from, to) = (at, at + piece.len());
-        at = to;
-        let (first, ends) = (&piece[0], (piece[0].from, piece[piece.len() - 1].to));
-        let is_level = |y: f64| (y - first.y).abs() < first.size * 0.3;
-        let Some(row) = out.last_mut() else {
-            out.push(Row::new(piece));
-            low = first.y;
-            continue;
-        };
-        let many = row.signs.len();
-        let wide = row.line.pieces[many - 1];
-        let is_below = {
-            let down = (low - first.y) / first.size;
-            let is_under = (wide.0 - first.from).abs() < first.size * 0.5;
-            is_under
-                && (0.9..NEXT_LINE).contains(&down)
-                && (row.line.size - first.size).abs() < first.size * 0.1
-        };
-        if is_level(row.line.y) && wide.1 < first.from {
-            row.line.pieces.push(ends);
-            row.signs.push(piece);
-            row.long.push(1);
-            cell = from;
-        } else if is_below {
-            row.line.pieces[many - 1].1 = wide.1.max(ends.1);
-            row.signs[many - 1] = &signs[cell..to];
-            row.long[many - 1] += 1;
-            row.foot = row.foot.min(first.y);
-        } else if many == 1 && row.long[0] > 1 && is_level(low) && signs[from - 1].to < first.from {
-            // The line above was the first cell of this row, and no part of the text above it.
-            let lines = signs[cell..before].iter();
-            row.line.pieces[0].1 = lines.map(|s| s.to).fold(0., f64::max);
-            row.signs[0] = &signs[cell..before];
-            row.long[0] -= 1;
-            row.foot = signs[before - 1].y;
-            let mut next = Row::new(&signs[before..from]);
-            next.line.pieces.push(ends);
-            next.signs.push(piece);
-            next.long.push(1);
-            out.push(next);
-            cell = from;
-        } else {
-            out.push(Row::new(piece));
-            cell = from;
+        let (first, last) = (&piece[0], &piece[piece.len() - 1]);
+        let ends = (first.from, last.to);
+        match out.last_mut() {
+            Some(row)
+                if (row.line.y - first.y).abs() < first.size * 0.3
+                    && row.line.pieces.last().is_some_and(|p| p.1 < first.from) =>
+            {
+                row.line.pieces.push(ends);
+                row.signs.push(piece);
+            }
+            _ => out.push(Row {
+                line: Line {
+                    y: first.y,
+                    size: first.size,
+                    pieces: vec![ends],
+                },
+                signs: vec![piece],
+            }),
         }
-        (before, low) = (from, first.y);
     }
     out
 }
@@ -168,34 +117,8 @@ fn grid(text: &str, rows: &[Row], bars: &[Bar]) -> Option<Grid> {
     if !is_header && (with_words * 2 < all().count() || rows.iter().all(counts)) {
         return None;
     }
-    // With a few lines in every cell, these are boxes with a text in each.
-    let boxes = rows.iter().filter(|r| r.long.iter().all(|l| *l > 1));
-    if boxes.count() * 2 > rows.len() {
-        return None;
-    }
     let lines: Vec<&Line> = rows.iter().map(|r| &r.line).collect();
     let columns = columns(&lines)?;
-    if columns.len() == 2 {
-        let first_at = lines[1].pieces[0].0;
-        let second = lines[1].pieces[lines[1].pieces.len() - 1].0;
-        let is_named = rows[0].signs.iter().all(|p| is_word(words(p)));
-        let last = |row: &Row| row.signs.last().is_some_and(|p| is_number(words(p)));
-        let is_full = rows.iter().all(|r| r.signs.len() == 2);
-        // Two pieces on a line are often no row. These all begin at the same place, besides the names.
-        let is_even = lines[1..].iter().all(|l| {
-            let far =
-                (l.pieces[0].0 - first_at).abs() + (l.pieces[l.pieces.len() - 1].0 - second).abs();
-            far < l.size * 0.2
-        });
-        if !is_full
-            || !is_even
-            || is_typed(rows)
-            || !is_named && with_words * 2 < all().count()
-            || rows.iter().all(last)
-        {
-            return None;
-        }
-    }
     // The signs in front of the points of a list are no column, and those of a formula neither.
     let is_sign = |words: &str| {
         words.chars().count() <= 3 && words.ends_with(['.', ')'])
@@ -222,16 +145,16 @@ fn grid(text: &str, rows: &[Row], bars: &[Bar]) -> Option<Grid> {
     // may be empty.
     let is_across = |b: &Bar| {
         let inside = b.to.min(right) - b.from.max(left);
-        (rows[rows.len() - 1].foot..first.y).contains(&b.y) && inside * 2. > right - left
+        (last.y..first.y).contains(&b.y) && inside * 2. > right - left
     };
     let is_full = lines.iter().all(|l| l.pieces.len() == columns.len());
     if !is_full && bars.iter().any(is_across) {
         return None;
     }
     let mut ys = vec![first.y + first.size];
-    let middle = |two: &[Row]| (two[0].foot + two[1].line.y + two[1].line.size * 0.5) / 2.;
-    ys.extend(rows.windows(2).map(middle));
-    ys.push(rows[rows.len() - 1].foot - last.size * 0.5);
+    let middle = |two: &[&Line]| (two[0].y + two[1].y + two[1].size * 0.5) / 2.;
+    ys.extend(lines.windows(2).map(middle));
+    ys.push(last.y - last.size * 0.5);
     let mut xs = vec![left - NEAR * 2.];
     xs.extend(columns.windows(2).map(|two| (two[0].1 + two[1].0) / 2.));
     xs.push(right + NEAR * 2.);
@@ -247,14 +170,6 @@ fn grid(text: &str, rows: &[Row], bars: &[Bar]) -> Option<Grid> {
         ys: ys.into_iter().map(long((left, right))).collect(),
         drawn: vec![],
     })
-}
-
-/// Are all letters of one width, as in a program? Its comments stand below each other too.
-fn is_typed(rows: &[Row]) -> bool {
-    let wide = |s: &Sign| (s.to - s.from) / s.size;
-    let first = wide(&rows[0].signs[0][0]);
-    let mut signs = rows.iter().flat_map(|r| &r.signs).copied().flatten();
-    signs.all(|s| (wide(s) - first).abs() < 0.02)
 }
 
 #[cfg(test)]
@@ -339,98 +254,5 @@ mod tests {
         for rows in others {
             assert_eq!(page(&rows), None, "{rows:?}");
         }
-    }
-
-    /// Lines 12 apart at `(x, line)`. Only the letter i is narrow, if there are any narrow ones.
-    fn drawn(words: &[(f64, f64, &str)], narrow: f64) -> Option<String> {
-        let (mut text, mut signs) = (String::new(), vec![]);
-        for (x, line, word) in words {
-            text += if text.is_empty() { "" } else { " " };
-            let mut x = *x;
-            for c in word.chars() {
-                let at = text.len()..text.len() + c.len_utf8();
-                text.push(c);
-                let wide = if c == 'i' { narrow } else { 5. };
-                if c != ' ' {
-                    signs.push(Sign::new(at, (x, 500. - 12. * line), wide, 10.));
-                }
-                x += wide;
-            }
-        }
-        let edits = find(&text, &signs, &mut vec![], &[]);
-        for (at, new) in edits.iter().rev() {
-            text.replace_range(at.clone(), new);
-        }
-        (!edits.is_empty()).then(|| text.trim().to_string())
-    }
-
-    #[test]
-    fn a_cell_can_have_a_few_lines() {
-        let words = [
-            (0., 0., "Three vessels:"),
-            (0., 1., "Vessel"),
-            (100., 1., "Job"),
-            (200., 1., "Wall"),
-            (0., 2.5, "Artery of"),
-            (0., 3.5, "the lung"),
-            (100., 2.5, "blood away"),
-            (100., 3.5, "from it"),
-            (200., 2.5, "thick"),
-            (0., 5., "Vein"),
-            (100., 5., "blood back"),
-            (200., 5., "thin and"),
-            (200., 6., "soft"),
-        ];
-        let table = "Three vessels:\n\n| Vessel | Job | Wall |\n| --- | --- | --- |\n\
-                     | Artery of the lung | blood away from it | thick |\n\
-                     | Vein | blood back | thin and soft |";
-        assert_eq!(drawn(&words, 2.).as_deref(), Some(table));
-        // A title and a text in each of them are boxes.
-        let names = ["Cells", "Walls", "Pumps", "Salt", "Iron", "Light"];
-        let mut boxes = vec![];
-        for (i, name) in names.iter().enumerate() {
-            let (x, line) = (150. * (i % 2) as f64, 4. * (i / 2) as f64);
-            boxes.extend([(x, line, *name), (x, line + 1., "A short text")]);
-        }
-        assert_eq!(drawn(&boxes, 2.), None);
-    }
-
-    #[test]
-    fn two_columns_are_a_table() {
-        let words = [
-            (0., 0., "dire"),
-            (60., 0., "to say"),
-            (0., 2., "finir"),
-            (60., 2., "to end a"),
-            (60., 3., "thing"),
-            (0., 5., "voir"),
-            (60., 5., "to see"),
-        ];
-        let table =
-            "| dire | to say |\n| --- | --- |\n| finir | to end a thing |\n| voir | to see |";
-        assert_eq!(drawn(&words, 2.).as_deref(), Some(table));
-        // The comments of a program, in letters of one width.
-        assert_eq!(drawn(&words, 5.), None);
-        let others = [
-            // Pages in a table of contents, and numbers of formulas.
-            ["Cells", "3", "Skin", "7", "Iron", "12"],
-            ["x = 3", "(1)", "y = i", "(2)", "z = 2", "(3)"],
-        ];
-        for other in others {
-            let place = |i: usize| (60. * (i % 2) as f64, 2. * (i / 2) as f64);
-            let words = other.iter().enumerate();
-            let words: Vec<_> = words.map(|(i, w)| (place(i).0, place(i).1, *w)).collect();
-            assert_eq!(drawn(&words, 2.), None, "{other:?}");
-        }
-        // Two pieces that don't begin below each other.
-        let uneven = [
-            (0., 0., "dire"),
-            (60., 0., "to say"),
-            (0., 2., "finir"),
-            (72., 2., "to end"),
-            (0., 4., "voir"),
-            (66., 4., "to see"),
-        ];
-        assert_eq!(drawn(&uneven, 2.), None);
     }
 }
