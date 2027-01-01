@@ -13,6 +13,42 @@ pub fn in_reading_order(doc: &Document, n: u32, text: String) -> Result<String, 
     if !text.contains(from_right) {
         return Ok(text);
     }
+    Ok(with_points_in_front(&turned(doc, n, text)?))
+}
+
+/// A list that goes from the right has its points on the right, and some programs leave them on the left.
+/// Either way they come before the words.
+fn with_points_in_front(text: &str) -> String {
+    const POINTS: [char; 8] = ['•', '◦', '▪', '●', '○', '■', '–', '➢'];
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let words = line.trim();
+        let point = words.chars().next_back().filter(|c| POINTS.contains(c));
+        let before = point.map(|p| &words[..words.len() - p.len_utf8()]);
+        let before =
+            before.filter(|b| b.ends_with(' ') && b.contains(from_right) && !b.starts_with(POINTS));
+        match (point, before) {
+            (Some(point), Some(before)) => {
+                out += &format!("{point} {}", before.trim_end());
+                out += &line[line.trim_end().len()..];
+            }
+            _ => out += line,
+        }
+    }
+    out
+}
+
+/// The sign for "no space here" between two parts of a Persian word takes no room. Where it does, the PDF
+/// has one sign for it and for a space.
+pub fn with_spaces(letters: &str, width: f64) -> &str {
+    if letters == "\u{200c}" && width > 0.1 {
+        " "
+    } else {
+        letters
+    }
+}
+
+fn turned(doc: &Document, n: u32, text: String) -> Result<String, OutputError> {
     let mut page = Page::default();
     pdf_extract::output_doc_page(doc, &mut page, n)?;
     let backwards = page.is_backwards();
@@ -133,7 +169,7 @@ impl OutputDev for Page {
         if let Some(line) = self.0.last_mut() {
             line.size = line.size.max(size);
             line.signs.push(Sign {
-                letters: letters.into(),
+                letters: with_spaces(letters, width).into(),
                 start: start.min(end),
                 end: start.max(end),
                 down,
@@ -358,6 +394,15 @@ fn other_way(c: char) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn points_of_a_list_from_the_right_come_first() {
+        let list = "الخلية\n\nالخلية •\nيسمح – بذلك –\n• Water\nWater •\n• الطاقة •\n";
+        let wanted = "الخلية\n\n• الخلية\n– يسمح – بذلك\n• Water\nWater •\n• الطاقة •\n";
+        assert_eq!(with_points_in_front(list), wanted);
+        assert_eq!(with_spaces("\u{200c}", 0.25), " ");
+        assert_eq!(with_spaces("\u{200c}", 0.0), "\u{200c}");
+    }
 
     #[test]
     fn a_power_stays_above_the_line() {
