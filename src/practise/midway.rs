@@ -104,6 +104,24 @@ fn is_midway(text: &str) -> bool {
     words >= 4 && (begins_small(first) || words > 6 && (goes_on || first.ends_with('.')))
 }
 
+/// Of a long text that begins in the middle of a sentence, what comes after that paragraph.
+pub fn next_paragraph(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let (_, next) = text.split_once("\n\n").filter(|_| begins_small(text))?;
+    let next = next.trim_start();
+    (is_midway(text) && letters(next, char::is_alphabetic) >= LONG && is_whole(next))
+        .then_some(next)
+}
+
+/// Does it begin like a sentence?
+fn is_whole(text: &str) -> bool {
+    text.starts_with(char::is_uppercase)
+        && text
+            .lines()
+            .next()
+            .is_some_and(|l| l.split_whitespace().count() > 3)
+}
+
 fn goes_on_here(line: &str) -> bool {
     line.split_whitespace().count() > 1 && !is_point(line)
 }
@@ -267,6 +285,18 @@ mod tests {
     fn names(page: &str, above: &mut Option<String>) -> Vec<String> {
         let parts = parts(page, above);
         parts.into_iter().map(|p| p.name).collect()
+    }
+
+    #[test]
+    fn a_long_text_is_asked_from_its_first_whole_paragraph() {
+        let whole = "Water moves to the side with more salt. ".repeat(30);
+        let page = format!("and so it goes on with this.\nIt ends here.\n\n{whole}");
+        assert_eq!(next_paragraph(&page), Some(whole.as_str()));
+        assert_eq!(next_paragraph(&whole), None);
+        assert_eq!(
+            next_paragraph("and so it goes on.\n\nWater is wet here"),
+            None
+        );
     }
 
     #[test]
