@@ -2,6 +2,7 @@
 //! "Calculus II".
 
 use crate::finding::{pieces, plain};
+use crate::spelling;
 
 const ROMAN: [&str; 12] = [
     "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii",
@@ -65,6 +66,58 @@ pub fn has_words(name: &str, wanted: &str) -> bool {
 pub fn is_code_of(course: &str, code: &str) -> bool {
     let (course, code) = (words(course), words(code));
     code.len() > 1 && code.last().is_some_and(|w| is_number(w)) && course.starts_with(&code)
+}
+
+/// What a name is without the words people put around it: "the osmosis notes" is "osmosis".
+pub fn without_talk(name: &str) -> String {
+    const TALK: [&str; 10] = [
+        "my",
+        "note",
+        "notes",
+        "notebook",
+        "notebooks",
+        "file",
+        "document",
+        "page",
+        "pages",
+        "called",
+    ];
+    let says = |word: &&str| {
+        let word = plain(word);
+        !TALK.contains(&word.as_str()) && !crate::db::is_common(&word)
+    };
+    name.split_whitespace()
+        .filter(says)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Names that share the most words with this one, also when one is spelled wrong. They are only
+/// shown, so that whoever asked can choose.
+pub fn close<'a>(all: impl Iterator<Item = &'a str>, wanted: &str) -> Vec<&'a str> {
+    const MOST: usize = 5;
+    const SHORTEST: usize = 3;
+    let wanted = words(&without_talk(wanted));
+    let is_word = |word: &&String| word.chars().count() >= SHORTEST && !is_number(word);
+    let mut found: Vec<(usize, &str)> = all
+        .filter_map(|name| {
+            let words = words(name);
+            let has = |one: &&String| {
+                let is_it = |word: &String| {
+                    word.starts_with(&***one)
+                        || word.chars().count() >= SHORTEST && one.starts_with(&**word)
+                        || spelling::could_be_typo(one, word)
+                };
+                words.iter().any(is_it)
+            };
+            let shared = wanted.iter().filter(is_word).filter(has).count();
+            (shared > 0).then_some((shared, name))
+        })
+        .collect();
+    let best = found.iter().map(|f| f.0).max();
+    found.retain(|f| Some(f.0) == best);
+    found.truncate(MOST);
+    found.into_iter().map(|f| f.1).collect()
 }
 
 fn is_number(word: &str) -> bool {
