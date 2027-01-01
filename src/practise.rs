@@ -151,6 +151,25 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         questions.entry(q.page).or_default().push(q);
     }
     let mut pages = db.read_pages(notebook, 1, i64::MAX)?;
+    // A question on a slide, and its answer on the next one.
+    let mut quiz: HashMap<i64, (String, String)> = HashMap::new();
+    for two in pages.windows(2) {
+        let (one, next) = (&two[0], &two[1]);
+        let typed = |p: &PageText| {
+            (p.in_pdf || has_slides(notebook))
+                && p.image_path.is_none()
+                && !questions.contains_key(&p.page)
+        };
+        let is_pair = one.page + 1 == next.page && !quiz.contains_key(&(one.page - 1));
+        if is_pair
+            && typed(one)
+            && typed(next)
+            && let Some(found) = answered::slides::question(&one.text, &next.text)
+        {
+            quiz.insert(one.page, found);
+        }
+    }
+    pages.retain(|p| !quiz.contains_key(&(p.page - 1)));
     // A document from Word is a note like any other, but slides aren't.
     let is_note = |p: &PageText| is_note(p) && !has_slides(notebook);
     let has_cards = |p: &PageText| is_note(p) && !written::cards(&p.text).0.is_empty();
@@ -193,7 +212,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         if is_note(&p) {
             p.text = apps::without_fields_of_page(&p.text);
         }
-        if has_cards(&p) {
+        if let Some((front, back)) = quiz.remove(&p.page) {
+            written::add(&mut own, &front, &back, false);
+            p.text.clear();
+        } else if has_cards(&p) {
             (own, p.text) = written::cards(&p.text);
         } else if p.in_pdf && p.image_path.is_none() {
             let rest = answered::exercise::in_pdf(&p.text, &mut own);
@@ -2006,6 +2028,36 @@ mod tests {
             db.upsert_page(&page, Utc::now() - Duration::days(9))?;
         }
         assert_eq!(pages(&db), [3, 4, 5]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_on_a_slide_has_its_answer_on_the_next_one() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (page, text) in [
+            (1, "# Osmosis\n\nWater moves to the salt"),
+            (2, "# Which base is only in RNA?\n\nThink about it"),
+            (3, "# Answer\n\nUracil"),
+            (4, "# Diffusion\n\nParticles spread out over the room"),
+        ] {
+            let page = PageInput {
+                notebook: "Bio.pptx",
+                source_path: "/n/Bio.pptx",
+                page,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, Utc::now() - Duration::days(9))?;
+        }
+        let cards = round(&db, "Bio.pptx")?;
+        let found: Vec<(i64, Option<&str>)> = cards
+            .iter()
+            .map(|c| (c.page, c.question.as_ref().map(|q| q.answer.as_str())))
+            .collect();
+        assert_eq!(found, [(1, None), (2, Some("Uracil")), (4, None)]);
         Ok(())
     }
 
