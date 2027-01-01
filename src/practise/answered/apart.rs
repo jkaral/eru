@@ -147,6 +147,10 @@ pub fn table(lines: &[(&str, bool)]) -> Option<(Vec<(String, String)>, usize)> {
     let mut out = vec![];
     let mut long = 2;
     let has_cues = CUES.contains(&shown_line(&head[0]).to_lowercase().as_str());
+    // Without names for the columns, the first question stands where they would.
+    if is_question(&head[0]) && !head[1].is_empty() {
+        out.push((head[0].clone(), head[1].replace("<br>", "\n")));
+    }
     for (row, _) in rows {
         let row = cells(row).filter(|row| row.len() == 2)?;
         long += 1;
@@ -160,7 +164,7 @@ pub fn table(lines: &[(&str, bool)]) -> Option<(Vec<(String, String)>, usize)> {
         }
         out.push((row[0].clone(), row[1].replace("<br>", "\n")));
     }
-    (!out.is_empty()).then_some((out, long))
+    (long > 2 && !out.is_empty()).then_some((out, long))
 }
 
 /// The cells of a row. The line in "[[Cell|the cell]]", "\|" and `a | b` is not between two.
@@ -422,6 +426,23 @@ mod tests {
         // Practising words and their meanings is another thing.
         let words = note.replace("Cues", "Term");
         assert!(pairs(&words).0.is_empty());
+    }
+
+    #[test]
+    fn the_first_question_of_a_table_can_stand_above_its_line() {
+        let note = "| Why? | Sugar |\n| --- | --- |\n| Where is DNA? | In the nucleus |\n";
+        let wanted = [("Why?", "Sugar"), ("Where is DNA?", "In the nucleus")];
+        let wanted = wanted.map(|(front, back)| (front.to_string(), back.to_string()));
+        assert_eq!(pairs(note).0, wanted);
+        // In a typed PDF too, but not the points of an exam.
+        let in_pdf = |text: &str| {
+            let mut out = vec![];
+            super::super::only_lettered(text, &mut out);
+            out.len()
+        };
+        assert_eq!(in_pdf(note), 2);
+        let exam = "| Question | Points |\n| --- | --- |\n| 1 | 5 |\n| 2 | 10 |\n";
+        assert_eq!(in_pdf(exam), 0);
     }
 
     #[test]
