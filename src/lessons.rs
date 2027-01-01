@@ -664,10 +664,13 @@ fn names(input: &LessonInput) -> Result<(String, String)> {
 /// The courses someone means by a name, or a part of it.
 pub fn find_courses(courses: &mut Vec<Course>, wanted: &str) {
     let lower = wanted.trim().to_lowercase();
+    let contains = |c: &Course| c.course.to_lowercase().contains(&lower);
     if courses.iter().any(|c| names::fits(&c.course, wanted)) {
         courses.retain(|c| names::fits(&c.course, wanted));
+    } else if courses.iter().any(contains) {
+        courses.retain(|c| contains(c));
     } else {
-        courses.retain(|c| c.course.to_lowercase().contains(&lower));
+        courses.retain(|c| names::fits_short(&c.course, wanted));
     }
 }
 
@@ -841,7 +844,13 @@ pub fn find_notebook(db: &Db, name: &str) -> Result<String> {
     if let Some(notebook) = notebook_named(db, name)? {
         return Ok(notebook);
     }
-    notebook_titled(db, name)?.ok_or_else(|| {
+    if let Some(notebook) = notebook_titled(db, name)? {
+        return Ok(notebook);
+    }
+    // "Biology/Cells" for "Bio/Cells"
+    let all: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
+    let fits = all.iter().filter(|n| names::fits_short(n, name));
+    only_one(name.trim(), fits.map(String::as_str).collect())?.ok_or_else(|| {
         let name = name.trim();
         anyhow!("There is no notebook called \"{name}\". list_notebooks shows them all.")
     })
@@ -867,9 +876,17 @@ fn only_one(name: &str, mut fits: Vec<&str>) -> Result<Option<String>> {
 /// The notebook whose first page has this title. "Contract cases" can be in a file called
 /// "Notes 4".
 pub fn notebook_titled(db: &Db, name: &str) -> Result<Option<String>> {
-    let name = name.trim();
+    // "Bio/Heart" is the notebook in "Bio" that begins with "# Heart".
+    let (folder, name) = match name.trim().rsplit_once('/') {
+        Some((folder, title)) => (Some(folder), title.trim()),
+        None => (None, name.trim()),
+    };
     let mut titled = vec![];
     for n in db.notebooks()? {
+        let around = n.notebook.rsplit_once('/').map_or("", |(around, _)| around);
+        if folder.is_some_and(|f| !names::fits(around, f) && !names::fits_short(around, f)) {
+            continue;
+        }
         if let Some(first) = db.read_pages(&n.notebook, 0, 1)?.first() {
             titled.push((n.notebook, practise::title_of(&first.text)));
         }
@@ -976,6 +993,25 @@ mod tests {
             let said = find_notebook(&db, none).unwrap_err().to_string();
             assert!(said.contains("There is no notebook"), "{none}: {said}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_course_with_a_short_name_is_found_by_the_whole_word() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        add(&db, "Bio/Notes 4", 1, "# Heart\n\nValves")?;
+        add(&db, "Bio/Cells", 1, "Mitosis")?;
+        add(&db, "Art/Notes 4", 1, "# Heart\n\nSymbols")?;
+        assert_eq!(find_notebook(&db, "Biology/Cells")?, "Bio/Cells");
+        assert_eq!(find_notebook(&db, "Bio/Heart")?, "Bio/Notes 4");
+        assert_eq!(find_notebook(&db, "biology/heart")?, "Bio/Notes 4");
+        let said = find_notebook(&db, "History/Heart").unwrap_err().to_string();
+        assert!(said.contains("There is no notebook"), "{said}");
+
+        let mut found = courses(&db, NaiveDate::default())?;
+        find_courses(&mut found, "biology");
+        let found: Vec<&str> = found.iter().map(|c| c.course.as_str()).collect();
+        assert_eq!(found, ["Bio"]);
         Ok(())
     }
 

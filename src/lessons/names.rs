@@ -38,6 +38,23 @@ pub fn fits(name: &str, wanted: &str) -> bool {
     !wanted.is_empty() && wanted.iter().all(has)
 }
 
+/// The same when the name itself is short: "Bio" for "biology", "Econ 101" for "economics 101".
+pub fn fits_short(name: &str, wanted: &str) -> bool {
+    const SHORTEST: usize = 3;
+    let (name, wanted) = (words(name), words(wanted));
+    let is_short = |word: &String, whole: &String| {
+        let long = word.chars().count();
+        let is_word = long >= SHORTEST && word.chars().all(char::is_alphabetic);
+        // "The" isn't short for "theory", nor "art" for "arts".
+        is_word
+            && !crate::db::is_common(word)
+            && whole.starts_with(&**word)
+            && whole.len() > long + 1
+    };
+    let has = |wanted: &String| name.iter().any(|w| w == wanted || is_short(w, wanted));
+    !wanted.is_empty() && wanted.iter().all(has)
+}
+
 /// Does this name have all the whole words of the other?
 pub fn has_words(name: &str, wanted: &str) -> bool {
     let (name, wanted) = (words(name), words(wanted));
@@ -57,6 +74,28 @@ fn is_number(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_name_fits_the_whole_word() {
+        for (name, wanted) in [
+            ("Bio", "biology"),
+            ("Econ 101", "Economics 101"),
+            ("School/Hist", "history"),
+            ("Phys Lab", "physics"),
+        ] {
+            assert!(fits_short(name, wanted), "{name}: {wanted}");
+        }
+        for (name, wanted) in [
+            ("Bio", "biology 2"),
+            ("Bio", "history"),
+            ("The war", "theory"),
+            ("CS", "csharp"),
+            ("Bio", ""),
+            ("", "biology"),
+        ] {
+            assert!(!fits_short(name, wanted), "{name}: {wanted}");
+        }
+    }
 
     #[test]
     fn knows_a_name_however_it_is_written() {
