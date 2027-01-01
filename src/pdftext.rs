@@ -4,6 +4,7 @@
 
 mod boxes;
 mod fractions;
+mod headings;
 mod layout;
 mod limits;
 mod lines;
