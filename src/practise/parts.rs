@@ -168,6 +168,9 @@ fn sections(body: &str) -> Vec<Section> {
             continue;
         };
         // "pH" is a name too.
+        // "Q: What is an acid?" is a question without its "Q".
+        let bare = words.trim_start_matches(['#', ' ']);
+        let words = super::answered::question(bare).unwrap_or(words);
         let own = match heading(words) {
             name if name.is_empty() => cut(words.trim()),
             name => name,
