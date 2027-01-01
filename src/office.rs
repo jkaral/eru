@@ -873,7 +873,24 @@ impl Writer {
                 let mut words = String::new();
                 inner(&mut words);
                 words += &readings(node);
-                self.paragraph(node, &tabs::ready(node, &words), out);
+                let (before, words, after) = without_boxes(words);
+                *out += &before;
+                // A paragraph that is only there to hold a box.
+                if !words.trim().is_empty() || before.is_empty() && after.is_empty() {
+                    self.paragraph(node, &tabs::ready(node, &words), out);
+                }
+                if !after.is_empty() && !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                *out += &after;
+            }
+            // It hangs at a paragraph, often in the middle of a sentence.
+            "txbxContent" => {
+                let mut words = String::new();
+                inner(&mut words);
+                out.push(BOX);
+                *out += &words;
+                out.push(BOX_ENDS);
             }
             "tbl" => self.table(node, depth, out),
             "t" if node.first_element_child().is_none() => {
@@ -1131,6 +1148,30 @@ fn unwrapped<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Vec<Node<'a, 'i>> {
         })
         .filter(|c| named(c, name))
         .collect()
+}
+
+/// Around the words of a text box, until its paragraph is written.
+const BOX: char = '\u{1a}';
+const BOX_ENDS: char = '\u{1b}';
+
+/// The words of a paragraph without its text boxes: those that come before the words, the words, and the
+/// other boxes.
+fn without_boxes(words: String) -> (String, String, String) {
+    if !words.contains(BOX) {
+        return (String::new(), words, String::new());
+    }
+    let (mut before, mut own, mut after) = (String::new(), String::new(), String::new());
+    let mut deep = 0;
+    for letter in words.chars() {
+        match letter {
+            BOX => deep += 1,
+            BOX_ENDS => deep -= 1,
+            _ if deep == 0 => own.push(letter),
+            _ if own.trim().is_empty() => before.push(letter),
+            _ => after.push(letter),
+        }
+    }
+    (before, own, after)
 }
 
 /// A picture as "[Picture: what its maker wrote about it]".
@@ -1481,6 +1522,27 @@ pub mod tests {
               This whole sentence matters.\n\n1914\nThe end\n\n| Year |\n| --- |"
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_box_does_not_cut_a_sentence() -> Result<()> {
+        let run = |words: &str| format!("<w:r><w:t xml:space=\"preserve\">{words}</w:t></w:r>");
+        let a_box = |words: &str| {
+            format!(
+                "<w:r><w:txbxContent><w:p>{}</w:p></w:txbxContent></w:r>",
+                run(words)
+            )
+        };
+        let body = [
+            a_box("WEEK 3"),
+            a_box("Look!") + &run("The heart has ") + &a_box("Not three.") + &run("four chambers."),
+            run("Valves keep it going."),
+        ];
+        let body = body.map(|p| format!("<w:p>{p}</w:p>")).concat();
+        let wanted =
+            "WEEK 3\nLook!\nThe heart has four chambers.\nNot three.\nValves keep it going.";
+        assert_eq!(read("Boxes.docx", &[word(&body)])?, [wanted]);
         Ok(())
     }
 
