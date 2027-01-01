@@ -706,7 +706,11 @@ fn cards(db: &Db, mut cards: Vec<practise::Card>) -> Result<Value> {
         .iter()
         .zip(value["cards"].as_array_mut().into_iter().flatten())
     {
-        let text = as_it_reads(&c.notebook, &c.text, c.in_pdf);
+        let text = match c.question {
+            None => practise::below_title(&c.text, &c.heading),
+            Some(_) => &c.text,
+        };
+        let text = as_it_reads(&c.notebook, text, c.in_pdf);
         let line = |text: &str| {
             if c.in_pdf && c.question.is_none() {
                 practise::shown::printed_line(text)

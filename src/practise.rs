@@ -828,6 +828,22 @@ pub fn is_general(topic: &str) -> bool {
     general::is_general(heading)
 }
 
+/// A page without the title it begins with, which the card shows already.
+pub fn below_title<'a>(page: &'a str, title: &str) -> &'a str {
+    let words = |line: &str| -> String {
+        let letters = line.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let start = page.trim_start();
+    let (first, rest) = start.split_once('\n').unwrap_or((start, ""));
+    let title = words(title);
+    if !title.is_empty() && words(first) == title && letters(rest, char::is_alphanumeric) > 0 {
+        rest.trim_start_matches(['\r', '\n'])
+    } else {
+        page
+    }
+}
+
 /// The title of a page, unless these words of it have that too.
 pub fn title_beside(page: &str, words: &str) -> Option<String> {
     let title = heading(page);
@@ -1457,6 +1473,17 @@ mod tests {
             .collect();
         assert_eq!(asked, ["What is a mole?", "Define limiting reagent."]);
         Ok(())
+    }
+
+    #[test]
+    fn a_title_on_the_card_is_not_shown_twice() {
+        let below = |page| below_title(page, "Key terms");
+        assert_eq!(below("# Key terms\n\nSubstrate: it\n"), "Substrate: it\n");
+        assert_eq!(below("Key terms\n  - Substrate\n"), "  - Substrate\n");
+        // More than the title, or nothing else.
+        for page in ["**Key terms**: a list\n", "Key terms\n\n", "Terms\n"] {
+            assert_eq!(below(page), page);
+        }
     }
 
     #[test]
