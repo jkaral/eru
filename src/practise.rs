@@ -10,6 +10,7 @@ mod apps;
 pub mod around;
 mod general;
 mod kinds;
+mod midway;
 pub mod parts;
 mod prompts;
 pub mod shown;
@@ -185,6 +186,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     let mut split: Vec<(PageText, Vec<Part>, Vec<Written>)> = vec![];
     // Several pages aren't one note.
     let file = title_of_file(notebook).filter(|_| on_page.len() == 1);
+    // The last title in a typed PDF: the text after it can go on for pages.
+    let mut above: Option<String> = None;
     for mut p in pages {
         let mut own = vec![];
         if has_cards(&p) {
@@ -198,6 +201,10 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         // Handwriting has its picture, and that shows the whole page.
         let mut parts = if p.image_path.is_some() {
             vec![]
+        } else if p.in_pdf {
+            let parts = midway::parts(&without_header(&p, &printed), &mut above);
+            let whole = || parts::parts(&p.text, None);
+            if parts.is_empty() { whole() } else { parts }
         } else {
             parts::parts(&p.text, file.filter(|_| is_note(&p)))
         };
@@ -562,20 +569,24 @@ fn on_every_page(pages: &[PageText]) -> HashSet<String> {
     all
 }
 
-/// The first line of a page that isn't on every other page too.
-fn own_heading(p: &PageText, printed: &HashSet<String>) -> String {
+/// A page without the lines at its top that are on every other page too.
+fn without_header(p: &PageText, printed: &HashSet<String>) -> String {
     let header: Vec<&str> = top_lines(p)
         .filter(|(_, line)| printed.contains(line))
         .map(|(line, _)| line)
         .collect();
-    if !header.is_empty() {
-        let own = p.text.lines().filter(|l| !header.contains(l));
-        let own = heading(&own.collect::<Vec<_>>().join("\n"));
-        if !own.is_empty() {
-            return own;
-        }
+    let own = p.text.lines().filter(|l| !header.contains(l));
+    own.collect::<Vec<_>>().join("\n")
+}
+
+/// The first line of a page that isn't on every other page too.
+fn own_heading(p: &PageText, printed: &HashSet<String>) -> String {
+    let own = heading(&without_header(p, printed));
+    if own.is_empty() {
+        heading(&p.text)
+    } else {
+        own
     }
-    heading(&p.text)
 }
 
 /// The part of a note a question is about: the one that shares most words with it and its answer.
