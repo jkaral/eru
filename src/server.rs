@@ -2,6 +2,7 @@
 
 mod arguments;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
@@ -139,8 +140,8 @@ pub struct QuestionArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NewQuestion {
-    /// The page the answer is on.
-    pub page: i64,
+    /// The page the answer is on. Only a notebook of one page does without it.
+    pub page: Option<i64>,
     /// One question that makes the user remember something. It must make sense on its own.
     pub question: String,
     /// The answer, short, as the user's notes say it.
@@ -468,7 +469,16 @@ impl Eru {
             let why = if db.page_count().map_err(internal)? == 0 {
                 "eru has no notes yet. Ask the user to open eru and add their notes folder.".into()
             } else {
-                format!("No notes matched \"{}\".", a.query)
+                let mut why = format!("No notes matched \"{}\"", a.query);
+                // Or the app tells the user that they have nothing about it.
+                if let Some(here) = &notebook {
+                    why += &format!(" in {}", here.trim_end_matches('/'));
+                    let other = embed::search(&self.data_dir, &db, &a.query, None, 1);
+                    if let Some(h) = other.map_err(internal)?.first() {
+                        why += &format!(", but page {} of {} does", h.page, h.notebook);
+                    }
+                }
+                why + "."
             };
             return Ok(CallToolResult::success(vec![ContentBlock::text(why)]));
         }
@@ -528,6 +538,8 @@ impl Eru {
     ) -> Result<CallToolResult, ErrorData> {
         let first = a.first_page.unwrap_or(1).max(1);
         let last = a.last_page.unwrap_or(i64::MAX);
+        // "From 9 to 5"
+        let (first, last) = (first.min(last.max(1)), last.max(first));
         let detail = match (a.first_page, a.last_page) {
             (None, None) => a.notebook.clone(),
             (_, Some(l)) if l != first => format!("{}, pages {first} to {l}", a.notebook),
@@ -914,11 +926,24 @@ impl Eru {
             return Ok(problem(format!("Give 1 to {most} questions at a time.")));
         }
         let (mut saved, mut not_saved) = (0, vec![]);
+        let pages = db
+            .read_pages(&notebook, 1, i64::MAX)
+            .map_err(internal)?
+            .into_iter()
+            .map(|p| p.page)
+            .collect::<HashSet<_>>();
+        let only = pages.iter().next().filter(|_| pages.len() == 1);
         for q in &a.questions {
-            match db
-                .save_question(&notebook, q.page, &q.question, &q.answer)
-                .map_err(internal)?
-            {
+            let kept = match q.page.or(only.copied()) {
+                Some(page) => db
+                    .save_question(&notebook, page, &q.question, &q.answer)
+                    .map_err(internal)?,
+                None => Err(format!(
+                    "Say which page the answer is on: {notebook} has {} pages.",
+                    pages.len()
+                )),
+            };
+            match kept {
                 Ok(()) => saved += 1,
                 Err(why) => not_saved.push(json!({ "question": q.question, "why": why })),
             }
