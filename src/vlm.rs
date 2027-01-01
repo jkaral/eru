@@ -20,7 +20,7 @@ use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
 use crate::balance::{self, Doubt};
-use crate::{idle, llama, prep};
+use crate::{idle, llama, prep, sums};
 
 /// A model that can read page pictures.
 pub struct Model {
@@ -346,6 +346,7 @@ pub fn read(which: &'static Model, data_dir: &Path, png: &[u8]) -> Result<(Strin
     let text = match String::from_utf8(out) {
         Ok(mut text) => {
             unsure.extend(balance::settle(&mut text, &doubts));
+            unsure.extend(sums::settle(&mut text, &doubts));
             prep::mark_unsure(&text, &unsure)
         }
         Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),

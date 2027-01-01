@@ -25,7 +25,7 @@ const MOST: usize = 2;
 /// Only this many doubts of an equation are tried, the likeliest first.
 const TRIED: usize = 24;
 /// Two ways to make an equation come out are told apart when one is this much likelier.
-const CLEARLY: f32 = 5.0;
+pub const CLEARLY: f32 = 5.0;
 
 /// What the reader thought of in place of `piece`, which begins at `from`: one other sign of the same
 /// length. `others` are the pieces it could have written, and how likely next to this one.
