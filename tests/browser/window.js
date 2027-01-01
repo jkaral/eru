@@ -579,6 +579,11 @@ async function exam(browser) {
   await next.click();
   await next.click();
   await page.locator('#review', { hasText: 'BIO 110 in 6 days' }).waitFor({ timeout: SOON }).catch(() => problem("exam: the review screen doesn't show the exam"));
+  // Escape leaves the questions, as Cancel does.
+  await page.locator('#editPlan').dispatchEvent('click');
+  await page.locator('#welcome h1').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#welcome').waitFor({ state: 'hidden', timeout: SOON }).catch(() => problem("exam: Escape doesn't close the questions"));
   // The name of a file has no spaces to break it at.
   await page.setViewportSize({ width: 390, height: 800 });
   const inside = async (what) => { if (await page.evaluate(() => [...document.querySelectorAll('.view:not([hidden]) .panel')].some((e) => e.clientWidth && e.scrollWidth > e.clientWidth))) problem(`${what} at 390: words run out of their box`); };

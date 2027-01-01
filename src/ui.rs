@@ -879,11 +879,16 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
                 "That's the whole computer. Choose the folder your notes are in."
             ));
         }
+        let mut known = false;
         change_config(|cfg| {
-            if !cfg.folders.contains(&path) {
+            known = cfg.folders.contains(&path);
+            if !known {
                 cfg.folders.push(path);
             }
         })?;
+        if known {
+            return Err(anyhow!("That folder is already in the list."));
+        }
         LOOK_NOW.store(true, Ordering::SeqCst);
     } else {
         let path = Path::new(&arg.path);
