@@ -27,6 +27,11 @@ impl TextAmounts {
         let scanned_with_ocr = self.images > 0 && self.invisible >= 300 && self.visible < 300;
         !scanned_with_ocr && (self.visible < 30 || self.invisible >= 20)
     }
+
+    /// Is most of the text here what a note app made of the handwriting?
+    pub fn is_rough(&self) -> bool {
+        self.invisible > self.visible
+    }
 }
 
 /// Text amounts for every page, in page order, and what someone added to it. Pages that can't be
