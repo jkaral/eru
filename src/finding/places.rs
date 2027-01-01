@@ -264,7 +264,7 @@ pub fn is_named(name: &[String], wanted: &[String]) -> bool {
     asked.iter().all(|place| places.contains(place))
         && rest
             .iter()
-            .all(|w| *w == "the" || name.iter().any(|n| is_in(w, n)))
+            .all(|w| crate::db::is_common(w) || name.iter().any(|n| is_in(w, n)))
 }
 
 pub fn has_one(wanted: &[String]) -> bool {

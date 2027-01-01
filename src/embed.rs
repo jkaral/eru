@@ -10,6 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::config::Config;
 use crate::db::{Db, SearchHit};
 use crate::finding::{asking, plain};
+use crate::lessons::names;
 
 /// Stored with the numbers, so another model starts over.
 pub const MODEL: &str = "bge-small-en-v1.5:q8:1";
@@ -85,15 +86,47 @@ pub fn search(
     notebook: Option<&str>,
     limit: i64,
 ) -> Result<Vec<SearchHit>> {
+    let all = || match notebook {
+        Some(folder) if folder.ends_with('/') => {
+            in_folders(data_dir, db, query, None, Some(&[folder]), limit)
+        }
+        _ => in_folders(data_dir, db, query, notebook, None, limit),
+    };
+    // "Equilibrium in physics": what is in that course comes first.
+    let Some((about, place)) = asking::place(query).filter(|_| notebook.is_none()) else {
+        return all();
+    };
+    let names: Vec<String> = db.notebooks()?.into_iter().map(|n| n.notebook).collect();
+    let folders = names::folders_meant(names.iter().map(String::as_str), &place);
+    if folders.is_empty() {
+        return all();
+    }
+    let mut hits = in_folders(data_dir, db, &about, None, Some(&folders), limit)?;
+    for hit in all()? {
+        let is_it = |h: &SearchHit| h.notebook == hit.notebook && h.page == hit.page;
+        if !hits.iter().any(is_it) {
+            hits.push(hit);
+        }
+    }
+    hits.truncate(limit as usize);
+    Ok(hits)
+}
+
+fn in_folders(
+    data_dir: &Path,
+    db: &Db,
+    query: &str,
+    notebook: Option<&str>,
+    folders: Option<&[&str]>,
+    limit: i64,
+) -> Result<Vec<SearchHit>> {
     // A Mac can write "é" as an "e" and its accent, where notes have one letter.
     let typed = query.nfc().collect::<String>();
-    let query = asking::topic(&typed);
+    let query = &*asking::topic(&typed);
     // Of a folder, the pages in the ranking of all notes.
-    let folder = notebook.filter(|n| n.ends_with('/'));
-    let notebook = notebook.filter(|_| folder.is_none());
-    let many = limit.max(if folder.is_some() { IN_ALL } else { 20 }) as usize;
+    let many = limit.max(if folders.is_some() { IN_ALL } else { 20 }) as usize;
     let here = |mut hits: Vec<SearchHit>| {
-        hits.retain(|h| folder.is_none_or(|f| h.notebook.starts_with(f)));
+        hits.retain(|h| folders.is_none_or(|all| all.iter().any(|f| h.notebook.starts_with(f))));
         hits.truncate(limit.max(20) as usize);
         hits
     };
@@ -613,6 +646,47 @@ mod tests {
             three += usize::from(place.is_some_and(|p| p < 3));
         }
         (first * 100 / all, three * 100 / all)
+    }
+
+    #[test]
+    fn a_search_can_say_in_which_course() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (notebook, text) in [
+            ("Biology/Osmosis", "# Osmosis\n\nWater moves to the salt."),
+            ("Chemistry/Solutions", "# Solutions\n\nOsmosis in a beaker."),
+            (
+                "Physics/Heat",
+                "# Entropy\n\nEvery change makes more of it.",
+            ),
+            ("Loose", "# My notes\n\nNotes from my chemistry class."),
+        ] {
+            let page = crate::db::PageInput {
+                notebook,
+                source_path: notebook,
+                page: 1,
+                text,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&page, chrono::Utc::now())?;
+        }
+        for (query, first) in [
+            ("osmosis in chemistry", "Chemistry/Solutions"),
+            ("osmosis from my chem notes", "Chemistry/Solutions"),
+            ("chemistry notes on osmosis", "Chemistry/Solutions"),
+            ("osmosis", "Biology/Osmosis"),
+            // No course.
+            ("change in entropy", "Physics/Heat"),
+        ] {
+            let hits = search(Path::new("/nowhere"), &db, query, None, 5)?;
+            assert_eq!(hits[0].notebook, first, "{query}");
+        }
+        // The others still come behind.
+        let hits = search(Path::new("/nowhere"), &db, "osmosis in chem", None, 5)?;
+        assert!(hits.iter().any(|h| h.notebook == "Biology/Osmosis"));
+        Ok(())
     }
 
     const OWN: &str = include_str!("../tests/finding/questions.txt");
