@@ -447,6 +447,26 @@ fn is_licence(text: &str, long: usize) -> bool {
         || long <= LONGEST_GONE && is_removed(text)
 }
 
+/// A slide whose picture is gone, with only the book it was in: "Smith, Ann. The Cell. Boston: Hill
+/// Press, 2004. ISBN: 0123456789."
+fn is_reference(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    let is_first = |w: &str| w.ends_with(',') && w.starts_with(char::is_uppercase);
+    let small = text.to_lowercase();
+    let is_year = |w: &str| {
+        w.len() == 4 && (w.starts_with("19") || w.starts_with("20")) && w.parse::<u32>().is_ok()
+    };
+    words.next().is_some_and(is_first)
+        && words
+            .next()
+            .is_some_and(|w| w.starts_with(char::is_uppercase))
+        && text.split(|c: char| !c.is_alphanumeric()).any(is_year)
+        && ["isbn", "et al", " press", " ed.", " no. ", "journal"]
+            .iter()
+            .any(|w| small.contains(w))
+        && text.split("\n\n").filter(|p| !p.trim().is_empty()).count() == 1
+}
+
 /// The letters of a drawing of molecules. Without its lines, nobody knows what "CH2OH / H / OH / O" is.
 fn is_drawing(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -481,6 +501,34 @@ fn is_group(word: &str) -> bool {
 pub fn is_end(title: &str) -> bool {
     is_titled(title, &ENDS)
 }
+
+/// How a line begins that says who made a picture.
+const GIVES: [&str; 14] = [
+    "courtesy of",
+    "image courtesy",
+    "images courtesy",
+    "photo courtesy",
+    "photograph courtesy",
+    "figure courtesy",
+    "image by",
+    "images by",
+    "figure by",
+    "photograph by",
+    "reproduced with permission",
+    "reproduced (or adapted) with permission",
+    "reprinted with permission",
+    "adapted with permission",
+];
+/// What a line has in it that says who may use one.
+const ALLOWS: [&str; 7] = [
+    "on wikimedia commons",
+    "used with permission",
+    "is excluded from our creative",
+    "commons license. for more information",
+    "image is in the public domain",
+    "photograph in the public domain",
+    "image in the public domain",
+];
 
 /// A slide without the lines that say where its pictures come from: "© 2020 Pearson Education, Inc.",
 /// "Source: https://…". A source without an address can be what the slide is about.
@@ -519,10 +567,13 @@ pub fn without_sources(slide: &str) -> String {
         });
         let mut words = line.split_whitespace();
         line.chars().count() <= LONGEST
-            && (line.starts_with('©')
+            && (GIVES.iter().any(|g| small.starts_with(g))
+                || ALLOWS.iter().any(|a| small.contains(a))
+                || line.starts_with('©')
                 || owns("copyright")
                 || owns("(c)")
                 || is_named && words.clone().any(is_address)
+                || small.starts_with("and http")
                 || words.next().is_some_and(is_address) && words.next().is_none())
     };
     // Alone on a slide it says why there is nothing else.
@@ -543,9 +594,48 @@ pub fn is_around(text: &str, is_first: bool) -> bool {
         || long <= LONGEST && is_titled(text, &OTHERS)
         || is_end()
         || is_licence(text, long)
+        || long <= LONGEST && is_reference(text)
         || is_running(text, long)
         || is_drawing(text)
-        || is_first && is_title(lines.skip(1), long)
+        || is_first && (is_title(lines.clone().skip(1), long) || is_opening(lines, long))
+}
+
+/// The first slide, when it begins with the course and not with its title: "9.85 Cognition", and below
+/// it "Word learning". Or when what comes today is on it too.
+fn is_opening<'a>(lines: impl Iterator<Item = &'a str> + Clone, long: usize) -> bool {
+    let mut others = lines.clone().filter(|l| l.parse::<u32>().is_err());
+    let Some(course) = others.next().filter(|l| begins_with_course(l)) else {
+        return false;
+    };
+    let has_plan = || others.clone().take(4).any(|l| is_titled(l, &PLANS));
+    let is_list = |l: &str| l.starts_with(['•', '-', '|']);
+    let is_short = long <= 200 && others.clone().count() <= 8;
+    // "February 12, 2013" and "Views of linear programs" below it.
+    let is_dated = is_lecture(course) && others.clone().count() == 1;
+    let is_name = |l: &str| !is_list(l) && (is_dated || !says_something(l));
+    long <= LONGEST && has_plan()
+        || is_short && !says_something(course) && others.clone().all(is_name)
+}
+
+/// "9.85 Cognition", "24.900", "BIO 110: Cells" and "CHEM101".
+fn begins_with_course(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    let (Some(one), two) = (words.next(), words.next().unwrap_or("")) else {
+        return false;
+    };
+    let is_name = |w: &str| (2..=5).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_uppercase());
+    let is_number = |w: &str| {
+        let w = w.trim_end_matches([':', ',', '.']);
+        let w = w
+            .strip_suffix(|c: char| c.is_ascii_uppercase())
+            .unwrap_or(w);
+        (3..=4).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_digit())
+    };
+    let digits = one.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+    is_course_number(one)
+        || is_school_number(one)
+        || is_name(one) && is_number(two)
+        || is_name(&one[..digits]) && is_number(&one[digits..])
 }
 
 fn is_titled(text: &str, names: &[&str]) -> bool {
@@ -595,26 +685,38 @@ fn is_title<'a>(lines: impl Iterator<Item = &'a str>, long: usize) -> bool {
     let is_short = || (1..=6).contains(&below.len()) && long <= 200;
     !is_list
         && (names_course && is_short()
-            || below.len() <= 8
+            || below.len() <= if names_course { 12 } else { 8 }
                 && long <= 200
                 && !below.iter().any(|l| says_something(l))
                 && below.iter().any(|l| names_course || is_lecture(l)))
 }
 
+fn is_class(word: &str) -> bool {
+    let word = word.to_lowercase();
+    ["lecture", "lec", "class", "vorlesung"].contains(&word.as_str())
+}
+
 /// "6.003: Signals and Systems", "Class 9" and "15.053/8 February 5, 2013".
 fn is_lecture(line: &str) -> bool {
     let (number, rest) = line.split_once(' ').unwrap_or((line, ""));
-    let is_course = is_course_number(number);
+    let has_class = rest.split_whitespace().next().is_some_and(is_class);
+    let is_course = is_course_number(number) || has_class && is_school_number(number);
     let day = if is_course { rest } else { line };
     let mut words = rest.split_whitespace();
-    let is_class = |w: &str| {
-        let w = w.to_lowercase();
-        ["lecture", "lec", "class", "vorlesung"].contains(&w.as_str())
-    };
     super::is_print_date(day)
         || (is_course && words.clone().next().is_some_and(is_class)
             || is_class(number) && words.clone().count() == 1)
             && words.any(|w| w.trim_start_matches('#').parse::<u32>().is_ok())
+}
+
+/// "14.73" and "9.85", where nothing else can be meant.
+fn is_school_number(word: &str) -> bool {
+    let (school, number) = word
+        .trim_end_matches(':')
+        .split_once('.')
+        .unwrap_or_default();
+    let is_number = |w: &str| w.bytes().all(|b| b.is_ascii_digit());
+    (1..=2).contains(&school.len()) && number.len() == 2 && is_number(school) && is_number(number)
 }
 
 /// "6.003", "6.0001:" and "15.501/516".
@@ -688,6 +790,13 @@ mod tests {
             "Inventories\n15.501/516 Accounting\nSpring 2004\nProfessor S. Lee\nSloan School of Management\nMassachusetts Institute of Technology\nFeb 25 / Mar 1, 2004",
             "6.003: Signals and Systems\nCT Feedback and Control\nOctober 25, 2011\n1",
             "18.440: Lecture 13\nPoisson processes\nAnn Lee\nMIT\n18.440 Lecture 13",
+            "How do cells decide?\n14.73 lecture 13\nAnn Lee and Bo Smith\n1",
+            "15.053/8    March 5, 2013\n\nGame Theory 2\n\n1",
+            "15.053/8    March 5, 2013\nviews of many linear programs",
+            "9.85 Cognition in Infancy and Early\nChildhood\nWord learning\n1",
+            "24.900\nIntroduction to Linguistics\n1",
+            "BIO 110: Cells\nWalls and Pores",
+            "9.13 The Human Brain\nProf: Ann Lee\nOutline for Today\nI. A Story\nwhat the course says about it, in one story",
             "WELCOME!\n(download slides and .py files and follow along!)\n6.0001 LECTURE 1",
             "1\n15.053/8 April 4, 2013\nCutting planes:\nBetter bounds\nIP formulations",
         ] {
@@ -698,6 +807,8 @@ mod tests {
             "Osmosis\nOctober 25, 2026\nWater moves to the salt",
             "Energy\nLecture 5\nE = mc^2",
             "The French Revolution\nJuly 14, 1789\nThe Bastille",
+            "9.81 m/s is how fast\neverything falls to the ground each second",
+            "BIO 110: Cells\nWater moves to the salt in them",
             "Circles\n3.142 is pi\nClass of curves",
         ] {
             assert!(!is_around(slide, true), "{slide}");
@@ -707,6 +818,18 @@ mod tests {
             "Cells ".repeat(30)
         );
         assert!(!without_sources(&slide).contains("copyright"));
+        let credits = "How to stop Malaria?\n91% in Africa\nImage courtesy of the CDC.\nImage by A. Lee on Wikimedia Commons.\nCourtesy of Hill Press. Used with permission.\nCommons license. For more information, see http://example.com.";
+        assert_eq!(
+            without_sources(credits),
+            "How to stop Malaria?\n91% in Africa\n"
+        );
+        let book =
+            "Smith, Ann, and B. Lee. The Cell.\nBoston: Hill Company, 1998. ISBN: 0123456789.";
+        assert!(is_around(book, false));
+        assert!(!is_around(
+            "Paris, France. In 1998 the journal was sold\n\nIt moved",
+            false
+        ));
         assert!(is_around(
             "Phonograph\nImage removed due to copyright restrictions.",
             false
