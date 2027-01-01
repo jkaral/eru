@@ -169,7 +169,7 @@ fn letters_of(line: &str) -> usize {
         let long = letters(task, char::is_alphanumeric);
         return if long > LONG_TASK { long } else { 0 };
     }
-    if is_form(line) {
+    if is_form(line) || is_instruction(line) {
         return 0;
     }
     if line.len() <= LONG_DETAIL
@@ -190,6 +190,31 @@ fn is_form(line: &str) -> bool {
     line.contains("__")
         && !line.contains("**")
         && names.all(|name| name.is_empty() || name.ends_with(':'))
+}
+
+/// "Answer all questions. You have 60 minutes.", at the top of an exam.
+fn is_instruction(line: &str) -> bool {
+    const STARTS: [&str; 14] = [
+        "answer all",
+        "answer any",
+        "answer the following",
+        "answer each",
+        "time allowed",
+        "time limit",
+        "total marks",
+        "total points",
+        "show your work",
+        "show all your",
+        "circle the correct",
+        "choose the correct",
+        "choose the best",
+        "calculators are",
+    ];
+    const LONGEST: usize = 120;
+    let words = line
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    words.len() <= LONGEST && STARTS.iter().any(|start| words.starts_with(start))
 }
 
 fn without_links(line: &str) -> String {
