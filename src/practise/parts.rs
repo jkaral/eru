@@ -338,6 +338,8 @@ fn tidy(text: &str) -> String {
     if text.starts_with([' ', '\t']) && written::point(text).is_some() {
         return written::tidy(&text.split_inclusive('\n').collect::<Vec<_>>());
     }
+    // "**Elasticity**" with ": how much demand changes" below it
+    let text = text.strip_prefix(": ").unwrap_or(text);
     text.trim_end().to_string()
 }
 
@@ -441,6 +443,18 @@ mod tests {
         let found: Vec<_> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
         let causes = "- Bank failures\n\t- in 1930\n- Tariffs";
         assert_eq!(found, [("Causes", causes), ("New Deal", "Social Security")]);
+    }
+
+    #[test]
+    fn the_colon_of_a_definition_stays_out() {
+        let found =
+            parts("**Supply**\n: what is for sale\n\n**Demand**\n: what people want to buy\n");
+        let found: Vec<_> = found.iter().map(|p| (&*p.name, &*p.text)).collect();
+        let wanted = [
+            ("Supply", "what is for sale"),
+            ("Demand", "what people want to buy"),
+        ];
+        assert_eq!(found, wanted);
     }
 
     #[test]
