@@ -735,7 +735,13 @@ fn bare(p: &PageText, printed: &Printed) -> String {
             .all(|w| is_word(w) || w.bytes().all(|b| b.is_ascii_digit()))
         // "2" can also be the end of a sum: then it stands right below the rest.
         && (before.ends_with('\n') || words.iter().any(|w| is_word(w)));
-    let own = if is_number { before.trim_end() } else { text };
+    // The one of this page is gone already when it was on all others.
+    let is_gone = printed.below.iter().any(|line| line.contains('#'));
+    let own = if is_number && !is_gone {
+        before.trim_end()
+    } else {
+        text
+    };
     let own = if own.is_empty() { &p.text } else { own };
     own.to_string()
 }
