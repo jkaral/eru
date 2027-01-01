@@ -74,18 +74,24 @@ struct Slow {
     reader: reader::Reader,
     /// Note folders that can't be opened right now.
     missing: Vec<std::path::PathBuf>,
+    /// Note folders without anything to read, and why.
+    barren: Vec<(std::path::PathBuf, (&'static str, &'static str))>,
 }
 
 static SLOW: Mutex<Option<Slow>> = Mutex::new(None);
 /// How old it may get before eru looks again.
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
+/// A folder was added, so look again now.
+static LOOK_NOW: AtomicBool = AtomicBool::new(false);
 
 fn slow() -> Option<Slow> {
     static LOOKING: AtomicBool = AtomicBool::new(false);
     let known = SLOW.lock().ok().and_then(|s| s.clone());
-    if known.as_ref().is_none_or(|s| s.at.elapsed() > LOOK_AGAIN)
+    if (LOOK_NOW.load(Ordering::SeqCst)
+        || known.as_ref().is_none_or(|s| s.at.elapsed() > LOOK_AGAIN))
         && !LOOKING.swap(true, Ordering::SeqCst)
     {
+        LOOK_NOW.store(false, Ordering::SeqCst);
         std::thread::spawn(|| {
             /// Lets the next look start, also if this one crashes.
             struct Done;
@@ -103,11 +109,16 @@ fn slow() -> Option<Slow> {
                 .map(|a| connect::is_installed(a.id))
                 .collect();
             let detected = found.join().unwrap_or_default();
-            let missing = cfg
+            let (there, missing): (Vec<_>, Vec<_>) = cfg
                 .folders
                 .iter()
-                .filter(|f| std::fs::read_dir(f).is_err())
                 .cloned()
+                .partition(|f| std::fs::read_dir(f).is_ok());
+            // eru's own copies, such as the one of Google Drive, can still be on their way.
+            let barren = there
+                .into_iter()
+                .filter(|f| !f.starts_with(&cfg.data_dir))
+                .filter_map(|f| detect::nothing_to_read(&f).map(|why| (f, why)))
                 .collect();
             if let Ok(mut s) = SLOW.lock() {
                 *s = Some(Slow {
@@ -116,6 +127,7 @@ fn slow() -> Option<Slow> {
                     apps,
                     reader,
                     missing,
+                    barren,
                 });
             }
         });
@@ -238,7 +250,13 @@ fn problems(cfg: &Config, db: &Db) -> Result<Vec<(String, String)>> {
             ));
         }
     }
-    for f in slow().map(|s| s.missing).unwrap_or_default() {
+    let slow = slow();
+    for (f, (title, text)) in slow.iter().flat_map(|s| &s.barren) {
+        if cfg.folders.contains(f) {
+            list.push((title.to_string(), format!("{text} {}", f.display())));
+        }
+    }
+    for f in slow.map(|s| s.missing).unwrap_or_default() {
         if cfg.folders.contains(&f) {
             list.push((
                 "eru can't open a notes folder".into(),
@@ -866,6 +884,7 @@ fn edit_folders(body: &str, add: bool) -> Result<Value> {
                 cfg.folders.push(path);
             }
         })?;
+        LOOK_NOW.store(true, Ordering::SeqCst);
     } else {
         let path = Path::new(&arg.path);
         let cfg = change_config(|cfg| cfg.folders.retain(|f| f != path))?;

@@ -163,6 +163,13 @@ async function withProblem(browser) {
   await page.locator('#setup #newpath').waitFor({ timeout: SOON }).catch(() => problem('Settings is empty when something is wrong'));
 }
 
+// A folder that only has the note app's own files says why no notes come out of it.
+async function wrongKind(browser) {
+  const home = await run({ 'BIO/Cells.goodnotes': 'x' }, true), page = await open(browser, home, 'wrong kind', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.locator('#setup', { hasText: "This backup isn't in PDF" }).waitFor({ timeout: SOON }).catch(() => problem("Settings doesn't say that Goodnotes' own files can't be read"));
+}
+
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.
 async function tidied(browser) {
   const home = await run({ 'BIO/Membranes.md': '---\ntags: [bio]\ncreated: 2026-10-01\n---\n# Membranes\n\nThe **lipid bilayer** keeps ions out, see [[Osmosis|osmosis]].\n\n> [!note] Exam\n> Know the **sodium** pump ??\n',
@@ -694,7 +701,7 @@ async function manyCourses(browser) {
   const browser = await start();
   try {
     // All at once, a small computer has no time left to draw, and buttons never stand still to be clicked.
-    const left = [firstRun, tidied, formulas, results, removing, finished, reporting, withProblem, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
+    const left = [firstRun, tidied, formulas, results, removing, finished, reporting, withProblem, wrongKind, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
     const next = async () => { while (left.length) await left.shift()(browser); };
     await Promise.all(Array.from({ length: AT_ONCE }, next));
   } finally {
