@@ -1088,11 +1088,20 @@ fn is_index(text: &str) -> bool {
                 .iter()
                 .any(|sign| l.contains(sign))
     };
+    // "2.1 The Axiomatic Method 23", without dots between the name and the page.
+    let chapter = |l: &&str| {
+        let mut words = l.split_whitespace();
+        let (number, page) = (words.next()?, words.next_back()?.parse::<u32>().ok()?);
+        let is_number = number.contains('.') && number.split('.').all(|n| n.parse::<u32>().is_ok());
+        (is_number && words.any(|w| w.contains(char::is_alphabetic))).then_some(page)
+    };
+    let chapters: Vec<u32> = lines.iter().filter_map(chapter).collect();
     let dotted = lines.iter().filter(leads_on).count();
     let dated = rest.iter().filter(has_year).count();
     CONTENTS.contains(&title.as_str())
         || (SOURCES.contains(&title.as_str()) && dated * 3 >= rest.len().max(1))
         || (dotted >= 4 && dotted * 2 > lines.len())
+        || (chapters.len() >= 5 && chapters.len() * 2 > lines.len() && chapters.is_sorted())
 }
 
 /// How many letters a text has. One sign of Chinese, Japanese or Korean says as much as a few:
@@ -2364,6 +2373,10 @@ mod tests {
         assert!(!is_index("References\nThey point to a place in memory"));
         assert!(is_index("References\n- Campbell Biology, 12th ed."));
         assert!(!is_index("The pH is 7.\nIn 1.\nIt boils at 100"));
+        let book = "iii\nI Proofs\n1 Propositions 5\n1.1 Truth 6\n1.2 Logic in Programs 10\n1.3 Validity 19\n2.1 The Axiomatic Method 23\n2.2 Proof by Cases 26";
+        assert!(is_index(book));
+        let table = "1.1 mol of salt 23\n1.2 mol of salt 26\n1.3 mol of salt 21\n1.4 mol of salt 20\n1.5 mol of salt 29";
+        assert!(!is_index(table));
         Ok(())
     }
 
