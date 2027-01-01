@@ -207,6 +207,8 @@ const HEADING: f64 = 1.5;
 const NEAR_THE_TOP: usize = 50;
 /// What the score of an agenda or a list of objectives is worth.
 const PLAN: f64 = 0.3;
+/// How much of the score of a question is for its subject alone.
+const SUBJECT: f64 = 0.9;
 /// The same for search by meaning, added to a score that is mostly between 0.56 and 0.73.
 const OWN_MEANING: f32 = 0.05;
 
@@ -217,6 +219,101 @@ pub const COMMON: &[&str] = &[
     "or", "our", "should", "so", "that", "the", "their", "there", "these", "they", "this", "to",
     "was", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "you",
     "your",
+];
+
+/// Words that say what is asked about a subject, and not which: "the function of the Golgi", "where does
+/// glycolysis take place". A page about the subject comes before one that only has such a word.
+const VAGUE: &[&str] = &[
+    "affect",
+    "affects",
+    "between",
+    "calculate",
+    "calculated",
+    "call",
+    "called",
+    "cause",
+    "caused",
+    "causes",
+    "compare",
+    "define",
+    "definition",
+    "describe",
+    "difference",
+    "differences",
+    "different",
+    "during",
+    "effect",
+    "effects",
+    "equation",
+    "example",
+    "examples",
+    "explain",
+    "fast",
+    "find",
+    "formula",
+    "function",
+    "functions",
+    "get",
+    "gets",
+    "give",
+    "gives",
+    "happen",
+    "happened",
+    "happens",
+    "if",
+    "important",
+    "involved",
+    "keep",
+    "keeps",
+    "key",
+    "kind",
+    "kinds",
+    "long",
+    "made",
+    "main",
+    "make",
+    "makes",
+    "many",
+    "mean",
+    "meaning",
+    "means",
+    "much",
+    "need",
+    "needed",
+    "occur",
+    "occurs",
+    "own",
+    "part",
+    "parts",
+    "place",
+    "product",
+    "products",
+    "purpose",
+    "reason",
+    "reasons",
+    "role",
+    "said",
+    "say",
+    "says",
+    "show",
+    "simple",
+    "solve",
+    "stage",
+    "stages",
+    "step",
+    "steps",
+    "take",
+    "takes",
+    "type",
+    "types",
+    "use",
+    "used",
+    "uses",
+    "using",
+    "way",
+    "ways",
+    "work",
+    "works",
 ];
 
 const SCHEMA: &str = r#"
@@ -1224,6 +1321,10 @@ impl Db {
             return Ok(vec![]);
         }
         let in_names = self.words_in_names(query)?;
+        let of_subject = match subject(query) {
+            Some(subject) => Some(self.scores(&to_fts_query(&subject))?),
+            None => None,
+        };
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT p.id, p.notebook, bm25(pages_fts), {OWN}
              FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid
@@ -1232,7 +1333,13 @@ impl Db {
         let rows = stmt.query_map(params![fts_query, notebook], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
-        let rows = rows.collect::<Result<Vec<(i64, String, f64, bool)>, _>>()?;
+        let mut rows = rows.collect::<Result<Vec<(i64, String, f64, bool)>, _>>()?;
+        if let Some(scores) = of_subject {
+            for (id, _, score, _) in &mut rows {
+                let subject = scores.get(id).copied().unwrap_or(0.0);
+                *score = *score * (1.0 - SUBJECT) + subject * SUBJECT;
+            }
+        }
         // "Worksheet" in a search asks for something printed, when it is in such a name and nowhere
         // in their own notes.
         let mut printed: Vec<&InNames> = in_names.iter().collect();
@@ -1300,6 +1407,15 @@ impl Db {
             hits.extend(hit.optional()?);
         }
         Ok(hits)
+    }
+
+    /// How well each page fits these words. The best scores are the lowest.
+    fn scores(&self, fts_query: &str) -> Result<HashMap<i64, f64>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT rowid, bm25(pages_fts) FROM pages_fts WHERE pages_fts MATCH ?1",
+        )?;
+        let rows = stmt.query_map([fts_query], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// The same for two pages when they say the same, or show the same writing.
@@ -2155,6 +2271,16 @@ struct InNames {
 pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_alphanumeric() || is_combining_mark(c)))
         .filter(|w| w.contains(char::is_alphanumeric))
+}
+
+/// What a question is about, without the words that are in any question. "Quadratic function" isn't
+/// asked like one: there, every word was chosen.
+fn subject(q: &str) -> Option<String> {
+    let is_vague = |word: &str| VAGUE.contains(&word.to_lowercase().as_str());
+    let is_asked = words(q).any(|w| is_common(w) && !["a", "and"].contains(&w));
+    let (vague, rest): (Vec<&str>, Vec<&str>) =
+        query_words(q).into_iter().partition(|w| is_vague(w));
+    (is_asked && !vague.is_empty() && !rest.is_empty()).then(|| rest.join(" "))
 }
 
 /// The words of a search that say something.

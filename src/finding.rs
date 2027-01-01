@@ -2757,6 +2757,40 @@ mod tests {
     }
 
     #[test]
+    fn a_question_finds_the_page_about_its_subject() {
+        for (question, right, wrong) in [
+            (
+                "where does glycolysis take place",
+                "Glycolysis: in the cytoplasm, glucose to pyruvate, two steps",
+                "The Krebs cycle takes place in the matrix",
+            ),
+            (
+                "what is the function of the golgi apparatus",
+                "Golgi: sorts proteins, packs them and sends them on",
+                "The function of a ribosome",
+            ),
+            (
+                "what does habeas corpus mean",
+                "Habeas corpus: the right to see a judge, from England",
+                "What mens rea can mean",
+            ),
+        ] {
+            let db = notes(&[("wrong", wrong), ("right", right), ("other", "Tides")]);
+            assert_eq!(first(&db, question), "right", "{question}");
+        }
+        // Without the small words of a question, every word was chosen.
+        let db = notes(&[
+            (
+                "equation",
+                "Quadratic equation and its roots, drawn with care",
+            ),
+            ("function", "Quadratic function"),
+        ]);
+        assert_eq!(first(&db, "quadratic function"), "function");
+        assert_eq!(first(&db, "the function"), "function");
+    }
+
+    #[test]
     fn a_note_found_by_its_name_shows_what_it_says() {
         let db = notes(&[(
             "Krebs",
