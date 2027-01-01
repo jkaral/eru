@@ -200,6 +200,16 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     for p in pages.iter_mut().filter(|p| p.in_pdf && typed(p)) {
+        if p.text.contains("__") {
+            p.text = p
+                .text
+                .split_inclusive('\n')
+                .filter(|l| !worth::is_form(l))
+                .collect();
+        }
+        if p.page == 1 {
+            p.text = front::of_pdf(&p.text);
+        }
         if let Some(left) = contents::without_contents(&p.text) {
             p.text = left;
         }

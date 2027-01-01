@@ -204,7 +204,7 @@ fn letters_of(line: &str) -> usize {
 }
 
 /// "Name: ______   Period: ___", the top of a worksheet.
-fn is_form(line: &str) -> bool {
+pub fn is_form(line: &str) -> bool {
     let mut names = line
         .split("__")
         .map(|name| name.trim_matches(['_', ' ', '*', '\n', '\r', '\t']));
