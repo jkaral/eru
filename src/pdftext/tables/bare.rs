@@ -13,8 +13,14 @@ const NEXT_LINE: f64 = 1.7;
 const FEWEST_ROWS: usize = 3;
 const FEWEST_COLUMNS: usize = 2;
 
+/// The tables whose cells begin next to each other, and then those whose cells have their middle there.
 pub fn grids(text: &str, signs: &[Sign], bars: &[Bar]) -> Vec<Grid> {
-    let rows = rows(signs);
+    let mut out = in_rows(text, rows(signs), bars);
+    out.extend(in_rows(text, centred_rows(signs), bars));
+    out
+}
+
+fn in_rows(text: &str, rows: Vec<Row>, bars: &[Bar]) -> Vec<Grid> {
     let (mut out, mut i) = (vec![], 0);
     while i < rows.len() {
         let many = rows[i].line.pieces.len();
@@ -72,14 +78,36 @@ impl<'a> Row<'a> {
             foot: first.y,
         }
     }
+
+    /// A row that begins with this cell of a few lines.
+    fn of(signs: &'a [Sign], lines: &[&'a [Sign]]) -> Self {
+        let mut row = Row::new(lines[0]);
+        row.signs.clear();
+        row.long.clear();
+        row.line.pieces.clear();
+        row.add(signs, lines);
+        row
+    }
+
+    fn add(&mut self, signs: &'a [Sign], lines: &[&[Sign]]) {
+        let left = signs.iter().map(|s| s.from).fold(f64::INFINITY, f64::min);
+        let right = signs.iter().map(|s| s.to).fold(0., f64::max);
+        self.line.pieces.push((left, right));
+        self.line.y = self.line.y.max(signs[0].y);
+        self.foot = self.foot.min(lines[lines.len() - 1][0].y);
+        self.signs.push(signs);
+        self.long.push(lines.len());
+    }
+}
+
+/// Does the PDF print this right behind the other, in the same cell?
+fn is_next(a: &Sign, b: &Sign) -> bool {
+    let size = a.size.max(b.size);
+    (a.y - b.y).abs() < size * 0.5 && b.from > a.from - a.size * 0.5 && b.from - a.to < size * APART
 }
 
 fn rows(signs: &[Sign]) -> Vec<Row<'_>> {
     let mut out: Vec<Row> = vec![];
-    let on_line = |a: &Sign, b: &Sign| {
-        (a.y - b.y).abs() < a.size.max(b.size) * 0.5 && b.from > a.from - a.size * 0.5
-    };
-    let is_next = |a: &Sign, b: &Sign| on_line(a, b) && b.from - a.to < a.size.max(b.size) * APART;
     // Where the last cell begins in `signs`, where the last piece does, and how high that one is.
     let (mut cell, mut before, mut low) = (0, 0, 0.);
     let mut at = 0;
@@ -130,6 +158,64 @@ fn rows(signs: &[Sign]) -> Vec<Row<'_>> {
             cell = from;
         }
         (before, low) = (from, first.y);
+    }
+    out
+}
+
+/// The same for cells that are centred from top to bottom: a long one begins above the others of its row,
+/// and ends below them.
+fn centred_rows(signs: &[Sign]) -> Vec<Row<'_>> {
+    let mut lines: Vec<&[Sign]> = vec![];
+    let mut at = 0;
+    for line in signs.chunk_by(is_next) {
+        lines.push(&signs[at..at + line.len()]);
+        at += line.len();
+    }
+    let is_below = |a: &&[Sign], b: &&[Sign]| {
+        let (above, below) = (&a[0], &b[0]);
+        let centre = |line: &[Sign]| (line[0].from + line[line.len() - 1].to) / 2.;
+        let is_same = |a: f64, b: f64| (a - b).abs() < below.size * 0.5;
+        (is_same(above.from, below.from) || is_same(centre(a), centre(b)))
+            && (0.9..NEXT_LINE).contains(&((above.y - below.y) / below.size))
+            && (above.size - below.size).abs() < below.size * 0.1
+    };
+    let middle = |cell: &[&[Sign]]| (cell[0][0].y + cell[cell.len() - 1][0].y) / 2.;
+    let mut out: Vec<Row> = vec![];
+    let mut from = 0;
+    // The lines of the last cell, and the middle of its row.
+    let mut last: &[&[Sign]] = &[];
+    let mut level = 0.;
+    for cell in lines.chunk_by(is_below) {
+        let to = from + cell.iter().map(|l| l.len()).sum::<usize>();
+        let signs_here = &signs[from..to];
+        let start = from;
+        from = to;
+        let size = cell[0][0].size;
+        let left = cell.iter().map(|l| l[0].from).fold(f64::INFINITY, f64::min);
+        let is_level = |y: f64| (middle(cell) - y).abs() < size * 0.3;
+        if let Some(row) = out.last_mut()
+            && row.line.pieces[row.line.pieces.len() - 1].1 < left
+        {
+            let end = last[last.len() - 1];
+            if is_level(level) {
+                row.add(signs_here, cell);
+                last = cell;
+                continue;
+            } else if row.signs.len() == 1 && last.len() > 1 && is_level(end[0].y) {
+                // The text above the table ends right above its first cell.
+                *row = Row::of(
+                    &signs[start - row.signs[0].len()..start - end.len()],
+                    &last[..last.len() - 1],
+                );
+                let mut next = Row::of(end, &last[last.len() - 1..]);
+                next.add(signs_here, cell);
+                out.push(next);
+                (last, level) = (cell, end[0].y);
+                continue;
+            }
+        }
+        out.push(Row::of(signs_here, cell));
+        (last, level) = (cell, middle(cell));
     }
     out
 }
@@ -393,6 +479,30 @@ mod tests {
             boxes.extend([(x, line, *name), (x, line + 1., "A short text")]);
         }
         assert_eq!(drawn(&boxes, 2.), None);
+    }
+
+    #[test]
+    fn cells_can_be_centred_from_top_to_bottom() {
+        let words = [
+            (0., 0., "Three vessels:"),
+            (0., 1., "Vessel"),
+            (100., 1., "Job"),
+            (200., 1., "Wall"),
+            (0., 3., "Artery"),
+            (100., 2.5, "blood away"),
+            (100., 3.5, "from it"),
+            (200., 3., "thick"),
+            (0., 6., "Vein"),
+            (100., 5., "blood"),
+            (100., 6., "back"),
+            (100., 7., "to it"),
+            (200., 5.5, "thin and"),
+            (200., 6.5, "soft"),
+        ];
+        let table = "Three vessels:\n\n| Vessel | Job | Wall |\n| --- | --- | --- |\n\
+                     | Artery | blood away from it | thick |\n\
+                     | Vein | blood back to it | thin and soft |";
+        assert_eq!(drawn(&words, 2.).as_deref(), Some(table));
     }
 
     #[test]
