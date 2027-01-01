@@ -410,6 +410,23 @@ impl Text {
         found.is_some()
     }
 
+    /// Further to the right, does something else begin here? It can be the top of the next column,
+    /// where a sentence can go on, or a heading in the middle below a short line.
+    fn is_new_part(&self, up: f64, letters: &str, size: f64) -> bool {
+        let last = self.out.trim_end().lines().next_back().unwrap_or("");
+        let is_whole = last.ends_with(['.', '!', '?', ':', ';', '…', '。']);
+        let larger = size - self.line.1;
+        if letters.starts_with(char::is_lowercase) {
+            false
+        } else if up < 0.0 {
+            up < -size * 1.5 && (is_whole || larger > size * 0.1)
+        } else {
+            // The cells of a table can have a few lines too.
+            let is_short = last.split_whitespace().count() < 6;
+            up > size * 5.0 && (is_whole || is_short || larger.abs() > size * 0.05)
+        }
+    }
+
     /// Does this start right behind the last letter of the line, where something else is already?
     fn is_over(&self, x: f64, size: f64, way: Way) -> bool {
         (x - way.see(self.base).0).abs() < size * 0.15
@@ -701,6 +718,9 @@ impl OutputDev for Text {
                     if empty.is_some() {
                         self.out.push('\n');
                     }
+                    if gap >= 0.0 && self.is_new_part(before - down, letters, size) {
+                        self.out.push('\n');
+                    }
                     if gap < 0.0 && far > size * 0.5 {
                         self.out.push('\n');
                         self.steps.push((far, empty));
@@ -761,7 +781,7 @@ impl OutputDev for Text {
             // Where lines are stretched to fill the paper, there is a gap next to every space too.
             let has_space = self.out.ends_with(' ') || letters.starts_with(' ');
             let stretched = has_space && gap < size;
-            if gap > size * 0.1 && !marked && !stretched {
+            if gap > size * 0.1 && !marked && !stretched && !self.out.ends_with('\n') {
                 self.gaps.push((self.out.len(), gap / size));
                 self.out.push(' ');
             }
@@ -1279,6 +1299,24 @@ mod tests {
                 "{degrees}"
             );
         }
+    }
+
+    #[test]
+    fn the_next_column_and_a_heading_in_the_middle_start_a_new_part() {
+        let column = [
+            (0.0, 200.0, "Forces"),
+            (0.0, 186.0, "Friction"),
+            (0.0, 172.0, "slows a"),
+            (0.0, 158.0, "block."),
+            (0.0, 144.0, "F = ma"),
+        ];
+        let then = |x: f64, y: f64, word| turned(0.0, &[&column[..], &[(x, y, word)]].concat());
+        assert!(then(200.0, 200.0, "Energy").ends_with("F = ma\n\nEnergy"));
+        // A sentence goes on, and so does a row of a table.
+        assert!(then(200.0, 200.0, "energy").ends_with("F = ma\nenergy"));
+        assert!(then(200.0, 172.0, "Energy").ends_with("F = ma\nEnergy"));
+        let middle = [(0.0, 50.0, "Short."), (90.0, 20.0, "Cells")];
+        assert_eq!(turned(0.0, &middle), "Short.\n\nCells");
     }
 
     #[test]
