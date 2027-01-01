@@ -183,6 +183,10 @@ async function arriving(browser) {
   await page.locator('#newpath').fill(more);
   await page.locator('#newpath').press('Enter');
   await count(2).catch(() => problem("arriving: Settings doesn't show what came with a new folder"));
+  // What leads to one part of Settings shows that part, also when it is far down.
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.evaluate(() => { const b = document.createElement('button'); b.dataset.go = 'setup'; b.dataset.at = 'reading'; document.body.append(b); b.click(); b.remove(); });
+  await page.waitForFunction(() => { const r = document.querySelector('#reading').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }, null, { timeout: SOON }).catch(() => problem('arriving: the way to the handwriting reader ends somewhere else in Settings'));
 }
 
 // Notes from Obsidian are shown the way they read, without the signs of Markdown.

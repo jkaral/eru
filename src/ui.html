@@ -558,7 +558,7 @@ $('#home').onclick = () => show('dash');
 $('#me').onclick = async () => { await show('setup'); $('#name').focus(); };
 document.addEventListener('click', (e) => {
   const go = e.target.closest('[data-go]'), img = e.target.closest('[data-img]'), seen = e.target.closest('[data-seen]');
-  if (go) show(go.dataset.go);
+  if (go) { show(go.dataset.go); if (go.dataset.at) $('#' + go.dataset.at)?.scrollIntoView({ block: 'center' }); }
   if (img) openPage(img);
   const note = e.target.closest('[data-note]');
   if (note) openNote(note);
@@ -760,11 +760,11 @@ function notices() {
   const list = state.problems.map((p) => [p.title, p.text, 'setup']), due = stats.due.length;
   if (state.index.running) list.push(['Reading your notes', state.index.message, 'setup']);
   if (due) list.push([`${plural(due, 'notebook')} due for review`, `Start with ${called(upNext().notebook)}.`, 'review']);
-  if (state.counts.unread) list.push([`${plural(state.counts.unread, 'handwritten page')} not read yet`, state.reader.ready ? (state.index.running ? 'eru is reading your handwriting now.' : state.index.waiting ? 'eru reads them while you take a break.' : 'Read your notes again to pick them up.') : 'Turn on the handwriting reader to search them.', 'setup']);
+  if (state.counts.unread) list.push([`${plural(state.counts.unread, 'handwritten page')} not read yet`, state.reader.ready ? (state.index.running ? 'eru is reading your handwriting now.' : state.index.waiting ? 'eru reads them while you take a break.' : 'Read your notes again to pick them up.') : 'Turn on the handwriting reader to search them.', 'setup', 'reading']);
   state.apps.filter((a) => a.status === 'moved').forEach((a) => list.push([`${a.name} can't find eru`, 'eru was moved. Connect the app again.', 'agents']));
   if (!state.apps.some((a) => a.status !== 'off')) list.push(['No AI app connected', 'Connect one so it can use your notes.', 'agents']);
   $('#bell .dot').hidden = !list.length;
-  $('#pop').innerHTML = list.map(([t, s, v]) => `<button data-go="${v}"><b>${esc(t)}</b><span class="muted small">${esc(s)}</span></button>`).join('') || '<p class="muted">Nothing needs your attention.</p>';
+  $('#pop').innerHTML = list.map(([t, s, v, at]) => `<button data-go="${v}" ${at ? `data-at="${at}"` : ''}><b>${esc(t)}</b><span class="muted small">${esc(s)}</span></button>`).join('') || '<p class="muted">Nothing needs your attention.</p>';
 }
 // Like "Cancel". The questions of the first run have no answers to go back to.
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#welcome').hidden && state.plan.onboarded) closeWelcome(); });
@@ -795,7 +795,7 @@ const spine = (n) => `<i class="spine">${swatch(n)}</i>`;
 const FIRST = 'What should I study today? Use eru.';
 const steps = () => [
   ['Add your notes', 'Done when eru finds your first page.', true],
-  state.counts.handwritten && ['Read your handwriting', 'Download the reader once, so your handwritten pages can be searched.', state.reader.ready, '<button class="btn" data-go="setup">Get the reader</button>'],
+  state.counts.handwritten && ['Read your handwriting', 'Download the reader once, so your handwritten pages can be searched.', state.reader.ready, '<button class="btn" data-go="setup" data-at="reading">Get the reader</button>'],
   ['Connect an AI app', 'One click adds eru to it. Then quit the app completely and open it again.', state.apps.some((a) => a.status === 'connected'), '<button class="btn" data-go="agents">Choose an app</button>'],
   ['Ask your first question', `Paste this into your AI app: “${FIRST}”`, ai.chats.length > 0, `<button class="btn" data-copy="${FIRST}">${icon('copy')}Copy the question</button>`],
 ].filter(Boolean);
@@ -837,7 +837,7 @@ function drawDash() {
   const ask = state.plan.settled && state.always_on.offered && state.always_on.on == null;
   el.innerHTML = (state.update.newer ? `<div class="panel" id="newer" style="margin-bottom:var(--gap)"><h2>eru ${esc(state.update.newer)} is out</h2>${updateBody(state.update)}</div>` : '') + nowPanel() + `${ask ? `<div class="panel" style="margin-bottom:var(--gap)"><h2>Keep eru running?</h2><p class="muted">${STAY}</p><div class="line"><button class="btn" data-stay="1">Turn on</button><button class="btn light" data-stay="">Not now</button></div></div>` : ''}<div class="dash">
     <div class="cloth">${swatch('deep')}<h2>Notebooks</h2>
-      <div class="tools"><button class="glass" id="allBooks" aria-label="All Notebooks">All<span class="roomy">&nbsp;Notebooks</span></button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
+      <div class="tools"><button class="glass" id="allBooks" aria-label="All Notebooks"><span>All<span class="roomy"> Notebooks</span></span></button><button class="glass c" id="plus" aria-label="Add a notes folder" title="Add a notes folder">${icon('plus')}</button></div>
       <div class="big">${c.pages.toLocaleString()}<span> page${c.pages === 1 ? '' : 's'}</span></div>
       <div class="under"><span class="chip">${icon('up')}${s.pages_added.toLocaleString()} this month</span><span>${icon('pen')}${c.handwritten.toLocaleString()} handwritten</span></div>
       <div class="acts"><button data-go="setup">${icon('up')}Add Notes</button><button class="mid ${running ? 'spin' : ''}" id="sync" ${running ? 'disabled' : ''} aria-label="Read my notes now" title="Read my notes now">${icon('sync')}</button><button data-go="agents">${icon('spark')}Connect AI</button></div>
@@ -855,7 +855,7 @@ function drawDash() {
   $('#sync').onclick = async () => { await api('/api/index', {}); changed(); };
   if (running || state.update.progress != null) later(2500);
 }
-const tile = (go, name, ic, n, unit, mood, note, tight) => `<button class="tile" data-go="${go}"><span class="t">${name}${icon(ic)}</span><span class="big">${n.toLocaleString()}<span>${tight ? '' : ' '}${unit}</span></span><span class="trend ${mood}">${esc(note)}</span></button>`;
+const tile = (go, name, ic, n, unit, mood, note, tight) => `<button class="tile" data-go="${go}" ${name === 'Handwriting Read' ? 'data-at="reading"' : ''}><span class="t">${name}${icon(ic)}</span><span class="big">${n.toLocaleString()}<span>${tight ? '' : ' '}${unit}</span></span><span class="trend ${mood}">${esc(note)}</span></button>`;
 // The three latest notebooks as a stack of cards. Clicking a card behind brings it forward.
 function stack() {
   const top = books.slice(0, 3), n = top.length;
@@ -1088,7 +1088,7 @@ function drawSetup() {
       <div class="rows">${d.folders.map((f) => `<div class="item"><div class="path">${esc(f.name)}</div>${driveButton(f)}</div>`).join('')}</div><div class="line"><button class="btn ${d.folders.length ? 'light' : ''}" id="pickDrive">Choose folders</button></div>` : `<p class="muted">Lets eru download your backups itself, so you don't need the Google Drive app.${d.has_key ? '' : ' Needs a Google key first.'}</p>
       ${d.has_key ? '' : '<div class="line"><input class="field" id="cid" placeholder="Google client ID" aria-label="Google client ID"><input class="field" id="csec" type="password" placeholder="Client secret" aria-label="Client secret"></div>'}
       <div class="line"><button class="btn" id="driveBtn">Sign in with Google</button></div>`) + '<div class="err" id="driveErr"></div>')
-    + step('pen', 'Handwriting reader', `<p class="muted">${esc(s.reader.name)}</p>${readerBody(s.reader)}`)
+    + step('pen', 'Handwriting reader', `<p class="muted">${esc(s.reader.name)}</p>${readerBody(s.reader)}`, 'reading')
     + (s.meaning.available ? step('find', 'Search by meaning', `<p class="muted">${s.meaning.ready ? (s.meaning.pages < s.meaning.of ? `Ready for ${s.meaning.pages.toLocaleString()} of ${plural(s.meaning.of, 'page')}. eru does the rest in the background.` : 'On. Searching for an idea also finds pages that say it in other words.') : 'Finds pages about an idea even when they use other words. Works best in English. One small download, 37 MB, and your notes stay on this computer.'}</p>${s.meaning.ready ? '' : downloadBody(s.meaning.download, 'meaningBtn', 'Turn on search by meaning')}`) : '')
     + step('book', '', `<details class="nbs" id="books" ${booksOpen ? 'open' : ''}><summary><h2>Notebooks <span class="muted">${books.length}</span></h2>${icon('chev')}</summary>
       <div class="line"><input class="field" id="bookFilter" type="search" placeholder="Filter by name" aria-label="Filter notebooks" value="${esc(bookFilter)}"></div><div class="rows" style="display:block" id="bookRows"></div></details>`)
