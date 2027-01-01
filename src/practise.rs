@@ -2490,7 +2490,7 @@ mod tests {
         let numbered = [
             "1 Walls\nPlants have walls around their cells",
             "2 Pores\nWater goes through the pores",
-            "3 Pumps\nThey need ATP for it",
+            "3 Pumps\nThey need energy for what they do",
         ];
         assert_eq!(headings(&numbered)?, ["1 Walls", "2 Pores", "3 Pumps"]);
         let of_all = [
