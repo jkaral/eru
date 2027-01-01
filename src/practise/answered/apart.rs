@@ -152,7 +152,7 @@ fn cells(line: &str) -> Option<Vec<String>> {
     (out.len() > 1).then_some(out)
 }
 
-/// A question with choices below it, and "Answer: b" behind them.
+/// A question with choices below it, and "Answer: b" behind them or a sign at the right one.
 pub fn chosen(lines: &[(&str, bool)]) -> Option<Found> {
     let first = lines[0].0.trim();
     let front = numbered(first).map_or(first, |(_, text)| text);
@@ -160,29 +160,61 @@ pub fn chosen(lines: &[(&str, bool)]) -> Option<Found> {
         return None;
     }
     let mut choices: Vec<(char, &str)> = vec![];
+    let mut signed: Vec<char> = vec![];
+    // Behind the last choice.
+    let mut last = 1;
     let mut at = 1;
     let right = loop {
-        let (line, code) = *lines.get(at)?;
+        let (line, code) = lines.get(at).copied().unwrap_or_default();
+        let is_end = at >= lines.len();
         at += 1;
-        if code {
-            return None;
-        }
-        if line.trim().is_empty() {
+        if line.trim().is_empty() && !is_end {
             continue;
         }
-        if let Some(found) = choice(line).filter(|(c, _)| is_next(*c, choices.len())) {
-            choices.push(found);
+        let found = choice(line).filter(|(c, _)| !code && is_next(*c, choices.len()));
+        if let Some((letter, text)) = found {
+            let bare = without_sign(line, text);
+            signed.extend(bare.map(|_| letter));
+            choices.push((letter, bare.unwrap_or(text)));
+            last = at;
+        } else if let Some(right) = answer(line).filter(|_| !code) {
+            break right.to_string();
         } else {
-            break answer(line)?;
+            // Two signs can mean that there are two right ones, or something else.
+            let [only] = signed[..] else { return None };
+            at = last;
+            break only.to_string();
         }
     };
     if choices.len() < 2 {
         return None;
     }
     let all: Vec<String> = choices.iter().map(|(c, t)| format!("{c}) {t}")).collect();
-    let back = named(right, &choices)?;
+    let back = named(&right, &choices)?;
     let front = bold_line(front).unwrap_or(front);
     Some((format!("{front}\n{}", all.join("\n")), back, at))
+}
+
+/// The words of a choice without the sign that says it is the right one: "variance *", "median ✓" or
+/// the whole line in bold.
+fn without_sign<'a>(line: &str, text: &'a str) -> Option<&'a str> {
+    let line = line.trim().trim_start_matches(['-', '+', ' ']);
+    let is_bold = line.starts_with("**") && line.ends_with("**") && line.matches("**").count() == 2;
+    if is_bold {
+        return text.strip_suffix("**");
+    }
+    let signs = [
+        " *",
+        " ✓",
+        " ✔",
+        " ✔️",
+        " ✅",
+        " ☑",
+        " (correct)",
+        " (right)",
+    ];
+    let bare = signs.iter().find_map(|sign| text.strip_suffix(sign))?;
+    Some(bare.trim_end())
 }
 
 fn is_next(letter: char, before: usize) -> bool {
@@ -339,6 +371,35 @@ mod tests {
         ];
         assert_eq!(found, wanted, "{note}");
         assert_eq!(rest.trim(), left, "{note}");
+    }
+
+    #[test]
+    fn a_sign_says_which_choice_is_right() {
+        for right in [
+            "b) a dog ✓",
+            "b) a dog *",
+            "**b) a dog**",
+            "- b) a dog ✅",
+            "b) a dog (correct)",
+        ] {
+            let note = format!("1. Which one?\na) a cat\n{right}\nc) a cow\n\nMore");
+            let (found, rest) = pairs(&note);
+            let front = "Which one?\na) a cat\nb) a dog\nc) a cow";
+            assert_eq!(
+                found,
+                [(front.to_string(), "b) a dog".to_string())],
+                "{right}"
+            );
+            assert_eq!(rest, "\nMore");
+        }
+        for note in [
+            "Which?\na) One ✓\nb) Two ✓",
+            "Which?\na) One\nb) Two",
+            "Which?\na) One ✓",
+            "Which?\n**a)** One\n**b)** Two",
+        ] {
+            assert!(pairs(note).0.is_empty(), "{note}");
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@
 mod apart;
 mod exercise;
 mod same_line;
+mod verdicts;
 
 use super::parts::marked_up;
 use super::shown_line;
@@ -21,6 +22,7 @@ pub fn take(body: &str, out: &mut Vec<Written>) -> String {
     let lines: Vec<(&str, bool)> = marked_up(&body).collect();
     let mut below = apart::below(&lines);
     let mut beside = same_line::all(&lines);
+    beside.extend(verdicts::all(&lines));
     let mut rest = String::with_capacity(body.len());
     // Where the paragraph began that stands right above, in the lines and in the rest.
     let mut above = (0, 0);
