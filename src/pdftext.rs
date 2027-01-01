@@ -9,6 +9,7 @@ mod limits;
 mod lines;
 mod nuclides;
 mod rtl;
+mod tables;
 mod widths;
 
 use std::collections::HashSet;

@@ -8,6 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::boxes;
 use super::fractions::{self, Bar, Fraction, Sign};
 use super::limits;
+use super::tables::{self, Post};
 use crate::office;
 
 /// Where the last sign was, next to its line.
@@ -54,6 +55,8 @@ pub struct Text {
     /// For the fractions: every sign on an ordinary line, and the thin lines that are drawn.
     signs: Vec<Sign>,
     bars: Vec<Bar>,
+    /// For the tables: the thin lines that go up.
+    posts: Vec<Post>,
 }
 
 /// On the page, counted from the left and from the bottom.
@@ -97,6 +100,7 @@ impl Text {
         self.close_up();
         self.title_first();
         self.indent();
+        self.write_tables();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
         let mut lines = vec![];
@@ -292,6 +296,42 @@ impl Text {
         });
     }
 
+    /// Put lines between the cells of each table.
+    fn write_tables(&mut self) {
+        let edits = tables::find(&self.out, &self.signs, &mut self.bars, &self.posts);
+        if edits.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.out);
+        // Where each piece that stays begins now, and where it began.
+        let mut pieces = vec![(0, 0)];
+        let mut end = 0;
+        for (at, new) in &edits {
+            self.out += &old[end..at.start];
+            self.out += new;
+            end = at.end;
+            pieces.push((self.out.len(), end));
+        }
+        self.out += &old[end..];
+        // The spaces that were between two cells are gone.
+        self.gaps.retain(|g| {
+            let next = edits.partition_point(|e| e.0.end <= g.0);
+            edits.get(next).is_none_or(|e| g.0 < e.0.start)
+        });
+        let moved = |at: usize| {
+            let (new, was) = pieces[edits.partition_point(|e| e.0.end <= at)];
+            new + at.saturating_sub(was)
+        };
+        // What ends where a cell ends doesn't go on behind it.
+        let signs = self.signs.iter_mut().map(|s| &mut s.at);
+        for at in signs.chain(&mut self.powers) {
+            *at = moved(at.start)..moved(at.end.saturating_sub(1)) + 1;
+        }
+        for gap in &mut self.gaps {
+            gap.0 = moved(gap.0);
+        }
+    }
+
     /// Put each fraction in one piece, on the line it belongs to.
     fn write_fractions(&mut self) {
         let (signs, bars) = (
@@ -396,7 +436,7 @@ impl Text {
         self.out += &old[end..];
     }
 
-    /// Remember the thin lines from left to right.
+    /// Remember the thin lines from left to right, and those that go up.
     fn draw(&mut self, at: &Transform, path: &Path) {
         let on_page = |x: f64, y: f64| {
             (
@@ -430,6 +470,12 @@ impl Text {
                     from: one.0.min(other.0),
                     to: one.0.max(other.0),
                     y: (one.1 + other.1) / 2.,
+                });
+            } else if high > 2. && wide < 1.6 && wide < high / 3. {
+                self.posts.push(Post {
+                    x: (one.0 + other.0) / 2.,
+                    from: one.1.min(other.1),
+                    to: one.1.max(other.1),
                 });
             }
         }
