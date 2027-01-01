@@ -953,7 +953,7 @@ impl Db {
         flagged: bool,
     ) -> Result<()> {
         self.conn.execute(
-            "UPDATE pages SET text = ?1, flagged = ?2
+            "UPDATE pages SET text = ?1, flagged = ?2, behind = ''
              WHERE source_path = ?3 AND page = ?4 AND hash = ?5",
             params![text, flagged, source_path, page, picture_hash(fingerprint)],
         )?;

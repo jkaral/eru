@@ -1367,7 +1367,6 @@ fn read_page(
     if let Some(text) = db.settled(&page.hash)? {
         let text = settle(&page.own, text);
         db.store_reading(&source, page.page, &page.hash, &text, is_flagged(&text))?;
-        db.put_behind(&source, page.page, "")?;
         return Ok(None);
     }
     let mut took = None;
@@ -2428,7 +2427,17 @@ mod tests {
         set_age(&dir.path().join("a.pdf"), 5)?;
         Job::new(&cfg, &db, &reader, &read).all()?;
         check();
-        // The student knows better than any app.
+        // An AI app or the student knows better than a note app.
+        let hash: String = db.conn_for_tests().query_row(
+            "SELECT substr(hash, 7, 12) FROM pages WHERE page = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        let picture = db.picture("a", 1, &hash)?.unwrap();
+        db.put_behind(&picture.source_path, 1, "heron")?;
+        assert_eq!(db.search("heron", None, 9)?.len(), 1);
+        db.store_ai_reading("app", "a", 1, &picture, "a good reading", false)?;
+        assert!(db.search("heron", None, 9)?.is_empty());
         let (image, hash): (String, String) = db.conn_for_tests().query_row(
             "SELECT image_path, hash FROM pages WHERE page = 2",
             [],
