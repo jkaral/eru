@@ -589,11 +589,14 @@ mod tests {
             assert_eq!(answers, ["b) Mitochondrion", "a) Nucleus"], "{note}");
             assert_eq!(left.trim(), "", "{note}");
         }
-        assert!(
-            pairs("1. A cell\n2. A gene\nAnswers: see page 3\n")
-                .0
-                .is_empty()
-        );
+        for line in [
+            "Answers: see page 3",
+            "Answers: 1B",
+            "Groups: 1B 2A",
+            "1B 2A",
+        ] {
+            assert!(super::key_beside(line).is_none(), "{line}");
+        }
     }
 
     #[test]
