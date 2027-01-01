@@ -3,6 +3,7 @@
 //! handwriting reader (`pictures.rs`). The others are left out, with a sign where they were.
 //! LibreOffice's files are different inside (`open.rs`), and come out the same way.
 
+mod arrows;
 mod charts;
 mod mathml;
 mod numbers;
@@ -495,6 +496,7 @@ fn slide(
         boxes.push((frame, writer.text_of(shape)));
     }
     parts.extend(order::read(boxes));
+    parts.push(arrows::between(&doc, |shape| writer.text_of(shape)));
     parts.push(file.diagrams(&links)?.join("\n"));
 
     if let Some(notes) = links.values().find(|l| l.kind == "notesSlide") {
@@ -1256,6 +1258,43 @@ pub mod tests {
         // Without it, the order stays as it is.
         let found = read("a.pptx", &parts("../slideLayouts/gone.xml"))?;
         assert_eq!(found, ["text\n\nsource\n\nwarning"]);
+        Ok(())
+    }
+
+    #[test]
+    fn arrows_between_the_boxes_of_a_slide_are_read() -> Result<()> {
+        let shape = |id: u8, words: &str| {
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}"/></p:nvSpPr><p:txBody><a:p><a:r><a:t>{words}</a:t></a:r></a:p></p:txBody></p:sp>"#
+            )
+        };
+        let arrow = |from: u8, to: u8, ends: &str| {
+            format!(
+                r#"<p:cxnSp><p:nvCxnSpPr><p:cNvCxnSpPr><a:stCxn id="{from}" idx="3"/><a:endCxn id="{to}" idx="1"/></p:cNvCxnSpPr></p:nvCxnSpPr><p:spPr><a:ln>{ends}</a:ln></p:spPr></p:cxnSp>"#
+            )
+        };
+        let (on, back) = (
+            r#"<a:tailEnd type="triangle"/>"#,
+            r#"<a:headEnd type="arrow"/>"#,
+        );
+        let all = [
+            shape(2, "Glucose"),
+            shape(3, "Pyruvate"),
+            shape(4, "Acetyl-CoA"),
+            shape(5, "Lactate"),
+            shape(6, ""),
+            arrow(2, 3, on),
+            arrow(3, 4, on),
+            arrow(5, 3, back),
+            arrow(4, 6, on),
+            arrow(5, 2, ""),
+        ];
+        let doc = format!(r#"<x xmlns:p="p" xmlns:a="a">{}</x>"#, all.concat());
+        let writer = Writer::default();
+        assert_eq!(
+            arrows::between(&Document::parse(&doc)?, |shape| writer.text_of(shape)),
+            "Connections:\n- Glucose → Pyruvate → Acetyl-CoA\n- Pyruvate → Lactate – Glucose"
+        );
         Ok(())
     }
 
