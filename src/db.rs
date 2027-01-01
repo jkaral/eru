@@ -1482,6 +1482,17 @@ impl Db {
         let mut stmt = self
             .conn
             .prepare_cached("SELECT rowid FROM pages_fts WHERE pages_fts MATCH ?1")?;
+        // "Econ" for the course "Economics", unless a page has that word.
+        for (word, notebooks) in found.iter_mut().filter(|(_, n)| n.is_empty()) {
+            let fits = |name: &&String| {
+                let course = name.rsplit_once('/').map_or("", |(course, _)| course);
+                crate::lessons::names::is_short_for(word, course)
+            };
+            let courses: Vec<&String> = names.iter().filter(fits).collect();
+            if !courses.is_empty() && !stmt.exists([format!("\"{word}\"")])? {
+                notebooks.extend(courses.into_iter().cloned());
+            }
+        }
         let found = found
             .into_iter()
             .filter(|(word, n)| !word.is_empty() && !n.is_empty());

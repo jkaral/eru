@@ -56,6 +56,45 @@ pub fn fits_short(name: &str, wanted: &str) -> bool {
     !wanted.is_empty() && wanted.iter().all(has)
 }
 
+/// Is this word short for one in the name of a course? "Chem" for "Organic Chemistry", "stats" for
+/// "Statistics", and "biology" for "Bio 101".
+pub fn is_short_for(word: &str, course: &str) -> bool {
+    let word = plain(word);
+    let bare = word.strip_suffix('s').filter(|w| w.len() > 3);
+    let is_short = |short: &str, whole: &str| {
+        let long = short.chars().count();
+        long >= 3
+            && short.chars().all(char::is_alphabetic)
+            && !crate::db::is_common(short)
+            && whole.starts_with(short)
+            && whole.chars().count() > long + 1
+    };
+    words(course).iter().any(|name| {
+        is_short(&word, name) || bare.is_some_and(|w| is_short(w, name)) || is_short(name, &word)
+    })
+}
+
+/// The folders someone can mean with "physics", "chem" or "calc 2", with a "/" at their end. Of
+/// folders inside each other, the outer one.
+pub fn folders_meant<'a>(notebooks: impl Iterator<Item = &'a str>, wanted: &str) -> Vec<&'a str> {
+    let mut out: Vec<&str> = vec![];
+    for notebook in notebooks {
+        let mut start = 0;
+        for (at, _) in notebook.match_indices('/') {
+            let name = &notebook[start..at];
+            start = at + 1;
+            if fits(name, wanted) || fits_short(name, wanted) || is_short_for(wanted, name) {
+                let folder = &notebook[..start];
+                if !out.contains(&folder) {
+                    out.push(folder);
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// Does this name have all the whole words of the other?
 pub fn has_words(name: &str, wanted: &str) -> bool {
     let (name, wanted) = (words(name), words(wanted));
