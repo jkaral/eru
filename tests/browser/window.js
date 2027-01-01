@@ -236,7 +236,11 @@ async function pastedFolder(browser) {
   const next = page.locator('#welcome .foot .btn:not(.light)');
   await next.click();
   await page.locator('#welcome [data-pick="1"]').waitFor({ timeout: SOON }).catch(() => problem('pasted folder: its courses are not offered'));
-  for (let step = 1; step < 4; step++) await next.click();
+  for (let step = 1; step < 3; step++) await next.click();
+  // What to do next stands at the app, not below all of them where nobody sees it.
+  await page.locator('[data-won=cursor]').click();
+  await page.locator('#welcome .item', { hasText: 'Connected Cursor' }).waitFor({ timeout: SOON }).catch(() => problem('pasted folder: connecting an app does not say what to do next'));
+  await next.click();
   await page.locator('#dash .big', { hasText: '2 pages' }).waitFor({ timeout: SOON }).catch(() => problem('pasted folder: the questions do not end on the dashboard'));
 }
 
