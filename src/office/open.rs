@@ -13,7 +13,7 @@ use super::numbers::written;
 use super::{
     COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, crossed_out, drawn_table,
     go_on, in_cell, inside, is_name, mathml, named, one_line, order, picture_of, signs, squeezed,
-    value,
+    tabs, value,
 };
 
 /// Lists have at most ten levels.
@@ -362,7 +362,7 @@ impl Writer {
     fn paragraph(&self, node: Node, depth: usize, place: &mut Place, out: &mut String) {
         let (mut pieces, mut boxes) = (vec![], String::new());
         self.pieces(node, depth + 1, None, &mut pieces, &mut boxes);
-        let words = joined(&pieces);
+        let words = tabs::ready(node, &joined(&pieces));
         let words = words.trim_matches(' ');
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
@@ -421,7 +421,7 @@ impl Writer {
                     let many = value(c, "c").and_then(|n| n.parse().ok()).unwrap_or(1);
                     add(" ".repeat(many.min(80)), raised);
                 }
-                "tab" => add(" ".into(), raised),
+                "tab" => add(tabs::TAB.into(), raised),
                 "line-break" => add("\n".into(), None),
                 "note" => {
                     let body = child(c, "note-body").map(|b| {

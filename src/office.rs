@@ -11,6 +11,7 @@ mod open;
 mod order;
 mod pictures;
 mod signs;
+mod tabs;
 pub use signs::{in_formula, in_pdf, is_base, is_index, is_power, is_private, is_variable, piece};
 
 use std::collections::HashMap;
@@ -660,7 +661,9 @@ fn is_like_a_name(words: &str) -> bool {
     const LONGEST: usize = 60;
     let words = words.trim();
     let is_short = words.chars().count() <= LONGEST && words.contains(char::is_alphabetic);
-    is_short && !words.contains(['*', '[', '\n', '\t']) && !words.ends_with(['.', ',', ';'])
+    is_short
+        && !words.contains(['*', '[', '\n', '\t', tabs::TAB])
+        && !words.ends_with(['.', ',', ';'])
 }
 
 /// How large the letters of most of a document are, in half points as Word counts them, when it
@@ -870,7 +873,7 @@ impl Writer {
                 let mut words = String::new();
                 inner(&mut words);
                 words += &readings(node);
-                self.paragraph(node, &words, out);
+                self.paragraph(node, &tabs::ready(node, &words), out);
             }
             "tbl" => self.table(node, depth, out),
             "t" if node.first_element_child().is_none() => {
@@ -882,7 +885,7 @@ impl Writer {
                     *out += &format!("[{}]", n + 1);
                 }
             }
-            "tab" => out.push(' '),
+            "tab" => out.push(tabs::TAB),
             "br" | "cr" => out.push('\n'),
             "noBreakHyphen" => out.push('-'),
             "oMath" => out.push_str(&formula(node, 0)),
@@ -1048,6 +1051,7 @@ impl Writer {
 
 /// Empty paragraphs are how many people make space. One empty line is enough.
 fn squeezed(out: &str) -> String {
+    let out = tabs::tables(out);
     let mut text = String::new();
     for line in out.lines().map(|l| l.trim_end().trim_end_matches(BEGUN)) {
         if !line.is_empty() || !(text.is_empty() || text.ends_with("\n\n")) {
