@@ -255,6 +255,11 @@ pub fn is_slide_beside(name: &str, text: &str, is_first: bool) -> bool {
         || is_first && is_title(lines, long)
 }
 
+/// "Any questions?" and "Thank you".
+pub fn is_end(title: &str) -> bool {
+    is_titled(title, &ENDS)
+}
+
 /// A slide without the lines that say where its pictures come from: "© 2020 Pearson Education, Inc.",
 /// "Source: https://…". A source without an address can be what the slide is about.
 pub fn without_sources(slide: &str) -> String {
