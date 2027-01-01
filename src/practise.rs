@@ -170,6 +170,11 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         }
     }
     pages.retain(|p| !quiz.contains_key(&(p.page - 1)));
+    for p in &mut pages {
+        if (p.in_pdf || has_slides(notebook)) && !questions.contains_key(&p.page) {
+            p.text = around::without_sources(&p.text);
+        }
+    }
     for p in pages.iter().filter(|p| typed(p)) {
         if let Some(found) = answered::slides::on_one(&p.text) {
             quiz.entry(p.page).or_insert(found);
@@ -223,7 +228,8 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
         } else if has_cards(&p) {
             (own, p.text) = written::cards(&p.text);
         } else if p.in_pdf && p.image_path.is_none() {
-            let rest = answered::exercise::in_pdf(&p.text, &mut own);
+            let rest =
+                answered::exercise::in_pdf(&answered::exam::without_marks(&p.text), &mut own);
             let rest = answered::paragraphs::in_pdf(&rest, &mut own);
             let rest = answered::only_lettered(&rest, &mut own);
             if !own.is_empty() {

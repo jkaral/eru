@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use super::super::parts::marked_up;
 use super::super::shown_line;
 use super::super::written::{Written, add, tidy};
-use super::{Found, answer, has_choices, is_answer_name, is_heading};
+use super::{Found, answer, exam, has_choices, is_answer_name, is_heading};
 
 /// A longer text below a question in bold is about more than the question.
 const LONGEST: usize = 800;
@@ -195,6 +195,7 @@ fn cells(line: &str) -> Option<Vec<String>> {
 /// A question with choices below it, and "Answer: b" behind them or a sign at the right one.
 pub fn chosen(lines: &[(&str, bool)]) -> Option<Found> {
     let first = lines[0].0.trim();
+    let first = bold_line(first).unwrap_or(first);
     let front = numbered(first).map_or(first, |(_, text)| text);
     if front.is_empty() || choice(front).is_some() || is_heading(front) || answer(front).is_some() {
         return None;
@@ -325,12 +326,23 @@ fn points(lines: &[(&str, bool)], from: usize, to: usize) -> Option<Vec<Numbered
             });
         } else if let Some(last) = out.last_mut()
             && !line.trim().is_empty()
-            && (*code || last.to == at || line.starts_with([' ', '\t']))
+            && (*code || last.to == at || line.starts_with([' ', '\t']) || choice(line).is_some())
         {
             last.to = at + 1;
         }
     }
     Some(out)
+}
+
+fn text_of(lines: &[(&str, bool)], p: &Numbered) -> String {
+    let first = numbered(lines[p.from].0).map_or("", |(_, text)| text);
+    let more: Vec<&str> = lines[p.from + 1..p.to].iter().map(|l| l.0).collect();
+    format!("{first}\n{}", tidy(&more)).trim().to_string()
+}
+
+fn choices_of<'a>(lines: &[(&'a str, bool)], q: &Numbered) -> Vec<(char, &'a str)> {
+    let below = lines[q.from + 1..q.to].iter();
+    below.filter_map(|l| choice(l.0)).collect()
 }
 
 /// Takes out numbered questions that have an answer with the same number under "Answers".
@@ -348,38 +360,71 @@ pub fn at_the_end(body: &str, out: &mut Vec<Written>) -> String {
         let below = rest.take_while(|(l, code)| *code || !is_heading(l)).count();
         let end = at + 1 + below;
         // The last list above it: an earlier part can have a list from 1 too.
+        // An exam in sections goes on counting, and then the key belongs to all of them.
+        let key = exam::key(&lines[at + 1..end]);
+        let numbers: Vec<u32> = match (&key, points(&lines, at + 1, end)) {
+            (Some(key), _) => key.iter().map(|k| k.0).collect(),
+            (_, Some(answers)) => answers.iter().map(|a| a.number).collect(),
+            _ => vec![],
+        };
         let mut from = at;
-        while from > start && (lines[from - 1].1 || !is_heading(lines[from - 1].0)) {
-            from -= 1;
-        }
-        let both = (points(&lines, from, at), points(&lines, at + 1, end));
+        let questions = loop {
+            from = from.saturating_sub(1).max(start);
+            while from > start && (lines[from - 1].1 || !is_heading(lines[from - 1].0)) {
+                from -= 1;
+            }
+            let Some(questions) = points(&lines, from, at) else {
+                break None;
+            };
+            let is_there = |n: &u32| questions.iter().any(|q| q.number == *n);
+            if numbers.iter().all(is_there) {
+                break Some(questions);
+            }
+            if from == start {
+                break None;
+            }
+        };
         start = end;
-        let (Some(questions), Some(answers)) = both else {
+        let Some(questions) = questions.filter(|_| numbers.len() >= 2) else {
             continue;
         };
-        let matching = |a: &&Numbered| questions.iter().any(|q| q.number == a.number);
-        if answers.len() < 2 || !answers.iter().all(|a| matching(&a)) {
+        if let Some(key) = key {
+            let mut is_done = true;
+            for (number, letter) in key {
+                let q = questions.iter().find(|q| q.number == number);
+                let Some(q) = q else { continue };
+                let choices = choices_of(&lines, q);
+                let back = match (choices.len(), letter) {
+                    (0 | 1, 't') => Some("True".to_string()),
+                    (0 | 1, 'f') => Some("False".to_string()),
+                    (0 | 1, _) => None,
+                    _ => named(&letter.to_string(), &choices),
+                };
+                if back.is_some_and(|back| add(out, &text_of(&lines, q), &back, false)) {
+                    gone[q.from..q.to].fill(true);
+                } else {
+                    is_done = false;
+                }
+            }
+            if is_done {
+                gone[at..end].fill(true);
+            }
             continue;
         }
-        let text = |p: &Numbered| {
-            let first = numbered(lines[p.from].0).map_or("", |(_, text)| text);
-            let more: Vec<&str> = lines[p.from + 1..p.to].iter().map(|l| l.0).collect();
-            format!("{first}\n{}", tidy(&more)).trim().to_string()
+        let Some(answers) = points(&lines, at + 1, end) else {
+            continue;
         };
         for a in &answers {
             let Some(q) = questions.iter().find(|q| q.number == a.number) else {
                 continue;
             };
-            let choices: Vec<_> = lines[q.from + 1..q.to]
-                .iter()
-                .filter_map(|l| choice(l.0))
-                .collect();
-            let back = text(a);
+            let choices = choices_of(&lines, q);
+            let back = text_of(&lines, a);
             let back = match choices.len() {
                 0 | 1 => back,
                 _ => named(&back, &choices).unwrap_or(back),
             };
-            if add(out, &text(q), &back, false) {
+            if add(out, &text_of(&lines, q), &back, false) {
                 gone[q.from..q.to].fill(true);
                 gone[a.from..a.to].fill(true);
             }
@@ -411,6 +456,41 @@ mod tests {
         ];
         assert_eq!(found, wanted, "{note}");
         assert_eq!(rest.trim(), left, "{note}");
+    }
+
+    #[test]
+    fn an_exam_in_sections_has_one_key() {
+        let exam = "## Section A\n1. Which one makes ATP? (1 mark)\nA. Nucleus\nB. Mitochondrion\n\n\
+                    2. Plants breathe.\n\n## Section B\n3. Explain osmosis. (4 marks)\n____________________\n\n";
+        let choices = "Which one makes ATP?\nA. Nucleus\nB. Mitochondrion";
+        let key = "## Answer key\n1. B\n2. They do.\n3. Water moves.\n";
+        let (found, _) = pairs(&format!("{exam}{key}"));
+        let found: Vec<_> = found.iter().map(|(a, b)| (&**a, &**b)).collect();
+        let wanted = [
+            (choices, "b) Mitochondrion"),
+            ("Plants breathe.", "They do."),
+            ("Explain osmosis.", "Water moves."),
+        ];
+        assert_eq!(found, wanted);
+        let (found, rest) = pairs(&format!("{exam}**Answers**\n1. B  2. T\n"));
+        let found: Vec<_> = found.iter().map(|(a, b)| (&**a, &**b)).collect();
+        assert_eq!(
+            found,
+            [(choices, "b) Mitochondrion"), ("Plants breathe.", "True")]
+        );
+        assert!(
+            rest.contains("Explain osmosis.") && !rest.contains("Answers"),
+            "{rest}"
+        );
+        // The stars of a question in bold don't stay behind.
+        let note = "**1. Which one makes ATP?**\nA. Nucleus\n**B. Mitochondrion**\n";
+        assert_eq!(
+            pairs(note).0,
+            [(
+                choices.replace("A.", "a)").replace("B.", "b)"),
+                "b) Mitochondrion".into()
+            )]
+        );
     }
 
     #[test]

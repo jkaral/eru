@@ -137,6 +137,53 @@ pub fn is_beside(name: &str, text: &str) -> bool {
         || long <= LONGEST_HOMEWORK && !text.contains('=') && is_titled(name, &HOMEWORK)
 }
 
+/// A slide without the lines that say where its pictures come from: "© 2020 Pearson Education, Inc.",
+/// "Source: https://…". A source without an address can be what the slide is about.
+pub fn without_sources(slide: &str) -> String {
+    const LONGEST: usize = 200;
+    const NAMES: [&str; 14] = [
+        "source",
+        "sources",
+        "image source",
+        "image",
+        "image credit",
+        "image from",
+        "picture",
+        "photo",
+        "photo credit",
+        "photo by",
+        "figure from",
+        "adapted from",
+        "quelle",
+        "fuente",
+    ];
+    let is_address = |word: &str| {
+        let word = word.trim_start_matches(['(', '<', '[']);
+        word.starts_with("http") && word.contains("://") || word.starts_with("www.")
+    };
+    let is_source = |line: &str| {
+        let line = line.trim_start_matches(|c: char| " •-*".contains(c)).trim();
+        let small = line.to_lowercase();
+        let owns = |sign: &str| {
+            let year = small.strip_prefix(sign).map(str::trim_start);
+            year.is_some_and(|y| y.starts_with("19") || y.starts_with("20"))
+        };
+        let is_named = NAMES.iter().any(|name| {
+            let after = small.strip_prefix(name);
+            after.is_some_and(|a| a.starts_with([':', ' ']))
+        });
+        let mut words = line.split_whitespace();
+        line.chars().count() <= LONGEST
+            && (line.starts_with('©')
+                || owns("copyright")
+                || owns("(c)")
+                || is_named && words.clone().any(is_address)
+                || words.next().is_some_and(is_address) && words.next().is_none())
+    };
+    let lines = slide.split_inclusive('\n');
+    lines.filter(|line| !is_source(line)).collect()
+}
+
 /// Is this one of them?
 pub fn is_around(text: &str, is_first: bool) -> bool {
     let long = letters(text, char::is_alphanumeric);
@@ -206,6 +253,36 @@ mod tests {
             ("", ""),
         ] {
             assert!(!is_beside(name, text), "{name}");
+        }
+    }
+
+    #[test]
+    fn where_a_picture_comes_from_is_nothing_to_know() {
+        let slide = "# Chloroplast\n\nMakes sugar\n\n";
+        for line in [
+            "© 2020 Pearson Education, Inc.",
+            "Copyright 2019 by Norton",
+            "(c) 2018 McGraw-Hill",
+            "Source: https://commons.wikimedia.org/wiki/File:Cell.png",
+            "Image from www.cells.org (2021)",
+            "https://www.cells.org/a.png",
+        ] {
+            assert_eq!(
+                without_sources(&format!("{slide}{line}\n")),
+                slide,
+                "{line}"
+            );
+        }
+        for line in [
+            "Source: letter from Bismarck, 1870",
+            "Sources of energy: sun and wind",
+            "Copyright protects what someone made",
+            "Read https://www.cells.org/a.png and write about it",
+            "(c) 3 cells",
+            "Picture a cell",
+        ] {
+            let slide = format!("{slide}{line}");
+            assert_eq!(without_sources(&slide), slide, "{line}");
         }
     }
 
