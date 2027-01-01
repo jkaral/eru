@@ -121,7 +121,9 @@ pub fn exercise(lines: &[(&str, bool)], to_next: bool) -> Option<Found> {
     let is_start = |line: (&str, bool)| {
         let next = numbered(line).map(|(n, _)| n);
         let is_next = number.is_some_and(|(n, _)| next == n.checked_add(1));
-        is_next || label(line, &EXERCISES).is_some()
+        // "Frage: …" has its own answer, also right below an example.
+        let asks = !line.1 && super::question(line.0).is_some();
+        is_next || asks || label(line, &EXERCISES).is_some()
     };
     let mut front = vec![start.after];
     let mut hint: Vec<&str> = vec![];
@@ -273,6 +275,7 @@ fn label<'a>((line, code): (&'a str, bool), names: &[&str]) -> Option<Label<'a>>
     } else {
         ("", bare)
     };
+    let rest = super::exam::without_worth_in_front(rest);
     let sign = rest.trim_start_matches(['*', '_', ' ']);
     let has_sign = number.ends_with(['.', ')'])
         || sign.starts_with([':', '.', ')', '–', '—'])
@@ -346,6 +349,22 @@ mod tests {
                 "3 m/s\n\nHint: Energy.".into()
             ))
         );
+    }
+
+    #[test]
+    fn what_an_exercise_is_worth_and_the_next_question_stay_out() {
+        for note in [
+            "Aufgabe 1 (4 Punkte): Find x.\nLösung: x = 2\nAufgabe 2 (4 Punkte): Find y.\nLösung: y = 1\n",
+            "Exercice 1 [3 pts] : Find x.\nCorrigé : x = 2\n",
+            "**Question 1** (2 marks) Find x.\nSolution: x = 2\n",
+            "## Aufgabe 1 (4 P.)\nFind x.\n### Lösung\nx = 2\n",
+            "Beispiel: Find x.\nLösung: x = 2\nFrage: What is y?\nAntwort: 1\n",
+        ] {
+            let wanted = Some(("Find x.".into(), "x = 2".into()));
+            assert_eq!(found(note), wanted, "{note}");
+        }
+        let apart = "Beispiel: Platin.\nFrage: What is y?\nAntwort: 1\n";
+        assert_eq!(found(apart), None);
     }
 
     #[test]

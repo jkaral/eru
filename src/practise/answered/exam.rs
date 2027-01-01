@@ -5,9 +5,9 @@ use std::borrow::Cow;
 
 use super::super::parts::marked_up;
 
-const UNITS: [&str; 14] = [
+const UNITS: [&str; 18] = [
     "mark", "marks", "point", "points", "pt", "pts", "punkt", "punkte", "p", "punto", "puntos",
-    "punti", "pontos", "punten",
+    "punti", "pontos", "punten", "pkt", "pkte", "be", "bp",
 ];
 /// A shorter line of "___" is there to part two texts.
 const LINE_TO_FILL_IN: usize = 15;
@@ -52,6 +52,18 @@ fn marks(line: &str) -> Option<String> {
     let stars = if is_open { "**" } else { "" };
     let is_it = has_number && is_unit && is_asked && !said.trim().is_empty();
     is_it.then(|| format!("{front}{stars}"))
+}
+
+/// The same right behind the number of a question: "Aufgabe 2 (4 Punkte): Nennen Sie …" and "Question 3 [5 marks]".
+pub fn without_worth_in_front(rest: &str) -> &str {
+    let inside = rest.trim_start().strip_prefix(['(', '[']);
+    let Some((worth, after)) = inside.and_then(|i| i.split_once([')', ']'])) else {
+        return rest;
+    };
+    let unit = worth.trim_start_matches(|c: char| c.is_ascii_digit() || " .,½/+".contains(c));
+    let is_unit = UNITS.contains(&unit.trim_end_matches('.').to_lowercase().as_str());
+    let has_number = worth.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    if has_number && is_unit { after } else { rest }
 }
 
 /// "1. B  2. A", "1-b, 2-a" and "1B 2A" on as many lines as it takes: the letter of each question.

@@ -362,7 +362,7 @@ fn toggle(lines: &[(&str, bool)]) -> Option<Found> {
 
 /// "What is Km?" and "Define Km", as in an exam. "State of matter" asks nothing.
 fn asks(title: &str) -> bool {
-    const ORDERS: [&str; 19] = [
+    const ORDERS: [&str; 38] = [
         "define",
         "explain",
         "describe",
@@ -382,6 +382,25 @@ fn asks(title: &str) -> bool {
         "définir",
         "expliquer",
         "explica",
+        "nennen",
+        "erklären",
+        "beschreiben",
+        "definieren",
+        "vergleichen",
+        "vergleiche",
+        "berechnen",
+        "berechne",
+        "begründen",
+        "begründe",
+        "définissez",
+        "expliquez",
+        "décrire",
+        "décrivez",
+        "calculer",
+        "calculez",
+        "calcula",
+        "calcule",
+        "calculate",
     ];
     let title = shown_line(title);
     let mut words = title.split_whitespace();
@@ -403,6 +422,23 @@ fn is_answer_name(title: &str) -> bool {
         "show solution",
         "click for answer",
         "reveal",
+        "lösung",
+        "lösungen",
+        "antworten",
+        "musterlösung",
+        "musterlösungen",
+        "lösungsschlüssel",
+        "corrigé",
+        "corrigés",
+        "réponses",
+        "solución",
+        "soluciones",
+        "respuestas",
+        "soluzioni",
+        "risposte",
+        "respostas",
+        "oplossingen",
+        "antwoorden",
     ]
     .contains(&title)
 }
