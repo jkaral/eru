@@ -9,6 +9,7 @@ mod layout;
 mod letters;
 mod limits;
 mod lines;
+mod names;
 mod nuclides;
 mod order;
 mod rtl;
@@ -34,6 +35,7 @@ pub fn pages(pdf: &[u8]) -> Result<Vec<String>> {
         doc.decrypt("")?;
     }
     letters::repair(&mut doc);
+    names::repair(&mut doc);
     widths::repair(&mut doc);
     lines::repair(&mut doc);
     let read = |n: u32| {
