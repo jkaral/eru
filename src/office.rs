@@ -807,6 +807,46 @@ fn readings(paragraph: Node) -> String {
     format!(" ({})", list.join(", "))
 }
 
+/// What stands around words that are crossed out, as in Markdown.
+const STRUCK: &str = "~~";
+
+/// These words with the signs around them.
+fn crossed_out(words: &str) -> String {
+    let bare = words.trim();
+    if bare.is_empty() || bare.contains(['\n', '~']) {
+        return words.to_string();
+    }
+    let (before, after) = words.split_once(bare).unwrap_or_default();
+    format!("{before}{STRUCK}{bare}{STRUCK}{after}")
+}
+
+/// Write these words behind the others. The same crossed out line can go on: Word cuts it where anything
+/// changes.
+fn go_on(out: &mut String, words: &str) {
+    let before = out.trim_end_matches(' ');
+    if let Some(rest) = words.strip_prefix(STRUCK)
+        && let Some(open) = before.strip_suffix(STRUCK)
+    {
+        let space = " ".repeat(out.len() - before.len());
+        out.truncate(open.len());
+        *out += &space;
+        *out += rest;
+    } else {
+        *out += words;
+    }
+}
+
+/// Does this run of letters look like that? `name` is what Word calls it.
+fn has_look(run: Node, name: &str) -> bool {
+    let Some(about) = child(run, "rPr") else {
+        return false;
+    };
+    let off = |v: &str| ["0", "false", "off", "none", "noStrike"].contains(&v);
+    // On a slide.
+    let on_slide = value(about, name).is_some_and(|v| !off(v));
+    on_slide || child(about, name).is_some_and(|look| !value(look, "val").is_some_and(off))
+}
+
 impl Writer {
     fn text_of(&self, node: Node) -> String {
         let mut out = String::new();
@@ -862,6 +902,14 @@ impl Writer {
                 if let Some(first) = child(node, "Choice").or_else(|| child(node, "Fallback")) {
                     self.write(first, depth + 1, out);
                 }
+            }
+            // Word doesn't show these.
+            "r" if has_look(node, "vanish") => {}
+            // What was crossed out is often what was wrong.
+            "r" if has_look(node, "strike") || has_look(node, "dstrike") => {
+                let mut words = String::new();
+                inner(&mut words);
+                go_on(out, &crossed_out(&words));
             }
             // How a word is said, in small letters above it. `readings` has it.
             "rt" if node.parent().is_some_and(|r| named(&r, "ruby")) => {}
@@ -926,6 +974,18 @@ impl Writer {
         if !out.is_empty() {
             out.push_str("\n\n");
         }
+        let has_table = |cell: &Node| cell.descendants().any(|n| named(&n, "tbl"));
+        let rows = unwrapped(node, "tr").into_iter();
+        let all: Vec<Node> = rows.flat_map(|row| unwrapped(row, "tc")).collect();
+        // A frame around a part of the page.
+        if let [only] = all[..]
+            && has_table(&only)
+        {
+            self.write(only, depth + 1, out);
+            return;
+        }
+        let is_inner = node.ancestors().skip(1).find(|n| named(n, "tc"));
+        let is_inner = is_inner.is_some_and(|cell| all.len() > 1 && !is_frame(cell));
         let mut rows: Vec<Vec<String>> = vec![];
         let mut above: Vec<String> = vec![];
         for row in unwrapped(node, "tr") {
@@ -934,7 +994,7 @@ impl Writer {
             for cell in unwrapped(row, "tc") {
                 let mut words = String::new();
                 self.write(cell, depth + 1, &mut words);
-                let words = one_line(&words).replace('|', "\\|");
+                let words = in_cell(&words).replace('|', "\\|");
                 blank &= words.is_empty();
                 // The table shows the name of a group once, but every row needs it.
                 cells.push(match above.get(cells.len()) {
@@ -953,6 +1013,14 @@ impl Writer {
                 rows.push(cells.clone());
             }
             above = cells;
+        }
+        if is_inner {
+            // Markdown has no tables inside of others.
+            for row in &mut rows {
+                row.retain(|words| !words.is_empty());
+                *out += &format!("{INNER}{}\n", row.join(", ").replace("\\|", "|"));
+            }
+            return;
         }
         drawn_table(rows, out);
     }
@@ -980,6 +1048,34 @@ fn drawn_table(mut rows: Vec<Vec<String>>, out: &mut String) {
         }
     }
     out.push('\n');
+}
+
+/// In front of each row of a table inside another one, until it is in its cell.
+const INNER: char = '\u{1f}';
+
+/// Is this the only cell of its table?
+fn is_frame(cell: Node) -> bool {
+    let table = cell.ancestors().find(|n| named(n, "tbl"));
+    table.is_some_and(|table| {
+        let rows = unwrapped(table, "tr").into_iter();
+        rows.flat_map(|row| unwrapped(row, "tc")).count() == 1
+    })
+}
+
+/// The words of a cell on one line. The points of a list and the rows of an inner table stay apart.
+fn in_cell(words: &str) -> String {
+    let mut out = String::new();
+    for line in words.lines().map(one_line).filter(|l| !l.is_empty()) {
+        let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let is_point = line.starts_with([INNER, '•'])
+            || line.starts_with("- ")
+            || number.len() < line.len() && (number.starts_with(". ") || number.starts_with(") "));
+        if !out.is_empty() {
+            out += if is_point { "<br>" } else { " " };
+        }
+        out += line.trim_start_matches(INNER);
+    }
+    out
 }
 
 /// Is this cell part of the one above it?
@@ -1319,6 +1415,62 @@ pub mod tests {
             [
                 "**Causes of  the war**\nTaxes and bread.\n\n**Who led it?**\nRobespierre did.\n\
               This whole sentence matters.\n\n1914\nThe end\n\n| Year |\n| --- |"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn crossed_out_words_say_so_and_hidden_ones_stay_out() -> Result<()> {
+        let run = |look: &str, words: &str| {
+            format!(r#"<w:r><w:rPr>{look}</w:rPr><w:t>{words}</w:t></w:r>"#)
+        };
+        let body = [
+            "<w:p>".to_string(),
+            run("<w:strike/>", "Plants eat "),
+            run("<w:b/><w:strike/>", "soil. "),
+            run(r#"<w:strike w:val="0"/>"#, "They eat light."),
+            run("<w:vanish/>", "Ask Ms. Lee"),
+            "</w:p>".into(),
+        ]
+        .concat();
+        let pages = read("Plants.docx", &[word(&body)])?;
+        assert_eq!(pages, ["~~Plants eat soil.~~ They eat light."]);
+
+        let slide = r#"<x xmlns:a="a"><a:p><a:r><a:rPr strike="sngStrike"/><a:t>Old</a:t></a:r><a:r><a:rPr strike="noStrike"/><a:t> new</a:t></a:r></a:p></x>"#;
+        let doc = Document::parse(slide)?;
+        assert_eq!(Writer::default().text_of(doc.root_element()), "~~Old~~ new");
+        Ok(())
+    }
+
+    #[test]
+    fn lists_and_tables_in_a_cell_stay_readable() -> Result<()> {
+        let line = |words: &str| format!("<w:p><w:r><w:t>{words}</w:t></w:r></w:p>");
+        let table = |rows: &[&[String]]| {
+            let cells = |row: &&[String]| -> String {
+                row.iter().map(|c| format!("<w:tc>{c}</w:tc>")).collect()
+            };
+            let rows = rows.iter().map(|r| format!("<w:tr>{}</w:tr>", cells(r)));
+            format!("<w:tbl>{}</w:tbl>", rows.collect::<String>())
+        };
+        let inner = table(&[&[line("Gas"), line("fast")], &[line("Solid"), line("slow")]]);
+        let list = ["- Root", "- Leaf", "1. First", "3.5 cm"]
+            .map(line)
+            .concat();
+        let both = table(&[&[line("State") + &inner + &line(""), list]]);
+        assert_eq!(
+            read("States.docx", &[word(&both)])?,
+            [
+                "| State<br>Gas, fast<br>Solid, slow | - Root<br>- Leaf<br>1. First 3.5 cm |\n| --- | --- |"
+            ]
+        );
+        // A frame around a table isn't a table.
+        let framed = table(&[&[line("States") + &inner + &line("")]]);
+        assert_eq!(
+            read("States.docx", &[word(&framed)])?,
+            [
+                "States\n\n\n| Gas | fast |\n| --- | --- |\n| Solid | slow |"
+                    .replace("\n\n\n", "\n\n")
             ]
         );
         Ok(())

@@ -4,15 +4,16 @@
 mod pictures;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use roxmltree::{Document, Node, NodeId};
 
 use super::numbers::written;
 use super::{
-    COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, drawn_table, inside,
-    is_name, mathml, named, one_line, order, picture_of, signs, squeezed, value,
+    COMMENT, DEEPEST, IN_PICTURES, NOT_YET, Parts, Sheet, WIDEST, child, crossed_out, drawn_table,
+    go_on, in_cell, inside, is_name, mathml, named, one_line, order, picture_of, signs, squeezed,
+    value,
 };
 
 /// Lists have at most ten levels.
@@ -125,6 +126,8 @@ struct Writer {
     raised: HashMap<String, bool>,
     /// Is text with this style in bold? Only the styles that say so.
     bold: HashMap<String, bool>,
+    /// The styles whose text is crossed out.
+    struck: HashSet<String>,
     lists: HashMap<String, Vec<Level>>,
     /// The lists so far, because one can go on after a paragraph.
     before: RefCell<Before>,
@@ -168,6 +171,10 @@ impl Writer {
                         let is_bold = weight == "bold"
                             || weight.parse::<u32>().is_ok_and(|weight| weight >= 600);
                         self.bold.insert(name.into(), is_bold);
+                    }
+                    let line = about.and_then(|a| value(a, "text-line-through-style"));
+                    if line.is_some_and(|l| l != "none") {
+                        self.struck.insert(name.into());
                     }
                     // "super 58%", "-8% 80%", and "0% 100%" for the line itself.
                     let at = about.and_then(|a| value(a, "text-position"));
@@ -391,7 +398,7 @@ impl Writer {
             return;
         }
         let mut add = |text: String, raised: Option<bool>| match pieces.last_mut() {
-            Some(last) if last.raised == raised => last.text += &text,
+            Some(last) if last.raised == raised => go_on(&mut last.text, &text),
             _ => pieces.push(Piece { text, raised }),
         };
         for c in node.children() {
@@ -458,6 +465,12 @@ impl Writer {
                     // `add` holds on to the pieces until here.
                     let mut inner = vec![];
                     self.pieces(c, depth + 1, raised, &mut inner, boxes);
+                    let is_struck = value(c, "style-name").is_some_and(|s| self.struck.contains(s));
+                    if let [only] = &mut inner[..]
+                        && is_struck
+                    {
+                        only.text = crossed_out(&only.text);
+                    }
                     for piece in inner {
                         add(piece.text, piece.raised);
                     }
@@ -565,7 +578,7 @@ impl Writer {
                 let number = |name| value(cell, name).and_then(|n| n.parse::<usize>().ok());
                 let mut words = String::new();
                 self.write_cell(cell, depth + 1, &mut words);
-                let words = one_line(&words).replace('|', "\\|");
+                let words = in_cell(&words).replace('|', "\\|");
                 blank &= words.is_empty();
                 for _ in 0..number("number-columns-repeated").unwrap_or(1) {
                     if cells.len() >= WIDEST {
@@ -762,6 +775,31 @@ mod tests {
             "{read}"
         );
         assert_eq!(read.matches("**").count(), 4, "{read}");
+        Ok(())
+    }
+
+    #[test]
+    fn crossed_out_words_and_lists_in_cells_say_so() -> Result<()> {
+        let styles = r#"
+          <style:style style:name="X"><style:text-properties style:text-line-through-style="solid"/></style:style>
+          <style:style style:name="Y"><style:text-properties style:text-line-through-style="none"/></style:style>
+          <text:list-style style:name="L"><text:list-level-style-bullet text:level="1"/></text:list-style>"#;
+        let point =
+            |words: &str| format!("<text:list-item><text:p>{words}</text:p></text:list-item>");
+        let body = format!(
+            r#"<office:text>
+          <text:p><text:span text:style-name="X">Plants eat </text:span><text:span text:style-name="X">soil.</text:span> <text:span text:style-name="Y">They eat light.</text:span></text:p>
+          <table:table><table:table-row><table:table-cell><text:list text:style-name="L">{}{}</text:list></table:table-cell></table:table-row></table:table>
+        </office:text>"#,
+            point("Root"),
+            point("Leaf")
+        );
+        let read = read("Notes.odt", styles, &body, &[])?.remove(0);
+        assert!(
+            read.starts_with("~~Plants eat soil.~~ They eat light.\n"),
+            "{read}"
+        );
+        assert!(read.contains("| - Root<br>- Leaf |"), "{read}");
         Ok(())
     }
 
