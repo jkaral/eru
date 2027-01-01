@@ -116,7 +116,25 @@ fn is_rule(line: &str) -> bool {
     line.len() >= 3 && line.chars().all(|c| "-*_ ".contains(c))
 }
 
-/// A table with a question at the start of every row, such as cues and notes. How many lines it has.
+/// What people write above a column of questions, as in Cornell notes. A word next to its meaning is
+/// something else.
+const CUES: [&str; 12] = [
+    "cue",
+    "cues",
+    "question",
+    "questions",
+    "cues/questions",
+    "questions/cues",
+    "q",
+    "frage",
+    "fragen",
+    "pregunta",
+    "preguntas",
+    "vraag",
+];
+
+/// A table with a question at the start of every row, or one that says that they are cues. How many
+/// lines it has.
 pub fn table(lines: &[(&str, bool)]) -> Option<(Vec<(String, String)>, usize)> {
     let head = cells(lines[0].0)?;
     let rule = lines.get(1).filter(|l| !l.1 && l.0.contains("--"))?.0;
@@ -127,14 +145,21 @@ pub fn table(lines: &[(&str, bool)]) -> Option<(Vec<(String, String)>, usize)> {
         .iter()
         .take_while(|(l, code)| !code && l.contains('|'));
     let mut out = vec![];
+    let mut long = 2;
+    let has_cues = CUES.contains(&shown_line(&head[0]).to_lowercase().as_str());
     for (row, _) in rows {
         let row = cells(row).filter(|row| row.len() == 2)?;
-        if !is_question(&row[0]) || row[1].is_empty() {
+        long += 1;
+        let name = shown_line(&row[0]).to_lowercase();
+        // The last row of Cornell notes, and a cue that was never written.
+        if has_cues && (name.is_empty() || name == "summary" || row[1].is_empty()) {
+            continue;
+        }
+        if !has_cues && !is_question(&row[0]) || row[1].is_empty() {
             return None;
         }
         out.push((row[0].clone(), row[1].replace("<br>", "\n")));
     }
-    let long = out.len() + 2;
     (!out.is_empty()).then_some((out, long))
 }
 
@@ -382,6 +407,21 @@ mod tests {
         ];
         assert_eq!(found, wanted, "{note}");
         assert_eq!(rest.trim(), left, "{note}");
+    }
+
+    #[test]
+    fn cues_are_asked_also_without_a_question_mark() {
+        let note = "| Cues | Notes |\n| --- | --- |\n| Where it happens | In the chloroplasts |\n\
+            | | Green |\n| Why? | Sugar |\n| Summary | Light becomes sugar |\n";
+        let wanted = [
+            ("Where it happens", "In the chloroplasts"),
+            ("Why?", "Sugar"),
+        ];
+        let wanted = wanted.map(|(front, back)| (front.to_string(), back.to_string()));
+        assert_eq!(pairs(note).0, wanted);
+        // Practising words and their meanings is another thing.
+        let words = note.replace("Cues", "Term");
+        assert!(pairs(&words).0.is_empty());
     }
 
     #[test]

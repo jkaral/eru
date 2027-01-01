@@ -217,6 +217,23 @@ async function firstRun(browser) {
   if (await page.locator('#welcome').isVisible()) problem(`first run: “${first}” came back after skipping it`);
 }
 
+// Someone without a backup pastes the path of their notes. The courses in them can be picked in the next step, and the end is the dashboard.
+async function pastedFolder(browser) {
+  const notes = fs.mkdtempSync(path.join(os.tmpdir(), 'eru-pasted-'));
+  folders.push(notes);
+  for (const course of ['Bio', 'Chem']) { fs.mkdirSync(path.join(notes, course)); fs.writeFileSync(path.join(notes, course, 'Week 1.md'), `# ${course}\n\nSomething to remember.\n`); }
+  const home = await run({}, false), page = await open(browser, home, 'pasted folder', { viewport: { width: 1200, height: 800 } });
+  await page.goto(home);
+  await page.locator('#welcome [name=path]').fill(notes);
+  await page.locator('#wpath').click();
+  await page.locator('#welcome .tag.ok').waitFor();
+  const next = page.locator('#welcome .foot .btn:not(.light)');
+  await next.click();
+  await page.locator('#welcome [data-pick="1"]').waitFor({ timeout: SOON }).catch(() => problem('pasted folder: its courses are not offered'));
+  for (let step = 1; step < 4; step++) await next.click();
+  await page.locator('#dash .big', { hasText: '2 pages' }).waitFor({ timeout: SOON }).catch(() => problem('pasted folder: the questions do not end on the dashboard'));
+}
+
 async function everyScreen(browser) {
   const home = await run({
     'BIO 110/Cells.md': '# Cells\n\nMitochondria make most of the ATP.\n\nWhere does NADH go ??\n',
@@ -701,7 +718,7 @@ async function manyCourses(browser) {
   const browser = await start();
   try {
     // All at once, a small computer has no time left to draw, and buttons never stand still to be clicked.
-    const left = [firstRun, tidied, formulas, results, removing, finished, reporting, withProblem, wrongKind, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
+    const left = [firstRun, pastedFolder, tidied, formulas, results, removing, finished, reporting, withProblem, wrongKind, everyScreen, correcting, practising, asItReads, opening, more, lookingAt, turning, listed, exam, choosing, manyCourses, pasting];
     const next = async () => { while (left.length) await left.shift()(browser); };
     await Promise.all(Array.from({ length: AT_ONCE }, next));
   } finally {

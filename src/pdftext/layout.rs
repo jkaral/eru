@@ -91,6 +91,7 @@ impl Text {
         self.end_power();
         self.end_below();
         self.close_up();
+        self.title_first();
         self.indent();
         self.write_fractions();
         let mut gaps = self.gaps.iter().copied().peekable();
@@ -143,6 +144,70 @@ impl Text {
             self.out.remove(*at);
         }
         self.shift(|at| at - empty.partition_point(|e| *e < at));
+    }
+
+    /// PowerPoint prints the boxes of a slide in the order in which they were made, and the title can be
+    /// the last one. It is the line with the largest letters, above everything that came before it.
+    fn title_first(&mut self) {
+        // Where each line is in the text, how high on the page, and its size.
+        let mut lines: Vec<(std::ops::Range<usize>, f64, f64)> = vec![];
+        let (mut start, mut signs) = (0, self.signs.as_slice());
+        for line in self.out.split_inclusive('\n') {
+            let end = start + line.len();
+            let (here, rest) = signs.split_at(signs.partition_point(|s| s.at.start < end));
+            signs = rest;
+            let is_text = line.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+            if let Some(first) = here.first().filter(|_| is_text) {
+                let size = here.iter().map(|s| s.size).fold(f64::INFINITY, f64::min);
+                lines.push((start..end, first.y, size));
+            }
+            start = end;
+        }
+        let mut sizes: Vec<f64> = lines.iter().map(|l| l.2).collect();
+        sizes.sort_by(f64::total_cmp);
+        let (Some(&usual), Some(&largest)) = (sizes.get(sizes.len() / 2), sizes.last()) else {
+            return;
+        };
+        let is_large = |line: &(_, f64, f64)| line.2 > largest * 0.95;
+        let Some(first) = lines.iter().position(is_large) else {
+            return;
+        };
+        let title = &lines[first..];
+        let title = &title[..title.iter().take_while(|l| is_large(l)).count()];
+        let (from, to) = (title[0].0.start, title[title.len() - 1].0.end);
+        let top = title[0].1;
+        let is_below = self.signs.iter().filter(|s| s.at.start < from);
+        let is_below = is_below.fold((0, true), |(n, all), s| (n + 1, all && s.y < top - s.size));
+        // A large number in the middle of a page is no title.
+        let is_first = lines.iter().all(|l| l.1 <= top);
+        if largest < usual * 1.25
+            || title.len() > 2
+            || !is_first
+            || !matches!(is_below, (1.., true))
+        {
+            return;
+        }
+        let words = self.out[from..to].trim_end().len();
+        let lead = from - self.out[..from].trim_start_matches('\n').len();
+        let before = self.out[..from].trim_end().len();
+        let after = self.out[to..].trim_start_matches('\n');
+        let after_at = self.out.len() - after.len();
+        let (front, back) = (words + 2, words + 2 + before - lead + 2);
+        self.out = format!(
+            "{}\n\n{}\n\n{after}",
+            &self.out[from..from + words],
+            &self.out[lead..before]
+        );
+        self.shift(|at| match at {
+            at if at >= after_at => at - after_at + back,
+            // The end of a sign at the end of its part.
+            at if at > from => (at - from).min(words),
+            at if at == from => 0,
+            at => at.clamp(lead, before) - lead + front,
+        });
+        self.signs.sort_by_key(|s| s.at.start);
+        self.powers.sort_by_key(|p| p.start);
+        self.gaps.sort_by_key(|g| g.0);
     }
 
     /// Letters were put in or taken out: everything that points at the text moves along.
@@ -1355,6 +1420,38 @@ mod tests {
         assert_eq!(list("or"), "Mitosis\nor Two cells Meiosis");
         let middle = [(0.0, 50.0, "Short."), (90.0, 20.0, "Cells")];
         assert_eq!(turned(0.0, &middle), "Short.\n\nCells");
+    }
+
+    #[test]
+    fn a_title_that_is_printed_last_comes_first() {
+        let page = |lines: &[(f64, f64, &str)]| {
+            let mut text = Text::new();
+            for (y, size, words) in lines {
+                text.begin_word().unwrap();
+                for (i, letter) in words.chars().enumerate() {
+                    let at = Transform::row_major(1.0, 0.0, 0.0, 1.0, size * 0.5 * i as f64, *y);
+                    text.output_character(&at, 0.5, 0.0, *size, &letter.to_string())
+                        .unwrap();
+                }
+            }
+            text.finish().trim().to_string()
+        };
+        let slide = [
+            (100.0, 10.0, "Inside is −70 mV"),
+            (200.0, 20.0, "Resting potential"),
+            (60.0, 10.0, "Pumps keep it so"),
+        ];
+        let wanted = "Resting potential\n\nInside is −70 mV\n\nPumps keep it so";
+        assert_eq!(page(&slide), wanted);
+        // Nothing comes behind it.
+        assert!(page(&[slide[0], slide[2], slide[1]]).starts_with("Resting potential\n\nInside"));
+        // A large number further down is no title.
+        let other = [
+            (200.0, 10.0, "People"),
+            (150.0, 30.0, "8 billion"),
+            (100.0, 10.0, "live"),
+        ];
+        assert!(page(&other).starts_with("People"));
     }
 
     #[test]
