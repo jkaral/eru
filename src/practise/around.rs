@@ -85,7 +85,12 @@ const PLANS: [&str; 76] = [
     "סדר יום",
 ];
 /// Titles of the others.
-const OTHERS: [&str; 67] = [
+const OTHERS: [&str; 72] = [
+    "class website",
+    "course website",
+    "collaboration policy",
+    "grading",
+    "administrivia",
     "announcements",
     "reminders",
     "admin",
@@ -332,6 +337,16 @@ fn is_staff(text: &str, long: usize) -> bool {
     long <= 200 && lines.any(|l| names.iter().any(|n| l.trim_start().starts_with(n)))
 }
 
+const LONGEST_GONE: usize = 120;
+
+/// "Image removed due to copyright restrictions."
+fn is_removed(text: &str) -> bool {
+    let small = text.to_lowercase();
+    ["removed due to copyright", "removed for copyright"]
+        .iter()
+        .any(|w| small.contains(w))
+}
+
 /// The last page of an open course: who may use it, and how to cite it.
 fn is_licence(text: &str, long: usize) -> bool {
     let small = text.to_lowercase();
@@ -341,6 +356,7 @@ fn is_licence(text: &str, long: usize) -> bool {
         "under a creative commons attribution",
     ];
     long <= LONGEST && words.iter().any(|w| small.contains(w))
+        || long <= LONGEST_GONE && is_removed(text)
 }
 
 /// The letters of a drawing of molecules. Without its lines, nobody knows what "CH2OH / H / OH / O" is.
@@ -421,8 +437,13 @@ pub fn without_sources(slide: &str) -> String {
                 || is_named && words.clone().any(is_address)
                 || words.next().is_some_and(is_address) && words.next().is_none())
     };
+    // Alone on a slide it says why there is nothing else.
+    let is_long = letters(slide, char::is_alphanumeric) > LONGEST_GONE;
+    let is_gone = |line: &str| is_long && line.len() <= LONGEST_GONE && is_removed(line);
     let lines = slide.split_inclusive('\n');
-    lines.filter(|line| !is_source(line)).collect()
+    lines
+        .filter(|line| !is_source(line) && !is_gone(line))
+        .collect()
 }
 
 /// Is this one of them?
@@ -471,13 +492,55 @@ fn is_one_of(title: &str, names: &[&str]) -> bool {
 
 /// The first slide, with nothing below its title but the course, the teacher and the date.
 fn is_title<'a>(lines: impl Iterator<Item = &'a str>, long: usize) -> bool {
-    let below: Vec<String> = lines.map(str::to_lowercase).collect();
+    let below: Vec<&str> = lines.filter(|l| l.parse::<u32>().is_err()).collect();
     let is_list = below.iter().any(|l| l.starts_with(['•', '-', '|']));
     let names_course = below.iter().any(|line| {
+        let line = line.to_lowercase();
         let mut words = line.split(|c: char| !c.is_alphanumeric());
         line.contains('@') || words.any(|w| COURSE.contains(&w))
     });
-    (1..=6).contains(&below.len()) && long <= 200 && !is_list && names_course
+    let is_short = || (1..=6).contains(&below.len()) && long <= 200;
+    !is_list
+        && (names_course && is_short()
+            || below.len() <= 8
+                && long <= 200
+                && !below.iter().any(|l| says_something(l))
+                && below.iter().any(|l| names_course || is_lecture(l)))
+}
+
+/// "6.003: Signals and Systems", "Class 9" and "15.053/8 February 5, 2013".
+fn is_lecture(line: &str) -> bool {
+    let (number, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let is_course = is_course_number(number);
+    let day = if is_course { rest } else { line };
+    let mut words = rest.split_whitespace();
+    let is_class = |w: &str| {
+        let w = w.to_lowercase();
+        ["lecture", "lec", "class", "vorlesung"].contains(&w.as_str())
+    };
+    super::is_print_date(day)
+        || (is_course && words.clone().next().is_some_and(is_class)
+            || is_class(number) && words.clone().count() == 1)
+            && words.any(|w| w.trim_start_matches('#').parse::<u32>().is_ok())
+}
+
+/// "6.003", "6.0001:" and "15.501/516".
+fn is_course_number(word: &str) -> bool {
+    let (school, number) = word.split_once('.').unwrap_or_default();
+    (1..=2).contains(&school.len())
+        && school.bytes().all(|b| b.is_ascii_digit())
+        && number.len() >= 3
+        && number.as_bytes()[..3].iter().all(u8::is_ascii_digit)
+}
+
+/// "Water moves to the salt" says something, "Conservation of Energy" is a name.
+fn says_something(line: &str) -> bool {
+    let words = || line.split_whitespace().filter(|w| w.len() > 1);
+    let small = words()
+        .filter(|w| w.starts_with(char::is_lowercase))
+        .count();
+    !line.starts_with('(')
+        && (line.contains('=') || words().count() >= 4 && small * 2 > words().count())
 }
 
 #[cfg(test)]
@@ -497,6 +560,37 @@ mod tests {
         assert!(!is_slide_beside(
             "Instructors",
             "They wrote the first books",
+            false
+        ));
+    }
+
+    #[test]
+    fn the_first_slide_names_the_course() {
+        for slide in [
+            "Inventories\n15.501/516 Accounting\nSpring 2004\nProfessor S. Lee\nSloan School of Management\nMassachusetts Institute of Technology\nFeb 25 / Mar 1, 2004",
+            "6.003: Signals and Systems\nCT Feedback and Control\nOctober 25, 2011\n1",
+            "18.440: Lecture 13\nPoisson processes\nAnn Lee\nMIT\n18.440 Lecture 13",
+            "WELCOME!\n(download slides and .py files and follow along!)\n6.0001 LECTURE 1",
+            "1\n15.053/8 April 4, 2013\nCutting planes:\nBetter bounds\nIP formulations",
+        ] {
+            assert!(is_around(slide, true), "{slide}");
+            assert!(!is_around(slide, false), "{slide}");
+        }
+        for slide in [
+            "Osmosis\nOctober 25, 2026\nWater moves to the salt",
+            "Energy\nLecture 5\nE = mc^2",
+            "The French Revolution\nJuly 14, 1789\nThe Bastille",
+            "Circles\n3.142 is pi\nClass of curves",
+        ] {
+            assert!(!is_around(slide, true), "{slide}");
+        }
+        let slide = format!(
+            "{}\nImages removed due to copyright restrictions.\nend",
+            "Cells ".repeat(30)
+        );
+        assert!(!without_sources(&slide).contains("copyright"));
+        assert!(is_around(
+            "Phonograph\nImage removed due to copyright restrictions.",
             false
         ));
     }
