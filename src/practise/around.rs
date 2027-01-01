@@ -617,6 +617,41 @@ fn is_opening<'a>(lines: impl Iterator<Item = &'a str> + Clone, long: usize) -> 
         || is_short && !says_something(course) && others.clone().all(is_name)
 }
 
+/// A page without the lines above its title that name the course, the school, the teacher and the day.
+pub fn below_course(page: &str) -> &str {
+    let mut rest = page;
+    loop {
+        let (line, below) = rest.split_once('\n').unwrap_or((rest, ""));
+        if below.is_empty() || !line.trim().is_empty() && !names_course(line.trim()) {
+            return rest;
+        }
+        rest = below;
+    }
+}
+
+/// "10.37 Reaction Engineering, Spring 2007", "Massachusetts Institute of Technology", "Fall 2017",
+/// "Prof. Ann Lee".
+fn names_course(line: &str) -> bool {
+    const SEASONS: [&str; 6] = ["fall", "spring", "summer", "winter", "wise", "sose"];
+    let small = line.to_lowercase();
+    let words: Vec<&str> = small
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let is_year = |w: &str| w.len() == 4 && (w.starts_with("19") || w.starts_with("20"));
+    let has_semester = words
+        .windows(2)
+        .any(|two| SEASONS.contains(&two[0]) && is_year(two[1]));
+    let is_school = ["institute of technology", "university"]
+        .iter()
+        .any(|s| small.ends_with(s));
+    let is_teacher = ["prof", "professor"].contains(words.first().unwrap_or(&""));
+    words.len() <= 12
+        && (has_semester && (words.len() == 2 || begins_with_course(line))
+            || is_school && words.len() <= 5
+            || is_teacher && words.len() <= 6)
+}
+
 /// "9.85 Cognition", "24.900", "BIO 110: Cells" and "CHEM101".
 fn begins_with_course(line: &str) -> bool {
     let mut words = line.split_whitespace();
@@ -757,6 +792,20 @@ mod tests {
             "They wrote the first books",
             false
         ));
+    }
+
+    #[test]
+    fn the_title_stands_below_the_course() {
+        let page = "Hill Institute of Technology\n\n5.61 Cells, Fall 2017\nProfessor Ann B. Lee\n\nLecture 2: Walls\nFall 2017 was warm";
+        assert_eq!(below_course(page), "Lecture 2: Walls\nFall 2017 was warm");
+        for page in [
+            "The fall of Rome\nIt fell",
+            "Spring 1848 in Europe\nIt began",
+            "Fall 2017",
+            "University\nof life and more than that",
+        ] {
+            assert!(below_course(page).len() + 11 >= page.len(), "{page}");
+        }
     }
 
     #[test]

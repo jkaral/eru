@@ -917,11 +917,11 @@ fn without_header(p: &PageText, printed: &Printed) -> String {
         .map(|(at, _)| at)
         .collect();
     let lines = p.text.lines().enumerate();
-    let is_sign = |l: &str| p.in_pdf && !l.contains(char::is_alphanumeric);
+    let is_sign = |l: &str| p.in_pdf && !l.contains(|c: char| c.is_alphanumeric() && !is_mark(c));
     // Nor what can't be read at all.
     let lines = lines
         .skip_while(|(_, l)| is_sign(l))
-        .filter(|(_, l)| l.trim() != "\u{fffd}");
+        .filter(|(_, l)| l.trim() != "\u{fffd}" && !(p.in_pdf && is_unreadable(l)));
     // Some PDFs print the line at the bottom before the rest of the page.
     let is_footer = |line: &str| {
         let ways = ways(line, p.page);
@@ -934,6 +934,19 @@ fn without_header(p: &PageText, printed: &Printed) -> String {
         !header.contains(l) && !footer.contains(at) && !(p.in_pdf && is_footer(l))
     });
     own.map(|(_, l)| l).collect::<Vec<_>>().join("\n")
+}
+
+/// The signs of an accent without its letter.
+fn is_mark(c: char) -> bool {
+    ('\u{2c6}'..='\u{2df}').contains(&c)
+}
+
+/// "˘ˇˆ˙ˆ": some PDFs don't say which letters their signs stand for.
+fn is_unreadable(line: &str) -> bool {
+    line.chars().filter(|c| is_mark(*c)).count() >= 2
+        && line
+            .chars()
+            .all(|c| is_mark(c) || c.is_whitespace() || c.is_ascii_punctuation() || c == '˜')
 }
 
 /// A note without the headings that have nothing below them.
@@ -1020,6 +1033,11 @@ fn is_print_date(line: &str) -> bool {
 /// The first line of a page that isn't on every other page too.
 fn own_heading(p: &PageText, printed: &Printed) -> String {
     let own = without_header(p, printed);
+    // What stands above the title of a page, unless there is nothing else.
+    let own = match around::below_course(&own) {
+        below if p.in_pdf && !heading(below).is_empty() => below.to_string(),
+        _ => own,
+    };
     let own = match p.in_pdf && p.image_path.is_none() {
         true => heading(&wrapped::title_in_one(&own)),
         false => heading(&own),
