@@ -2,6 +2,7 @@
 //! column "yes" is in, and an empty cell is gone. This writes them the way Word tables are written:
 //! "| Pump | yes | Na⁺ |".
 
+mod bare;
 mod open;
 
 use std::ops::Range;
@@ -207,6 +208,20 @@ pub fn find(text: &str, signs: &[Sign], bars: &mut Vec<Bar>, posts: &[Post]) -> 
         };
         bars.retain(|b| !is_part(&grid, b));
         tables.push((edits[0].0.start, edits));
+    }
+    for grid in bare::grids(text, signs, bars) {
+        let Some(edits) = table(text, signs, &grid) else {
+            continue;
+        };
+        let ends = |edits: &[Edit]| edits[0].0.start..edits[edits.len() - 1].0.end;
+        let own = ends(&edits);
+        let is_free = |t: &(usize, Vec<Edit>)| {
+            let other = ends(&t.1);
+            other.end <= own.start || own.end <= other.start
+        };
+        if tables.iter().all(is_free) {
+            tables.push((own.start, edits));
+        }
     }
     tables.sort_by_key(|t| t.0);
     let mut out: Vec<Edit> = vec![];
