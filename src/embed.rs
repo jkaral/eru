@@ -135,13 +135,19 @@ fn in_folders(
         here(db.search(&db.with_close_words(query)?, notebook, many as i64)?),
     ];
     if notebook.is_none() {
-        // "Chapter 6 thermo" is one notebook, whatever the others have on their pages.
-        let first = if Db::asks_for_place(query) {
+        let named = here(db.named(query)?);
+        // "Chapter 6 thermo" is one notebook, whatever the others have on their pages, and a note
+        // called "Citric acid cycle" is more about citric acid than one with a link to it.
+        let is_title = |h: &SearchHit| {
+            let name = plain(h.notebook.rsplit('/').next().unwrap_or(""));
+            query.trim().contains(' ') && format!(" {name}").contains(&format!(" {}", plain(query)))
+        };
+        let first = if Db::asks_for_place(query) || named.first().is_some_and(is_title) {
             0
         } else {
             found.len()
         };
-        found.insert(first, here(db.named(query)?));
+        found.insert(first, named);
     }
     // Last, so that a page with the word itself comes before one with only the sign. A page with some
     // of the words of "second derivative" doesn't.
@@ -649,7 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_can_say_in_which_course() -> Result<()> {
+    fn a_search_can_say_in_which_course_or_note() -> Result<()> {
         let db = Db::open_in_memory()?;
         for (notebook, text) in [
             ("Biology/Osmosis", "# Osmosis\n\nWater moves to the salt."),
@@ -659,6 +665,8 @@ mod tests {
                 "# Entropy\n\nEvery change makes more of it.",
             ),
             ("Loose", "# My notes\n\nNotes from my chemistry class."),
+            ("Biology/Citric acid cycle", "It makes NADH in the matrix."),
+            ("Biology/Sugar", "Then comes the [[citric acid cycle]]."),
         ] {
             let page = crate::db::PageInput {
                 notebook,
@@ -677,6 +685,8 @@ mod tests {
             ("osmosis from my chem notes", "Chemistry/Solutions"),
             ("chemistry notes on osmosis", "Chemistry/Solutions"),
             ("osmosis", "Biology/Osmosis"),
+            // Its name says it, and the other only links to it.
+            ("citric acid", "Biology/Citric acid cycle"),
             // No course.
             ("change in entropy", "Physics/Heat"),
         ] {

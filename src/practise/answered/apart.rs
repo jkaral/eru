@@ -14,6 +14,9 @@ const LONGEST: usize = 800;
 /// A line longer than this is a paragraph that ends with a question.
 const LONGEST_LINE: usize = 160;
 
+/// A shorter line doesn't go on below.
+const SHORT_LINE: usize = 45;
+
 /// "**Is it stable?**" with the answer below it, up to the next line in bold or heading.
 pub fn bold(lines: &[(&str, bool)]) -> Option<Found> {
     let front = bold_line(lines[0].0)?;
@@ -35,13 +38,21 @@ pub fn bold(lines: &[(&str, bool)]) -> Option<Found> {
 /// Every question that is a line of its own at the start of a paragraph, with the answer on the lines
 /// right below it, and where it begins. A single one can be a question a text asks its reader.
 pub fn below(all: &[(&str, bool)]) -> HashMap<usize, Found> {
+    // Word has no empty lines between its paragraphs: there, a title or a whole sentence is enough.
+    let is_end = |line: &str| {
+        let line = line.trim();
+        line.chars().count() <= SHORT_LINE || line.ends_with(['.', '!', '?', ':', '…', '。'])
+    };
     let is_free = |line: &str| line.trim().is_empty() || is_heading(line);
     let mut out = HashMap::new();
     let mut at = 0;
     let mut starts = true;
     while at < all.len() {
         let (line, code) = all[at];
-        if let Some(found) = answered_below(&all[at..]).filter(|_| starts) {
+        // "And so what" and "now?" are one sentence.
+        let before = at.checked_sub(1).map_or("", |at| all[at].0);
+        let is_new = || is_end(before) && !line.starts_with(char::is_lowercase);
+        if let Some(found) = answered_below(&all[at..]).filter(|_| starts || is_new()) {
             let long = found.2;
             out.insert(at, found);
             at += long;
@@ -411,6 +422,20 @@ mod tests {
         // Practising words and their meanings is another thing.
         let words = note.replace("Cues", "Term");
         assert!(pairs(&words).0.is_empty());
+    }
+
+    #[test]
+    fn a_guide_from_word_has_no_empty_lines() {
+        let found = |note: &str| {
+            let lines: Vec<(&str, bool)> = super::marked_up(note).collect();
+            super::below(&lines).len()
+        };
+        let guide =
+            "Genetics\nWhat is an allele?\nA form of a gene.\n1. What shows?\nThe phenotype.\n";
+        assert_eq!(found(guide), 2);
+        let text =
+            "Nobody knew for a long time what to say when someone asked\nWhat is a gene?\nIt was\n";
+        assert_eq!(found(&text.repeat(2)), 0);
     }
 
     #[test]
