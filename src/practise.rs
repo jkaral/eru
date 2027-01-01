@@ -45,6 +45,8 @@ const TEST: usize = 10;
 /// Pages with fewer letters than this say too little to ask about.
 const ALMOST_EMPTY: usize = 25;
 const LONGEST_HEADING: usize = 80;
+/// Fewer letters than this below a title are no answer.
+const NO_ANSWER: usize = 3;
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS questions (
@@ -278,6 +280,21 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     };
     if pages.iter().any(has_own) {
         pages.retain(has_own);
+    }
+    // "1770 Map" was the title of a picture, and there is nothing to look at after it was asked.
+    let has_answer = |p: &PageText| {
+        let long = |text: &str| letters(text, char::is_alphanumeric);
+        let own = || without_header(p, &printed);
+        !p.in_pdf
+            || p.image_path.is_some()
+            || is_flagged(&p.text)
+            || questions.contains_key(&p.page)
+            || exam.contains_key(&p.page)
+            || quiz.contains_key(&p.page)
+            || long(&bare(p, &printed)) >= long(&heading(&own())) + NO_ANSWER
+    };
+    if pages.iter().any(has_answer) {
+        pages.retain(has_answer);
     }
     // The parts of each page. Most have one: the whole page.
     let mut split: Vec<(PageText, Vec<Part>, Vec<Written>)> = vec![];
@@ -2475,6 +2492,13 @@ mod tests {
         for (text, wanted) in asked(&slides)?.iter().zip(["salt", "out", "it", "4"]) {
             assert!(text.trim_end().ends_with(wanted), "{text}");
         }
+        // The title of a picture has no answer, unless there is nothing else.
+        let pictures = [
+            "Map of the whole island in 1770",
+            "Sugar\n\n• It was grown on the whole island",
+        ];
+        assert_eq!(asked(&pictures)?.len(), 1);
+        assert_eq!(asked(&pictures[..1])?.len(), 1);
         Ok(())
     }
 
