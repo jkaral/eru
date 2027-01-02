@@ -1,9 +1,51 @@
 //! Handouts: a page of a PDF with several slides on it, often three with lines for notes or six. Below
 //! each slide stands its number, and often the course. That is no part of what the slide says.
 
+/// The slides of each page of a PDF, like `slides`. Numbers alone on their lines are also in graphs and
+/// fractions. They only count when they go on from page to page.
+pub fn on_pages(pages: &[&str]) -> Vec<Option<Vec<String>>> {
+    let found: Vec<_> = pages.iter().map(|page| slides(page)).collect();
+    // Most pages have a number of their own too, so only those of other handouts count.
+    let numbers = |at: Option<usize>| found.get(at?)?.as_ref()?.1;
+    let goes_on = |at: usize, (first, last): (u32, u32)| {
+        pages.len() == 1
+            || numbers(at.checked_sub(1)).is_some_and(|before| before.1 + 1 == first)
+            || numbers(Some(at + 1)).is_some_and(|next| next.0 == last + 1)
+            // The last page can have a single slide.
+            || at + 2 == pages.len()
+                && pages[at + 1].lines().any(|l| lone(l.trim()) == Some(last + 1))
+    };
+    let is_sure: Vec<bool> = found
+        .iter()
+        .enumerate()
+        .map(|(at, found)| {
+            let on_page = found.as_ref().map(|(slides, numbers)| {
+                numbers.is_none_or(|n| goes_on(at, n) && slides.iter().all(|s| says(s)))
+            });
+            on_page == Some(true)
+        })
+        .collect();
+    let slides = found
+        .into_iter()
+        .map(|found| found.map(|(slides, _)| slides));
+    let sure = slides.zip(is_sure);
+    sure.map(|(slides, is_sure)| slides.filter(|_| is_sure))
+        .collect()
+}
+
+/// Is there a word in it, and not only what stands on a graph?
+fn says(slide: &str) -> bool {
+    let letters = |word: &str| word.chars().filter(|c| c.is_alphabetic()).count();
+    // Chinese and Japanese don't have spaces, and short words.
+    slide.split_whitespace().any(|word| letters(word) >= 3) || slide.contains(|c| c >= '\u{2e80}')
+}
+
+/// Slides, and their first and last number if nothing stands next to it.
+type Found = (Vec<String>, Option<(u32, u32)>);
+
 /// The slides of a page, without their numbers and without what stands on each of them. None when the page
 /// isn't a handout.
-pub fn slides(page: &str) -> Option<Vec<String>> {
+fn slides(page: &str) -> Option<Found> {
     let lines: Vec<&str> = page.lines().collect();
     let text = |at: usize| lines.get(at).map_or("", |l| l.trim());
     let times = |line: &str| lines.iter().filter(|l| l.trim() == line).count();
@@ -56,11 +98,10 @@ pub fn slides(page: &str) -> Option<Vec<String>> {
     let slides = slides.iter().map(|s| s.trim().to_string());
     // Below the last one only the number of the page and the date it was printed are left.
     let is_printed = |line: &str| lone(line).is_some() || super::is_print_date(line);
-    Some(
-        slides
-            .filter(|s| s.lines().any(|l| !l.is_empty() && !is_printed(l)))
-            .collect(),
-    )
+    let slides = slides.filter(|s| s.lines().any(|l| !l.is_empty() && !is_printed(l)));
+    let (first, last) = (&found.first()?.1, &found.last()?.1);
+    let alone = first.words.is_empty().then_some((first.is, last.is));
+    Some((slides.collect(), alone))
 }
 
 /// The number of a slide, and the words next to it.
@@ -118,6 +159,23 @@ fn lone(word: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn slides(page: &str) -> Option<Vec<String>> {
+        on_pages(&[page]).remove(0)
+    }
+
+    #[test]
+    fn numbers_in_graphs_are_no_slides() {
+        let graph = "y\nx\n\nFigure 3: Graph of a line\n\nHence the slope is\n1\n\nand it goes up by\n2\n\nevery time";
+        let text = "The next page has words and no number.";
+        assert_eq!(on_pages(&[text, graph, text]), [None, None, None]);
+        let page = |a, b| format!("Ribosomes\n\nMake proteins\n{a}\n\nNucleus\n\nHolds DNA\n{b}\n");
+        let (one, two) = (page(1, 2), page(3, 4));
+        let all = on_pages(&[&one, &two, "Golgi\n\nPacks them\n5\n"]);
+        assert_eq!(all.iter().filter(|p| p.is_some()).count(), 2);
+        assert!(on_pages(&[&one, "Golgi\n\nPacks them\n3\n"])[0].is_some());
+        assert_eq!(slides("x\ny\n1\n\nx0\n2\n"), None);
+    }
 
     #[test]
     fn slides_on_a_page_lose_their_numbers() {
