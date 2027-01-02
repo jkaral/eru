@@ -376,3 +376,4 @@ fn test_reader(cfg: &Config, file: &std::path::Path, page: usize, model: &str) -
 fn test_reader(_: &Config, _: &std::path::Path, _: usize, _: &str) -> Result<()> {
     bail!("this copy of eru was built without the handwriting reader")
 }
+// Only to try out which checks start. Not for merging.
