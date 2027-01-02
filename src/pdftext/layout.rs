@@ -59,6 +59,23 @@ pub struct Text {
     bars: Vec<Bar>,
     /// For the tables: the thin lines that go up.
     posts: Vec<Post>,
+    /// An accent that isn't written yet: only with the next sign it is clear whether it stands above
+    /// the line.
+    accent: Option<Accent>,
+    above: Vec<Accent>,
+}
+
+/// LaTeX prints the hat of "Â" higher than that of "â". Some programs print it long after the "A", or
+/// before the words in front of it.
+struct Accent {
+    at: Transform,
+    width: f64,
+    size: f64,
+    sign: String,
+    /// Whether the PDF put it somewhere itself.
+    moved: bool,
+    /// Where the text was when it came.
+    place: usize,
 }
 
 /// On the page, counted from the left and from the bottom.
@@ -97,8 +114,10 @@ impl Text {
 
     /// The whole page.
     pub fn finish(mut self) -> String {
+        self.above.extend(self.accent.take());
         self.end_power();
         self.end_below();
+        self.write_accents();
         self.part_boxes();
         self.close_up();
         self.title_first();
@@ -135,6 +154,53 @@ impl Text {
             }
         }
         out
+    }
+
+    /// Put the accents above the line on their letters. Those without one stay where they came.
+    fn write_accents(&mut self) {
+        let mut edits: Vec<(std::ops::Range<usize>, String)> = vec![];
+        for accent in std::mem::take(&mut self.above) {
+            let size = accent.size * accent.at.m11;
+            let middle = accent.at.m31 + accent.width * size / 2.0;
+            let away = |s: &Sign| ((s.from + s.to) / 2.0 - middle).abs();
+            let is_below = |s: &&Sign| {
+                (0.0..size * 0.5).contains(&(accent.at.m32 - s.y))
+                    && (s.from..s.to + size * 0.15).contains(&middle)
+                    && self.out[s.at.clone()].chars().all(char::is_alphanumeric)
+            };
+            let on = self.signs.iter().filter(is_below);
+            let on = on.min_by(|a, b| away(a).total_cmp(&away(b)));
+            let with = on.zip(mark_of(&accent.sign)).and_then(|(on, mark)| {
+                let mut letter = self.out[on.at.clone()].chars();
+                let (letter, None) = (letter.next()?, letter.next()) else {
+                    return None;
+                };
+                Some((on.at.clone(), [letter, mark].into_iter().nfc().collect()))
+            });
+            let edit = with.unwrap_or((accent.place..accent.place, accent.sign));
+            // A bold one is printed twice.
+            if edit.0.is_empty() || !edits.contains(&edit) {
+                edits.push(edit);
+            }
+        }
+        if edits.is_empty() {
+            return;
+        }
+        edits.sort_by_key(|(at, _)| (at.start, at.end));
+        for (at, new) in edits.iter().rev() {
+            self.out.replace_range(at.clone(), new);
+        }
+        let moved = |at: usize| {
+            let before = edits.iter().take_while(|(e, _)| e.end <= at);
+            before.fold(at, |sum, (e, new)| sum + new.len() - e.len())
+        };
+        for (_, empty) in &mut self.steps {
+            *empty = empty.map(moved);
+        }
+        for at in &mut self.beside {
+            *at = moved(*at);
+        }
+        self.shift(moved);
     }
 
     /// Put an empty line in front of each box that stands beside another one.
@@ -602,6 +668,189 @@ impl Text {
         }
     }
 
+    /// Write a sign where it belongs in the text.
+    fn put(&mut self, at: &Transform, width: f64, size: f64, letters: &str) {
+        // Many PDFs have this sign for every hyphen. One that isn't printed takes no room.
+        let mut letters = if letters == "\u{ad}" && width > 0.0 {
+            "-"
+        } else {
+            rtl::with_spaces(letters, width)
+        };
+        let (here, way) = ((at.m31, at.m32), Way::of(at));
+        let size = size * (at.m11 * at.m22 - at.m12 * at.m21).abs().sqrt();
+        // Browsers write a space where a long word may be split but isn't, and go on at the same place.
+        let near = |a: (f64, f64)| (a.0 - here.0).hypot(a.1 - here.1) < size * 0.02;
+        if let Some((start, place)) = self.space.take()
+            && letters != " "
+            && near(start)
+            && place + 1 == self.out.len()
+        {
+            self.out.pop();
+            self.last = Some((here, way));
+        }
+        if letters == " " && self.last.is_some_and(|(end, _)| near(end)) {
+            self.space = Some((here, self.out.len()));
+        }
+        if self.is_there(letters, here, size, way) {
+            return;
+        }
+        let (x, down) = way.see(here);
+        if self.moved {
+            let last = self.last.filter(|(_, last)| last.is_like(way));
+            if last.is_none() && self.last.is_some() {
+                self.out.push('\n');
+            }
+            let (end, before) = last.map_or((f64::INFINITY, 0.0), |(end, _)| way.see(end));
+            let gap = x - end;
+            let place = self.next_place(gap, (x, down), size, way);
+            let is_begun = gap < size * 1.5 && self.is_large_first(letters, before - down, size);
+            let place = place.filter(|_| letters != "•" && !is_begun);
+            if place != Some(self.place) {
+                // "log_2 8" and "log_28" are two things.
+                let below = self.place == Place::Lowered && self.power.is_some();
+                if below
+                    && place == Some(Place::Line)
+                    && self.out.ends_with(char::is_alphanumeric)
+                    && letters.starts_with(char::is_alphanumeric)
+                {
+                    self.out.push(' ');
+                }
+                self.end_power();
+            }
+            if place != Some(Place::Lowered) {
+                self.end_below();
+            }
+            let mut marked = false;
+            match (self.place, place) {
+                (_, None) if is_begun => {
+                    self.out.truncate(self.out.trim_end().len());
+                    marked = true;
+                }
+                (_, None) => {
+                    let far = (down - before).abs();
+                    let empty = (far > size * 1.5).then_some(self.out.len());
+                    if empty.is_some() {
+                        self.out.push('\n');
+                    }
+                    let up = before - down;
+                    let is_heading = far > size * 0.5 && self.is_heading_beside(gap, letters, size);
+                    if is_heading {
+                        // On the left, the new line comes below.
+                        let lines = if gap > 0.0 { "\n\n" } else { "\n" };
+                        self.out += &lines[usize::from(empty.is_some())..];
+                    } else if gap >= 0.0 && self.is_new_part((gap, up), letters, size) {
+                        self.out += if empty.is_some() { "\n" } else { "\n\n" };
+                    } else if gap > size && up > size * 0.5 && self.is_next_box(letters) {
+                        if empty.is_none() {
+                            self.out.push('\n');
+                        }
+                        self.beside.push(self.out.len());
+                    }
+                    // "a." of a list inside another one begins behind the end of a short point.
+                    let is_below = (size * 0.95..size * 2.5).contains(&-up);
+                    // The number of a slide on the right can be printed before the course on the left.
+                    let is_left = gap < -size * 5.0
+                        && letters
+                            .starts_with(|c: char| c.is_alphanumeric() && !rtl::from_right(c))
+                        && !self
+                            .out
+                            .ends_with(|c: char| c == '\n' || rtl::from_right(c));
+                    if gap < 0.0 && far > size * 0.5
+                        || is_left
+                        || is_below && !self.out.ends_with('\n')
+                    {
+                        self.out.push('\n');
+                        self.steps.push((far, empty));
+                    }
+                }
+                // Below and above the same letter.
+                (Place::Lowered, Some(Place::Raised)) if self.is_over(x, size, way) => {
+                    self.out.truncate(self.out.trim_end().len());
+                    let long = self.out.len();
+                    while self.gaps.pop_if(|g| g.0 >= long).is_some() {}
+                    self.out.push('^');
+                    self.power = Some(self.out.len());
+                    marked = true;
+                }
+                (Place::Line | Place::Lowered, Some(Place::Raised)) => {
+                    if letters == "o" && self.out.trim_end().ends_with(|c: char| c.is_ascii_digit())
+                    {
+                        letters = "°";
+                    } else if is_power(&self.out, letters) {
+                        self.out.push('^');
+                        self.power = Some(self.out.len());
+                        marked = true;
+                    } else if self.out.ends_with(|c: char| c.is_ascii_digit()) {
+                        self.unsure = Some(self.out.len());
+                        marked = true;
+                    }
+                }
+                (Place::Raised, Some(Place::Lowered)) => self.out.push('_'),
+                // The 2 of "e^(−x^2)".
+                (Place::Raised, Some(Place::Raised)) => {
+                    if let Some((y, large, above)) = &mut self.height {
+                        let was = std::mem::replace(
+                            above,
+                            size < *large * 0.9 && *y - down > *large * 0.2,
+                        );
+                        let sign = |c: char| c.is_alphanumeric() || "+-−(".contains(c);
+                        if *above
+                            && !was
+                            && letters.starts_with(sign)
+                            && self.out.ends_with(char::is_alphanumeric)
+                        {
+                            self.out.push('^');
+                            marked = true;
+                        }
+                    }
+                }
+                (Place::Line, Some(Place::Lowered)) if office::is_base(&self.out, letters) => {
+                    self.out.push('_');
+                    self.power = Some(self.out.len());
+                    marked = true;
+                }
+                (Place::Line, Some(Place::Lowered)) => {
+                    let on = |c: char| c.is_alphabetic() || c == '′';
+                    self.below = self.out.ends_with(on).then_some(self.out.len());
+                }
+                _ => {}
+            }
+            // Where lines are stretched to fill the paper, there is a gap next to every space too.
+            let has_space = self.out.ends_with(' ') || letters.starts_with(' ');
+            let stretched = has_space && gap < size;
+            if gap > size * 0.1 && !marked && !stretched && !self.out.ends_with('\n') {
+                self.gaps.push((self.out.len(), gap / size));
+                self.out.push(' ');
+            }
+            if place == Some(Place::Raised) && self.place != Place::Raised {
+                self.height = Some((down, size, false));
+            }
+            self.place = place.unwrap_or_default();
+            if self.place == Place::Line {
+                self.line = (here, size);
+            }
+        }
+        let wide = width * size;
+        let mut start = self.out.len();
+        if let Some(letters) = self.on_last(letters, here.0, wide, way) {
+            start = self.signs.pop().map_or(start, |s| s.at.start);
+            self.out.truncate(start);
+            self.out += &letters;
+        } else {
+            self.out += letters;
+        }
+        self.moved = false;
+        if way.0 > 0.99 && !letters.trim().is_empty() {
+            self.signs
+                .push(Sign::new(start..self.out.len(), here, wide, size));
+        }
+        let end = (here.0 + wide * way.0, here.1 + wide * way.1);
+        if self.place == Place::Line {
+            self.base = end;
+        }
+        self.last = Some((end, way));
+    }
+
     /// The last sign and this one as one letter, when the last one is an accent or a stroke that
     /// is printed on top of it. LaTeX does that with "x̄", "p̂" and "≠".
     fn on_last(&self, letters: &str, x: f64, wide: f64, way: Way) -> Option<String> {
@@ -610,14 +859,8 @@ impl Text {
             return None;
         }
         let mark = match self.out.get(last.at.clone())? {
-            "¯" | "\u{304}" => '\u{304}',
-            "ˆ" | "\u{302}" => '\u{302}',
-            "˜" | "\u{303}" => '\u{303}',
-            "˙" | "\u{307}" => '\u{307}',
-            "¨" | "\u{308}" => '\u{308}',
-            "\u{20d7}" => '\u{20d7}',
             "\u{338}" => '\u{338}',
-            _ => return None,
+            sign => mark_of(sign)?,
         };
         let mut signs = letters.chars();
         let (sign, None) = (signs.next()?, signs.next()) else {
@@ -957,185 +1200,31 @@ impl OutputDev for Text {
         size: f64,
         letters: &str,
     ) -> Result<(), OutputError> {
-        // Many PDFs have this sign for every hyphen. One that isn't printed takes no room.
-        let mut letters = if letters == "\u{ad}" && width > 0.0 {
-            "-"
+        let is_accent = Way::of(at).0 > 0.99 && mark_of(letters).is_some();
+        if let Some(accent) = self.accent.take() {
+            let near = size * at.m11.abs() * 0.02;
+            if is_accent || (accent.at.m32 - at.m32).abs() > near {
+                self.above.push(accent);
+                self.moved = true;
+            } else {
+                let moved = std::mem::replace(&mut self.moved, accent.moved);
+                self.put(&accent.at, accent.width, accent.size, &accent.sign);
+                self.moved = moved;
+            }
+        }
+        if is_accent {
+            self.accent = Some(Accent {
+                at: *at,
+                width,
+                size,
+                sign: letters.to_string(),
+                moved: self.moved,
+                place: self.out.len(),
+            });
+            self.moved = false;
         } else {
-            rtl::with_spaces(letters, width)
-        };
-        let (here, way) = ((at.m31, at.m32), Way::of(at));
-        let size = size * (at.m11 * at.m22 - at.m12 * at.m21).abs().sqrt();
-        // Browsers write a space where a long word may be split but isn't, and go on at the same place.
-        let near = |a: (f64, f64)| (a.0 - here.0).hypot(a.1 - here.1) < size * 0.02;
-        if let Some((start, place)) = self.space.take()
-            && letters != " "
-            && near(start)
-            && place + 1 == self.out.len()
-        {
-            self.out.pop();
-            self.last = Some((here, way));
+            self.put(at, width, size, letters);
         }
-        if letters == " " && self.last.is_some_and(|(end, _)| near(end)) {
-            self.space = Some((here, self.out.len()));
-        }
-        if self.is_there(letters, here, size, way) {
-            return Ok(());
-        }
-        let (x, down) = way.see(here);
-        if self.moved {
-            let last = self.last.filter(|(_, last)| last.is_like(way));
-            if last.is_none() && self.last.is_some() {
-                self.out.push('\n');
-            }
-            let (end, before) = last.map_or((f64::INFINITY, 0.0), |(end, _)| way.see(end));
-            let gap = x - end;
-            let place = self.next_place(gap, (x, down), size, way);
-            let is_begun = gap < size * 1.5 && self.is_large_first(letters, before - down, size);
-            let place = place.filter(|_| letters != "•" && !is_begun);
-            if place != Some(self.place) {
-                // "log_2 8" and "log_28" are two things.
-                let below = self.place == Place::Lowered && self.power.is_some();
-                if below
-                    && place == Some(Place::Line)
-                    && self.out.ends_with(char::is_alphanumeric)
-                    && letters.starts_with(char::is_alphanumeric)
-                {
-                    self.out.push(' ');
-                }
-                self.end_power();
-            }
-            if place != Some(Place::Lowered) {
-                self.end_below();
-            }
-            let mut marked = false;
-            match (self.place, place) {
-                (_, None) if is_begun => {
-                    self.out.truncate(self.out.trim_end().len());
-                    marked = true;
-                }
-                (_, None) => {
-                    let far = (down - before).abs();
-                    let empty = (far > size * 1.5).then_some(self.out.len());
-                    if empty.is_some() {
-                        self.out.push('\n');
-                    }
-                    let up = before - down;
-                    let is_heading = far > size * 0.5 && self.is_heading_beside(gap, letters, size);
-                    if is_heading {
-                        // On the left, the new line comes below.
-                        let lines = if gap > 0.0 { "\n\n" } else { "\n" };
-                        self.out += &lines[usize::from(empty.is_some())..];
-                    } else if gap >= 0.0 && self.is_new_part((gap, up), letters, size) {
-                        self.out += if empty.is_some() { "\n" } else { "\n\n" };
-                    } else if gap > size && up > size * 0.5 && self.is_next_box(letters) {
-                        if empty.is_none() {
-                            self.out.push('\n');
-                        }
-                        self.beside.push(self.out.len());
-                    }
-                    // "a." of a list inside another one begins behind the end of a short point.
-                    let is_below = (size * 0.95..size * 2.5).contains(&-up);
-                    // The number of a slide on the right can be printed before the course on the left.
-                    let is_left = gap < -size * 5.0
-                        && letters
-                            .starts_with(|c: char| c.is_alphanumeric() && !rtl::from_right(c))
-                        && !self
-                            .out
-                            .ends_with(|c: char| c == '\n' || rtl::from_right(c));
-                    if gap < 0.0 && far > size * 0.5
-                        || is_left
-                        || is_below && !self.out.ends_with('\n')
-                    {
-                        self.out.push('\n');
-                        self.steps.push((far, empty));
-                    }
-                }
-                // Below and above the same letter.
-                (Place::Lowered, Some(Place::Raised)) if self.is_over(x, size, way) => {
-                    self.out.truncate(self.out.trim_end().len());
-                    let long = self.out.len();
-                    while self.gaps.pop_if(|g| g.0 >= long).is_some() {}
-                    self.out.push('^');
-                    self.power = Some(self.out.len());
-                    marked = true;
-                }
-                (Place::Line | Place::Lowered, Some(Place::Raised)) => {
-                    if letters == "o" && self.out.trim_end().ends_with(|c: char| c.is_ascii_digit())
-                    {
-                        letters = "°";
-                    } else if is_power(&self.out, letters) {
-                        self.out.push('^');
-                        self.power = Some(self.out.len());
-                        marked = true;
-                    } else if self.out.ends_with(|c: char| c.is_ascii_digit()) {
-                        self.unsure = Some(self.out.len());
-                        marked = true;
-                    }
-                }
-                (Place::Raised, Some(Place::Lowered)) => self.out.push('_'),
-                // The 2 of "e^(−x^2)".
-                (Place::Raised, Some(Place::Raised)) => {
-                    if let Some((y, large, above)) = &mut self.height {
-                        let was = std::mem::replace(
-                            above,
-                            size < *large * 0.9 && *y - down > *large * 0.2,
-                        );
-                        let sign = |c: char| c.is_alphanumeric() || "+-−(".contains(c);
-                        if *above
-                            && !was
-                            && letters.starts_with(sign)
-                            && self.out.ends_with(char::is_alphanumeric)
-                        {
-                            self.out.push('^');
-                            marked = true;
-                        }
-                    }
-                }
-                (Place::Line, Some(Place::Lowered)) if office::is_base(&self.out, letters) => {
-                    self.out.push('_');
-                    self.power = Some(self.out.len());
-                    marked = true;
-                }
-                (Place::Line, Some(Place::Lowered)) => {
-                    let on = |c: char| c.is_alphabetic() || c == '′';
-                    self.below = self.out.ends_with(on).then_some(self.out.len());
-                }
-                _ => {}
-            }
-            // Where lines are stretched to fill the paper, there is a gap next to every space too.
-            let has_space = self.out.ends_with(' ') || letters.starts_with(' ');
-            let stretched = has_space && gap < size;
-            if gap > size * 0.1 && !marked && !stretched && !self.out.ends_with('\n') {
-                self.gaps.push((self.out.len(), gap / size));
-                self.out.push(' ');
-            }
-            if place == Some(Place::Raised) && self.place != Place::Raised {
-                self.height = Some((down, size, false));
-            }
-            self.place = place.unwrap_or_default();
-            if self.place == Place::Line {
-                self.line = (here, size);
-            }
-        }
-        let wide = width * size;
-        let mut start = self.out.len();
-        if let Some(letters) = self.on_last(letters, here.0, wide, way) {
-            start = self.signs.pop().map_or(start, |s| s.at.start);
-            self.out.truncate(start);
-            self.out += &letters;
-        } else {
-            self.out += letters;
-        }
-        self.moved = false;
-        if way.0 > 0.99 && !letters.trim().is_empty() {
-            self.signs
-                .push(Sign::new(start..self.out.len(), here, wide, size));
-        }
-        let end = (here.0 + wide * way.0, here.1 + wide * way.1);
-        if self.place == Place::Line {
-            self.base = end;
-        }
-        self.last = Some((end, way));
         Ok(())
     }
 
@@ -1180,6 +1269,19 @@ impl OutputDev for Text {
         self.draw(at, path);
         Ok(())
     }
+}
+
+/// What puts this accent on the letter in front of it.
+fn mark_of(accent: &str) -> Option<char> {
+    Some(match accent {
+        "¯" | "\u{304}" => '\u{304}',
+        "ˆ" | "\u{302}" => '\u{302}',
+        "˜" | "\u{303}" => '\u{303}',
+        "˙" | "\u{307}" => '\u{307}',
+        "¨" | "\u{308}" => '\u{308}',
+        "\u{20d7}" => '\u{20d7}',
+        _ => return None,
+    })
 }
 
 /// Is this a title that goes on in the next line? "Cell biology" and "Lecture 5" are two.
