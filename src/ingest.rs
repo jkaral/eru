@@ -1008,6 +1008,8 @@ fn with_their_files(
     for path in paths {
         if path.is_dir() {
             files.extend(notes_in(&path));
+            // Another folder can have had this name until just now.
+            gone.push(path);
         } else if pictures::is_picture(&path) {
             let notes = db.notes_that_show(&path)?;
             files.extend(notes.into_iter().map(PathBuf::from));
@@ -1019,7 +1021,8 @@ fn with_their_files(
     }
     if !gone.is_empty() {
         let known = db.sources()?.into_iter().map(PathBuf::from);
-        files.extend(known.filter(|k| gone.iter().any(|g| k.starts_with(g))));
+        let lost = |k: &PathBuf| gone.iter().any(|g| k.starts_with(g)) && !k.exists();
+        files.extend(known.filter(lost));
     }
     Ok(files)
 }
@@ -3149,6 +3152,11 @@ mod tests {
         assert_eq!(index(&["CS 201", "Todo.md"])?, ["CS 201/Trees", "Todo"]);
         std::fs::rename(notes.join("CS 201"), notes.join("CS 202"))?;
         assert_eq!(index(&["CS 201", "CS 202"])?, ["CS 202/Trees", "Todo"]);
+        // Another folder takes its name right away.
+        std::fs::rename(notes.join("CS 202"), dir.path().join("out"))?;
+        std::fs::create_dir(notes.join("CS 202"))?;
+        std::fs::write(notes.join("CS 202/Sets.md"), "Unions")?;
+        assert_eq!(index(&["CS 202"])?, ["CS 202/Sets", "Todo"]);
         std::fs::remove_dir_all(notes.join("CS 202"))?;
         assert_eq!(index(&["CS 202"])?, ["Todo"]);
         // The drive went away, which looks the same.

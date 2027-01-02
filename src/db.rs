@@ -458,6 +458,9 @@ pub const ROUGH: &str = "(handwritten = 1 AND NOT EXISTS (SELECT 1 FROM read_cac
 /// What an AI app read in a picture is stored in `read_cache` under this and the app's name.
 pub const BY_AI: &str = "ai:";
 
+/// Two typed pages with the same text of this length or more are the same page, wherever they are.
+const SAYS_ENOUGH: i64 = 200;
+
 /// How many letters of a picture's hash stand for it when an AI app talks about it.
 const SHORT_ID: usize = 12;
 
@@ -1363,11 +1366,14 @@ impl Db {
             .optional()?)
     }
 
-    /// How many indexed pages are handwritten, and how many of those have no text yet.
+    /// How many indexed pages are handwritten, and how many of those have no text yet. A page that
+    /// was read and has none is empty.
     pub fn handwriting_counts(&self) -> Result<(i64, i64)> {
         Ok(self.conn.query_row(
             &format!(
-                "SELECT COUNT(*), COALESCE(SUM(trim(text) = ''), 0) FROM pages p WHERE {BY_HAND}"
+                "SELECT COUNT(*), COALESCE(SUM(trim(text) = '' AND NOT EXISTS
+                     (SELECT 1 FROM read_cache WHERE image_hash = substr(p.hash, 7))), 0)
+                 FROM pages p WHERE {BY_HAND}"
             ),
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -1495,13 +1501,17 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The same for two pages when they say the same, or show the same writing.
+    /// The same for two pages when they say the same, or show the same writing. With little typed
+    /// text, such as a title above a picture, only the place tells whether they are the same: then
+    /// the number of the page is part of it.
     pub fn content_id(&self, notebook: &str, page: i64) -> Result<Option<String>> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT hash FROM pages WHERE notebook = ?1 AND page = ?2")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT CASE WHEN hash GLOB 'image:*' OR length(text) >= ?3 THEN hash
+                         ELSE page || ' ' || hash END
+             FROM pages WHERE notebook = ?1 AND page = ?2",
+        )?;
         Ok(stmt
-            .query_row(params![notebook, page], |r| r.get(0))
+            .query_row(params![notebook, page, SAYS_ENOUGH], |r| r.get(0))
             .optional()?)
     }
 
@@ -2906,6 +2916,27 @@ mod tests {
             gist("---\ntags: [bio]\ncreated: today\n---\n# Cells"),
             "# Cells"
         );
+    }
+
+    /// Goodnotes ends most notebooks with an empty page, and nobody can do more about it.
+    #[test]
+    fn an_empty_page_that_was_read_is_not_left() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        for (at, text) in [(1, "cells"), (2, ""), (3, " ")] {
+            let fingerprint = format!("picture {at}");
+            let page = PageInput {
+                handwritten: true,
+                fingerprint: &fingerprint,
+                ..page(text, at, false)
+            };
+            db.upsert_page(&page, Utc::now())?;
+        }
+        assert_eq!(db.handwriting_counts()?, (3, 2));
+        db.store_read("picture 2", "builtin", "")?;
+        assert_eq!(db.handwriting_counts()?, (3, 1));
+        db.store_read("picture 3", "windows", "")?;
+        assert_eq!(db.handwriting_counts()?, (3, 0));
+        Ok(())
     }
 
     #[test]
