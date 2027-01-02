@@ -3,14 +3,17 @@
 //! another one appear. Pages are recognized by what is on them (their hash), so that moving them
 //! never counts as rewriting them, and their history, scores and reviews come along.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::{Duration, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::db::Db;
+use crate::db::{Db, OLDER};
 use crate::lessons::course_of;
+use crate::pdftext;
 
 /// How long to remember the history of notes that are gone, in case they come back.
 const REMEMBER_DAYS: i64 = 90;
@@ -74,7 +77,142 @@ fn moves(old: &[(i64, String)], new: &[String]) -> Vec<(i64, i64)> {
     out
 }
 
+/// How much of two pages has to be the same words for them to be one page, read by two versions of
+/// eru. Of 406 pages of lecture notes that 0.8 and 0.9 read differently, 397 had more in common.
+/// Pages that don't are taken for changed ones, as they always were.
+const SAME_PAGE: f64 = 0.75;
+
+/// Which old page is which new one, when `alike` says how much they have in common (0 to 1). Pages
+/// stay in their order here: slides that build up are nearly the same as the ones next to them.
+fn in_order(old: usize, new: usize, alike: impl Fn(usize, usize) -> f64) -> Vec<(usize, usize)> {
+    // The most that the pages from `i` and from `j` on can have in common.
+    let mut best = vec![vec![0f32; new + 1]; old + 1];
+    let mut same = vec![vec![0f32; new]; old];
+    for i in (0..old).rev() {
+        for j in (0..new).rev() {
+            let much = alike(i, j);
+            if much >= SAME_PAGE {
+                same[i][j] = much as f32;
+            }
+            let both = same[i][j] + best[i + 1][j + 1];
+            best[i][j] = both.max(best[i + 1][j]).max(best[i][j + 1]);
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, vec![]);
+    while i < old && j < new {
+        if same[i][j] > 0. && best[i][j] == same[i][j] + best[i + 1][j + 1] {
+            out.push((i, j));
+            (i, j) = (i + 1, j + 1);
+        } else if best[i][j] == best[i + 1][j] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// The words of a page, sorted. Short ones are left out: in formulas, they are what changes most
+/// when eru gets better at reading.
+fn words_of(text: &str) -> Vec<String> {
+    let plain: String = text.nfkd().filter(|c| !is_combining_mark(*c)).collect();
+    let mut words: Vec<String> = plain
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .collect();
+    words.sort_unstable();
+    words
+}
+
+/// How much of both lists (sorted) is the same, from 0 to 1.
+fn in_common(a: &[String], b: &[String]) -> f64 {
+    let (mut i, mut j, mut same) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            Ordering::Less => i += 1,
+            Ordering::Greater => j += 1,
+            Ordering::Equal => (i, j, same) = (i + 1, j + 1, same + 1),
+        }
+    }
+    2. * f64::from(same) / (a.len() + b.len()).max(1) as f64
+}
+
 impl Db {
+    /// An older eru read this file, and it changed since. Pages that only read differently now get
+    /// their new hash here, so that they count as the same pages: nobody wrote them again.
+    pub fn recognize_pages(&self, source: &str, new: &[(String, String)]) -> Result<()> {
+        let old: Vec<(i64, String, Option<String>)> = self
+            .conn
+            .prepare(
+                "SELECT id, hash, CASE WHEN NOT handwritten THEN text END FROM pages
+                 WHERE source_path = ?1 ORDER BY page",
+            )?
+            .query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        let words = |text: &str| (words_of(text), text.chars().any(char::is_alphanumeric));
+        let before: Vec<_> = old
+            .iter()
+            .map(|(_, _, text)| text.as_deref().map(words))
+            .collect();
+        let now: Vec<_> = new.iter().map(|(text, _)| words(text)).collect();
+        let alike = |i: usize, j: usize| {
+            if old[i].1 == new[j].1 {
+                return 1.;
+            }
+            match (&before[i], &now[j]) {
+                (Some((a, true)), (b, true)) => {
+                    let much = in_common(a, b);
+                    let text = old[i].2.as_deref().unwrap_or_default();
+                    // Arabic and Hebrew were backwards, and words can have been in pieces.
+                    let turned = || much < SAME_PAGE && pdftext::same_letters(text, &new[j].0);
+                    if turned() { SAME_PAGE } else { much }
+                }
+                _ => 0.,
+            }
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        for (i, j) in in_order(old.len(), new.len(), alike) {
+            tx.execute(
+                "UPDATE pages SET hash = ?2 WHERE id = ?1 AND hash != ?2",
+                params![old[i].0, new[j].1],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Is this new file one that an older eru read, under another name or in another folder? Its
+    /// pages can read differently now, so the file itself tells: it is as large and as old. Then it
+    /// gets the history that was kept, under its new hashes.
+    pub fn recognize_file(
+        &self,
+        (source, notebook): (&str, &str),
+        (size, modified): (i64, i64),
+        new: &[String],
+    ) -> Result<()> {
+        let gone: Option<String> = self
+            .conn
+            .prepare_cached(
+                "SELECT source_path FROM gone JOIN kept ON name = ?1 || source_path
+                 WHERE value = ?2 AND NOT EXISTS (SELECT 1 FROM pages WHERE source_path = ?3)
+                 LIMIT 1",
+            )?
+            .query_row(params![OLDER, format!("{size} {modified}"), source], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(gone) = gone else { return Ok(()) };
+        let tx = self.conn.unchecked_transaction()?;
+        for (page, hash) in (1i64..).zip(new) {
+            tx.execute(
+                "UPDATE gone SET hash = ?3 WHERE source_path = ?1 AND page = ?2",
+                params![gone, page, hash],
+            )?;
+        }
+        bring_back(&tx, &gone, source, notebook)?;
+        Ok(tx.commit()?)
+    }
+
     /// Get a file's stored pages ready for a new version of it, which has pages with these
     /// hashes: put each one where it is now, and bring back the history of a file that is gone
     /// if this one is the same under another name.
@@ -179,6 +317,12 @@ impl Db {
             "DELETE FROM questions WHERE notebook NOT IN (SELECT notebook FROM pages)
              AND notebook NOT IN (SELECT notebook FROM gone)",
             [],
+        )?;
+        self.conn.execute(
+            "DELETE FROM kept WHERE substr(name, 1, length(?1)) = ?1
+             AND substr(name, length(?1) + 1) NOT IN (SELECT source_path FROM files)
+             AND substr(name, length(?1) + 1) NOT IN (SELECT source_path FROM gone)",
+            params![OLDER],
         )?;
         // Versions before 0.5 identified handwritten pages another way. Those are brought up to
         // date when their file is read, so wait for that.
@@ -485,6 +629,22 @@ fn renamed(course: &str) -> String {
 mod tests {
     use super::*;
     use crate::db::PageInput;
+
+    #[test]
+    fn pages_that_build_up_stay_in_order() {
+        let much = |old: &[&str], new: &[&str]| {
+            in_order(old.len(), new.len(), |i, j| {
+                in_common(&words_of(old[i]), &words_of(new[j]))
+            })
+        };
+        // A slide was put in front of three that are nearly the same.
+        let slides = ["heat sort insert", "heat sort insert merge", "trees"];
+        let now = ["graphs", slides[0], slides[1], slides[2]];
+        assert_eq!(much(&slides, &now), [(0, 1), (1, 2), (2, 3)]);
+        assert_eq!(much(&now, &slides), [(1, 0), (2, 1), (3, 2)]);
+        assert_eq!(much(&["cells and enzymes"], &["waves and light"]), []);
+        assert_eq!(much(&[], &["x"]), []);
+    }
 
     fn follow(old: &str, new: &str) -> Vec<(i64, i64)> {
         let old: Vec<_> = (1..).zip(old.chars().map(String::from)).collect();

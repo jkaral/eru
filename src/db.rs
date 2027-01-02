@@ -168,6 +168,9 @@ pub struct Recall {
 pub const READ_NOW: &str = "read_now";
 /// Kept while Google no longer accepts eru's sign-in.
 pub const SIGNED_OUT: &str = "drive_signed_out";
+/// Kept with the path of each file that an older eru read, until this one has: its size and when it
+/// was changed.
+pub const OLDER: &str = "read_by_older:";
 /// The ids of the Google Drive folders that Google can't find any more, separated by spaces.
 const GONE_FOLDERS: &str = "drive_gone";
 
@@ -896,15 +899,28 @@ impl Db {
         /// only files that change later get the better text.
         const READ_AS: &str = "2";
         const DONE: &str = "pdf_comments";
+        const WHICH: &str =
+            "source_path LIKE '%.pdf' OR source_path LIKE '%.docx' OR source_path LIKE '%.pptx'
+             OR source_path LIKE '%.odt' OR source_path LIKE '%.odp'";
         if self.kept(DONE)?.as_deref() != Some(READ_AS) {
-            self.look_again(
-                "source_path LIKE '%.pdf' OR source_path LIKE '%.docx' OR source_path LIKE '%.pptx'
-                 OR source_path LIKE '%.odt' OR source_path LIKE '%.odp'",
-                params![],
+            self.look_again(WHICH, params![])?;
+            self.conn.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO kept (name, value)
+                     SELECT ?1 || source_path,
+                         (CASE WHEN size < 0 THEN -1 - size ELSE size END) || ' ' || modified
+                     FROM files WHERE {WHICH}"
+                ),
+                params![OLDER],
             )?;
             self.keep(DONE, Some(READ_AS))?;
         }
         Ok(())
+    }
+
+    /// Was this file last read by an eru that didn't read such files as well?
+    pub fn read_by_older_eru(&self, source_path: &str) -> Result<bool> {
+        Ok(self.kept(&format!("{OLDER}{source_path}"))?.is_some())
     }
 
     /// Have these files read again although nobody changed them. Their size is kept as a number
@@ -1038,7 +1054,7 @@ impl Db {
              VALUES (?1, ?2, ?3, ?4)",
             params![source_path, size, modified, reader],
         )?;
-        Ok(())
+        self.keep(&format!("{OLDER}{source_path}"), None)
     }
 
     /// Have files whose handwriting was not (completely) read yet looked at again, for example after the

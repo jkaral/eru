@@ -591,8 +591,18 @@ fn save(names: &Names, db: &Db, reader: &Reader, ex: Extracted) -> Result<(usize
         Some((size, modified)) => db.same_file(&source, size, modified)?,
         None => false,
     };
+    if let Some(stamp) = stamped.filter(|_| !damaged) {
+        db.recognize_file((&source, &notebook), stamp, &hashes)?;
+    }
     // Half a file doesn't say which pages were taken out. In the same file every page is where it was.
     if !(damaged || same_file && db.pages_in_file(&source)? == count) {
+        if db.read_by_older_eru(&source)? {
+            let texts = raw.iter().map(|r| r.text.clone());
+            db.recognize_pages(
+                &source,
+                &texts.zip(hashes.iter().cloned()).collect::<Vec<_>>(),
+            )?;
+        }
         db.follow_pages(&source, &notebook, &hashes)?;
     }
     let mut changed = 0;
@@ -1070,6 +1080,10 @@ impl<'a> Job<'a> {
     }
 
     fn all(&mut self) -> Result<usize> {
+        // Before any file that got another name is taken out of the index.
+        if let Err(e) = self.db.look_for_comments() {
+            warn!(error = %e, "could not look for comments in PDFs");
+        }
         prune(self.cfg, self.db)?;
         if let Err(e) = remove_old_pictures(self.cfg, self.db) {
             warn!(error = %e, "could not remove old pictures");
@@ -1079,9 +1093,6 @@ impl<'a> Job<'a> {
         }
         if let Err(e) = self.db.repair_pdf_text() {
             warn!(error = %e, "could not repair the text of PDFs");
-        }
-        if let Err(e) = self.db.look_for_comments() {
-            warn!(error = %e, "could not look for comments in PDFs");
         }
         if !self.reader.is_none() {
             self.db.forget_unread(&self.reader.id())?;
@@ -2936,6 +2947,94 @@ mod tests {
         assert_eq!(studied(&db, "Maths"), [2, 5, 10]);
         assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 2)]);
         assert_eq!(db.recalls()?[0].notebook, "Maths");
+        Ok(())
+    }
+
+    /// Typed pages, each with these two sentences.
+    fn write_typed(path: &Path, pages: &[(&str, &str)]) -> Result<()> {
+        let page = |(one, two): &(&str, &str)| {
+            format!("BT /F 3 Tf 5 70 Td ({one}) Tj ET BT /F 3 Tf 5 40 Td ({two}) Tj ET")
+        };
+        write_pages(path, pages.iter().map(page).collect())
+    }
+
+    /// An eru from before read these files, and put the second sentence of each page first.
+    fn read_by_older(db: &Db) -> Result<()> {
+        let all: Vec<(i64, String)> = db
+            .conn
+            .prepare("SELECT id, text FROM pages")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, text) in all {
+            let (one, two) = text.trim().split_once('\n').unwrap();
+            let text = format!("{}\n{one}", two.trim());
+            let hash = db::page_hash(&text, "", false);
+            db.conn.execute(
+                "UPDATE pages SET text = ?2, hash = ?3 WHERE id = ?1",
+                rusqlite::params![id, text, hash],
+            )?;
+        }
+        db.keep("pdf_comments", None)
+    }
+
+    const CELLS: [(&str, &str); 3] = [
+        ("Mitochondria make energy", "Ribosomes build proteins"),
+        ("Glucose crosses the membrane", "Sodium leaves the cell"),
+        ("Enzymes lower the barrier", "Heat breaks their shape"),
+    ];
+
+    /// Someone put a page in front of a notebook and wrote another one again, and then eru was
+    /// updated. The new version reads every page a little differently.
+    #[test]
+    fn a_notebook_that_changed_before_an_update_keeps_its_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Cells.pdf");
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        write_typed(&path, &CELLS)?;
+        set_age(&path, 60 * 24 * 10)?;
+        index(&cfg, &db)?;
+        quiz(&db, "Cells", 2)?;
+        read_by_older(&db)?;
+
+        let cover = ("Biology notebook", "Autumn term");
+        let again = ("Lipids store energy", "Hormones carry signals");
+        write_typed(&path, &[cover, CELLS[0], CELLS[1], again])?;
+        set_age(&path, 60 * 24 * 2)?;
+        // Only the cover and the page that was written again.
+        assert_eq!(index(&cfg, &db)?, 2);
+        assert_eq!(revisions(&db), [(1, 1), (2, 1), (3, 1), (4, 2)]);
+        assert_eq!(db.recalls()?[0].page, Some(3));
+        let first = db.read_pages("Cells", 2, 2)?.remove(0);
+        assert!(first.text.starts_with("Mitochondria"), "{}", first.text);
+        assert!(!db.read_by_older_eru(&path.to_string_lossy())?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_notebook_renamed_before_an_update_keeps_its_history() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = dir.path().join("Biology/Cells.pdf");
+        let new = dir.path().join("Biology 2/Cells.pdf");
+        let cfg = test_cfg(dir.path());
+        let db = Db::open_in_memory()?;
+        write_typed(&old, &CELLS)?;
+        // Most of its pages are in a longer notebook too.
+        let more = [("Light", "bends"), ("Waves", "add up"), ("Forces", "push")];
+        let all = [&CELLS[..2], &more].concat();
+        write_typed(&dir.path().join("All.pdf"), &all)?;
+        set_age(&old, 60 * 24 * 10)?;
+        index(&cfg, &db)?;
+        quiz(&db, "Biology/Cells", 2)?;
+        read_by_older(&db)?;
+
+        std::fs::create_dir(new.parent().unwrap())?;
+        std::fs::rename(&old, &new)?;
+        assert_eq!(index(&cfg, &db)?, 0);
+        assert_eq!(studied(&db, "Biology 2/Cells"), [10]);
+        let score = db.recalls()?.remove(0);
+        assert_eq!((&*score.notebook, score.page), ("Biology 2/Cells", Some(2)));
+        assert_eq!(db.page_count()?, 8);
         Ok(())
     }
 
