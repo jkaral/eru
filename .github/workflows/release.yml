@@ -3,12 +3,13 @@ name: Release
 # Publish a release on GitHub (Releases > Draft a new release, tag e.g. v0.2.0)
 # and this attaches the installers and downloads for macOS, Windows and Linux to it.
 # Pull requests that touch packaging build and try out the same files without publishing them.
+# src/main.rs isn't one of their paths: every new module adds a line to it, and CI runs the program on all three systems.
 on:
   release:
     types: [published]
   workflow_dispatch:
   pull_request:
-    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/main.rs, src/store.rs, src/connect.rs]
+    paths: [desktop/**, .github/workflows/release.yml, .cargo/**, Cargo.toml, src/store.rs, src/connect.rs]
   # Only to build the libraries once and keep them. A pull request can use what main has kept, but not what
   # another pull request has, so without this nearly every one builds all of them again.
   push:
