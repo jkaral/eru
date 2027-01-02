@@ -214,27 +214,19 @@ fn merge(rankings: Vec<Vec<SearchHit>>) -> Vec<SearchHit> {
     out.into_iter().map(|(_, h)| h).collect()
 }
 
-/// The same lecture is often in two folders, or there as "Lecture 5 (1)" too. Of pages that are
+/// The same lecture is often in two folders, or there as "Lecture 5 (1)" too, or in one file with all the others. Of pages that are
 /// the same, only one stays, in the place of the best one: from the notebook with the shortest name.
 fn each_copy_once(db: &Db, hits: Vec<SearchHit>) -> Result<Vec<SearchHit>> {
     let mut out: Vec<(Option<String>, SearchHit)> = vec![];
-    for hit in &hits {
-        // Copies have their pages in the same places.
-        let alone = !hits
-            .iter()
-            .any(|h| h.page == hit.page && h.notebook != hit.notebook);
-        let content = if alone {
-            None
-        } else {
-            db.content_id(&hit.notebook, hit.page)?
-        };
-        let copy = out.iter_mut().find(|(id, h)| {
-            id.is_some() && *id == content && h.page == hit.page && h.notebook != hit.notebook
-        });
+    for hit in hits {
+        let content = db.content_id(&hit.notebook, hit.page)?;
+        let copy = out
+            .iter_mut()
+            .find(|(id, h)| id.is_some() && *id == content && h.notebook != hit.notebook);
         match copy {
-            Some((_, h)) if hit.notebook.len() < h.notebook.len() => *h = hit.clone(),
+            Some((_, h)) if hit.notebook.len() < h.notebook.len() => *h = hit,
             Some(_) => {}
-            None => out.push((content, hit.clone())),
+            None => out.push((content, hit)),
         }
     }
     Ok(out.into_iter().map(|(_, hit)| hit).collect())
@@ -573,6 +565,24 @@ mod tests {
             };
             db.upsert_page(&new, chrono::Utc::now()).unwrap();
         }
+        // The whole course in one file has the lecture further on.
+        let long = "Diffusion moves particles down their gradient. ".repeat(5);
+        for (notebook, page) in [("Bio/All lectures", 41), ("Bio/Week 6", 2)] {
+            let new = crate::db::PageInput {
+                notebook,
+                source_path: notebook,
+                page,
+                text: &long,
+                image_path: None,
+                flagged: false,
+                handwritten: false,
+                fingerprint: "",
+            };
+            db.upsert_page(&new, chrono::Utc::now()).unwrap();
+        }
+        let hits = search(Path::new("/no"), &db, "diffusion", None, 8).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!((&*hits[0].notebook, hits[0].page), ("Bio/Week 6", 2));
         let found = |notebook| {
             let hits = search(Path::new("/no"), &db, "osmosis", notebook, 8).unwrap();
             let mut all: Vec<_> = hits.into_iter().map(|h| (h.notebook, h.page)).collect();
