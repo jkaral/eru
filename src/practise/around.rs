@@ -725,13 +725,19 @@ pub fn names_course(line: &str) -> bool {
     let has_semester = words
         .windows(2)
         .any(|two| SEASONS.contains(&two[0]) && is_year(two[1]));
+    // The day can stand behind it: "Massachusetts Institute of Technology 2013 February 5".
     let is_school = ["institute of technology", "university"]
         .iter()
-        .any(|s| small.ends_with(s));
-    let is_teacher = ["prof", "professor"].contains(words.first().unwrap_or(&""));
+        .filter_map(|s| small.rfind(s).map(|at| &small[at + s.len()..]))
+        .any(|day| super::only_words_of(day, &[super::LABELS]));
+    let teachers = ["prof", "professor"];
+    let is_teacher = teachers.contains(words.first().unwrap_or(&""));
+    // "8.04: Quantum Mechanics, Professor Allan Adams"
+    let has_teacher = words.iter().any(|w| teachers.contains(w));
     words.len() <= 12
         && (has_semester && (words.len() == 2 || begins_with_course(line))
-            || is_school && words.len() <= 5
+            || has_teacher && begins_with_course(line)
+            || is_school && words.len() <= 8
             || is_teacher && words.len() <= 6)
         || small.starts_with("instructor:")
         || small.starts_with("instructors:")
@@ -888,6 +894,8 @@ mod tests {
         assert_eq!(below_course(page), "Walls\nThey are hard");
         let page = "Division of labour\nSmith saw it in a factory";
         assert_eq!(below_course(page), page);
+        let page = "9.85: The Cell  Professor Ann Lee  \nHill Institute of Technology  2026 March 5\n\nLecture 3\n\nWalls\nThey are hard";
+        assert_eq!(below_course(page), "Lecture 3\n\nWalls\nThey are hard");
         for page in [
             "The fall of Rome\nIt fell",
             "Spring 1848 in Europe\nIt began",

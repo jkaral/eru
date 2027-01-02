@@ -1431,8 +1431,10 @@ fn heading(text: &str) -> String {
             .filter_map(|(raw, _)| says(raw))
     };
     // "Lecture 5" is no topic, if there is anything else.
+    // Nor are the sheets someone got there: "Handouts: practice exams".
+    let hands_out = |line: &str| line.starts_with("Handouts: ") || line.starts_with("Handout: ");
     let line = written()
-        .find(|line| !only_words_of(line, &[LABELS, PLACES]))
+        .find(|line| !only_words_of(line, &[LABELS, PLACES]) && !hands_out(line))
         .or_else(|| written().next())
         .or_else(|| text.lines().filter_map(drawing).find_map(says))
         .or_else(|| text.lines().find_map(says))
@@ -1609,8 +1611,11 @@ const LABELS: &[&str] = &[
     "sunday",
     "mon",
     "tue",
+    "tues",
     "wed",
     "thu",
+    "thur",
+    "thurs",
     "fri",
     "sat",
     "sun",
@@ -1634,6 +1639,7 @@ const LABELS: &[&str] = &[
     "jul",
     "aug",
     "sep",
+    "sept",
     "oct",
     "nov",
     "dec",
@@ -3173,6 +3179,12 @@ mod tests {
             ("Week 03 - Day 2\nOsmosis", "Osmosis"),
             ("Lecture notes, March 3\nOsmosis", "Osmosis"),
             ("# Lecture 5: Osmosis\nWater", "Lecture 5: Osmosis"),
+            (
+                "18.02 Lecture 3. – Tue, Sept 11, 2007\n\nOsmosis",
+                "Osmosis",
+            ),
+            ("Lecture 6\nHandouts: PS5 and PS6.\n\nOsmosis.", "Osmosis."),
+            ("Handouts: PS5 and PS6.", "Handouts: PS5 and PS6."),
             ("Unit circle\nsin and cos", "Unit circle"),
             // It is all there is.
             ("# Lecture 5\n", "Lecture 5"),
