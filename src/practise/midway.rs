@@ -341,6 +341,11 @@ pub fn is_title(line: &str) -> bool {
         && !has_number(name)
         && !is_sentence(name)
         && letters(name, char::is_alphabetic) >= 3
+        // "A C E B D" are the points of a graph.
+        && !name.split_whitespace().all(|w| w.len() == 1)
+        // "Finally, 1 1" stands above a formula.
+        && !(first.ends_with(',')
+            && name.split_whitespace().skip(1).all(|w| letters(w, char::is_alphabetic) < 2))
         && !BESIDE.contains(&first.as_str())
         // Who teaches it stands above the title.
         && !["professor", "prof.", "cite"].contains(&first.as_str())
@@ -460,6 +465,9 @@ mod tests {
         let slide = "Water moves to the salt\nand faster when there is more";
         assert!(names(slide, &mut above).is_empty());
         assert!(!is_title("TOTAL 600"));
+        assert!(!is_title("A   C    E    B     D"));
+        assert!(!is_title("Finally,  1 1"));
+        assert!(is_title("Cells, Tissues"));
         assert!(is_title("Total energy"));
         assert!(says_little("Figure 5. Salt and water"));
         assert!(says_little("∂G/∂n = 0"));

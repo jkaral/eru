@@ -219,23 +219,28 @@ fn deck(db: &Db, notebook: &str) -> Result<Vec<Turn>> {
     for p in &mut pages {
         if (p.in_pdf || has_slides(notebook)) && !questions.contains_key(&p.page) {
             p.text = around::without_sources(&p.text);
-            if p.in_pdf
-                && p.image_path.is_none()
-                && let Some(mut slides) = handout::slides(&p.text)
-            {
-                let mut is_first = p.page == 1;
-                let mut about = vec![];
-                for slide in &slides {
-                    let is_beside = around::is_around(slide, std::mem::take(&mut is_first));
-                    about.push(is_flagged(slide) || !is_beside);
-                }
-                if about.contains(&true) {
-                    let mut about = about.into_iter();
-                    slides.retain(|_| about.next() == Some(true));
-                }
-                p.text = slides.join("\n\n");
-                on_handout.insert(p.page, slides);
+        }
+    }
+    let texts: Vec<&str> = pages.iter().map(|p| p.text.as_str()).collect();
+    let found = handout::on_pages(&texts);
+    for (p, found) in pages.iter_mut().zip(found) {
+        if p.in_pdf
+            && !questions.contains_key(&p.page)
+            && p.image_path.is_none()
+            && let Some(mut slides) = found
+        {
+            let mut is_first = p.page == 1;
+            let mut about = vec![];
+            for slide in &slides {
+                let is_beside = around::is_around(slide, std::mem::take(&mut is_first));
+                about.push(is_flagged(slide) || !is_beside);
             }
+            if about.contains(&true) {
+                let mut about = about.into_iter();
+                slides.retain(|_| about.next() == Some(true));
+            }
+            p.text = slides.join("\n\n");
+            on_handout.insert(p.page, slides);
         }
     }
     for p in pages.iter().filter(|p| typed(p)) {
@@ -1430,9 +1435,11 @@ fn heading(text: &str) -> String {
             .filter(|(raw, code)| !code && !only_markup(raw) && drawing(raw).is_none())
             .filter_map(|(raw, _)| says(raw))
     };
+    // "H C O P" is a piece of a drawn molecule.
+    let is_drawn = |line: &str| line.split_whitespace().all(|w| w.len() == 1);
     // "Lecture 5" is no topic, if there is anything else.
     let line = written()
-        .find(|line| !only_words_of(line, &[LABELS, PLACES]))
+        .find(|line| !only_words_of(line, &[LABELS, PLACES]) && !is_drawn(line))
         .or_else(|| written().next())
         .or_else(|| text.lines().filter_map(drawing).find_map(says))
         .or_else(|| text.lines().find_map(says))
@@ -3262,6 +3269,8 @@ mod tests {
             "Forces"
         );
         assert_eq!(heading("$$F = ma$$"), "F = ma");
+        assert_eq!(heading("H C O P\n\nGlycolysis"), "Glycolysis");
+        assert_eq!(heading("H C O P"), "H C O P");
         assert_eq!(
             heading("∫_0^1 f(x) and lim_(x→0) x"),
             "∫_0^1 f(x) and lim_(x→0) x"
